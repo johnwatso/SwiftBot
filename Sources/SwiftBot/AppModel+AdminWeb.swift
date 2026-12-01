@@ -3761,13 +3761,25 @@ extension AppModel {
         let isPollingRuntime = mode == .standalone || mode == .leader
 
         var channelNames: [String: String] = [:]
-        for channels in availableTextChannelsByServer.values {
-            for channel in channels { channelNames[channel.id] = channel.name }
+        var channelServers: [String: String] = [:]
+        for (serverID, channels) in availableTextChannelsByServer {
+            for channel in channels {
+                channelNames[channel.id] = channel.name
+                channelServers[channel.id] = serverID
+            }
         }
 
         let players = tracking.players.map { player -> AdminWebGameTrackerPlayerPayload in
             let baseline = gameTrackingBaselines[player.id]
             let descriptor = GameProviderCatalog.descriptor(for: player.provider)
+            // Linked players show as their Discord member: server nickname
+            // and profile picture (server avatar first, then the default one).
+            let linkedUserID = player.discordUserID.trimmingCharacters(in: .whitespaces)
+            let discordName = linkedUserID.isEmpty ? nil : knownUsersById[linkedUserID].flatMap { $0.isEmpty ? nil : $0 }
+            let avatar: String? = linkedUserID.isEmpty ? nil : (
+                avatarURL(forUserId: linkedUserID, guildId: channelServers[player.destinationChannelID] ?? connectedServers.keys.first)
+                    ?? fallbackAvatarURL(forUserId: linkedUserID)
+            )?.absoluteString
             return AdminWebGameTrackerPlayerPayload(
                 id: player.id.uuidString,
                 game: player.game.rawValue,
@@ -3789,7 +3801,9 @@ extension AppModel {
                 score: baseline?.score,
                 baselineRecordedAt: baseline?.recordedAt,
                 rankUnavailable: gameTrackingRankUnavailable[player.id],
-                discordUserID: player.discordUserID
+                discordUserID: player.discordUserID,
+                discordName: discordName,
+                avatarURL: avatar
             )
         }
 

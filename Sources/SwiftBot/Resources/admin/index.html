@@ -5422,6 +5422,9 @@
       width: 34px; height: 34px; border-radius: 50%; flex: none; display: flex; align-items: center; justify-content: center;
       font-size: 14px; font-weight: 700; color: var(--text); background: var(--ub-fill); border: 1px solid var(--ub-stroke);
     }
+    .gt-avatar { overflow: hidden; }
+    .gt-avatar img { width: 100%; height: 100%; object-fit: cover; }
+    .gt-avatar-initial { width: 100%; height: 100%; align-items: center; justify-content: center; }
     .ub-item.is-off .gt-avatar { opacity: 0.55; }
     .gt-score strong { font-size: 14px; font-variant-numeric: tabular-nums; white-space: nowrap; }
     /* Long player names truncate instead of running under the score on phones. */
@@ -13964,6 +13967,11 @@
       });
     }
 
+    // Linked players go by their Discord name; unlinked ones by their game name.
+    function gameTrackerPlayerName(player) {
+      return (player.discordUserID && player.discordName) || player.displayName || '';
+    }
+
     function gameInitials(name) {
       const cleaned = String(name || '').trim();
       if (!cleaned) return '?';
@@ -14401,13 +14409,17 @@
               ? (player.supportsRankedScore ? 'Awaiting first check' : 'Rank not tracked')
               : `${player.score.toLocaleString()} SR`);
           const rank = [player.rankName, player.season].filter(Boolean).join(' · ');
+          const name = gameTrackerPlayerName(player);
+          const initial = escapeHTML((name || '?').trim().charAt(0).toUpperCase());
           return `
             <div class="ub-item${player.isEnabled ? '' : ' is-off'}" data-player-id="${escapeHTML(player.id)}">
-              <button class="ub-item-main" type="button" data-player-edit aria-label="Edit ${escapeHTML(player.displayName)}">
-                <span class="gt-avatar" aria-hidden="true">${escapeHTML((player.displayName || '?').trim().charAt(0).toUpperCase())}</span>
+              <button class="ub-item-main" type="button" data-player-edit aria-label="Edit ${escapeHTML(name)}">
+                <span class="gt-avatar" aria-hidden="true">${player.avatarURL
+                  ? `<img src="${escapeHTML(player.avatarURL)}" alt="" loading="lazy" data-fallback="next-sibling"><span class="gt-avatar-initial" style="display:none;">${initial}</span>`
+                  : initial}</span>
                 <span class="ub-item-text">
-                  <span class="ub-item-title">${escapeHTML(player.displayName)}</span>
-                  <span class="ub-item-sub">${escapeHTML(player.playerID)} → #${escapeHTML(player.destinationChannelName)}${player.discordUserID ? ` · linked to ${escapeHTML((data.members || []).find(m => m.id === player.discordUserID)?.name || 'a member')}` : ''}</span>
+                  <span class="ub-item-title">${escapeHTML(name)}</span>
+                  <span class="ub-item-sub">${escapeHTML(player.playerID)} → #${escapeHTML(player.destinationChannelName)}</span>
                 </span>
                 <span class="gt-score">
                   <strong>${escapeHTML(score)}</strong>
@@ -14425,7 +14437,7 @@
           const game = catalogGames.find(g => g.id === gameID);
           const gamePlayers = players
             .filter(p => p.game === gameID)
-            .sort((x, y) => (y.isEnabled - x.isEnabled) || ((y.score ?? -1) - (x.score ?? -1)) || x.displayName.localeCompare(y.displayName));
+            .sort((x, y) => (y.isEnabled - x.isEnabled) || ((y.score ?? -1) - (x.score ?? -1)) || gameTrackerPlayerName(x).localeCompare(gameTrackerPlayerName(y)));
           const name = game?.displayName || gamePlayers[0]?.gameDisplayName || gameID;
           const on = gamePlayers.filter(p => p.isEnabled).length;
           return `

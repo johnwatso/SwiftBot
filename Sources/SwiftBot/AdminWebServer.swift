@@ -552,6 +552,10 @@ struct AdminWebGameTrackerPlayerPayload: Codable {
     var rankUnavailable: String?
     /// Editable fields the WebUI player editor round-trips.
     var discordUserID: String = ""
+    /// The linked member's Discord display name and profile picture; nil
+    /// when the player isn't linked (or the member isn't known).
+    var discordName: String?
+    var avatarURL: String?
 }
 
 /// What the WebUI needs to offer the same choices as the native player
