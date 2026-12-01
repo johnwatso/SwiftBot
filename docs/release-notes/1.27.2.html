@@ -23,7 +23,11 @@
     }
     h1 { margin: 0 0 6px; font-size: 30px; line-height: 1.15; }
     .meta { margin: 0 0 24px; color: #52606d; font-size: 14px; }
+    h2 { margin: 28px 0 10px; font-size: 20px; }
     p { margin: 0 0 16px; }
+    ul { margin: 0 0 16px; padding-left: 22px; }
+    li { margin: 0 0 8px; }
+    code { font: 14px ui-monospace, SFMono-Regular, Menlo, monospace; }
     a { color: #0a67a3; text-decoration: none; }
     a:hover { text-decoration: underline; }
     @media (prefers-color-scheme: dark) {
@@ -40,11 +44,26 @@
 <body>
   <main>
     <h1>SwiftBot 1.27.2</h1>
-    <p class="meta">Version 1.27.2</p>
-    <p>SwiftBot 1.27.2</p>
-<p>Version 1.27.2, build 2026100421, for the WebUI audit fixes. Release<br>build and built Info.plist checked (version, build, SUFeedURL,<br>SUPublicEDKey). Release notes follow after ShipHook; ShipHook owns the<br>signed feed update at publish.</p>
-<p>Co-Authored-By: Claude Opus 5.5 &lt;noreply@anthropic.com&gt;</p>
-    <p><strong>Commit:</strong> <a href="https://github.com/johnwatso/SwiftBot/commit/e77e97920ef358d5063639baea1cb0a0b2dc1195">e77e979</a></p>
+    <p class="meta">Version 1.27.2 · Build 2026100421</p>
+    <p>SwiftBot 1.27.2 makes the Web Interface quicker to open, easier to navigate, and clearer about recording, game, and cleanup status.</p>
+    <h2>🌐 A quicker Web Interface</h2>
+    <ul>
+      <li>Pages have their own URLs, and the dashboard opens sooner with a lighter initial load.</li>
+      <li>Overview polling backs off and analytics results are cached to reduce repeated work.</li>
+      <li>Connected bots show their invite link in Settings. Health and status include rules from the Automations store.</li>
+    </ul>
+    <h2>🛡️ Stronger access boundaries</h2>
+    <ul>
+      <li>Sweep message text remains available to admins only, and the SwiftMesh Join Code stays out of the Web Interface.</li>
+      <li>Web sessions use secure cookies when opened over HTTPS, with improved HTTPS handling behind a tunnel.</li>
+    </ul>
+    <h2>✨ Clearer status and controls</h2>
+    <ul>
+      <li>Recording filters combine duplicate game names, and short recordings are labelled.</li>
+      <li>Sweep identifies suggestions from an older scan. Game Tracker explains hidden or unranked profiles, and Patchy treats ignored older drivers as unchanged.</li>
+      <li>Improved accessible labels, shorter commit references, and work-sharing guidance when no other Mac has joined.</li>
+    </ul>
+    <p><strong>Release commit:</strong> <a href="https://github.com/johnwatso/SwiftBot/commit/e77e979">e77e979</a></p>
   </main>
 </body>
 </html>

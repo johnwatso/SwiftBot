@@ -23,7 +23,11 @@
     }
     h1 { margin: 0 0 6px; font-size: 30px; line-height: 1.15; }
     .meta { margin: 0 0 24px; color: #52606d; font-size: 14px; }
+    h2 { margin: 28px 0 10px; font-size: 20px; }
     p { margin: 0 0 16px; }
+    ul { margin: 0 0 16px; padding-left: 22px; }
+    li { margin: 0 0 8px; }
+    code { font: 14px ui-monospace, SFMono-Regular, Menlo, monospace; }
     a { color: #0a67a3; text-decoration: none; }
     a:hover { text-decoration: underline; }
     @media (prefers-color-scheme: dark) {
@@ -39,10 +43,16 @@
 </head>
 <body>
   <main>
-    <h1>fix: hydrate linked Discord avatars</h1>
-    <p class="meta">Version 1.26</p>
-    <p>fix: hydrate linked Discord avatars</p>
-    <p><strong>Commit:</strong> <a href="https://github.com/johnwatso/SwiftBot/commit/ed00b03552f6b6ba400a8f59ddc1ec876932f887">ed00b03</a></p>
+    <h1>SwiftBot 1.26</h1>
+    <p class="meta">Version 1.26 · Build 2026090216</p>
+    <p>SwiftBot 1.26 restores real Discord profile pictures for linked SwiftMiner accounts immediately after SwiftBot starts.</p>
+    <h2>⛏️ SwiftMiner profile pictures</h2>
+    <ul>
+      <li>Linked accounts no longer need a new Discord event before their avatar appears.</li>
+      <li>Lookups cover linked users only and retry after temporary Discord failures.</li>
+      <li>Existing server display names remain intact while usernames and profile pictures refresh.</li>
+    </ul>
+    <p><strong>Release commit:</strong> <a href="https://github.com/johnwatso/SwiftBot/commit/ed00b03">ed00b03</a></p>
   </main>
 </body>
 </html>

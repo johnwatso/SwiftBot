@@ -23,7 +23,11 @@
     }
     h1 { margin: 0 0 6px; font-size: 30px; line-height: 1.15; }
     .meta { margin: 0 0 24px; color: #52606d; font-size: 14px; }
+    h2 { margin: 28px 0 10px; font-size: 20px; }
     p { margin: 0 0 16px; }
+    ul { margin: 0 0 16px; padding-left: 22px; }
+    li { margin: 0 0 8px; }
+    code { font: 14px ui-monospace, SFMono-Regular, Menlo, monospace; }
     a { color: #0a67a3; text-decoration: none; }
     a:hover { text-decoration: underline; }
     @media (prefers-color-scheme: dark) {
@@ -39,14 +43,23 @@
 </head>
 <body>
   <main>
-    <h1>Prepare SwiftBot 1.26.3</h1>
-    <p class="meta">Version 1.26.3</p>
-    <p>Prepare SwiftBot 1.26.3</p>
-<p>Keys DAVE voice encryption on the voice channel (libdave 4.0.0), ending the<br>silence-then-rejoin cycle caused by Discord ignoring commits for a<br>guild-keyed group, and keeps Announcer arrivals queued through a controlled<br>rejoin.</p>
-<p>SwiftMiner's account and invitation pickers now list only real members of a<br>connected server, never bots or people seen only in a DM.</p>
-<p>The dashboard sidebar is the system split view: rows fade beneath the bot<br>header, and collapsing the sidebar no longer puts the window controls on top<br>of the page title.</p>
-<p>Co-Authored-By: Claude Opus 5 &lt;noreply@anthropic.com&gt;</p>
-    <p><strong>Commit:</strong> <a href="https://github.com/johnwatso/SwiftBot/commit/9797f4c8e6e401677d3684431ca2841dca27a1ea">9797f4c</a></p>
+    <h1>SwiftBot 1.26.3</h1>
+    <p class="meta">Version 1.26.3 · Build 2026091513</p>
+    <p>SwiftBot 1.26.3 fixes encrypted voice sessions that repeatedly went silent and rejoined, cleans up SwiftMiner member pickers, and improves the dashboard sidebar.</p>
+    <h2>🔊 Steadier Announcer voice</h2>
+    <ul>
+      <li>Voice encryption now uses the correct channel identity, fixing a silence-and-rejoin cycle. Secure voice support updates to libdave 4.0.0.</li>
+      <li>New Announcer messages stay queued during a controlled rejoin.</li>
+    </ul>
+    <h2>⛏️ Better SwiftMiner pickers</h2>
+    <ul>
+      <li>Account and invitation lists show real members of connected servers, excluding bots and people known only through direct messages.</li>
+    </ul>
+    <h2>✨ Native sidebar polish</h2>
+    <ul>
+      <li>Rows fade beneath the bot header, and collapsing the sidebar keeps window controls clear of the page title.</li>
+    </ul>
+    <p><strong>Release commit:</strong> <a href="https://github.com/johnwatso/SwiftBot/commit/9797f4c">9797f4c</a></p>
   </main>
 </body>
 </html>
