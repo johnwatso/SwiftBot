@@ -6,6 +6,7 @@ actor DiscordService {
     /// Secondary safety guard — set by AppModel based on SwiftMesh cluster role.
     /// When `false`, all outbound Discord sends are blocked at the actor level.
     /// The primary gate is `ActionDispatcher`; this is a final backstop.
+    private var outputGeneration: UInt64 = 0
     private var outputEnabled = false
     private var outputLeaseDeadline: ContinuousClock.Instant?
     var outputAllowed: Bool {
@@ -17,6 +18,7 @@ actor DiscordService {
     }
 
     func setOutputAllowed(_ allowed: Bool) {
+        if outputEnabled && !allowed { outputGeneration &+= 1 }
         outputEnabled = allowed
     }
 
@@ -978,6 +980,11 @@ actor DiscordService {
     func sweepDeleteMessages(channelId: String, messageIds: [String]) async -> Int {
         guard outputAllowed, let token = botToken, !token.isEmpty, !messageIds.isEmpty else { return 0 }
 
+        let generation = outputGeneration
+        let canSend: @Sendable () async -> Bool = {
+            await self.canContinueSweep(generation: generation, token: token)
+        }
+
         // Snowflake age cutoff. Use a margin below Discord's hard 14-day bulk
         // limit so a message that crosses the boundary mid-run doesn't 400 the
         // whole batch.
@@ -997,11 +1004,12 @@ actor DiscordService {
         // Recent → bulk-delete in chunks of 100. A lone message can't use
         // bulk-delete (needs ≥2), so delete it individually.
         for chunk in stride(from: 0, to: recent.count, by: 100).map({ Array(recent[$0..<min($0 + 100, recent.count)]) }) {
+            guard canContinueSweep(generation: generation, token: token) else { return deleted }
             if chunk.count == 1 {
-                if await deleteIndividually(channelId: channelId, messageId: chunk[0], token: token) { deleted += 1 }
+                if await deleteIndividually(channelId: channelId, messageId: chunk[0], token: token, canSend: canSend) { deleted += 1 }
             } else {
                 let ok = await withRateLimitRetry {
-                    try await self.messageRESTClient.bulkDeleteMessages(channelId: channelId, messageIds: chunk, token: token)
+                    try await self.messageRESTClient.bulkDeleteMessages(channelId: channelId, messageIds: chunk, token: token, canSend: canSend)
                 }
                 if ok { deleted += chunk.count }
             }
@@ -1011,17 +1019,22 @@ actor DiscordService {
         // per-message-delete bucket is the strictest one Discord hands out, and
         // the limiter follows its real headers instead of a fixed guess.
         for id in old {
-            if await deleteIndividually(channelId: channelId, messageId: id, token: token) { deleted += 1 }
+            guard canContinueSweep(generation: generation, token: token) else { return deleted }
+            if await deleteIndividually(channelId: channelId, messageId: id, token: token, canSend: canSend) { deleted += 1 }
         }
 
         return deleted
     }
 
     /// Single delete with 429 retry. Returns whether it succeeded.
-    private func deleteIndividually(channelId: String, messageId: String, token: String) async -> Bool {
+    private func deleteIndividually(channelId: String, messageId: String, token: String, canSend: @escaping @Sendable () async -> Bool) async -> Bool {
         await withRateLimitRetry {
-            try await self.messageRESTClient.deleteMessage(channelId: channelId, messageId: messageId, token: token)
+            try await self.messageRESTClient.deleteMessage(channelId: channelId, messageId: messageId, token: token, canSend: canSend)
         }
+    }
+
+    private func canContinueSweep(generation: UInt64, token: String) -> Bool {
+        outputAllowed && outputGeneration == generation && botToken == token && !Task.isCancelled
     }
 
     /// Run a throwing REST call, retrying on HTTP 429 after the server's

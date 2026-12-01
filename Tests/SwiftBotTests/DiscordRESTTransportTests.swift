@@ -83,6 +83,54 @@ final class DiscordRESTTransportTests: XCTestCase {
         XCTAssertEqual(remaining, 4)
     }
 
+    func testSweepStopsAfterOwnershipChangesDuringFirstDelete() async {
+        let attempts = Counter()
+        let firstRequest = expectation(description: "First delete reached transport")
+        let release = DispatchSemaphore(value: 0)
+        TransportMockURLProtocol.setHandler { request in
+            if attempts.increment() == 1 {
+                firstRequest.fulfill()
+                _ = release.wait(timeout: .now() + 5)
+            }
+            return (HTTPURLResponse(url: request.url!, statusCode: 204, httpVersion: nil, headerFields: nil)!, Data())
+        }
+        let service = DiscordService(session: makeMockSession())
+        await service.setBotTokenForTesting("test")
+        await service.setOutputAllowed(true)
+        let sweep = Task { await service.sweepDeleteMessages(channelId: "c", messageIds: ["1", "2"]) }
+        await fulfillment(of: [firstRequest], timeout: 3)
+        await service.setOutputAllowed(false)
+        await service.setOutputAllowed(true)
+        release.signal()
+        let deleted = await sweep.value
+        XCTAssertEqual(deleted, 1)
+        XCTAssertEqual(attempts.value, 1)
+    }
+
+    func testRevokedSweepCannotRetryBulkDeleteAfter429() async {
+        let attempts = Counter()
+        let firstRequest = expectation(description: "Bulk delete reached transport")
+        let release = DispatchSemaphore(value: 0)
+        TransportMockURLProtocol.setHandler { request in
+            if attempts.increment() == 1 {
+                firstRequest.fulfill()
+                _ = release.wait(timeout: .now() + 5)
+            }
+            return (HTTPURLResponse(url: request.url!, statusCode: 429, httpVersion: nil, headerFields: nil)!,
+                    Data(#"{"retry_after":0.01}"#.utf8))
+        }
+        let service = DiscordService(session: makeMockSession())
+        await service.setBotTokenForTesting("test")
+        await service.setOutputAllowed(true)
+        let sweep = Task { await service.sweepDeleteMessages(channelId: "c", messageIds: ["recent-a", "recent-b"]) }
+        await fulfillment(of: [firstRequest], timeout: 3)
+        await service.setOutputAllowed(false)
+        release.signal()
+        let deleted = await sweep.value
+        XCTAssertEqual(deleted, 0)
+        XCTAssertEqual(attempts.value, 1)
+    }
+
     // MARK: - Helpers
 
     private func request(_ method: String, _ url: String) -> URLRequest {

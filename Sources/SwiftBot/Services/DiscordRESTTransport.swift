@@ -108,7 +108,10 @@ struct DiscordRESTTransport: Sendable {
     /// - Parameter reserveSlot: Pass `false` for health probes and diagnostics,
     ///   which should report the live state of the API rather than block on our
     ///   own bookkeeping. Their response headers are still folded back in.
-    func perform(_ request: URLRequest, reserveSlot: Bool = true) async throws -> (Data, URLResponse) {
+    func perform(
+        _ request: URLRequest, reserveSlot: Bool = true,
+        canSend: (@Sendable () async -> Bool)? = nil
+    ) async throws -> (Data, URLResponse) {
         let route = DiscordRoute(request: request)
         var attempt = 0
 
@@ -117,6 +120,7 @@ struct DiscordRESTTransport: Sendable {
                 await limiter.waitTurn(route: route)
             }
 
+            if let canSend, !(await canSend()) { throw CancellationError() }
             let (data, response) = try await session.data(for: request)
             guard let http = response as? HTTPURLResponse else {
                 throw NSError(

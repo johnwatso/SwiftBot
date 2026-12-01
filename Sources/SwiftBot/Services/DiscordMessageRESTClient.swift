@@ -349,11 +349,11 @@ struct DiscordMessageRESTClient {
         _ = try? await transport.perform(req)
     }
 
-    func deleteMessage(channelId: String, messageId: String, token: String) async throws {
+    func deleteMessage(channelId: String, messageId: String, token: String, canSend: (@Sendable () async -> Bool)? = nil) async throws {
         var req = URLRequest(url: restBase.appendingPathComponent("channels/\(channelId)/messages/\(messageId)"))
         req.httpMethod = "DELETE"
         req.setValue("Bot \(token)", forHTTPHeaderField: "Authorization")
-        let (data, response) = try await transport.perform(req)
+        let (data, response) = try await transport.perform(req, canSend: canSend)
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
             let responseBody = String(data: data, encoding: .utf8) ?? ""
             throw NSError(
@@ -389,13 +389,13 @@ struct DiscordMessageRESTClient {
     /// Bulk-delete 2–100 messages in a single request. Discord rejects the
     /// whole batch (400) if any message is older than 14 days or a duplicate,
     /// so the caller must pre-filter to recent, unique IDs.
-    func bulkDeleteMessages(channelId: String, messageIds: [String], token: String) async throws {
+    func bulkDeleteMessages(channelId: String, messageIds: [String], token: String, canSend: (@Sendable () async -> Bool)? = nil) async throws {
         var req = URLRequest(url: restBase.appendingPathComponent("channels/\(channelId)/messages/bulk-delete"))
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue("Bot \(token)", forHTTPHeaderField: "Authorization")
         req.httpBody = try JSONSerialization.data(withJSONObject: ["messages": messageIds])
-        let (data, response) = try await transport.perform(req)
+        let (data, response) = try await transport.perform(req, canSend: canSend)
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
             let responseBody = String(data: data, encoding: .utf8) ?? ""
             throw NSError(

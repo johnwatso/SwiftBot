@@ -20,7 +20,7 @@ final class DiscordGatewayConnectionTests: XCTestCase {
         XCTAssertEqual(createdCount, 0)
     }
 
-    func testHelloPayloadSendsIdentifyAndTransitionsRunning() async {
+    func testHelloSendsIdentifyAndRemainsConnectingUntilReady() async {
         let socket = FakeGatewaySocket(
             scriptedResults: [
                 .success(#"{"op":10,"d":{"heartbeat_interval":60000}}"#)
@@ -37,14 +37,13 @@ final class DiscordGatewayConnectionTests: XCTestCase {
         await connection.connect(token: "bot-token")
 
         let ready = await waitUntil {
-            let states = await recorder.states()
             let sent = await socket.sentTexts()
-            return states.contains(.running) && sent.contains(where: { $0.contains("\"op\":2") })
+            return sent.contains(where: { $0.contains("\"op\":2") })
         }
 
         XCTAssertTrue(ready)
         let states = await recorder.states()
-        XCTAssertEqual(states, [.connecting, .running])
+        XCTAssertEqual(states, [.connecting])
         let sent = await socket.sentTexts()
         XCTAssertTrue(sent.contains(where: { $0.contains("\"op\":2") && $0.contains("bot-token") }))
 
@@ -456,6 +455,91 @@ final class DiscordGatewayConnectionTests: XCTestCase {
         await connection.disconnect()
     }
 
+    func testMissingScheduledAckReconnects() async {
+        let socket = FakeGatewaySocket(scriptedResults: [.success(#"{"op":10,"d":{"heartbeat_interval":10}}"#)])
+        let factory = SocketFactoryQueue(sockets: [socket, FakeGatewaySocket()])
+        let connection = makeConnection(factory: factory, sleep: { delay in
+            if delay < 1_000_000_000 { try? await Task.sleep(nanoseconds: delay) }
+        })
+        await connection.connect(token: "test")
+        let replaced = await waitUntil { await factory.createdCount() == 2 }
+        XCTAssertTrue(replaced)
+        await connection.disconnect()
+    }
+
+    func testFailedIdentifyReconnectsWithoutReportingRunning() async {
+        let socket = FakeGatewaySocket(scriptedResults: [.success(#"{"op":10,"d":{}}"#)], failWrites: true)
+        let factory = SocketFactoryQueue(sockets: [socket, FakeGatewaySocket()])
+        let connection = makeConnection(factory: factory, sleep: { _ in })
+        let recorder = EventRecorder()
+        await connection.setOnConnectionState { await recorder.record(state: $0) }
+        await connection.connect(token: "test")
+        let replaced = await waitUntil { await factory.createdCount() == 2 }
+        XCTAssertTrue(replaced)
+        let states = await recorder.states()
+        XCTAssertFalse(states.contains(.running))
+        await connection.disconnect()
+    }
+
+    func testAckIsReadWhileApplicationHandlerIsSuspendedAndEventsStayOrdered() async {
+        let socket = FakeGatewaySocket(scriptedResults: [
+            .success(#"{"op":0,"s":1,"t":"FIRST","d":{}}"#),
+            .success(#"{"op":0,"s":2,"t":"SECOND","d":{}}"#),
+            .success(#"{"op":1,"d":null}"#),
+            .success(#"{"op":11,"d":null}"#)
+        ])
+        let connection = makeConnection(factory: SocketFactoryQueue(sockets: [socket]))
+        let (gate, release) = AsyncStream<Void>.makeStream()
+        let events = DispatchRecorder()
+        let recorder = EventRecorder()
+        await connection.setOnPayload { event in
+            if event.t == "FIRST" { for await _ in gate {} }
+            await events.record(event.t ?? "")
+        }
+        await connection.setOnHeartbeatLatency { await recorder.record(latency: $0) }
+        await connection.connect(token: "test")
+        let acknowledged = await waitUntil { await recorder.latencies().count == 1 }
+        let pending = await events.values()
+        release.finish()
+        XCTAssertTrue(acknowledged)
+        XCTAssertTrue(pending.isEmpty)
+        let ordered = await waitUntil { await events.values() == ["FIRST", "SECOND"] }
+        XCTAssertTrue(ordered)
+        await connection.disconnect()
+    }
+
+    func testFullDispatchQueueResumesFromLastQueuedSequence() async throws {
+        var frames: [Result<String, Error>] = [.success(#"{"op":0,"s":1,"t":"READY","d":{"session_id":"s"}}"#)]
+        for sequence in 2...600 {
+            frames.append(.success(#"{"op":0,"s":\#(sequence),"t":"EVENT","d":{}}"#))
+        }
+        let replacement = FakeGatewaySocket(scriptedResults: [.success(#"{"op":10,"d":{}}"#)])
+        let factory = SocketFactoryQueue(sockets: [FakeGatewaySocket(scriptedResults: frames), replacement])
+        let connection = makeConnection(factory: factory, sleep: { _ in })
+        let (gate, release) = AsyncStream<Void>.makeStream()
+        let delivered = DispatchRecorder()
+        await connection.setOnPayload { event in
+            if event.s == 1 { for await _ in gate {} }
+            await delivered.record(String(event.s ?? 0))
+        }
+        await connection.connect(token: "test")
+        let resumed = await waitUntil { await replacement.sentTexts().contains { $0.contains("\"op\":6") } }
+        release.finish()
+        XCTAssertTrue(resumed)
+        let sent = await replacement.sentTexts()
+        let resume = try XCTUnwrap(sent.first)
+        let payload = try JSONDecoder().decode(GatewayPayload.self, from: Data(resume.utf8))
+        guard case .object(let fields) = payload.d, case .int(let cursor) = fields["seq"] else {
+            return XCTFail("Missing resume cursor")
+        }
+        XCTAssertTrue((1..<600).contains(cursor))
+        let drained = await waitUntil { await delivered.values().count == cursor }
+        XCTAssertTrue(drained)
+        let sequences = await delivered.values()
+        XCTAssertEqual(sequences, (1...cursor).map(String.init))
+        await connection.disconnect()
+    }
+
     private func makeConnection(
         factory: SocketFactoryQueue,
         dateProvider: @escaping @Sendable () -> Date = { Date() },
@@ -604,6 +688,7 @@ private final class FakeGatewaySocket: DiscordGatewayConnection.Socket, @uncheck
         }
     }
 
+    private let failWrites: Bool
     private let state: State
     private let closeCodeOnFailure: URLSessionWebSocketTask.CloseCode
     private let lock = NSLock()
@@ -611,8 +696,10 @@ private final class FakeGatewaySocket: DiscordGatewayConnection.Socket, @uncheck
 
     init(
         scriptedResults: [Result<String, Error>] = [],
-        closeCodeOnFailure: URLSessionWebSocketTask.CloseCode = .invalid
+        closeCodeOnFailure: URLSessionWebSocketTask.CloseCode = .invalid,
+        failWrites: Bool = false
     ) {
+        self.failWrites = failWrites
         state = State(scriptedResults: scriptedResults)
         self.closeCodeOnFailure = closeCodeOnFailure
     }
@@ -649,6 +736,7 @@ private final class FakeGatewaySocket: DiscordGatewayConnection.Socket, @uncheck
     }
 
     func send(_ message: URLSessionWebSocketTask.Message) async throws {
+        if failWrites { throw SocketFailure.disconnected }
         guard case .string(let text) = message else { return }
         await state.recordSent(text)
     }

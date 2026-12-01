@@ -98,9 +98,9 @@
     </ul>
 
     <h2>SwiftMesh rebuilt for backup and recovery</h2>
-    <p>2.0 expands SwiftMesh from pairing Macs into a more complete recovery system, with verified backup setup, coordinated transfers, saved automation progress, and clearer ownership.</p>
+    <p>2.0 expands SwiftMesh for existing deployments with coordinated transfers, saved automation progress, and clearer ownership.</p>
     <ul>
-      <li><strong>Automatic backup setup:</strong> open the Primary’s Web Interface on the backup Mac and choose SwiftMesh → Pair SwiftBot → Continue in SwiftBot → Set Up Backup. Setup enrolls credentials, inherits Ruru settings when configured, verifies the connection, and completes the first sync before reporting that the backup is ready.</li>
+      <li><strong>Existing backups</strong> continue to use their saved configuration. Setup for a new backup Mac is still in development.</li>
       <li><strong>Coordinated return:</strong> the returning Primary catches up with shared state and credentials before the current owner closes its Discord connection and hands back control. Failed catch-up leaves the existing owner running.</li>
       <li><strong>Saved automation progress:</strong> delayed runs can resume from saved checkpoints after takeover. Actions whose outcome is uncertain are held as Needs review instead of being repeated automatically.</li>
       <li><strong>Better state synchronisation:</strong> shared configuration, automation memory, command cooldowns, and execution checkpoints are transferred with revision checks and recovery safeguards.</li>
@@ -112,7 +112,7 @@
     <h2>Ruru integration and Preferred Primary</h2>
     <p>Optional Ruru integration gives both Macs an independent authority for deciding who may operate the bot, helping prevent competing owners when the Macs lose contact with each other.</p>
     <ul>
-      <li>Pair with Ruru using its address and a single-use short code, approve the request in Ruru, then review the connection in SwiftBot. Backup setup inherits the connection without a second Ruru code.</li>
+      <li>Pair each Mac separately with the same SwiftBot service in Ruru. Use a fresh single-use code for each Mac and approve its request in Ruru.</li>
       <li>Choose a Preferred Primary in Ruru. SwiftBot uses coordinated handback to return to that Mac when it is healthy and ready.</li>
       <li>See Ruru’s health, Current Owner, Preferred Primary, and lease status in SwiftMesh.</li>
       <li>Temporary unanswered renewals are retried while the current lease remains valid. A Primary can recover automatically when Ruru returns, including after starting while it was unavailable.</li>
@@ -169,7 +169,7 @@
 
     <h2>Upgrading from 1.x</h2>
     <p>Use the Mac app for host setup, connections, credentials, and local recording folders. Use the Web Interface for bot features, recording playback, and remote management. The classic native dashboard, native bot feature pages, and old Remote Control mode have been retired.</p>
-    <p>Update every SwiftMesh Mac to 2.0 so the nodes share the current recovery and credential-transfer behaviour, including webhook credentials after failover. Generate a fresh pairing invitation if an older backup lacks credential enrollment or your current Ruru configuration.</p>
+    <p>Update every SwiftMesh Mac to 2.0 so the nodes share the current recovery and credential-transfer behaviour, including webhook credentials after failover. If a backup previously inherited the Primary’s Ruru credential, pair it with Ruru again using its own code before relying on takeover.</p>
     <p>Shared recordings are optional and require each participating Mac’s own reachable HTTPS website and approval in Ruru. Recordings and Announcer remain beta features. SwiftMesh saves progress for recovery, but a sudden outage can still lose unsynchronised events or leave an action needing review.</p>
   </main>
 </body>

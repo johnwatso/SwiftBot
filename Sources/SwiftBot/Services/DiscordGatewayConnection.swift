@@ -88,6 +88,9 @@ actor DiscordGatewayConnection {
     private var socket: (any Socket)?
     private var heartbeatTask: Task<Void, Never>?
     private var heartbeatSentAt: Date?
+    private var awaitingScheduledHeartbeatAck = false
+    private var dispatchQueue: AsyncStream<GatewayPayload>.Continuation?
+    private var dispatchTask: Task<Void, Never>?
     private var receiveTask: Task<Void, Never>?
     private var reconnectTask: Task<Void, Never>?
     private var heartbeatInterval: UInt64 = 41_250_000_000
@@ -102,7 +105,7 @@ actor DiscordGatewayConnection {
     /// users do not see a leave/join notification during a brief WS drop.
     private var resumeOnHelloGeneration: Int?
 
-    private var onPayload: ((GatewayPayload) async -> Void)?
+    private var onPayload: (@Sendable (GatewayPayload) async -> Void)?
     private var onConnectionState: ((BotStatus) async -> Void)?
     private var onHeartbeatLatency: ((Int) async -> Void)?
     private var onGatewayClose: ((Int) async -> Void)?
@@ -118,7 +121,7 @@ actor DiscordGatewayConnection {
         self.dependencies = dependencies
     }
 
-    func setOnPayload(_ handler: @escaping (GatewayPayload) async -> Void) {
+    func setOnPayload(_ handler: @escaping @Sendable (GatewayPayload) async -> Void) {
         onPayload = handler
     }
 
@@ -145,6 +148,16 @@ actor DiscordGatewayConnection {
             return
         }
 
+        receiveTask?.cancel()
+        await stopDispatching()
+        let (events, continuation) = AsyncStream.makeStream(of: GatewayPayload.self, bufferingPolicy: .bufferingOldest(512))
+        dispatchQueue = continuation
+        dispatchTask = Task { [weak self] in
+            for await event in events {
+                guard !Task.isCancelled else { break }
+                await self?.onPayload?(event)
+            }
+        }
         userInitiatedDisconnect = false
         reconnectTask?.cancel()
         _ = await reconnectTask?.value
@@ -158,9 +171,19 @@ actor DiscordGatewayConnection {
         await openGatewayConnection(token: normalizedToken, isReconnect: false)
     }
 
+    private func stopDispatching() async {
+        dispatchQueue?.finish()
+        dispatchQueue = nil
+        let previous = dispatchTask
+        dispatchTask = nil
+        previous?.cancel()
+        await previous?.value
+    }
+
     func disconnect() async {
         Self.logger.info("Gateway disconnect requested (user-initiated)")
         userInitiatedDisconnect = true
+        await stopDispatching()
         reconnectTask?.cancel()
         _ = await reconnectTask?.value
         reconnectTask = nil
@@ -215,11 +238,21 @@ actor DiscordGatewayConnection {
                       let payload = dependencies.decodePayload(text)
                 else { continue }
 
-                guard generation == connectionGeneration else {
+                guard !Task.isCancelled, generation == connectionGeneration else {
                     Self.logger.debug("Ignoring message for stale generation \(generation)")
                     break
                 }
 
+                // Only dispatch events enter application code. Keep ACKs and other
+                // gateway controls moving while a rule waits on an external service.
+                if payload.op == 0 {
+                    guard let dispatchQueue else { return }
+                    if case .dropped = dispatchQueue.yield(payload) {
+                        // Resume from the last accepted sequence so the dropped event can be replayed.
+                        await scheduleReconnect(reason: "Gateway event queue is full")
+                        return
+                    }
+                }
                 sequence = payload.s ?? sequence
                 if payload.t == "READY",
                    case let .object(readyMap)? = payload.d,
@@ -228,7 +261,6 @@ actor DiscordGatewayConnection {
                 }
 
                 await handleGatewayPayload(payload, token: token, generation: generation)
-                await onPayload?(payload)
             } catch {
                 let closeRawValue = socket.closeCode.rawValue
                 if generation == connectionGeneration {
@@ -263,9 +295,16 @@ actor DiscordGatewayConnection {
 
         switch payload.op {
         case 10:
-            if case let .object(hello)? = payload.d,
-               case let .double(interval)? = hello["heartbeat_interval"] {
-                heartbeatInterval = UInt64(interval * 1_000_000)
+            if case let .object(hello)? = payload.d {
+                let milliseconds: Double
+                switch hello["heartbeat_interval"] {
+                case .int(let value): milliseconds = Double(value)
+                case .double(let value): milliseconds = value
+                default: milliseconds = 0
+                }
+                if let interval = UInt64(exactly: (milliseconds * 1_000_000).rounded()), interval > 0 {
+                    heartbeatInterval = interval
+                }
             }
             reconnectTask?.cancel()
             _ = await reconnectTask?.value
@@ -280,8 +319,10 @@ actor DiscordGatewayConnection {
                 }
             } else {
                 guard await mayIdentify(token: token, generation: generation) else { return }
-                await identify(token: token)
-                await onConnectionState?(.running)
+                guard await identify(token: token) else {
+                    await scheduleReconnect(reason: "Gateway IDENTIFY send failed")
+                    return
+                }
             }
             await startHeartbeat()
         case 1:
@@ -299,6 +340,7 @@ actor DiscordGatewayConnection {
             sessionId = nil
             await scheduleReconnect(reason: "Gateway invalidated the session (op 9)")
         case 11:
+            awaitingScheduledHeartbeatAck = false
             if let sent = heartbeatSentAt {
                 let latencyMs = max(
                     1,
@@ -317,6 +359,8 @@ actor DiscordGatewayConnection {
     }
 
     private func openGatewayConnection(token: String, isReconnect: Bool) async {
+        awaitingScheduledHeartbeatAck = false
+        heartbeatSentAt = nil
         connectionGeneration += 1
         let generation = connectionGeneration
         resumeOnHelloGeneration = isReconnect && sessionId != nil && sequence != nil
@@ -384,6 +428,8 @@ actor DiscordGatewayConnection {
     /// suspends before the state is cleared, so a new `connect` can't be undone.
     private func stopAfterRejection(closeCode: Int) async {
         Self.logger.error("Gateway rejected with close code \(closeCode); not reconnecting")
+        dispatchTask?.cancel()
+        dispatchQueue?.finish()
         reconnectTask?.cancel()
         reconnectTask = nil
         heartbeatTask?.cancel()
@@ -445,8 +491,13 @@ actor DiscordGatewayConnection {
         _ = await heartbeatTask?.value
         heartbeatTask = Task {
             while !Task.isCancelled {
-                await dependencies.sleep(heartbeatInterval)
+                try? await Task.sleep(nanoseconds: heartbeatInterval)
                 guard !Task.isCancelled else { return }
+                if awaitingScheduledHeartbeatAck {
+                    await scheduleReconnect(reason: "Gateway heartbeat was not acknowledged")
+                    return
+                }
+                awaitingScheduledHeartbeatAck = true
                 await sendHeartbeat()
             }
         }
@@ -455,10 +506,12 @@ actor DiscordGatewayConnection {
     private func sendHeartbeat() async {
         heartbeatSentAt = dependencies.dateProvider()
         let payload: [String: Any] = ["op": 1, "d": sequence as Any]
-        _ = await sendRaw(payload)
+        if !(await sendRaw(payload)), !Task.isCancelled {
+            await scheduleReconnect(reason: "Gateway heartbeat send failed")
+        }
     }
 
-    private func identify(token: String) async {
+    private func identify(token: String) async -> Bool {
         let presence: [String: Any] = [
             "since": NSNull(),
             "activities": [[
@@ -481,7 +534,7 @@ actor DiscordGatewayConnection {
             "properties": ["$os": "macOS", "$browser": "SwiftBot", "$device": "SwiftBot"],
             "presence": presence
         ]
-        _ = await sendRaw(["op": 2, "d": identify])
+        return await sendRaw(["op": 2, "d": identify])
     }
 
     @discardableResult

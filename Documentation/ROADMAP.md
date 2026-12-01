@@ -901,7 +901,7 @@
 
 ### Land the work
 - [ ] Commit the uncommitted working tree in reviewable pieces (SwiftMesh recovery + witness client + journal, native console pages, Discord/Recordings/credential sheets, Rewind/Lookup changes).
-- [ ] Run the full hosted XCTest suite once, deliberately, with the live bot off this Mac (see `tests-kill-live-bot`).
+- [x] Ran the full hosted Debug XCTest suite on 2026-11-27 with SwiftBot stopped before launch. All 971 tests passed.
 
 ### Verify live
 - [ ] SwiftMesh failover and return across two real Macs, with the native `SwiftMeshWitness` deployed. Decide whether the known limits (unsynced events lost on sudden outage; Discord effects not exactly once) are acceptable and state them in release notes.
@@ -1185,6 +1185,10 @@ All implemented types live in `Sources/SwiftBot/Services/SwiftMinerDMEmbedBuilde
 ---
 
 ## Session log
+
+### 2026-11-27 — Sweep ownership and Discord gateway recovery
+
+- `_working-tree_` (base `fd5deb2`): Sweep rechecks ownership before each delete and retry. The gateway waits for READY or RESUMED, reconnects after a missed heartbeat, and reads control frames while ordered application events run. The 2.0 notes describe the existing-backup upgrade path and per-Mac Ruru pairing. All 971 hosted tests passed. Live Discord, two-Mac recovery and a production upgrade remain to be exercised.
 
 ### 2026-10-21 — Patchy polling recovery and role autocomplete
 
