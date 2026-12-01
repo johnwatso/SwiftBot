@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SwiftBot 1.27.7 - Release Notes</title>
+  <style>
+    :root { color-scheme: light dark; }
+    body {
+      margin: 0;
+      padding: 32px 20px 48px;
+      font: 16px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: #f4f6f8;
+      color: #0f1720;
+    }
+    main {
+      max-width: 760px;
+      margin: 0 auto;
+      padding: 28px;
+      border-radius: 22px;
+      background: rgba(255, 255, 255, 0.86);
+      box-shadow: 0 20px 60px rgba(15, 23, 32, 0.10);
+    }
+    h1 { margin: 0 0 6px; font-size: 30px; line-height: 1.15; }
+    .meta { margin: 0 0 24px; color: #52606d; font-size: 14px; }
+    p { margin: 0 0 16px; }
+    ul { margin: -8px 0 16px; padding-left: 22px; }
+    a { color: #0a67a3; text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    @media (prefers-color-scheme: dark) {
+      body { background: #0b1015; color: #edf2f7; }
+      main {
+        background: rgba(15, 23, 32, 0.88);
+        box-shadow: 0 24px 70px rgba(0, 0, 0, 0.45);
+      }
+      .meta { color: #9fb0c2; }
+      a { color: #73c3ff; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>SwiftBot 1.27.7</h1>
+    <p class="meta">Version 1.27.7 · Build 2026112715</p>
+    <p><strong>finals.id Team key.</strong> Game Tracker › Connections has a new <em>finals.id Team Key</em> row next to your personal key. A Team key reads what your team's members agreed to share, such as profiles, matches and play sessions, which a personal key can't. SwiftBot tries the Team key first and falls back to your personal key and the club roster, so players outside the team keep working. Club sync and the weekly recap always use the personal key. The Team key is kept in the Keychain on the Mac and copied to SwiftMesh failover Macs.</p>
+    <p><strong>Better play-session posts.</strong> Session summaries now come from finals.id's own play sessions: matches, wins, kills, deaths, damage, plus the session's <strong>SR change</strong> (e.g. +282 SR) and <strong>top weapon</strong> (e.g. FCAR · 28 kills). Custom session titles can use <code>{sr}</code>. If finals.id has no matching session, SwiftBot adds up the player's rounds as before. For other players this needs the Team key.</p>
+    <p><strong>Weekly club recap.</strong> A new Automation option posts your club's last 7 days on the day you choose, sent with the daily ranked check:</p>
+    <ul>
+      <li>club rank, and how far it moved since the last recap</li>
+      <li>combined SR</li>
+      <li>matches (with the ranked share), wins and win rate, K/D, eliminations, damage and revives</li>
+      <li>ranked results on their own</li>
+      <li>the top three weapons and top three ranked members</li>
+    </ul>
+    <p><em>Post now</em> sends one immediately.</p>
+    <p>Includes the unreleased 1.27.6.</p>
+    <p><strong>Commits:</strong> <a href="https://github.com/johnwatso/SwiftBot/commit/90bfab0">90bfab0</a>, <a href="https://github.com/johnwatso/SwiftBot/commit/4c84796">4c84796</a>, <a href="https://github.com/johnwatso/SwiftBot/commit/23bb2d7">23bb2d7</a>, <a href="https://github.com/johnwatso/SwiftBot/commit/91a08e9ab9f83e00c2ce23b6d6e944db2f8cf794">91a08e9</a></p>
+  </main>
+</body>
+</html>

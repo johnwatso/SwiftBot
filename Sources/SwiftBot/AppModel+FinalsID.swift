@@ -95,6 +95,11 @@ extension AppModel {
 
     func runGameTrackingCheck(trigger: String = "Manual") async {
         guard !gameTrackingCheckInProgress else { return }
+        // Club sync first: it can add the players this check is about to poll,
+        // including the first ones on an otherwise empty list.
+        if status == .running {
+            await syncGameTrackingClub()
+        }
         guard settings.gameTracking.isReady(connections: settings.gameProviders) else {
             gameTrackingStatusText = settings.gameTracking.configurationIssue(connections: settings.gameProviders)
                 ?? "Not configured"
@@ -274,6 +279,11 @@ extension AppModel {
         }
         publishGameTrackingState(runtimeState)
 
+        let zone = TimeZone(identifier: settings.gameTracking.timeZoneIdentifier) ?? .current
+        if settings.gameTracking.clubRecap.isDue(now: checkedAt, timeZone: zone) {
+            await postClubRecap()
+        }
+
         if failures.isEmpty {
             gameTrackingStatusText = sentAnnouncements == 0
                 ? "Checked · no SR changes"
@@ -299,6 +309,9 @@ extension AppModel {
         } else {
             settings.gameTracking.players.append(normalized)
         }
+        // Adding someone by hand undoes an earlier "don't re-add" from club sync.
+        let name = normalized.playerID.lowercased()
+        settings.gameTracking.clubSync.excludedIdentifiers.removeAll { $0 == name }
         gameTrackingSettingsDidChange()
         if shouldClearBaseline {
             clearGameTrackingBaseline(for: normalized.id)
@@ -312,6 +325,15 @@ extension AppModel {
     }
 
     func removeTrackedGamePlayer(_ playerID: UUID) {
+        // Deleting a player club sync added means "stop tracking them", so
+        // the next sync must not add them straight back.
+        if settings.gameTracking.clubSync.syncedPlayerIDs.contains(playerID),
+           let player = settings.gameTracking.players.first(where: { $0.id == playerID }) {
+            let name = player.playerID.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if !name.isEmpty, !settings.gameTracking.clubSync.excludedIdentifiers.contains(name) {
+                settings.gameTracking.clubSync.excludedIdentifiers.append(name)
+            }
+        }
         settings.gameTracking.players.removeAll { $0.id == playerID }
         gameTrackingSettingsDidChange()
         clearGameTrackingBaseline(for: playerID)
@@ -362,10 +384,10 @@ extension AppModel {
             let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty, trimmed.count <= 512, !trimmed.contains(where: \.isNewline) else { return .invalid }
             connection.token = trimmed
-            let verdict = await verifyGameProviderCredential(connection, descriptor: descriptor)
+            let verdict = await verifyGameProviderCredential(connection.connection(for: descriptor), descriptor: descriptor)
             guard verdict == .saved else { return verdict }
         } else {
-            guard connection.hasCredential else { return .saved }
+            guard connection.hasPersonalCredential else { return .saved }
             connection.token = ""
         }
 
@@ -377,11 +399,37 @@ extension AppModel {
         return .saved
     }
 
+    /// Sets (or, with `nil`, removes) the scoped team key. Verified the same
+    /// way as the personal key before it's saved.
+    func setGameProviderTeamCredential(_ token: String?, for providerID: GameProviderID) async -> GameProviderCredentialResult {
+        guard let descriptor = GameProviderCatalog.descriptor(for: providerID) else { return .unsupported }
+        var connection = settings.gameProviders[providerID]
+
+        if let token {
+            let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, trimmed.count <= 512, !trimmed.contains(where: \.isNewline) else { return .invalid }
+            connection.teamToken = trimmed
+            guard let candidate = connection.teamConnection(for: descriptor) else { return .invalid }
+            let verdict = await verifyGameProviderCredential(candidate, descriptor: descriptor)
+            guard verdict == .saved else { return verdict }
+        } else {
+            guard connection.hasTeamCredential else { return .saved }
+            connection.teamToken = nil
+        }
+
+        connection.normalize()
+        connection.teamCredentialUpdatedAt = Date()
+        settings.gameProviders[providerID] = connection
+        gameProviderConnectionFailures[providerID] = nil
+        gameTrackingSettingsDidChange()
+        return .saved
+    }
+
     /// One real request with the candidate credential. Only an explicit
     /// rejection (401) fails it: "no such player" or "rank hidden" still prove
     /// the provider accepted the key. Uses a tracked player when there is one.
     private func verifyGameProviderCredential(
-        _ connection: GameProviderConnectionSettings,
+        _ connection: GameProviderConnection,
         descriptor: GameProviderDescriptor
     ) async -> GameProviderCredentialResult {
         var probe = settings.gameTracking.players.first { $0.provider == descriptor.id } ?? GameTrackedPlayer()
@@ -391,7 +439,7 @@ extension AppModel {
             probe.playerID = "swiftbot#0000"
         }
         do {
-            _ = try await gameProviderRegistry.fetchRankSnapshot(for: probe, connection: connection.connection(for: descriptor))
+            _ = try await gameProviderRegistry.fetchRankSnapshot(for: probe, connection: connection)
             return .saved
         } catch FinalsIDAPIError.unauthorized {
             return .rejected
@@ -409,9 +457,148 @@ extension AppModel {
         }
     }
 
+    /// Adds the finals.id key owner's club members as tracked players, pauses
+    /// synced players who left, and resumes those who came back. Runs before
+    /// every check and when club sync is switched on. Primary only.
+    func syncGameTrackingClub() async {
+        let sync = settings.gameTracking.clubSync
+        guard sync.isEnabled, !sync.destinationChannelID.isEmpty else { return }
+        let mode = runtimeClusterMode
+        guard mode == .standalone || mode == .leader else { return }
+        guard let descriptor = GameProviderCatalog.descriptor(for: .finalsID) else { return }
+        let connectionSettings = settings.gameProviders[.finalsID]
+        // Finding the club starts from `/v1/me`, which only a personal key answers.
+        guard connectionSettings.hasPersonalCredential else {
+            settings.gameTracking.clubSync.lastSyncNote = "Add a personal finals.id key to sync the club."
+            saveGameTrackingSettingsFromSync()
+            return
+        }
+
+        let rosters: [FinalsIDClubRoster]
+        do {
+            rosters = try await finalsIDLatestRoundClient.keyOwnerClubRosters(
+                connection: connectionSettings.connection(for: descriptor)
+            )
+        } catch {
+            settings.gameTracking.clubSync.lastSyncNote = "Couldn't read the club: \(error.localizedDescription)"
+            saveGameTrackingSettingsFromSync()
+            logs.append("[WARN] Game Tracker club sync failed: \(error.localizedDescription)")
+            return
+        }
+
+        // Planned against the settings as they are now, after the await.
+        let outcome = GameClubSyncPlanner.plan(
+            rosters: rosters,
+            players: settings.gameTracking.players,
+            sync: settings.gameTracking.clubSync
+        )
+        var updated = outcome.sync
+        updated.lastSyncedAt = Date()
+        updated.clubName = rosters.first?.name ?? updated.clubName
+        if rosters.isEmpty {
+            updated.lastSyncNote = "The finals.id key's account isn't in a club."
+        } else {
+            var parts: [String] = []
+            if !outcome.added.isEmpty { parts.append("Added \(outcome.added.joined(separator: ", "))") }
+            if !outcome.paused.isEmpty { parts.append("Paused \(outcome.paused.joined(separator: ", ")) (left the club)") }
+            if !outcome.resumed.isEmpty { parts.append("Resumed \(outcome.resumed.joined(separator: ", "))") }
+            updated.lastSyncNote = parts.isEmpty ? "Up to date." : parts.joined(separator: " · ")
+        }
+        settings.gameTracking.players = outcome.players
+        settings.gameTracking.clubSync = updated
+        saveGameTrackingSettingsFromSync()
+        if outcome.hasChanges, let note = updated.lastSyncNote {
+            logs.append("[INFO] Game Tracker club sync (\(updated.clubName ?? "club")): \(note)")
+        }
+    }
+
+    /// Posts the weekly club recap now. Used by the daily check on the
+    /// chosen weekday and by the WebUI's "Post now". Returns whether it posted.
+    @discardableResult
+    func postClubRecap(isTest: Bool = false) async -> Bool {
+        let recap = settings.gameTracking.clubRecap
+        guard !recap.destinationChannelID.isEmpty else { return false }
+        let mode = runtimeClusterMode
+        guard mode == .standalone || mode == .leader, status == .running else { return false }
+        guard let descriptor = GameProviderCatalog.descriptor(for: .finalsID) else { return false }
+        let connectionSettings = settings.gameProviders[.finalsID]
+        // Finding the club starts from `/v1/me`, which only a personal key answers.
+        guard connectionSettings.hasPersonalCredential else {
+            logs.append("[WARN] Game Tracker club recap needs a personal finals.id key.")
+            return false
+        }
+        let connection = connectionSettings.connection(for: descriptor)
+
+        let analytics: FinalsIDClubAnalytics
+        let roster: FinalsIDClubRoster?
+        do {
+            let rosters = try await finalsIDLatestRoundClient.keyOwnerClubRosters(connection: connection)
+            roster = rosters.first
+            guard let clubID = roster?.clubId, !clubID.isEmpty else {
+                logs.append("[WARN] Game Tracker club recap: the finals.id key's account isn't in a club.")
+                return false
+            }
+            analytics = try await finalsIDLatestRoundClient.fetchClubAnalytics(clubID: clubID, connection: connection)
+        } catch {
+            logs.append("[WARN] Game Tracker club recap failed: \(error.localizedDescription)")
+            return false
+        }
+
+        let payload = GameAnnouncementRenderer.clubRecapMessage(
+            analytics: analytics,
+            roster: roster,
+            previousRank: recap.lastClubRank,
+            style: settings.gameTracking.announcementStyle,
+            isTest: isTest
+        )
+        let sent = await sendPayload(
+            channelId: recap.destinationChannelID,
+            payload: payload,
+            action: "gameTrackerClubRecap"
+        )
+        guard sent else {
+            logs.append("[ERR] Game Tracker could not deliver the weekly club recap.")
+            return false
+        }
+        // A test post doesn't move the weekly schedule or the "since last
+        // week" comparison.
+        if !isTest {
+            settings.gameTracking.clubRecap.lastPostedAt = Date()
+            settings.gameTracking.clubRecap.lastClubRank = analytics.standing?.rank.map { Int($0.rounded()) }
+            settings.gameTracking.clubRecap.lastCombinedRankedScore = analytics.standing?.combinedRankedScore.map { Int($0.rounded()) }
+            saveGameTrackingSettingsFromSync()
+        }
+        logs.append("[OK] Game Tracker posted the \(isTest ? "test " : "")weekly club recap for \(analytics.club?.name ?? roster?.name ?? "the club").")
+        return true
+    }
+
+    /// Saves without restarting the scheduler: sync runs inside the scheduled
+    /// check, and restarting would cancel that very check. When nothing is
+    /// scheduled yet (e.g. the list was empty), a full reconfigure is wanted.
+    private func saveGameTrackingSettingsFromSync() {
+        if gameTrackingMonitorTask == nil {
+            gameTrackingSettingsDidChange()
+            return
+        }
+        lastGameTrackingMonitoringSnapshot = GameTrackingMonitoringSnapshot(
+            tracking: settings.gameTracking,
+            connections: settings.gameProviders,
+            clusterMode: runtimeClusterMode,
+            botStatus: status
+        )
+        saveSettings()
+        scheduleGameTrackingSettingsSave()
+    }
+
     func gameTrackingSettingsDidChange() {
         saveSettings()
         configureGameTrackingMonitoring()
+        scheduleGameTrackingSettingsSave()
+    }
+
+    /// `saveSettings` skips saves closer than a few seconds apart; this
+    /// follow-up makes sure the last change still lands on disk.
+    private func scheduleGameTrackingSettingsSave() {
         gameTrackingSettingsSaveTask?.cancel()
         gameTrackingSettingsSaveTask = Task { [weak self] in
             do {
@@ -440,8 +627,36 @@ extension AppModel {
         guard let descriptor = GameProviderCatalog.descriptor(for: target.provider) else {
             throw GameProviderRegistryError.unsupportedProvider(target.provider)
         }
-        let connection = settings.gameProviders[target.provider].connection(for: descriptor)
-        return try await gameProviderRegistry.fetchRankSnapshot(for: target, connection: connection)
+        let connections = settings.gameProviders[target.provider].connections(for: descriptor)
+        guard !connections.isEmpty else {
+            return try await gameProviderRegistry.fetchRankSnapshot(
+                for: target,
+                connection: settings.gameProviders[target.provider].connection(for: descriptor)
+            )
+        }
+        return try await Self.firstVisible(connections) { connection in
+            try await self.gameProviderRegistry.fetchRankSnapshot(for: target, connection: connection)
+        }
+    }
+
+    /// Tries each key in turn (team first). "Not visible to this key"
+    /// answers fall through to the next key; anything else, including a
+    /// genuine "unranked", is the answer. The last key's error wins.
+    static func firstVisible<T>(
+        _ connections: [GameProviderConnection],
+        _ fetch: (GameProviderConnection) async throws -> T
+    ) async throws -> T {
+        var lastError: Error = FinalsIDAPIError.invalidResponse
+        for (index, connection) in connections.enumerated() {
+            do {
+                return try await fetch(connection)
+            } catch let error as FinalsIDAPIError
+                where index < connections.count - 1
+                && [.rankHidden, .playerNotFound, .unauthorized].contains(error) {
+                lastError = error
+            }
+        }
+        throw lastError
     }
 
     private func publishGameTrackingState(_ state: GameTrackingRuntimeState) {

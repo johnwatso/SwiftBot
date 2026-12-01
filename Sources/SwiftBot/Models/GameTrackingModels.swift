@@ -244,6 +244,12 @@ struct GameProviderConnectionSettings: Codable, Hashable, Sendable {
     /// in settings.json: a SwiftMesh Standby compares it with what it last
     /// pulled to know when to fetch the credential again.
     var credentialUpdatedAt: Date?
+    /// A second, scoped key (finals.id Team/Organization). It reads what
+    /// members of that scope consented to share, which the personal key can't;
+    /// the personal key still reads the owner's account and club. Keychain
+    /// only, like `token`. Optional so older settings files decode unchanged.
+    var teamToken: String?
+    var teamCredentialUpdatedAt: Date?
 
     func resolvedBaseURL(for descriptor: GameProviderDescriptor) -> String {
         let trimmed = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -260,19 +266,56 @@ struct GameProviderConnectionSettings: Codable, Hashable, Sendable {
         return trimmed
     }
 
+    /// The personal key's connection, or the team key's when only that is set.
     func connection(for descriptor: GameProviderDescriptor) -> GameProviderConnection {
         GameProviderConnection(
             baseURL: resolvedBaseURL(for: descriptor),
-            token: token,
+            token: hasPersonalCredential ? token : trimmedTeamToken,
             auth: descriptor.auth,
             rankEndpointTemplate: resolvedRankEndpointTemplate(for: descriptor)
         )
     }
 
-    /// `true` once the operator has supplied this provider's credential. Being
+    /// The team key's connection, when one is set.
+    func teamConnection(for descriptor: GameProviderDescriptor) -> GameProviderConnection? {
+        guard hasTeamCredential else { return nil }
+        return GameProviderConnection(
+            baseURL: resolvedBaseURL(for: descriptor),
+            token: trimmedTeamToken,
+            auth: descriptor.auth,
+            rankEndpointTemplate: resolvedRankEndpointTemplate(for: descriptor)
+        )
+    }
+
+    /// Every usable connection, team key first: it can read members' full
+    /// profiles, and a refusal there falls through to the personal key.
+    func connections(for descriptor: GameProviderDescriptor) -> [GameProviderConnection] {
+        var result: [GameProviderConnection] = []
+        if let team = teamConnection(for: descriptor) { result.append(team) }
+        if hasPersonalCredential { result.append(connection(for: descriptor)) }
+        return result
+    }
+
+    var hasPersonalCredential: Bool {
+        !token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var trimmedTeamToken: String {
+        (teamToken ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    var hasTeamCredential: Bool { !trimmedTeamToken.isEmpty }
+
+    var teamCredentialHint: String? {
+        let trimmed = trimmedTeamToken
+        guard trimmed.count >= 12 else { return nil }
+        return String(trimmed.suffix(4))
+    }
+
+    /// `true` once the operator has supplied either credential. Being
     /// credentialled is not the same as being usable — see `issue(for:)`.
     var hasCredential: Bool {
-        !token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        hasPersonalCredential || hasTeamCredential
     }
 
     /// The last four characters, so the WebUI can say which key is in use
@@ -311,6 +354,8 @@ struct GameProviderConnectionSettings: Codable, Hashable, Sendable {
         baseURL = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
             .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         token = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        let team = trimmedTeamToken
+        teamToken = team.isEmpty ? nil : team
         rankEndpointTemplate = rankEndpointTemplate.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
@@ -367,10 +412,20 @@ struct GameProviderConnections: Codable, Hashable, Sendable {
     mutating func clearTokens() {
         for key in storage.keys {
             storage[key]?.token = ""
+            storage[key]?.teamToken = nil
         }
     }
 
     func token(for id: GameProviderID) -> String { self[id].token }
+
+    func teamToken(for id: GameProviderID) -> String { self[id].teamToken ?? "" }
+
+    mutating func setTeamToken(_ token: String, for id: GameProviderID) {
+        var entry = self[id]
+        let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        entry.teamToken = trimmed.isEmpty ? nil : trimmed
+        self[id] = entry
+    }
 
     mutating func setToken(_ token: String, for id: GameProviderID) {
         var entry = self[id]
@@ -439,6 +494,10 @@ struct GameTrackingSettings: Codable, Hashable, Sendable {
     var sessionSettleDelaySeconds = 120
     /// How rank updates and session summaries look in Discord.
     var announcementStyle = GameAnnouncementStyle()
+    /// Adds the finals.id key owner's club members as tracked players.
+    var clubSync = GameClubSyncSettings()
+    /// Weekly finals.id club recap post.
+    var clubRecap = GameClubRecapSettings()
 
     /// The service runs when either behaviour is switched on. There is no
     /// separate master switch: a user turning both off has already expressed
@@ -545,6 +604,8 @@ struct GameTrackingSettings: Codable, Hashable, Sendable {
         case sessionMinimumDurationSeconds
         case sessionSettleDelaySeconds
         case announcementStyle
+        case clubSync
+        case clubRecap
     }
 
     init() {}
@@ -567,6 +628,10 @@ struct GameTrackingSettings: Codable, Hashable, Sendable {
         sessionSettleDelaySeconds = try container.decodeIfPresent(Int.self, forKey: .sessionSettleDelaySeconds) ?? 120
         announcementStyle = (try? container.decodeIfPresent(GameAnnouncementStyle.self, forKey: .announcementStyle))
             ?? GameAnnouncementStyle()
+        clubSync = (try? container.decodeIfPresent(GameClubSyncSettings.self, forKey: .clubSync))
+            ?? GameClubSyncSettings()
+        clubRecap = (try? container.decodeIfPresent(GameClubRecapSettings.self, forKey: .clubRecap))
+            ?? GameClubRecapSettings()
     }
 
     func encode(to encoder: Encoder) throws {
@@ -581,6 +646,8 @@ struct GameTrackingSettings: Codable, Hashable, Sendable {
         try container.encode(sessionMinimumDurationSeconds, forKey: .sessionMinimumDurationSeconds)
         try container.encode(sessionSettleDelaySeconds, forKey: .sessionSettleDelaySeconds)
         try container.encode(announcementStyle, forKey: .announcementStyle)
+        try container.encode(clubSync, forKey: .clubSync)
+        try container.encode(clubRecap, forKey: .clubRecap)
     }
 
     mutating func normalize() {
@@ -593,6 +660,92 @@ struct GameTrackingSettings: Codable, Hashable, Sendable {
             players[index].normalize()
         }
         announcementStyle.normalize()
+        clubSync.destinationChannelID = clubSync.destinationChannelID.trimmingCharacters(in: .whitespacesAndNewlines)
+        clubRecap.destinationChannelID = clubRecap.destinationChannelID.trimmingCharacters(in: .whitespacesAndNewlines)
+        clubRecap.weekday = min(max(clubRecap.weekday, 1), 7)
+    }
+}
+
+/// A weekly post summarising the finals.id key owner's club over the last
+/// seven days. Posted with the daily check on the chosen weekday.
+struct GameClubRecapSettings: Codable, Hashable, Sendable {
+    var isEnabled = false
+    var destinationChannelID = ""
+    /// Calendar weekday, 1 = Sunday … 7 = Saturday. Monday by default.
+    var weekday = 2
+    var lastPostedAt: Date?
+    /// Club standing at the last post, for "▲ 12 since last week".
+    var lastClubRank: Int?
+    var lastCombinedRankedScore: Int?
+
+    init() {}
+
+    private enum CodingKeys: String, CodingKey {
+        case isEnabled, destinationChannelID, weekday, lastPostedAt, lastClubRank, lastCombinedRankedScore
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        isEnabled = try container.decodeIfPresent(Bool.self, forKey: .isEnabled) ?? false
+        destinationChannelID = try container.decodeIfPresent(String.self, forKey: .destinationChannelID) ?? ""
+        weekday = try container.decodeIfPresent(Int.self, forKey: .weekday) ?? 2
+        lastPostedAt = try container.decodeIfPresent(Date.self, forKey: .lastPostedAt)
+        lastClubRank = try container.decodeIfPresent(Int.self, forKey: .lastClubRank)
+        lastCombinedRankedScore = try container.decodeIfPresent(Int.self, forKey: .lastCombinedRankedScore)
+    }
+
+    /// Due on the chosen weekday (in the tracker's time zone), at most once
+    /// a week. `force` posts regardless (the WebUI's "Post now").
+    func isDue(now: Date, timeZone: TimeZone) -> Bool {
+        guard isEnabled, !destinationChannelID.isEmpty else { return false }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        guard calendar.component(.weekday, from: now) == weekday else { return false }
+        guard let lastPostedAt else { return true }
+        return now.timeIntervalSince(lastPostedAt) > 5 * 86_400
+    }
+}
+
+/// Keeps Game Tracker's finals.id players in step with the club of the
+/// account that owns the finals.id key.
+struct GameClubSyncSettings: Codable, Hashable, Sendable {
+    var isEnabled = false
+    /// Channel new club members post to.
+    var destinationChannelID = ""
+    /// Also add roster names that come from finals.id's top-10k leaderboard
+    /// mirror rather than a linked profile. Opted-out ("Anonymous") slots are
+    /// never added.
+    var includeLeaderboardMembers = true
+    /// Players this sync added. Only these are ever paused by it.
+    var syncedPlayerIDs: [UUID] = []
+    /// Synced players paused because they left the club; resumed if they
+    /// return. A player the operator paused is never in here.
+    var departedPlayerIDs: [UUID] = []
+    /// Lowercased finals.id names of synced players the operator deleted, so
+    /// the next sync doesn't add them straight back.
+    var excludedIdentifiers: [String] = []
+    var clubName: String?
+    var lastSyncedAt: Date?
+    var lastSyncNote: String?
+
+    init() {}
+
+    private enum CodingKeys: String, CodingKey {
+        case isEnabled, destinationChannelID, includeLeaderboardMembers
+        case syncedPlayerIDs, departedPlayerIDs, excludedIdentifiers, clubName, lastSyncedAt, lastSyncNote
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        isEnabled = try container.decodeIfPresent(Bool.self, forKey: .isEnabled) ?? false
+        destinationChannelID = try container.decodeIfPresent(String.self, forKey: .destinationChannelID) ?? ""
+        includeLeaderboardMembers = try container.decodeIfPresent(Bool.self, forKey: .includeLeaderboardMembers) ?? true
+        syncedPlayerIDs = try container.decodeIfPresent([UUID].self, forKey: .syncedPlayerIDs) ?? []
+        departedPlayerIDs = try container.decodeIfPresent([UUID].self, forKey: .departedPlayerIDs) ?? []
+        excludedIdentifiers = try container.decodeIfPresent([String].self, forKey: .excludedIdentifiers) ?? []
+        clubName = try container.decodeIfPresent(String.self, forKey: .clubName)
+        lastSyncedAt = try container.decodeIfPresent(Date.self, forKey: .lastSyncedAt)
+        lastSyncNote = try container.decodeIfPresent(String.self, forKey: .lastSyncNote)
     }
 }
 

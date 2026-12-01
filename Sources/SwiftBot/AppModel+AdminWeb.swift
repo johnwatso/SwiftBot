@@ -2625,8 +2625,15 @@ extension AppModel {
             return await LogExporter.buildReport(from: model)
         }
         await adminWebServer.setGameProviderCredentialUpdater { [weak self] providerRaw, token in
-            guard let model = self, let providerID = GameProviderID(rawValue: providerRaw) else {
+            // "<provider>.team" addresses the scoped team key.
+            let isTeam = providerRaw.hasSuffix(".team")
+            let raw = isTeam ? String(providerRaw.dropLast(".team".count)) : providerRaw
+            guard let model = self, let providerID = GameProviderID(rawValue: raw) else {
                 return GameProviderCredentialResult.unsupported.rawValue
+            }
+            if isTeam {
+                guard providerID == .finalsID else { return GameProviderCredentialResult.unsupported.rawValue }
+                return await model.setGameProviderTeamCredential(token, for: providerID).rawValue
             }
             return await model.setGameProviderCredential(token, for: providerID).rawValue
         }
@@ -3806,9 +3813,13 @@ extension AppModel {
                     },
                     isConfigured: descriptor.map { settings.gameProviders[provider].configurationIssue(for: $0) == nil } ?? false,
                     credentialLabel: descriptor?.auth.credentialLabel ?? "API Key",
-                    hasCredential: settings.gameProviders[provider].hasCredential,
+                    hasCredential: settings.gameProviders[provider].hasPersonalCredential,
                     credentialHint: settings.gameProviders[provider].credentialHint,
                     credentialUpdatedAt: settings.gameProviders[provider].credentialUpdatedAt,
+                    supportsTeamCredential: provider == .finalsID,
+                    hasTeamCredential: settings.gameProviders[provider].hasTeamCredential,
+                    teamCredentialHint: settings.gameProviders[provider].teamCredentialHint,
+                    teamCredentialUpdatedAt: settings.gameProviders[provider].teamCredentialUpdatedAt,
                     issue: descriptor.flatMap { settings.gameProviders[provider].issue(for: $0)?.message(for: $0) }
                 )
             }
@@ -3851,7 +3862,24 @@ extension AppModel {
             channels: channels,
             members: discordMemberOptions.map { .init(id: $0.id, name: $0.displayName, username: $0.username) },
             announcementStyle: tracking.announcementStyle,
-            stylePreview: gameTrackerStylePreview(style: tracking.announcementStyle)
+            stylePreview: gameTrackerStylePreview(style: tracking.announcementStyle),
+            clubSync: AdminWebGameTrackerClubSyncPayload(
+                enabled: tracking.clubSync.isEnabled,
+                destinationChannelID: tracking.clubSync.destinationChannelID,
+                includeLeaderboardMembers: tracking.clubSync.includeLeaderboardMembers,
+                hasCredential: settings.gameProviders[.finalsID].hasPersonalCredential,
+                clubName: tracking.clubSync.clubName,
+                lastSyncedAt: tracking.clubSync.lastSyncedAt,
+                lastSyncNote: tracking.clubSync.lastSyncNote,
+                syncedPlayerCount: tracking.clubSync.syncedPlayerIDs.count,
+                pausedPlayerCount: tracking.clubSync.departedPlayerIDs.count
+            ),
+            clubRecap: AdminWebGameTrackerClubRecapPayload(
+                enabled: tracking.clubRecap.isEnabled,
+                destinationChannelID: tracking.clubRecap.destinationChannelID,
+                weekday: tracking.clubRecap.weekday,
+                lastPostedAt: tracking.clubRecap.lastPostedAt
+            )
         )
     }
 
@@ -4019,7 +4047,44 @@ extension AppModel {
             if let enabled = update.dailyCheckEnabled { settings.gameTracking.dailyCheckEnabled = enabled }
             if let enabled = update.sessionTrackingEnabled { settings.gameTracking.sessionTrackingEnabled = enabled }
             if let hour = update.checkHour { settings.gameTracking.checkHour = hour }
+            let clubSyncBefore = settings.gameTracking.clubSync
+            if let channel = update.clubSyncChannelID?.trimmingCharacters(in: .whitespacesAndNewlines) {
+                // Move synced players still posting to the old club channel.
+                let old = clubSyncBefore.destinationChannelID
+                for index in settings.gameTracking.players.indices
+                where clubSyncBefore.syncedPlayerIDs.contains(settings.gameTracking.players[index].id)
+                    && settings.gameTracking.players[index].destinationChannelID == old && !channel.isEmpty {
+                    settings.gameTracking.players[index].destinationChannelID = channel
+                }
+                settings.gameTracking.clubSync.destinationChannelID = channel
+            }
+            if let include = update.clubSyncIncludeLeaderboard {
+                settings.gameTracking.clubSync.includeLeaderboardMembers = include
+            }
+            if let channel = update.clubRecapChannelID?.trimmingCharacters(in: .whitespacesAndNewlines) {
+                settings.gameTracking.clubRecap.destinationChannelID = channel
+            }
+            if let weekday = update.clubRecapWeekday {
+                settings.gameTracking.clubRecap.weekday = min(max(weekday, 1), 7)
+            }
+            if let enabled = update.clubRecapEnabled {
+                if enabled, settings.gameTracking.clubRecap.destinationChannelID.isEmpty { return false }
+                settings.gameTracking.clubRecap.isEnabled = enabled
+            }
+            if let enabled = update.clubSyncEnabled {
+                if enabled, settings.gameTracking.clubSync.destinationChannelID.isEmpty {
+                    settings.gameTracking.clubSync = clubSyncBefore
+                    return false
+                }
+                settings.gameTracking.clubSync.isEnabled = enabled
+            }
             gameTrackingSettingsDidChange()
+            let clubSyncAfter = settings.gameTracking.clubSync
+            if clubSyncAfter.isEnabled,
+               !clubSyncBefore.isEnabled
+                || clubSyncBefore.includeLeaderboardMembers != clubSyncAfter.includeLeaderboardMembers {
+                Task { await self.syncGameTrackingClub() }
+            }
         case .updateStyle:
             guard var style = update.style else { return false }
             style.normalize()
@@ -4031,6 +4096,9 @@ extension AppModel {
             let id = update.playerID.flatMap(UUID.init(uuidString:))
             let draft = update.style
             Task { await self.sendGameTrackerTestAnnouncement(playerID: id, style: draft) }
+        case .postClubRecap:
+            guard !settings.gameTracking.clubRecap.destinationChannelID.isEmpty else { return false }
+            Task { await self.postClubRecap() }
         }
         return true
     }

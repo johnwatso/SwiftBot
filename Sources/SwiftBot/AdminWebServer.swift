@@ -584,6 +584,11 @@ struct AdminWebGameTrackerCatalog: Codable {
         var hasCredential: Bool = false
         var credentialHint: String?
         var credentialUpdatedAt: Date?
+        /// Whether a second, scoped key (finals.id Team) is offered.
+        var supportsTeamCredential: Bool = false
+        var hasTeamCredential: Bool = false
+        var teamCredentialHint: String?
+        var teamCredentialUpdatedAt: Date?
         /// Why the connection isn't usable yet, if it isn't.
         var issue: String?
     }
@@ -623,6 +628,31 @@ struct AdminWebGameTrackerPayload: Codable {
     /// by the same code that posts them.
     var announcementStyle: GameAnnouncementStyle = GameAnnouncementStyle()
     var stylePreview: AdminWebGameTrackerStylePreview?
+    var clubSync: AdminWebGameTrackerClubSyncPayload = AdminWebGameTrackerClubSyncPayload()
+    var clubRecap: AdminWebGameTrackerClubRecapPayload = AdminWebGameTrackerClubRecapPayload()
+}
+
+/// Weekly club recap state for the Automation card.
+struct AdminWebGameTrackerClubRecapPayload: Codable {
+    var enabled = false
+    var destinationChannelID = ""
+    /// 1 = Sunday … 7 = Saturday.
+    var weekday = 2
+    var lastPostedAt: Date?
+}
+
+/// finals.id club sync state for the Automation card.
+struct AdminWebGameTrackerClubSyncPayload: Codable {
+    var enabled = false
+    var destinationChannelID = ""
+    var includeLeaderboardMembers = true
+    /// Whether a finals.id key is set; sync can't run without one.
+    var hasCredential = false
+    var clubName: String?
+    var lastSyncedAt: Date?
+    var lastSyncNote: String?
+    var syncedPlayerCount = 0
+    var pausedPlayerCount = 0
 }
 
 /// Discord message JSON (`content`, `embeds`) for the style editor preview.
@@ -644,6 +674,8 @@ struct AdminWebGameProviderCredentialUpdate: Codable {
     /// The new credential; nil with `remove` to delete it.
     var token: String?
     var remove: Bool?
+    /// The scoped team key rather than the personal one.
+    var team: Bool?
 }
 
 /// One WebUI edit to Game Tracker. Mirrors what the native view can change.
@@ -656,6 +688,8 @@ struct AdminWebGameTrackerUpdate: Codable, Validatable {
         case updateStyle
         /// Posts sample announcements to a player's channel.
         case sendTest
+        /// Posts the weekly club recap now.
+        case postClubRecap
     }
 
     struct PlayerInput: Codable {
@@ -678,6 +712,12 @@ struct AdminWebGameTrackerUpdate: Codable, Validatable {
     var sessionTrackingEnabled: Bool?
     var checkHour: Int?
     var style: GameAnnouncementStyle?
+    var clubSyncEnabled: Bool?
+    var clubSyncChannelID: String?
+    var clubSyncIncludeLeaderboard: Bool?
+    var clubRecapEnabled: Bool?
+    var clubRecapChannelID: String?
+    var clubRecapWeekday: Int?
 
     func validate() throws {
         switch action {
@@ -702,6 +742,15 @@ struct AdminWebGameTrackerUpdate: Codable, Validatable {
             if let checkHour, !(0...23).contains(checkHour) {
                 throw ValidationError.outOfRange("checkHour", min: 0, max: 23)
             }
+            if let clubSyncChannelID, clubSyncChannelID.count > 64 {
+                throw ValidationError.invalidValue("Unknown channel")
+            }
+            if let clubRecapChannelID, clubRecapChannelID.count > 64 {
+                throw ValidationError.invalidValue("Unknown channel")
+            }
+            if let clubRecapWeekday, !(1...7).contains(clubRecapWeekday) {
+                throw ValidationError.outOfRange("clubRecapWeekday", min: 1, max: 7)
+            }
         case .updateStyle:
             guard let style else { throw ValidationError.invalidValue("Style is required") }
             if style.accent == .custom, style.customColorValue == nil {
@@ -718,6 +767,8 @@ struct AdminWebGameTrackerUpdate: Codable, Validatable {
             if let playerID, UUID(uuidString: playerID) == nil {
                 throw ValidationError.invalidValue("Unknown player")
             }
+        case .postClubRecap:
+            break
         }
     }
 }
@@ -5736,8 +5787,9 @@ actor AdminWebServer {
             return jsonResponse(["error": "unavailable"], status: "503 Service Unavailable")
         }
 
-        let result = await updater(providerID.rawValue, removing ? nil : update.token)
-        let label = "\(providerID.displayName) \(GameProviderCatalog.descriptor(for: providerID)?.auth.credentialLabel ?? "credential")"
+        let isTeam = update.team == true
+        let result = await updater(isTeam ? providerID.rawValue + ".team" : providerID.rawValue, removing ? nil : update.token)
+        let label = "\(providerID.displayName) \(isTeam ? "Team " : "")\(GameProviderCatalog.descriptor(for: providerID)?.auth.credentialLabel ?? "credential")"
         switch result {
         case GameProviderCredentialResult.saved.rawValue:
             audit(source: "Web Config", actor: actorLabel(session), action: removing ? "Removed \(label)" : "Replaced \(label)", level: "ok")

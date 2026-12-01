@@ -647,6 +647,230 @@ final class FinalsIDTests: XCTestCase {
         }
     }
 
+    private func clubMember(_ name: String, username: String? = nil, id: String? = nil, score: Int? = nil) -> FinalsIDClubMember {
+        FinalsIDClubMember(displayName: name, username: username, id: id, score: score, rank: nil)
+    }
+
+    private func clubRoster(_ members: [FinalsIDClubMember]) -> FinalsIDClubRoster {
+        FinalsIDClubRoster(clubId: "c-club", name: "DA BOI5S", tag: "DBOI5", refreshedAt: nil, members: members)
+    }
+
+    func testClubSyncAddsNamedMembersAndSkipsAnonymousAndExistingPlayers() {
+        var me = GameTrackedPlayer()
+        me.playerID = "JonWatso#5331"
+        me.destinationChannelID = "manual"
+        var sync = GameClubSyncSettings()
+        sync.isEnabled = true
+        sync.destinationChannelID = "club-channel"
+
+        let roster = clubRoster([
+            clubMember("Anonymous"),
+            clubMember("jonwatso#5331", username: "jonwatso#5331", id: "p-me", score: 29866),
+            clubMember("maximillian#5331", username: "maximillian#5331", id: "p-max", score: 30847),
+            clubMember("Peplord3000#5567", score: 19777)
+        ])
+        let outcome = GameClubSyncPlanner.plan(rosters: [roster], players: [me], sync: sync)
+
+        XCTAssertEqual(outcome.added, ["maximillian#5331", "Peplord3000#5567"])
+        XCTAssertEqual(outcome.players.count, 3)
+        XCTAssertEqual(outcome.players[0], me, "A player already tracked by hand is left alone.")
+        XCTAssertEqual(outcome.players.dropFirst().map(\.destinationChannelID), ["club-channel", "club-channel"])
+        XCTAssertEqual(outcome.sync.syncedPlayerIDs, outcome.players.dropFirst().map(\.id))
+
+        sync.includeLeaderboardMembers = false
+        let namedOnly = GameClubSyncPlanner.plan(rosters: [roster], players: [me], sync: sync)
+        XCTAssertEqual(namedOnly.added, ["maximillian#5331"])
+    }
+
+    func testClubSyncPausesLeaversResumesReturnersAndRespectsDeletions() {
+        var sync = GameClubSyncSettings()
+        sync.isEnabled = true
+        sync.destinationChannelID = "club-channel"
+        let withMax = clubRoster([clubMember("maximillian#5331", username: "maximillian#5331", score: 30847)])
+        let first = GameClubSyncPlanner.plan(rosters: [withMax], players: [], sync: sync)
+        let maxID = try? XCTUnwrap(first.players.first?.id)
+
+        let without = clubRoster([clubMember("Anonymous")])
+        let left = GameClubSyncPlanner.plan(rosters: [without], players: first.players, sync: first.sync)
+        XCTAssertEqual(left.paused, ["maximillian#5331"])
+        XCTAssertEqual(left.players.first?.isEnabled, false)
+
+        let back = GameClubSyncPlanner.plan(rosters: [withMax], players: left.players, sync: left.sync)
+        XCTAssertEqual(back.resumed, ["maximillian#5331"])
+        XCTAssertEqual(back.players.first?.isEnabled, true)
+        XCTAssertEqual(back.players.first?.id, maxID)
+        XCTAssertTrue(back.added.isEmpty)
+
+        // An empty answer never pauses anyone.
+        let glitch = GameClubSyncPlanner.plan(rosters: [], players: back.players, sync: back.sync)
+        XCTAssertFalse(glitch.hasChanges)
+
+        // Deleted by the operator: not re-added.
+        var deleted = back.sync
+        deleted.excludedIdentifiers = ["maximillian#5331"]
+        let afterDelete = GameClubSyncPlanner.plan(rosters: [withMax], players: [], sync: deleted)
+        XCTAssertTrue(afterDelete.players.isEmpty)
+        XCTAssertTrue(afterDelete.sync.syncedPlayerIDs.isEmpty)
+    }
+
+    func testTeamKeyIsTriedFirstAndNeverWrittenToDisk() throws {
+        let descriptor = try XCTUnwrap(GameProviderCatalog.descriptor(for: .finalsID))
+        var settings = GameProviderConnectionSettings()
+        settings.token = "ftk_personal_000000"
+        XCTAssertEqual(settings.connections(for: descriptor).map(\.token), ["ftk_personal_000000"])
+
+        settings.teamToken = "  ftk_team_111111  "
+        XCTAssertEqual(settings.connections(for: descriptor).map(\.token), ["ftk_team_111111", "ftk_personal_000000"])
+        XCTAssertEqual(settings.connection(for: descriptor).token, "ftk_personal_000000", "Club sync and /v1/me keep the personal key.")
+        XCTAssertEqual(settings.teamCredentialHint, "1111")
+
+        settings.token = ""
+        XCTAssertTrue(settings.hasCredential)
+        XCTAssertFalse(settings.hasPersonalCredential)
+        XCTAssertEqual(settings.connection(for: descriptor).token, "ftk_team_111111")
+
+        var connections = GameProviderConnections()
+        connections[.finalsID] = settings
+        connections.clearTokens()
+        let written = String(decoding: try JSONEncoder().encode(connections), as: UTF8.self)
+        XCTAssertFalse(written.contains("ftk_team"))
+
+        // Settings saved before the team key existed still decode.
+        let old = try JSONDecoder().decode(
+            GameProviderConnections.self,
+            from: Data(#"{"finalsID":{"baseURL":"","token":"","rankEndpointTemplate":"/v1/profiles/{playerID}"}}"#.utf8)
+        )
+        XCTAssertEqual(old[.finalsID].rankEndpointTemplate, "/v1/profiles/{playerID}")
+        XCTAssertNil(old[.finalsID].teamToken)
+    }
+
+    @MainActor
+    func testFirstVisibleFallsThroughOnlyOnNotVisibleAnswers() async throws {
+        let team = GameProviderConnection(baseURL: "https://example.test", token: "team", auth: .bearer, rankEndpointTemplate: "")
+        let personal = GameProviderConnection(baseURL: "https://example.test", token: "personal", auth: .bearer, rankEndpointTemplate: "")
+
+        let viaPersonal = try await AppModel.firstVisible([team, personal]) { connection -> String in
+            if connection.token == "team" { throw FinalsIDAPIError.rankHidden }
+            return connection.token
+        }
+        XCTAssertEqual(viaPersonal, "personal")
+
+        do {
+            _ = try await AppModel.firstVisible([team, personal]) { connection -> String in
+                if connection.token == "team" { throw FinalsIDAPIError.unranked }
+                return connection.token
+            }
+            XCTFail("A real answer from the team key must not be second-guessed.")
+        } catch {
+            XCTAssertEqual(error as? FinalsIDAPIError, .unranked)
+        }
+    }
+
+    /// finals.id's own sessions supply SR change and the top weapon; only
+    /// sessions overlapping the Discord one count.
+    func testPlaySessionTotalsUseOverlappingFinalsIDSessions() throws {
+        let json = #"""
+        {"current":null,"count":2,"results":[
+          {"sessionId":"a","live":false,"startedAt":"2026-11-26T07:11:21.108864Z","endedAt":"2026-11-26T10:24:01.932899Z",
+           "matchCount":9,"wins":3,"losses":6,"rsDelta":282,"rankedMatches":2,"kills":73,"deaths":59,"damage":25448.8,
+           "items":[{"displayName":"FCAR","kind":"weapon","kills":28,"damage":9529.2},
+                    {"displayName":"Lewis Gun","kind":"weapon","kills":6},
+                    {"displayName":"Defibrillator","kind":"gadget","xp":2000}]},
+          {"sessionId":"b","live":false,"startedAt":"2026-11-20T07:00:00Z","endedAt":"2026-11-20T08:00:00Z",
+           "matchCount":4,"wins":1,"rsDelta":-50,"rankedMatches":1,"kills":10,"deaths":12,"damage":3000}
+        ]}
+        """#
+        let response = try JSONDecoder().decode(FinalsIDSessionsResponse.self, from: Data(json.utf8))
+        let formatter = ISO8601DateFormatter()
+        let session = GameSession(
+            userID: "u", guildID: "g", gameName: "THE FINALS",
+            startedAt: try XCTUnwrap(formatter.date(from: "2026-11-26T07:15:00Z")),
+            endedAt: formatter.date(from: "2026-11-26T10:20:00Z")
+        )
+
+        let totals = try XCTUnwrap(GameSessionSummaryBuilder.totals(for: session, playSessions: response.allSessions))
+        XCTAssertEqual(totals.matches, 9)
+        XCTAssertEqual(totals.wins, 3)
+        XCTAssertEqual(totals.kills, 73)
+        XCTAssertEqual(totals.rankedScoreDelta, 282)
+        XCTAssertEqual(totals.topWeapon, "FCAR")
+        XCTAssertEqual(GameSessionSummaryBuilder.topWeaponText(totals), "FCAR · 28 kills")
+        XCTAssertEqual(GameSessionSummaryBuilder.signedDelta(-50), "−50")
+
+        let elsewhere = GameSession(
+            userID: "u", guildID: "g", gameName: "THE FINALS",
+            startedAt: try XCTUnwrap(formatter.date(from: "2026-11-01T07:00:00Z")),
+            endedAt: formatter.date(from: "2026-11-01T08:00:00Z")
+        )
+        XCTAssertNil(GameSessionSummaryBuilder.totals(for: elsewhere, playSessions: response.allSessions),
+                     "No overlap falls back to rounds.")
+    }
+
+    /// Shape taken from a live `GET /v1/analytics/clubs/{id}?window=7d`.
+    func testWeeklyClubRecapRendersStandingTotalsWeaponsAndLeaders() throws {
+        let json = #"""
+        {"meta":{"window":"7d","season":"s12"},
+         "club":{"club_id":"c-club","tag":"DBOI5","name":"DA BOI5S","roster_size":8},
+         "standing":{"rank":1049,"combined_rs":93898,"avg_rs":23474.5,"ranked_members":4},
+         "totals":{"matches":59,"wins":16,"win_rate":0.2711864406779661,"kills":633,"deaths":507,"kd":1.2485,"damage":216041.83,"revives":167},
+         "by_queue":{"ranked":{"totals":{"matches":14,"wins":2,"kd":1.08}},"casual":{"totals":{"matches":45}}},
+         "by_class":{"light":{"matches":19}},
+         "top_items":{"gadget":[{"slug":"jump-pad","display_name":"Jump Pad","uses":31,"kills":0.0}],
+                      "weapon":[{"display_name":"FCAR","kills":40.0},{"display_name":"Lewis Gun","kills":12.0},{"display_name":"Sword","kills":0.0}]}}
+        """#
+        let analytics = try JSONDecoder().decode(FinalsIDClubAnalytics.self, from: Data(json.utf8))
+        let roster = clubRoster([
+            clubMember("maximillian#5331", username: "maximillian#5331", score: 30847),
+            clubMember("jonwatso#5331", username: "jonwatso#5331", score: 29866),
+            clubMember("Anonymous")
+        ])
+
+        let payload = GameAnnouncementRenderer.clubRecapMessage(
+            analytics: analytics, roster: roster, previousRank: 1061, style: GameAnnouncementStyle()
+        )
+        let embed = try XCTUnwrap((payload["embeds"] as? [[String: Any]])?.first)
+        XCTAssertEqual(embed["title"] as? String, "DA BOI5S [DBOI5]")
+        let description = try XCTUnwrap(embed["description"] as? String)
+        XCTAssertTrue(description.contains("#1,049"), description)
+        XCTAssertTrue(description.contains("▲ 12 since last week"), description)
+        let fields = try XCTUnwrap(embed["fields"] as? [[String: Any]])
+        let byName = Dictionary(uniqueKeysWithValues: fields.compactMap { field -> (String, String)? in
+            guard let name = field["name"] as? String, let value = field["value"] as? String else { return nil }
+            return (name, value)
+        })
+        XCTAssertEqual(byName["Matches"], "59 (14 ranked)")
+        XCTAssertEqual(byName["Wins"], "16 · 27%")
+        XCTAssertEqual(byName["Top weapons"], "FCAR · 40 kills\nLewis Gun · 12 kills")
+        XCTAssertEqual(byName["Top ranked"]?.components(separatedBy: "\n").first, "🥇 maximillian#5331 · 30,847 SR (Platinum 4)")
+    }
+
+    func testWeeklyClubRecapIsDueOnceOnTheChosenDay() throws {
+        var recap = GameClubRecapSettings()
+        recap.isEnabled = true
+        recap.destinationChannelID = "channel"
+        recap.weekday = 2
+        let zone = try XCTUnwrap(TimeZone(identifier: "Pacific/Auckland"))
+        let formatter = ISO8601DateFormatter()
+        // 2026-11-30 is a Monday in Auckland.
+        let monday = try XCTUnwrap(formatter.date(from: "2026-11-29T20:00:00Z"))
+        let tuesday = monday.addingTimeInterval(86_400)
+
+        XCTAssertTrue(recap.isDue(now: monday, timeZone: zone))
+        XCTAssertFalse(recap.isDue(now: tuesday, timeZone: zone))
+        recap.lastPostedAt = monday.addingTimeInterval(-3_600)
+        XCTAssertFalse(recap.isDue(now: monday, timeZone: zone), "Already posted today.")
+        recap.lastPostedAt = monday.addingTimeInterval(-7 * 86_400)
+        XCTAssertTrue(recap.isDue(now: monday, timeZone: zone))
+        recap.destinationChannelID = ""
+        XCTAssertFalse(recap.isDue(now: monday, timeZone: zone))
+    }
+
+    func testClubSyncSettingsDecodeWhenAbsentFromOlderSettings() throws {
+        let settings = try JSONDecoder().decode(GameTrackingSettings.self, from: Data(#"{"dailyCheckEnabled":true}"#.utf8))
+        XCTAssertFalse(settings.clubSync.isEnabled)
+        XCTAssertTrue(settings.clubSync.includeLeaderboardMembers)
+    }
+
     /// Runs `perform` against a stubbed session and returns the URL it requested.
     private func capturedRequestURL(
         _ perform: (URLSession) async -> Void

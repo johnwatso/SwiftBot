@@ -12,7 +12,9 @@ finals.id is the first provider for SwiftBot's provider-neutral Game Tracker. Sw
 ## Authentication
 
 - `Authorization: Bearer ftk_…`. A **personal** key reads only the key owner's own profile, plus their club (`/v1/clubs/{clubId}`); other players' profiles, rounds, search and leaderboards answer 403 (verified 2026-11-26). Approved Team/Service keys can read more, per finals.id's consent and privacy rules.
-- **Club roster fallback:** when a tracked player's profile answers 403, SwiftBot reads `/v1/me` → `/v1/profiles/{me}` (season, `club.clubId`) → `/v1/clubs/{clubId}` and takes that player's `score` (SR) and `rank` (leaderboard place) from the roster `members`, matched by `username`, `id` or `displayName`. The tier comes from the 2,500-SR bands. Rosters are cached for 5 minutes. Players not on the key owner's club roster still show as hidden. Rounds (session summaries) have no fallback.
+- **Team key (optional second key).** A finals.id Team scope (e.g. "Dabois", owned by the operator) mints its own `ftk_` key; "a scope key does not act as the issuer", so the personal key never gains the team's consents. The team key reads only the consent categories each active member granted (career, matches, sessions, rank, …). SwiftBot stores it as `GameProviderConnectionSettings.teamToken` in the Keychain (`game-provider-team-token-finalsID`), copies it to SwiftMesh Standby under `gameProviderTokens["finalsID.team"]`, and sets it from Game Tracker › Connections › finals.id Team Key. Rank and rounds requests try the team key first and fall through to the personal key on 401/403/404 (`AppModel.firstVisible`); any other answer, including "unranked", is final. `/v1/me`, club sync and the roster fallback always use the personal key.
+- **Club roster fallback:** when a tracked player's profile answers 403, SwiftBot reads `/v1/me` → `/v1/profiles/{me}` (season, `club.clubId`) → `/v1/clubs/{clubId}` and takes that player's `score` (SR) and `rank` (leaderboard place) from the roster `members`, matched by `username`, `id` or `displayName`. The tier comes from the 2,500-SR bands. Rosters are cached for 5 minutes. Players not on the key owner's club roster still show as hidden. Rounds (session summaries) have no fallback. The fallback also covers a 404, for roster names that come from finals.id's leaderboard mirror and have no profile.
+- **Club sync** (Game Tracker › Automation, `GameClubSyncPlanner`): before every check, roster members with a `username`, plus `name#tag` leaderboard-mirror names when enabled, are added as tracked players posting to the chosen channel. Players already tracked are untouched. Synced players who leave the roster are paused and resumed if they return; synced players the operator deletes are remembered and not re-added. An empty roster answer changes nothing.
 - The token is stored in the macOS Keychain (`game-provider-token-finalsID`), never in settings.json.
 - SwiftBot never handles Steam or Embark credentials.
 
@@ -40,6 +42,14 @@ The profile card carries the current-season standing under a top-level `ranked` 
 - **Season** is `season` (falling back to `ranked.boardId`); a season change resets the baseline silently.
 - **Time** is `ranked.capturedAt` (fractional seconds).
 - `rankScoreHidden: true`, or HTTP 403, means the player hid their SR → "This player has hidden their ranked score". `ranked: null` means no standing this season → "no ranked score this season yet". HTTP 404 means the name doesn't resolve → a hint to include the `#tag`.
+
+## Play sessions — `GET /v1/profiles/{username}/sessions`
+
+Preferred source for session posts. finals.id's own sessions, newest first (`?limit=10`); the account owner also gets the open one as `current`. Each has `startedAt`/`endedAt`, `matchCount`, `wins`, `losses`, `rsDelta` (SR change), `rankedMatches`, `kills`, `deaths`, `damage` and `items` (weapons, gadgets, specializations with per-item `kills`/`damage`). SwiftBot sums the sessions overlapping the Discord session (±5 min), shows `rsDelta` as the SR change when any ranked match was played, and names the weapon with the most kills. No overlap, or a 403, falls back to rounds below.
+
+## Club analytics — `GET /v1/analytics/clubs/{clubId}?window=7d`
+
+Used for the weekly club recap. `window` is `7d`, `30d` or `season` (anything else is 400). Snake_case keys: `club` (`club_id`, `tag`, `name`), `standing` (`rank`, `combined_rs`, `ranked_members`), `totals` (`matches`, `wins`, `win_rate`, `kills`, `deaths`, `kd`, `damage`, `revives`), `by_queue.ranked/casual.totals`, `by_class`, `top_items.weapon[]` (`display_name`, `kills` as a float). Readable with a personal key for the key owner's club; the club id comes from `/v1/profiles/{me}`.
 
 ## Rounds — `GET /v1/profiles/{username}/rounds`
 
