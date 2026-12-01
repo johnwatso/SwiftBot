@@ -23,7 +23,11 @@
     }
     h1 { margin: 0 0 6px; font-size: 30px; line-height: 1.15; }
     .meta { margin: 0 0 24px; color: #52606d; font-size: 14px; }
+    h2 { margin: 28px 0 10px; font-size: 20px; }
     p { margin: 0 0 16px; }
+    ul { margin: 0 0 16px; padding-left: 22px; }
+    li { margin: 0 0 8px; }
+    code { font: 14px ui-monospace, SFMono-Regular, Menlo, monospace; }
     a { color: #0a67a3; text-decoration: none; }
     a:hover { text-decoration: underline; }
     @media (prefers-color-scheme: dark) {
@@ -40,11 +44,24 @@
 <body>
   <main>
     <h1>SwiftBot 1.27.3</h1>
-    <p class="meta">Version 1.27.3</p>
-    <p>SwiftBot 1.27.3</p>
-<p>Version 1.27.3, build 2026100422. Ships the Currently In Voice avatars,<br>the Sweep payload trim for older reports, and the recording playback,<br>Rewind and music embed work from 8851139. Regenerating the project also<br>adds RecordingReliabilityTests.swift to the test target, which that<br>commit left out. Release build and built Info.plist checked (version,<br>build, SUFeedURL, SUPublicEDKey); test bundle builds. Release notes<br>follow after ShipHook; ShipHook owns the signed feed update at publish.</p>
-<p>Co-Authored-By: Claude Opus 5.5 &lt;noreply@anthropic.com&gt;</p>
-    <p><strong>Commit:</strong> <a href="https://github.com/johnwatso/SwiftBot/commit/ab4ec01da1ea40678f2198288be09c0b04a951a3">ab4ec01</a></p>
+    <p class="meta">Version 1.27.3 · Build 2026100422</p>
+    <p>SwiftBot 1.27.3 improves recording playback, makes Rewind highlights more accurate, and adds profile pictures to the voice overview.</p>
+    <h2>🎬 More reliable recordings</h2>
+    <ul>
+      <li>Recordings stay visible when a folder scan or remote Mac is temporarily unavailable. Background refreshes preserve the clip you are watching.</li>
+      <li>Playback keeps using the selected file while streaming copies are prepared, preventing audio and video from breaking when a new copy becomes available. Playback failures offer an explicit retry.</li>
+    </ul>
+    <h2>💬 Better Rewind and music cards</h2>
+    <ul>
+      <li>Rewind word, phrase, and emoji highlights exclude archived bot messages. Older highlights are recovered only when complete human-message history is available.</li>
+      <li>Music cards use the shared track URL and clear listening buttons. Your chosen timezone is saved between launches.</li>
+    </ul>
+    <h2>✨ Dashboard and Sweep polish</h2>
+    <ul>
+      <li>The Overview’s Currently In Voice card now shows member avatars.</li>
+      <li>Older Sweep reports are trimmed to avoid carrying unnecessary data.</li>
+    </ul>
+    <p><strong>Release commit:</strong> <a href="https://github.com/johnwatso/SwiftBot/commit/ab4ec01">ab4ec01</a></p>
   </main>
 </body>
 </html>

@@ -23,7 +23,11 @@
     }
     h1 { margin: 0 0 6px; font-size: 30px; line-height: 1.15; }
     .meta { margin: 0 0 24px; color: #52606d; font-size: 14px; }
+    h2 { margin: 28px 0 10px; font-size: 20px; }
     p { margin: 0 0 16px; }
+    ul { margin: 0 0 16px; padding-left: 22px; }
+    li { margin: 0 0 8px; }
+    code { font: 14px ui-monospace, SFMono-Regular, Menlo, monospace; }
     a { color: #0a67a3; text-decoration: none; }
     a:hover { text-decoration: underline; }
     @media (prefers-color-scheme: dark) {
@@ -40,10 +44,15 @@
 <body>
   <main>
     <h1>SwiftBot 1.27.8</h1>
-    <p class="meta">Version 1.27.8</p>
-    <p>SwiftBot 1.27.8</p>
-<p>Co-Authored-By: Claude Opus 5.5 &lt;noreply@anthropic.com&gt;</p>
-    <p><strong>Commit:</strong> <a href="https://github.com/johnwatso/SwiftBot/commit/c8079a521408543f3e514fd7ec81a8d85f8820d1">c8079a5</a></p>
+    <p class="meta">Version 1.27.8 · Build 2026120122</p>
+    <p>SwiftBot 1.27.8 closes two SwiftMiner companion routes that could be reached through the public tunnel without signing in.</p>
+    <h2>🛡️ Locked-down companion routes</h2>
+    <ul>
+      <li>Listing server members and sending a SwiftMiner test DM now need a valid SwiftMiner signature when the request comes through the Cloudflare tunnel. Before this, anyone who could reach the tunnel could list members or make the bot DM them.</li>
+      <li>SwiftMiner on the same Mac or local network keeps working unchanged.</li>
+      <li>Test DMs only accept a numeric Discord user ID.</li>
+    </ul>
+    <p><strong>Release commit:</strong> <a href="https://github.com/johnwatso/SwiftBot/commit/c8079a5">c8079a5</a></p>
   </main>
 </body>
 </html>
