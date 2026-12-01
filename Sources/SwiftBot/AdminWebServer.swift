@@ -2904,13 +2904,19 @@ actor AdminWebServer {
             }
             return httpResponse(status: "200 OK", body: Data(plainBody.utf8))
         case ("GET", "/v1/users"):
+            guard await companionRequestAllowed(request) else {
+                return companionForbiddenResponse()
+            }
             let users = (await discordUsersProvider?() ?? [])
                 .sorted { $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending }
             return codableResponse(AdminWebDiscordUsersResponse(users: users))
         case ("POST", let path) where path.hasPrefix("/v1/users/") && path.hasSuffix("/dm/test"):
             let segments = path.split(separator: "/").map(String.init)
             // Expected: ["v1", "users", "<discordUserId>", "dm", "test"]
-            guard segments.count == 5 else {
+            guard await companionRequestAllowed(request) else {
+                return companionForbiddenResponse()
+            }
+            guard segments.count == 5, Self.isDiscordSnowflake(segments[2]) else {
                 return jsonResponse(["error": "invalid_path"], status: "400 Bad Request")
             }
             let discordUserId = segments[2]
@@ -5595,6 +5601,43 @@ actor AdminWebServer {
     /// than from this Mac or the local network. Cloudflare adds these headers
     /// to every tunnelled request and visitors can't remove them; someone on
     /// the LAN adding them only locks themselves out.
+    /// SwiftMiner's companion routes (`GET /v1/users`, `POST /v1/users/{id}/dm/test`)
+    /// list every member and make the bot DM anyone, so the internet must not
+    /// reach them. A valid SwiftMiner signature is accepted from anywhere.
+    /// Unsigned calls are accepted only on a direct connection (this Mac or the
+    /// LAN), which is how SwiftMiner reaches SwiftBot today; through the public
+    /// tunnel they are refused.
+    private func companionRequestAllowed(_ request: HTTPRequest) async -> Bool {
+        if let secret = await companionSSOConfigProvider?().secret.trimmingCharacters(in: .whitespacesAndNewlines),
+           !secret.isEmpty,
+           Self.hasValidSwiftMinerSignature(headers: request.headers, body: request.body, secret: secret) {
+            return true
+        }
+        return !isPublicTunnelRequest(request)
+    }
+
+    private func companionForbiddenResponse() -> Data {
+        jsonResponse(
+            ["error": "companion_local_only", "message": "This SwiftMiner route needs a SwiftMiner signature when called through the public address."],
+            status: "403 Forbidden"
+        )
+    }
+
+    /// Same scheme as SwiftMiner's webhooks: `v1=` + hex HMAC-SHA256 of
+    /// "<timestamp>.<body>", with the timestamp within five minutes.
+    static func hasValidSwiftMinerSignature(headers: [String: String], body: Data, secret: String, now: Date = Date()) -> Bool {
+        guard let timestamp = headers["x-swiftminer-timestamp"],
+              let signature = headers["x-swiftminer-signature"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+              let timestampValue = TimeInterval(timestamp),
+              abs(now.timeIntervalSince1970 - timestampValue) <= 300 else {
+            return false
+        }
+        let mac = HMAC<SHA256>.authenticationCode(for: Data("\(timestamp).".utf8) + body, using: SymmetricKey(data: Data(secret.utf8)))
+        let expected = "v1=" + mac.map { String(format: "%02x", $0) }.joined()
+        return Data(signature.utf8).count == Data(expected.utf8).count
+            && zip(Data(signature.utf8), Data(expected.utf8)).reduce(0) { $0 | ($1.0 ^ $1.1) } == 0
+    }
+
     private func isPublicTunnelRequest(_ request: HTTPRequest) -> Bool {
         if request.headers["cf-connecting-ip"] != nil || request.headers["cf-ray"] != nil { return true }
         guard let publicHost = passkeyOrigin().flatMap({ Self.origin(of: $0)?.host }),
@@ -6779,6 +6822,16 @@ extension AdminWebServer {
     func testProcessRequest(_ raw: Data, peerIP: String? = nil,
                             streamSender: (@Sendable (Data) async throws -> Void)? = nil) async -> Data {
         await process(raw, peerIP: peerIP, streamSender: streamSender)
+    }
+
+    func testSetSwiftMinerCompanion(
+        secret: String,
+        users: @escaping @Sendable () async -> [AdminWebDiscordUser],
+        sendDM: @escaping @Sendable (SwiftMinerDMRequest, String) async -> Bool
+    ) {
+        companionSSOConfigProvider = { (hostnames: [], secret: secret) }
+        discordUsersProvider = users
+        swiftMinerTestDMSender = sendDM
     }
 
     func testSetMediaStreamProvider(_ provider: @escaping @Sendable (String, String?, String?) async -> BinaryHTTPResponse?) {
