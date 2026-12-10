@@ -6349,10 +6349,9 @@
     }
 
     body:has(#appShell.active) #bgStream { display: none; }
-    /* One continuous workspace surface: the sidebar floats over the same
-       background as the cards instead of exposing the retired wallpaper. */
+    /* Keep the user's wallpaper visible through the signed-in workspace. */
     #appShell.active,
-    #appShell.active .content { background: var(--cv-shell-bg); }
+    #appShell.active .content { background: transparent; }
     #appShell .view {
       width: min(100%, 1500px);
       margin: 0 auto;
@@ -6364,15 +6363,6 @@
       gap: 8px;
       font-size: 21px;
       letter-spacing: -0.02em;
-    }
-    #appShell .section-sticky .section-mini-title > svg.lucide {
-      width: 26px;
-      height: 26px;
-      padding: 0;
-      border-radius: 0;
-      color: var(--cv-sidebar-accent);
-      background: transparent;
-      box-shadow: none;
     }
     #appShell .section-mini-title {
       gap: 7px;
@@ -6435,7 +6425,6 @@
       padding-bottom: 10px;
       border-bottom: 1px solid var(--cv-border-soft);
     }
-    .home-hero-avatar { display: none; }
     .home-greeting {
       font-size: 22px;
       line-height: 1.2;
@@ -6527,8 +6516,10 @@
       #appShell #overviewView > #overviewLiveRow,
       #appShell #overviewView > #overviewTopRow { margin: 0; }
       #appShell #overviewView > .ops-panel {
-        flex: 0.85 1 172px;
-        min-height: 172px;
+        /* Status tiles wrap to two columns on smaller desktops. Let their
+           content set the minimum height instead of spilling into the next card. */
+        flex: 0.85 0 auto;
+        min-height: min-content;
         display: flex;
         flex-direction: column;
       }
@@ -6537,12 +6528,15 @@
         min-height: 220px;
       }
       #appShell #overviewView > #overviewTopRow {
-        flex: 0.65 1 118px;
-        min-height: 118px;
+        flex: 0.65 0 auto;
+        min-height: min-content;
       }
-      #appShell #overviewView > .ops-panel:not(.hidden) #opsTiles { flex: 1; }
-      #appShell #overviewView > #overviewLiveRow > .overview-panel,
+      #appShell #overviewView > .ops-panel:not(.hidden) #opsTiles { flex: 1 0 auto; }
       #appShell #overviewView > #overviewTopRow > #overviewPanelUsage {
+        height: auto;
+        min-height: min-content;
+      }
+      #appShell #overviewView > #overviewLiveRow > .overview-panel {
         height: 100%;
         min-height: 0;
         display: flex;
