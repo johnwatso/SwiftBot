@@ -9,6 +9,11 @@
 
 ## Recent Engineering Log
 
+### 2026-12-11 — SwiftBot 2.0 stable release preparation
+
+- User authorized stable publication through ShipHook. Refreshed the build number to `2026121110` in Auckland time, retaining marketing version `2.0`; regenerated the project and added the visible build to the release notes. Ruru stays labelled beta and the unresolved Apple Passwords username notification is documented as a known issue.
+- Debug preflight build passed and its Info.plist matches the refreshed version/build and unchanged Sparkle feed URL/public key. Sparkle validation passed with the expected 1.27.8 prepublication feed warning. Preparation used a clean worktree based on `bb34230`, excluding untracked duplicates. ShipHook owns signing, notarization, release artifacts and the live appcast.
+
 ### 2026-12-11 — Prepare source-only GitHub push
 
 - User authorized pushing local `main` while deferring all publishing. ShipHook Developer confirms **Managed · Manual Releases**. The push-tip commit carries `[skip ci]` to suppress GitHub's automatic website deployment and `[shiphook skip]` to mark the source sync as non-release work. No ShipHook build/check/publish endpoint or release action is requested. Untracked local duplicate files are excluded from the commit and push.
