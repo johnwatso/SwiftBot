@@ -3933,9 +3933,10 @@
     #appShell .nav-heading {
       padding: 0 10px 5px;
       margin: 0;
-      font-size: 11px;
-      line-height: 14px;
+      font-size: 12px;
+      line-height: 16px;
       font-weight: 650;
+      color: var(--text);
     }
     #appShell .nav-link,
     #appShell .sidebar-action {
@@ -4347,21 +4348,14 @@
       }
     }
 
-    /* ---- Sidebar scroll edges: fade instead of a hard cut ---- */
-    @property --sidebar-fade-top { syntax: '<length>'; inherits: false; initial-value: 0px; }
-    @property --sidebar-fade-bottom { syntax: '<length>'; inherits: false; initial-value: 0px; }
+    /* Keep navigation fully opaque and avoid compositing an animated mask
+       over the frosted sidebar while its contents scroll. */
     #appShell .sidebar-scroll {
-      --sidebar-fade-top: 0px;
-      --sidebar-fade-bottom: 0px;
-      -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 var(--sidebar-fade-top), #000 calc(100% - var(--sidebar-fade-bottom)), transparent 100%);
-      mask-image: linear-gradient(to bottom, transparent 0, #000 var(--sidebar-fade-top), #000 calc(100% - var(--sidebar-fade-bottom)), transparent 100%);
-      transition: --sidebar-fade-top 0.2s ease, --sidebar-fade-bottom 0.2s ease;
+      scrollbar-width: thin;
+      scrollbar-gutter: stable;
+      animation: none;
     }
-    #appShell .sidebar-scroll.can-scroll-up { --sidebar-fade-top: 28px; }
-    #appShell .sidebar-scroll.can-scroll-down { --sidebar-fade-bottom: 40px; }
-    /* No scrollbar: the edge fades already show there's more. */
-    #appShell .sidebar-scroll { scrollbar-width: none; scrollbar-gutter: auto; }
-    #appShell .sidebar-scroll::-webkit-scrollbar { display: none; width: 0; }
+    #appShell .sidebar-scroll::-webkit-scrollbar { width: 6px; }
 
     /* ---- Overview: operational status / activity / attention ---- */
     /* At-a-glance chips under the greeting. */
@@ -5442,6 +5436,7 @@
     .ub-item-time-only { font-size: 12px; color: var(--muted); white-space: nowrap; flex: 0 0 auto; }
     @media (max-width: 640px) { .gt-score span { display: none; } }
     /* Announcement style: summary row on the page, editor in a dialog */
+    #gametrackerStyle .ub-item-sub { white-space: normal; overflow: visible; overflow-wrap: anywhere; }
     .gt-style-swatch { width: 34px; height: 34px; border-radius: 10px; flex: none; display: flex; align-items: center; justify-content: center; background: var(--gt-swatch, #f1c40f); color: #1b1b1f; }
     .gt-style-swatch svg { width: 17px; height: 17px; }
     #modalOverlay.gt-style-modal .modal { width: min(1040px, 100%); }
@@ -7252,6 +7247,14 @@
     #confirmOverlay .modal-body { padding-bottom: 18px; }
     #confirmOverlay #confirmMessage { margin: 0; font-size: 14px; color: var(--dlg-text-2); white-space: pre-line; }
     #confirmOverlay #confirmMessage:empty { display: none; }
+    /* Scrolling cards tint the wallpaper without repeatedly resampling it.
+       Keep blur on stationary chrome and dialog overlays only. */
+    #appShell .content :is(.glass, .stat-card, .settings-panel, .diagnostics-panel,
+      .overview-panel, .detail-card, .analytics-panel, .home-vital, .home-hero-search, .primary-action),
+    #appShell #overviewView :is(.stat-card, .overview-panel) {
+      backdrop-filter: none;
+      -webkit-backdrop-filter: none;
+    }
   </style>
   <script src="/assets/node-role.js" defer></script>
 </head>
@@ -7647,6 +7650,7 @@
               <div class="section-mini-title"><i class="lucide" data-lucide="gamepad-2"></i> Game Tracker</div>
               <div class="section-actions">
                 <button id="gametrackerCheckNow" class="secondary-action" type="button"><i class="lucide" data-lucide="refresh-cw"></i> Check Now</button>
+                <button id="gametrackerPostSettings" class="secondary-action" type="button"><i class="lucide" data-lucide="sliders-horizontal"></i> Post Settings</button>
                 <button id="gametrackerAddPlayer" class="primary-action" type="button"><i class="lucide" data-lucide="plus"></i> Add Player</button>
               </div>
             </div>
@@ -7657,9 +7661,9 @@
           <div id="gametrackerNotice" class="hidden gt-notices"></div>
           <div class="gt-shell">
             <div id="gametrackerConnections"></div>
+            <div id="gametrackerStyle"></div>
             <div id="gametrackerPlayers"></div>
             <div id="gametrackerAutomation"></div>
-            <div id="gametrackerStyle"></div>
             <div id="gametrackerHistory"></div>
           </div>
         </section>
@@ -14357,6 +14361,7 @@
       };
       addButton.disabled = readOnly;
       addButton.onclick = () => openGameTrackerPlayerEditor(null);
+      document.getElementById('gametrackerPostSettings').onclick = () => openGameTrackerStyleEditor();
 
       const features = [data.dailyCheckEnabled ? 'Daily check' : null, data.sessionTrackingEnabled ? 'Play sessions' : null].filter(Boolean).join(' + ') || 'Nothing turned on';
       metrics.innerHTML = [
@@ -14731,7 +14736,8 @@
               <button class="ub-item-main" type="button" id="gtStyleOpen">
                 <span class="gt-style-swatch" style="--gt-swatch:${escapeHTML(swatch)};" aria-hidden="true"><i class="lucide" data-lucide="${style.layout === 'minimal' ? 'align-left' : 'panels-top-left'}"></i></span>
                 <span class="ub-item-text">
-                  <span class="ub-item-title">Discord post style</span>
+                  <span class="ub-item-title">Rank updates &amp; play-session posts</span>
+                  <span class="ub-item-sub">Layout, grouped rank updates, shared stats and custom text.</span>
                   <span class="ub-item-sub">${escapeHTML(gameTrackerStyleSummary(style))}</span>
                 </span>
                 <i class="lucide ub-item-chevron" data-lucide="chevron-right"></i>
@@ -14758,7 +14764,7 @@
       let preview = data.stylePreview || {};
       let previewSeq = 0;
 
-      showModal('Discord post style', '<div id="gtStyleBody" class="gt-style-editor"></div>', `
+      showModal('Game Tracker post settings', '<div id="gtStyleBody" class="gt-style-editor"></div>', `
         <div class="modal-footer-start">
           <button id="gtSendTest" class="secondary-action" type="button" ${testable.length && !readOnly ? '' : 'disabled'}
             title="${testable.length ? 'Posts both samples, in this style, to the player’s channel' : 'Add a player with a channel first'}"><i class="lucide" data-lucide="send"></i> Send test</button>
@@ -14814,7 +14820,11 @@
         body.innerHTML = `
           <div>
             ${section('palette', 'Look',
-              row('Layout', seg('layout', draft.layout, GT_LAYOUTS))
+              row('Layout', seg('layout', draft.layout, GT_LAYOUTS)
+                + `<div class="ub-help">${card
+                  ? 'One card per player, grouped into messages of up to 10 cards.'
+                  : minimal ? 'A short text update listing the players whose ranks changed.'
+                  : 'One combined rank-update card listing all players whose ranks changed.'} Changes are grouped by game and channel within the same check; players do not need to have played together.</div>`)
               + (minimal ? '' : row('Accent', `<div class="gt-color">${seg('accent', draft.accent, { rank: 'League', direction: 'Up / Down', custom: 'Custom' })}
                   ${draft.accent === 'custom' ? `<input type="color" data-color value="${escapeHTML(draft.customColor)}" aria-label="Custom colour" ${off}>` : ''}</div>`)))}
             ${section('bell-ring', 'Post when these change',
@@ -21026,21 +21036,6 @@
       });
     }
     colorSidebarIcons();
-
-    // Fade the sidebar list's top/bottom edge only while there is more to
-    // scroll in that direction.
-    (() => {
-      const list = document.querySelector('#sidebar .sidebar-scroll');
-      if (!list) return;
-      const update = () => {
-        const max = list.scrollHeight - list.clientHeight;
-        list.classList.toggle('can-scroll-up', list.scrollTop > 1);
-        list.classList.toggle('can-scroll-down', list.scrollTop < max - 1);
-      };
-      list.addEventListener('scroll', update, { passive: true });
-      new ResizeObserver(update).observe(list);
-      update();
-    })();
 
     function updateHomeGreeting() {
       const greeting = document.getElementById('homeGreeting');

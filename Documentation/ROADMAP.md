@@ -11,6 +11,10 @@
 
 ### 2026-12-11 — Restore WebUI appearance after 2.0
 
+- Follow-up: removed animated sidebar scroll masks and the sidebar entrance effect; restored a visible thin scrollbar and stronger 12pt theme-aware section headings. Scrolling workspace cards and buttons now tint the wallpaper without moving backdrop-blur layers; stationary sidebar/dialog glass remains. These changes address suspected compositor seams; transient artifacts on the user's Safari still need confirmation on that device.
+- Made Game Tracker post settings discoverable with a header button and an Announcements row above the player list. Added layout-specific explanations, including Compact's combined rank card and the same-check/game/channel grouping rule. No rank grouping or saved settings behavior changed.
+- Validation: local Game Tracker and Recordings page/sidebar scrolling, light/dark heading colours, narrow-screen shortcut placement, and the Compact dialog explanation checked in-browser. Confirmed no sidebar mask or visible workspace backdrop-filter layers. Inline JavaScript syntax and whitespace checks pass; no push or publishing.
+
 - Compared `v2.0` with `v1.27.8` after reports of missing theme colours, profile picture, and artifacts. Restored the selected wallpaper behind the workspace, the coloured page-header icon tiles, and the Overview profile picture hidden by the operator-density overrides.
 - Follow-up on dark Overview cards: removed 2.0's workspace-fill override so cards again use the existing theme surfaces (8% white in dark mode, verified in the browser). Preserves wallpaper tint and restores separation from the background.
 - Fixed desktop Overview status and weekly-usage cards being forced below their content height. Reproduced status rows painting beneath the following cards at the two-column desktop breakpoint; the panels now use their content height while live lists retain their scrolling behavior.
