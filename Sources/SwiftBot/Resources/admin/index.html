@@ -6335,19 +6335,6 @@
        quieter and more compact: it should read as an administration console,
        not a collection of individually decorated landing-page sections.
     */
-    #appShell.active {
-      --ops-workspace-surface: rgba(255, 255, 255, 0.055);
-      --cv-glass-bg: var(--ops-workspace-surface);
-    }
-    html[data-theme="light"] #appShell.active {
-      --ops-workspace-surface: rgba(255, 255, 255, 0.82);
-    }
-    @media (prefers-color-scheme: light) {
-      html:not([data-theme]) #appShell.active {
-        --ops-workspace-surface: rgba(255, 255, 255, 0.82);
-      }
-    }
-
     body:has(#appShell.active) #bgStream { display: none; }
     /* Keep the user's wallpaper visible through the signed-in workspace. */
     #appShell.active,

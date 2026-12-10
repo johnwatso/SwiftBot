@@ -12,6 +12,7 @@
 ### 2026-12-11 — Restore WebUI appearance after 2.0
 
 - Compared `v2.0` with `v1.27.8` after reports of missing theme colours, profile picture, and artifacts. Restored the selected wallpaper behind the workspace, the coloured page-header icon tiles, and the Overview profile picture hidden by the operator-density overrides.
+- Follow-up on dark Overview cards: removed 2.0's workspace-fill override so cards again use the existing theme surfaces (8% white in dark mode, verified in the browser). Preserves wallpaper tint and restores separation from the background.
 - Fixed desktop Overview status and weekly-usage cards being forced below their content height. Reproduced status rows painting beneath the following cards at the two-column desktop breakpoint; the panels now use their content height while live lists retain their scrolling behavior.
 - Checked the local fixture preview in light/system and dark themes, Aurora and Forest wallpapers, Blue and Pink accents, and a narrow viewport. Confirmed the avatar loads, workspace stays transparent, status cards do not overlap, and weekly usage has no internal overflow. Inline JavaScript syntax and whitespace checks pass. Changes remain local on `codex/webui-theme-regressions`; no release metadata or publication changed. Other reported artifacts still need matching to the user's examples.
 
