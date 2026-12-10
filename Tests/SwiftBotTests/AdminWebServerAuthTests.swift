@@ -569,6 +569,59 @@ final class AdminWebServerAuthTests: XCTestCase {
         XCTAssertEqual(statusCode(from: response), 401)
     }
 
+    func testMediaTokenDoesNotCarryTheSessionCookie() async {
+        // Media URLs end up in history and logs; decoding one must not yield
+        // a value that works as `swiftbot_admin_session`.
+        let server = AdminWebServer()
+        let session = await server.testSeedSession()
+        let token = await server.testMintMediaAccessToken(sessionID: session.id)
+        let encodedPayload = String(token.split(separator: ".", maxSplits: 1)[0])
+        var base64 = encodedPayload.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        while base64.count % 4 != 0 { base64 += "=" }
+        let payload = Data(base64Encoded: base64).flatMap { String(data: $0, encoding: .utf8) } ?? ""
+        XCTAssertFalse(payload.isEmpty)
+        XCTAssertFalse(payload.contains(session.id), "The media token payload must not contain the session ID")
+        XCTAssertFalse(token.contains(session.id))
+    }
+
+    // MARK: - Anonymous sign-in budgets
+
+    func testDiscordSignInStartsAreLimitedPerTunnelVisitor() async {
+        // Every tunnel visitor arrives from 127.0.0.1; the limit must follow
+        // the real client so one visitor can't fill the state table or lock
+        // others out.
+        let server = AdminWebServer()
+        await server.testConfigureSignIn(publicBaseURL: "https://bot.example.com", discordClient: true)
+        func start(_ client: String) async -> Int {
+            let response = await server.testProcessRequest(
+                rawRequest("GET", "/auth/discord/login", host: "bot.example.com", extraHeaders: ["CF-Connecting-IP: \(client)", "CF-Ray: test"]),
+                peerIP: "127.0.0.1")
+            return statusCode(from: response)
+        }
+        for _ in 0..<30 {
+            let status = await start("203.0.113.7")
+            XCTAssertEqual(status, 302)
+        }
+        let flooded = await start("203.0.113.7")
+        XCTAssertEqual(flooded, 429, "One visitor must not start unlimited sign-ins")
+        let other = await start("198.51.100.9")
+        XCTAssertEqual(other, 302, "Another visitor behind the same tunnel must still be able to sign in")
+    }
+
+    func testForwardedClientHeaderIsIgnoredFromNonLoopbackPeers() async {
+        // A direct LAN client can't dodge the limit by rotating CF-Connecting-IP.
+        let server = AdminWebServer()
+        await server.testConfigureSignIn(publicBaseURL: "https://bot.example.com", discordClient: true)
+        var last = 0
+        for index in 0..<31 {
+            let response = await server.testProcessRequest(
+                rawRequest("GET", "/auth/discord/login", host: "bot.example.com", extraHeaders: ["CF-Connecting-IP: 203.0.113.\(index)"]),
+                peerIP: "192.168.1.20")
+            last = statusCode(from: response)
+        }
+        XCTAssertEqual(last, 429)
+    }
+
     // MARK: - Login rate limiting
 
     func testLocalLoginLocksOutAfterRepeatedFailures() async {

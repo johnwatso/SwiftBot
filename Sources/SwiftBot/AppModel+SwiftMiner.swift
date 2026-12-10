@@ -1034,7 +1034,10 @@ extension AppModel {
 
     func validateSwiftMinerSignature(headers: [String: String], body: Data) -> Bool {
         let secret = settings.swiftMiner.webhookSecret.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !secret.isEmpty else { return true }
+        // Fail closed: this route is reachable through the public tunnel and
+        // makes the bot DM users and post campaign announcements. Without a
+        // pairing secret there is nothing to check a sender against.
+        guard !secret.isEmpty else { return false }
         guard let timestamp = headers["x-swiftminer-timestamp"],
               let signature = headers["x-swiftminer-signature"]?.trimmingCharacters(in: .whitespacesAndNewlines),
               let timestampValue = TimeInterval(timestamp),
@@ -1046,7 +1049,10 @@ extension AppModel {
         let expected = HMAC<SHA256>.authenticationCode(for: signed, using: key)
             .map { String(format: "%02x", $0) }
             .joined()
-        return signature == "v1=\(expected)"
+        let provided = Array(signature.utf8)
+        let wanted = Array("v1=\(expected)".utf8)
+        guard provided.count == wanted.count else { return false }
+        return zip(provided, wanted).reduce(0) { $0 | ($1.0 ^ $1.1) } == 0
     }
 
     private func relativeTimeText(for date: Date) -> String {
