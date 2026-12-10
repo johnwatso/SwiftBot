@@ -9,6 +9,11 @@
 
 ## Recent Engineering Log
 
+### 2026-12-11 — Retry stable publication with generated release notes
+
+- ShipHook job `433EE204` archived, signed, notarized (Apple Accepted), and stapled build `2026121110`, then failed before release creation because its publisher copied `docs/release-notes/2.0.html` onto itself. No 2.0 GitHub release was created.
+- At the user's suggestion, removed the versioned notes source so ShipHook can use its supported commit-message fallback. The original HTML remains in `cfc83af`; the complete curated text, including Ruru beta and the known Apple Passwords notification, is carried in the retry release commit. ShipHook will recreate the published HTML and appcast. Build remains `2026121111` for this hour's retry.
+
 ### 2026-12-11 — SwiftBot 2.0 stable release preparation
 
 - User authorized stable publication through ShipHook. Refreshed the build number to `2026121110` in Auckland time, retaining marketing version `2.0`; regenerated the project and added the visible build to the release notes. Ruru stays labelled beta and the unresolved Apple Passwords username notification is documented as a known issue.
