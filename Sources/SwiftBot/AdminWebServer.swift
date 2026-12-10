@@ -3347,7 +3347,7 @@ actor AdminWebServer {
                 let patch = try decoder.decode(AdminWebAutomationRulePatch.self, from: request.body)
                 try patch.validate()
                 guard await upsertAutomation?(patch.rule) == true else {
-                    return jsonResponse(["error": "upsert_failed"], status: "400 Bad Request")
+                    return jsonResponse(["error": "upsert_failed", "message": "Couldn’t save the automation. Check that Keychain is unlocked, then try again."], status: "400 Bad Request")
                 }
                 return jsonResponse(["ok": true])
             } catch {
@@ -6977,16 +6977,6 @@ extension AdminWebServer {
             testListener.start(queue: DispatchQueue.global(qos: .utility))
         }
         return URL(string: "http://127.0.0.1:\(port)")!
-    }
-
-    func testSetSwiftMinerCompanion(
-        secret: String,
-        users: @escaping @Sendable () async -> [AdminWebDiscordUser],
-        sendDM: @escaping @Sendable (SwiftMinerDMRequest, String) async -> Bool
-    ) {
-        companionSSOConfigProvider = { (hostnames: [], secret: secret) }
-        discordUsersProvider = users
-        swiftMinerTestDMSender = sendDM
     }
 
     /// Mints a media access token exactly as `GET /api/media/access-token` does.

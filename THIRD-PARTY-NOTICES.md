@@ -6,7 +6,7 @@ reproduced here to satisfy the attribution terms those licenses require.
 
 This file is generated — edit `scripts/generate_third_party_notices.py` and re-run it
 rather than editing this file by hand. Package versions reflect the pins in
-`SwiftBot.xcodeproj/.../Package.resolved` as of 2026-11-05.
+`SwiftBot.xcodeproj/.../Package.resolved` as of 2026-12-11.
 
 SwiftBot's own license is in [LICENSE](LICENSE).
 
@@ -1145,7 +1145,7 @@ SOFTWARE.
 
 ## cloudflared
 
-* Version: `2026.10.7`
+* Version: `2026.12.0`
 * Upstream: https://github.com/cloudflare/cloudflared
 * Used for: Cloudflare Tunnel connector for the WebUI's public address. Bundled as Cloudflare's unmodified release binary.
 

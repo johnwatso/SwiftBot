@@ -1933,7 +1933,6 @@ extension AppModel {
                 guard let model = self else { return false }
                 return await MainActor.run {
                     model.applyAutomationUpsert(rule)
-                    return true
                 }
             },
             deleteAutomation: { [weak self] id in

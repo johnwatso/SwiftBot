@@ -937,7 +937,11 @@ actor RewindStore {
     }
 
     func isExcludedFromBackup() -> Bool {
-        (try? rootURL.resourceValues(forKeys: [.isExcludedFromBackupKey]))?.isExcludedFromBackup ?? false
+        // URL resource values can stay cached until the run loop advances.
+        // A read immediately after changing the flag must see the disk value.
+        var url = rootURL
+        url.removeCachedResourceValue(forKey: .isExcludedFromBackupKey)
+        return (try? url.resourceValues(forKeys: [.isExcludedFromBackupKey]))?.isExcludedFromBackup ?? false
     }
 
     // MARK: - File permissions

@@ -57,6 +57,41 @@ final class MeshSnapshotTests: XCTestCase {
         XCTAssertEqual(identity.clusterNodeName, "Backup Mac")
     }
 
+    func testUnmigratedWebhookSecretsCannotBeExportedOrImported() async throws {
+        let folder = try directory()
+        let source = ConfigStore(folderURL: folder)
+        try await source.save(BotSettings())
+        let cleanValue = await source.exportMeshSyncedFiles(excludingFileNames: [], leaderTerm: 2)
+        let clean = try JSONDecoder().decode(MeshSyncedFilesPayload.self, from: XCTUnwrap(cleanValue))
+        let rule = Automations.Rule(name: "Legacy webhook", trigger: .init(kind: .messageCreated), steps: [
+            .init(kind: .webhook, webhookUrl: "https://hooks.example.com/legacy-secret")
+        ])
+        let event = SwiftBotEvent.message(.init(guildId: "g", userId: "u", username: "tester", channelId: "c",
+            messageId: "m", content: "test", isDirectMessage: false, authorIsBot: false))
+        let files = [
+            "automations.json": try JSONEncoder().encode([rule]),
+            AutomationExecutionJournal.fileName: try JSONEncoder().encode([AutomationExecutionCheckpoint(id: "legacy", rule: rule, event: event)])
+        ]
+        for (name, data) in files {
+            let url = folder.appendingPathComponent(name)
+            try data.write(to: url)
+            let exported = await source.exportMeshSyncedFiles(excludingFileNames: [], leaderTerm: 2)
+            XCTAssertNil(exported, "Do not replicate a legacy file whose Keychain migration has not succeeded")
+
+            let targetFolder = try directory()
+            let target = ConfigStore(folderURL: targetFolder)
+            let injected = MeshSyncedFilesPayload(generatedAt: Date(),
+                files: clean.files + [MeshSyncedFile(fileName: name, base64Data: data.base64EncodedString())],
+                leaderTerm: 2, revision: clean.revision,
+                deletedFileNames: (clean.deletedFileNames ?? []).filter { $0 != name })
+            let imported = await target.importMeshSnapshot(try JSONEncoder().encode(injected), minimumLeaderTerm: 2)
+            XCTAssertFalse(imported.accepted)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: targetFolder.appendingPathComponent(name).path))
+            XCTAssertEqual(try Data(contentsOf: url), data, "Preserve the original for a local migration retry")
+            try FileManager.default.removeItem(at: url)
+        }
+    }
+
     func testStaleAndConflictingSnapshotsCannotOverwriteState() async throws {
         let source = ConfigStore(folderURL: try directory())
         let target = ConfigStore(folderURL: try directory())

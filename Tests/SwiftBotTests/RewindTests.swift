@@ -1,6 +1,15 @@
 import XCTest
 @testable import SwiftBot
 
+private extension RewindStore {
+    func backupFlagsAfterSequentialToggles() -> [Bool] {
+        [true, false, true, false].map { flag in
+            setBackupExclusion(flag)
+            return isExcludedFromBackup()
+        }
+    }
+}
+
 final class RewindTests: XCTestCase {
     // MARK: - Tokenizer
 
@@ -559,6 +568,12 @@ final class RewindTests: XCTestCase {
         await store.setBackupExclusion(false)
         let included = await store.isExcludedFromBackup()
         XCTAssertFalse(included)
+    }
+
+    func testBackupExclusionChangesAreVisibleWithinOneActorTurn() async {
+        let store = RewindStore(rootURL: makeDirectory())
+        let flags = await store.backupFlagsAfterSequentialToggles()
+        XCTAssertEqual(flags, [true, false, true, false])
     }
 
     func testBackupExclusionCreatesTheArchiveFolderIfMissing() async {

@@ -35,6 +35,7 @@ actor AutomationService {
         let moveMember: @Sendable (_ guildId: String, _ userId: String, _ channelId: String, _ token: String) async throws -> Void
         let sendWebhook: @Sendable (_ url: String, _ content: String) async throws -> Void
         var resolveWebhookURL: @Sendable (_ credentialId: String) -> String? = { AutomationWebhookVault.url(for: $0) }
+        var sealWebhookRule: @Sendable (Automations.Rule) throws -> Automations.Rule = { try AutomationWebhookVault.seal($0) }
         let resolveChannelName: @Sendable (_ guildId: String, _ channelId: String) async -> String
         let resolveGuildName: @Sendable (_ guildId: String) async -> String?
         let log: @Sendable (_ message: String) -> Void
@@ -353,8 +354,12 @@ actor AutomationService {
         if let checkpoint = journal.records[id] { await executeCheckpoint(checkpoint, token: token); return }
         guard token != nil, !paused, memoryReadable, await dependencies.canExecute() else { return }
         if let checkpoint = journal.records[id] { await executeCheckpoint(checkpoint, token: token); return }
-        let checkpoint = AutomationExecutionCheckpoint(id: id, rule: AutomationWebhookVault.seal(rule), event: event)
-        await executeCheckpoint(checkpoint, token: token)
+        do {
+            let sealed = try dependencies.sealWebhookRule(rule)
+            try AutomationWebhookVault.requireSealed([sealed])
+            let checkpoint = AutomationExecutionCheckpoint(id: id, rule: sealed, event: event)
+            await executeCheckpoint(checkpoint, token: token)
+        } catch { dependencies.log("Automation paused: " + error.localizedDescription) }
     }
 
     /// Continues a journaled run from its latest saved state once any run
@@ -1350,7 +1355,7 @@ extension AutomationService {
             let id = rule.id + ":" + (payload.occurrenceId ?? payload.messageId)
             do {
                 if journal.records[id] == nil {
-                    try journal.save(AutomationExecutionCheckpoint(id: id, rule: AutomationWebhookVault.seal(rule), event: event))
+                    try journal.save(AutomationExecutionCheckpoint(id: id, rule: dependencies.sealWebhookRule(rule), event: event))
                 }
                 var updated = memory
                 updated.scheduleCursors[cursorKey] = due

@@ -676,9 +676,11 @@ enum MeshSnapshotDisk {
         try validateJSON(data)
         switch name {
         case "automations.json":
-            _ = try JSONDecoder().decode([Automations.Rule].self, from: data)
+            let rules = try JSONDecoder().decode([Automations.Rule].self, from: data)
+            try AutomationWebhookVault.requireSealed(rules)
         case AutomationExecutionJournal.fileName:
             let records = try JSONDecoder().decode([AutomationExecutionCheckpoint].self, from: data)
+            try AutomationWebhookVault.requireSealed(records.map(\.rule))
             guard records.count <= 1000, Set(records.map(\.id)).count == records.count,
                   records.allSatisfy({ $0.nextStep >= 0 && $0.nextStep <= $0.rule.steps.count }) else {
                 throw CocoaError(.fileReadCorruptFile)

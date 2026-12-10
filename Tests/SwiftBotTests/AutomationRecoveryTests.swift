@@ -15,9 +15,10 @@ final class AutomationRecoveryTests: XCTestCase {
         webhooks: Recorder? = nil,
         canExecute: @escaping @Sendable () async -> Bool = { true },
         ruleValid: @escaping @Sendable (Automations.Rule) async -> Bool = { _ in true },
-        eventValid: @escaping @Sendable (Automations.Trigger, String, String) async -> Bool = { _, _, _ in true }
+        eventValid: @escaping @Sendable (Automations.Trigger, String, String) async -> Bool = { _, _, _ in true },
+        sealWebhookRule: @escaping @Sendable (Automations.Rule) throws -> Automations.Rule = { try AutomationWebhookVault.seal($0) }
     ) -> AutomationService {
-        let deps = AutomationService.Dependencies(
+        var deps = AutomationService.Dependencies(
             canExecute: canExecute, scheduledRuleStillValid: ruleValid, scheduledEventStillValid: eventValid,
             sendMessage: { _, _, _ in
                 if failingSend { throw NSError(domain: "Test", code: 403) }
@@ -30,6 +31,7 @@ final class AutomationRecoveryTests: XCTestCase {
             resolveChannelName: { _, _ in "general" }, resolveGuildName: { _ in "guild" }, log: { _ in },
             recordAutomationRun: { _, _, _, _, _, _ in }
         )
+        deps.sealWebhookRule = sealWebhookRule
         return AutomationService(aiService: DiscordAIService(), dependencies: deps, journalURL: url)
     }
     private func rule(delay: Int = 0) -> Automations.Rule {
@@ -428,6 +430,138 @@ final class AutomationRecoveryTests: XCTestCase {
     }
 
     // MARK: - Webhook credentials
+
+    private func webhookRule(_ suffix: String = "blocked-secret") -> Automations.Rule {
+        Automations.Rule(id: "hook", name: "Forward", trigger: .init(kind: .messageCreated), steps: [
+            .init(id: "post", kind: .webhook, webhookUrl: "https://hooks.example.com/" + suffix, webhookContent: "{message}")
+        ])
+    }
+
+    private nonisolated static func refuseWebhookStorage(_ rule: Automations.Rule) throws -> Automations.Rule {
+        try AutomationWebhookVault.seal(rule, save: { _, _ in false })
+    }
+
+    func testFailedWebhookKeychainWritePreservesExistingRuleAndCredential() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("automations.json")
+        let store = AutomationStore(fileURL: file, sealRule: { rule in
+            if rule.steps.contains(where: { $0.webhookUrl?.hasSuffix("blocked-secret") == true }) {
+                return try Self.refuseWebhookStorage(rule)
+            }
+            return try AutomationWebhookVault.seal(rule)
+        })
+        XCTAssertTrue(store.upsert(webhookRule("existing-secret")))
+        let savedOK = await store.saveNow()
+        XCTAssertTrue(savedOK)
+        let previous = try XCTUnwrap(store.rules.first)
+        let credential = try XCTUnwrap(previous.steps.first?.webhookCredentialId)
+        let originalFile = try Data(contentsOf: file)
+
+        XCTAssertFalse(store.upsert(webhookRule()))
+        XCTAssertEqual(store.rules, [previous])
+        XCTAssertEqual(try Data(contentsOf: file), originalFile)
+        XCTAssertEqual(AutomationWebhookVault.url(for: credential), "https://hooks.example.com/existing-secret")
+        let savedAgain = await store.saveNow()
+        XCTAssertTrue(savedAgain)
+        XCTAssertFalse(try String(contentsOf: file, encoding: .utf8).contains("blocked-secret"))
+        store.remove(id: previous.id)
+    }
+
+    func testFailedLegacyWebhookMigrationPreservesFileAndBlocksEditsUntilRetry() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("automations.json")
+        let original = try JSONEncoder().encode([webhookRule()])
+        try original.write(to: file)
+        let store = AutomationStore(fileURL: file, sealRule: Self.refuseWebhookStorage)
+        store.load()
+        XCTAssertTrue(store.hasLoadFailure)
+        XCTAssertTrue(store.rules.isEmpty)
+        XCTAssertFalse(store.upsert(rule()))
+        store.remove(id: "hook")
+        store.toggleEnabled(id: "hook")
+        let saved = await store.saveNow()
+        XCTAssertFalse(saved)
+        XCTAssertEqual(try Data(contentsOf: file), original)
+        XCTAssertThrowsError(try MeshSnapshotDisk.validateFile(original, named: "automations.json"))
+
+        let retry = AutomationStore(fileURL: file)
+        retry.load()
+        XCTAssertFalse(retry.hasLoadFailure)
+        XCTAssertEqual(retry.rules.count, 1)
+        XCTAssertFalse(try String(contentsOf: file, encoding: .utf8).contains("blocked-secret"))
+        XCTAssertNoThrow(try MeshSnapshotDisk.validateFile(Data(contentsOf: file), named: "automations.json"))
+        retry.remove(id: "hook")
+    }
+
+    func testFailedJournalWebhookSaveDoesNotCreateAFileOrCheckpoint() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        var journal = AutomationExecutionJournal(fileURL: file, sealRule: Self.refuseWebhookStorage)
+        let checkpoint = AutomationExecutionCheckpoint(id: "failed", rule: webhookRule(), event: event)
+        XCTAssertThrowsError(try journal.save(checkpoint))
+        XCTAssertTrue(journal.records.isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+    }
+
+    func testFailedLegacyJournalMigrationCannotExecuteSaveOrReplicatePlaintext() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let checkpoint = AutomationExecutionCheckpoint(id: "legacy", rule: webhookRule(), event: event)
+        let original = try JSONEncoder().encode([checkpoint])
+        try original.write(to: file)
+        var journal = AutomationExecutionJournal(fileURL: file, sealRule: Self.refuseWebhookStorage)
+        XCTAssertFalse(journal.isReadable)
+        XCTAssertTrue(journal.records.isEmpty)
+        XCTAssertThrowsError(try journal.save(checkpoint))
+        XCTAssertEqual(try Data(contentsOf: file), original)
+        XCTAssertThrowsError(try MeshSnapshotDisk.validateFile(original, named: AutomationExecutionJournal.fileName))
+
+        let retry = AutomationExecutionJournal(fileURL: file)
+        XCTAssertTrue(retry.isReadable)
+        XCTAssertNotNil(retry.records["legacy"])
+        XCTAssertNoThrow(try MeshSnapshotDisk.validateFile(Data(contentsOf: file), named: AutomationExecutionJournal.fileName))
+        AutomationWebhookVault.deleteUnreferenced(previous: retry.records.values.map(\.rule), current: [])
+    }
+
+    func testKeychainFailurePreventsAllEffectsAndScheduleAdmission() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let counter = Counter()
+        let hooks = Recorder()
+        let file = folder.appendingPathComponent(AutomationExecutionJournal.fileName)
+        let service = engine(counter: counter, url: file, webhooks: hooks, sealWebhookRule: Self.refuseWebhookStorage)
+        var hook = webhookRule()
+        hook.steps.insert(.init(id: "send-first", kind: .sendMessage, content: "Must not send"), at: 0)
+        await service.execute(rule: hook, event: event, token: "test")
+        let now = Date()
+        hook.trigger = .init(kind: .schedule, guildId: "g", schedule: .init(
+            startAt: ISO8601DateFormatter().string(from: now), timeZone: "Pacific/Auckland", repeatKind: .once))
+        await service.runScheduledRules([hook], events: [], token: "test", now: now)
+        let sends = await counter.value
+        let posted = await hooks.values
+        XCTAssertEqual(sends, 0)
+        XCTAssertTrue(posted.isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: AutomationMemory.url(for: file).path))
+    }
+
+    func testPartiallyStoredWebhookCredentialsAreRolledBackOnFailure() {
+        var hook = webhookRule("first-secret")
+        hook.steps.append(.init(id: "second", kind: .webhook, webhookUrl: "https://hooks.example.com/blocked-secret"))
+        var created: [String] = []
+        XCTAssertThrowsError(try AutomationWebhookVault.seal(hook, save: { url, id in
+            guard !url.hasSuffix("blocked-secret") else { return false }
+            created.append(id)
+            return AutomationWebhookVault.store(url, id: id)
+        }))
+        XCTAssertEqual(created.count, 1)
+        for id in created { XCTAssertNil(AutomationWebhookVault.url(for: id)) }
+    }
 
     func testWebhookURLsStayInTheKeychain() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

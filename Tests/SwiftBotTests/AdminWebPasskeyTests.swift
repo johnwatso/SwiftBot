@@ -97,6 +97,32 @@ final class AdminWebPasskeyTests: XCTestCase {
             "response": ["clientDataJSON": base64(client), "authenticatorData": base64(auth), "signature": base64(try key.signature(for: signed).derRepresentation), "userHandle": base64(Data(userID.utf8))]]
     }
 
+    func testPasskeysBelongToSwiftBotRatherThanDiscord() async throws {
+        let (server, session) = await setup()
+        let registration = try await send(server, "register/options", session: session)
+        XCTAssertEqual(registration.status, 200)
+        let creation = try XCTUnwrap(registration.body["publicKey"] as? [String: Any])
+        let relyingParty = try XCTUnwrap(creation["rp"] as? [String: Any])
+        XCTAssertEqual(relyingParty["id"] as? String, "swiftbot.example.com")
+        XCTAssertEqual(relyingParty["name"] as? String, "SwiftBot")
+
+        let options = try await send(server, "login/options")
+        let authentication = try XCTUnwrap(options.body["publicKey"] as? [String: Any])
+        XCTAssertEqual(authentication["rpId"] as? String, "swiftbot.example.com")
+
+        // Even a correctly signed assertion from Discord's origin must not
+        // authenticate to SwiftBot. The two sites' passkeys are independent.
+        let key = P256.Signing.PrivateKey()
+        try await enroll(server, session: session, key: key)
+        let login = try await send(server, "login/options")
+        let ceremony = try XCTUnwrap(login.body["ceremony"] as? String)
+        let publicKey = try XCTUnwrap(login.body["publicKey"] as? [String: Any])
+        let credential = try assertion(key: key, challenge: XCTUnwrap(publicKey["challenge"] as? String), origin: "https://discord.com")
+        let refused = try await send(server, "login/finish", body: ["ceremony": ceremony, "credential": credential], ceremony: ceremony)
+        XCTAssertEqual(refused.status, 400)
+        XCTAssertFalse(refused.headers.contains("swiftbot_admin_session="))
+    }
+
     func testSignedEnrollmentLoginAndReplayRejection() async throws {
         let (server, session) = await setup()
         let key = P256.Signing.PrivateKey()

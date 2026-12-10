@@ -136,8 +136,9 @@ extension AppModel {
             } catch {
                 return MeshConfigMutationResponse(applied: false, reason: "Invalid automation: \(error.localizedDescription)")
             }
-            automationStore.upsert(rule)
-            await automationStore.saveNow()   // flush the 500ms debounce now
+            guard automationStore.upsert(rule), await automationStore.saveNow() else {
+                return MeshConfigMutationResponse(applied: false, reason: "Couldn’t save the automation or its Keychain credential")
+            }
             await notifyConfigFilesChangedIfLeader()
             return MeshConfigMutationResponse(applied: true, reason: nil)
         case .automationDeleteRule(let id):
@@ -219,12 +220,13 @@ extension AppModel {
     /// Automation edit entry points used by the GUI (native + web). On a
     /// Failover these forward to the Primary; otherwise they apply locally.
     @MainActor
-    func applyAutomationUpsert(_ rule: Automations.Rule) {
+    @discardableResult
+    func applyAutomationUpsert(_ rule: Automations.Rule) -> Bool {
         if forwardsConfigEditsToPrimary {
             forwardConfigMutationToPrimary(.automationUpsertRule(rule))
-            return
+            return true
         }
-        automationStore.upsert(rule)
+        return automationStore.upsert(rule)
     }
 
     @MainActor

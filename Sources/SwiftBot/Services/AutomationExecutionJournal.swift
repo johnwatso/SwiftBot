@@ -25,10 +25,12 @@ struct AutomationExecutionCheckpoint: Codable, Sendable {
 struct AutomationExecutionJournal {
     static let fileName = "automation-executions.json"
     let fileURL: URL?
+    private let sealRule: @Sendable (Automations.Rule) throws -> Automations.Rule
     private(set) var records: [String: AutomationExecutionCheckpoint] = [:]
 
-    init(fileURL: URL?) {
+    init(fileURL: URL?, sealRule: @escaping @Sendable (Automations.Rule) throws -> Automations.Rule = { try AutomationWebhookVault.seal($0) }) {
         self.fileURL = fileURL
+        self.sealRule = sealRule
         reload()
     }
 
@@ -45,10 +47,12 @@ struct AutomationExecutionJournal {
             // Journals written before webhook URLs moved to the Keychain.
             if values.contains(where: \.hasInlineWebhookURL) {
                 for (id, record) in records where record.hasInlineWebhookURL {
-                    records[id]?.rule = AutomationWebhookVault.seal(record.rule)
+                    let sealed = try sealRule(record.rule)
+                    records[id]?.rule = sealed
                 }
-                // A failed rewrite leaves the old file until the next save.
-                try? writeRecords(records)
+                // A failed migration preserves the old file and blocks use
+                // until reload succeeds, rather than propagating plaintext.
+                try writeRecords(records)
             }
             for id in Array(records.keys) where records[id]?.inFlightStep != nil {
                 records[id]?.needsReview = true
@@ -68,7 +72,7 @@ struct AutomationExecutionJournal {
         updated.updatedAt = Date()
         // Callers seal the rule when they create a checkpoint; this keeps a
         // URL off disk if one ever reaches here inline.
-        if updated.hasInlineWebhookURL { updated.rule = AutomationWebhookVault.seal(updated.rule) }
+        if updated.hasInlineWebhookURL { updated.rule = try sealRule(updated.rule) }
         var copy = records
         copy[updated.id] = updated
         let expired = Date().addingTimeInterval(-7 * 24 * 60 * 60)
@@ -84,6 +88,7 @@ struct AutomationExecutionJournal {
     }
 
     private func writeRecords(_ values: [String: AutomationExecutionCheckpoint]) throws {
+        try AutomationWebhookVault.requireSealed(values.values.map(\.rule))
         guard let fileURL else { return }
         try FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         try JSONEncoder().encode(Array(values.values).sorted { $0.id < $1.id }).write(to: fileURL, options: .atomic)
