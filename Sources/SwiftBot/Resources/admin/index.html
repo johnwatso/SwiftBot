@@ -664,18 +664,22 @@
       color: var(--home-text); background: color-mix(in srgb, #ff9f0a 14%, transparent); border: 1px solid color-mix(in srgb, #ff9f0a 35%, transparent);
     }
     .signin-notice.hidden { display: none; }
-    .signin-discord {
+    .signin-discord, .signin-passkey {
       display: flex; align-items: center; justify-content: center; gap: 10px; height: 50px; border-radius: 14px;
-      background: #5865f2; color: #fff; font-size: 15.5px; font-weight: 650; text-decoration: none;
-      box-shadow: 0 10px 24px -10px rgba(88, 101, 242, 0.75); transition: background 0.15s ease, transform 0.1s ease;
+      font: inherit; font-size: 15.5px; font-weight: 650;
+      transition: background 0.15s ease, transform 0.1s ease;
     }
+    .signin-discord { background: #5865f2; color: #fff; text-decoration: none; box-shadow: 0 10px 24px -10px rgba(88, 101, 242, 0.75); }
     .signin-discord:hover { background: #4f5bdb; }
-    .signin-discord:active { transform: scale(0.98); }
-    .signin-discord:focus-visible, .signin-submit:focus-visible, .signin-link:focus-visible { outline: 3px solid color-mix(in srgb, #5865f2 55%, transparent); outline-offset: 2px; }
-    .signin-discord svg { width: 22px; height: 22px; flex: 0 0 auto; }
+    .signin-passkey { appearance: none; border: 1px solid var(--home-tile-stroke); background: var(--home-tile-bg); color: var(--home-text); margin-top: 12px; cursor: pointer; }
+    .signin-passkey:hover { background: color-mix(in srgb, var(--home-text) 10%, var(--home-tile-bg)); }
+    .signin-passkey:disabled { opacity: 0.6; cursor: wait; }
+    .signin-discord:active, .signin-passkey:active { transform: scale(0.98); }
+    .signin-discord:focus-visible, .signin-passkey:focus-visible, .signin-submit:focus-visible, .signin-link:focus-visible { outline: 3px solid color-mix(in srgb, #5865f2 55%, transparent); outline-offset: 2px; }
+    .signin-discord svg, .signin-passkey svg { width: 22px; height: 22px; flex: 0 0 auto; }
     .signin-discord.is-loading { pointer-events: none; opacity: 0.85; }
     .signin-discord.is-loading svg { animation: ai-pulse 1s ease-in-out infinite; }
-    .signin-discord.hidden { display: none; }
+    .signin-discord.hidden, .signin-passkey.hidden { display: none; }
     .signin-link {
       appearance: none; border: 0; background: none; margin: 14px auto 0; padding: 4px 8px; border-radius: 8px;
       font: inherit; font-size: 13.5px; font-weight: 550; color: var(--home-text-soft); cursor: pointer;
@@ -7293,7 +7297,7 @@
           <span>Continue with Discord</span>
         </a>
 
-        <button id="passkeyAuthButton" class="signin-link hidden" type="button">Use a passkey</button>
+        <button id="passkeyAuthButton" class="signin-passkey hidden" type="button"><i data-lucide="fingerprint" aria-hidden="true"></i><span>Use a passkey</span></button>
 
         <button id="authShowPassword" class="signin-link hidden" type="button" aria-expanded="false" aria-controls="localAuthForm">Sign in with password</button>
         <form id="localAuthForm" class="signin-form hidden">

@@ -9,13 +9,21 @@
 
 ## Recent Engineering Log
 
+### 2026-12-11 — Resolve 2.0 blockers and improve passkey sign-in
+
+- `42bd662` merges current main (`c66e8d7`) into `SwiftBot_2.0`; main itself is unchanged. Resolved the server/WebUI/version conflicts and removed identical security helper/test duplicates produced by the automatic merge. Kept 2.0's runtime UI, marketing version `2.0`, refreshed build `2026121100`, and main's stable feed/release-note history.
+- `fdad296` makes webhook Keychain failures reject edits, execution admission, journal writes and plaintext mesh snapshots. Legacy migration failures preserve their files for retry; partial per-rule Keychain writes are cleaned up. Added failure-path and replication regressions. Regenerated cloudflared acknowledgements for `2026.12.0`.
+- Full Xcode validation passed **994 tests, zero failures/skips**. A transient Rewind backup-exclusion failure during validation exposed a stale URL resource cache; the getter now reads fresh metadata, with a regression for sequential toggles within one actor turn. Verified the built Info.plist and Sparkle URL/key. Generator, JavaScript and whitespace checks passed; stable-feed version mismatch remains expected until ShipHook publishes.
+- Passkey sign-in now has a rounded glass button and fingerprint icon beside Discord, verified in a 390 × 844 browser preview. Sign-in behavior is unchanged.
+- Apple Passwords notification remains under investigation. Read-only JohnStudio checks show a successful SwiftBot passkey login on `1.27.8`; its page issues no credential-update signals. Server and browser-flow checks keep SwiftBot passkeys scoped to SwiftBot. The screenshots show a Discord username-update notification and a separate existing SwiftBot credential; they do not establish the cause of repetition. No credentials, live app, or service were changed. No push, merge into main, or publishing was performed.
+
 ### 2026-12-11 — SwiftBot 2.0 merge readiness
 
 - `_working-tree_` (reviewed `548054f` against `origin/main` at `c66e8d7`): labelled Ruru integration and Preferred Primary as beta in the 2.0 release notes and documented incomplete setup, backup enrollment, failover, and return. Ruru beta gaps are accepted limitations for this merge review.
 - Refreshed the build number to `2026121023` at the time of the release-prep edit and regenerated the project; marketing version stays `2.0`. Consulted ShipHook Developer.app: publishing remains ShipHook's responsibility. No publish, remote build, commit, push, or merge was triggered.
-- [ ] Merge blocker: webhook Keychain-write failure leaves the secret URL inline and permits saving it to ordinary JSON. Confirmed using the actual store source with controlled Keychain/model stubs; fix the failure path before merging.
-- [ ] Merge blocker: resolve the admin server, WebUI, project settings, and generated-project conflicts with current main, then validate the merged result. Preserve main's stable feed and 1.x release-note history; ShipHook must generate the eventual 2.0 feed from its release artifact.
-- [ ] Validation blocker: bundled cloudflared is `2026.12.0`, but `THIRD-PARTY-NOTICES.md` still lists `2026.10.7`; refresh the generated notices and rerun the affected suite.
+- [x] Merge blocker fixed in `fdad296`: webhook Keychain-write failure previously left the secret URL inline and permitted saving it to ordinary JSON. The failure path now rejects persistence/execution and has regression coverage.
+- [x] Merge conflicts resolved in `42bd662` and validated with the follow-up fixes. Main's stable feed and 1.x release-note history are preserved; ShipHook must generate the eventual 2.0 feed from its release artifact.
+- [x] Cloudflared notice mismatch fixed in `fdad296`: regenerated the notices for bundled `2026.12.0`; the full suite passes.
 - Validation: Debug app build passed; built Info.plist confirms `2.0` / `2026121023` and the expected Sparkle URL/key. Full Debug XCTest run: 985 tests, one failure (the cloudflared notice mismatch). Admin inline JavaScript and whitespace checks passed; Sparkle validation passed with the expected prepublication feed/version warning. Details and remaining live rollout checks are recorded in `Documentation/MERGE_READINESS_2_0.md`.
 
 ### 2026-11-27 — SwiftBot 1.27.7: finals.id Team key, session stats, weekly club recap
