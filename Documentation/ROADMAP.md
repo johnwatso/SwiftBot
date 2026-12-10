@@ -9,6 +9,11 @@
 
 ## Recent Engineering Log
 
+### 2026-12-11 — SwiftBot 2.0 stable release live
+
+- ShipHook job `13BA9D1F-D8D7-41E0-93F4-8FA3091FCCF5` completed publication of source `771209c` as stable `v2.0`, build `2026121111`. ShipHook regenerated the notes and appcast in `ad7c6e4`; the release and canonical GitHub Pages Sparkle feed are live.
+- Downloaded the published ZIP and verified its size, GitHub SHA-256 digest, Sparkle Ed25519 signature against the trusted app key, Developer ID code signature, notarization staple, and bundled version/build/feed/key. Ruru beta limitations and the unresolved Apple Passwords username notification remain in the live release notes and GitHub release body. The appcast currently has no release-notes link; notes are available on the website and GitHub release.
+
 ### 2026-12-11 — Retry stable publication with generated release notes
 
 - ShipHook job `433EE204` archived, signed, notarized (Apple Accepted), and stapled build `2026121110`, then failed before release creation because its publisher copied `docs/release-notes/2.0.html` onto itself. No 2.0 GitHub release was created.
