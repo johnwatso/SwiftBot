@@ -359,4 +359,19 @@ final class GameAnnouncementRendererTests: XCTestCase {
         XCTAssertEqual(restored.history.first?.title, "Session")
     }
 
+    func testPlayerHeadingsShowLinkedAccountWithoutEnablingPings() throws {
+        for layout in GameAnnouncementStyle.Layout.allCases {
+            var style = GameAnnouncementStyle(); style.layout = layout
+            let message = try XCTUnwrap(GameAnnouncementRenderer.rankUpdateMessages(changes: [promotion()], checkedAt: Date(), style: style).first)
+            let json = String(data: try JSONSerialization.data(withJSONObject: message.payload), encoding: .utf8)!
+            XCTAssertTrue(json.contains("Tyr | <@412378964087275541>"), json)
+            let allowed = try XCTUnwrap(message.payload["allowed_mentions"] as? [String: Any])
+            XCTAssertEqual(allowed["users"] as? [String], [])
+            XCTAssertEqual(allowed["parse"] as? [String], [])
+        }
+        let unlinked = GameAnnouncementRenderer.combinedSamples(first: promotion())[1]
+        let embed = GameAnnouncementRenderer.rankCard(unlinked, checkedAt: Date(), style: GameAnnouncementStyle())
+        XCTAssertFalse((embed["description"] as? String ?? "").contains(" | "))
+    }
+
 }

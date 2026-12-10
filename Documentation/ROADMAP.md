@@ -11,6 +11,8 @@
 
 ### 2026-12-11 — Discord post editor and combined ranked updates
 
+- Follow-up: ranked player headings now read `Player name | @Discord account` for linked profiles across Card, Compact and Minimal. Unlinked profiles keep their name; mention permissions still follow the existing ping setting.
+
 - Investigated per-player Card embed repetition, Compact's unbounded fields, a check-admission race during club sync, deferred baseline saves, overlapping editor columns, stale single-player previews and premature test-send success.
 - Reworked ranked rendering into packed player sections with one shared title/footer, explicit rank transitions, selected stats/progress and leaderboard direction. Sessions no longer repeat default summaries/fields. Added a durable prepared-post journal, stable retry nonces, immediate per-message baseline receipts, fail-closed journal reads and an operator review path for old ambiguous sends.
 - Fixed responsive editor panes, draft preview refresh and dismissal, selected test-player persistence, combined samples, and awaited test-send results. Rank artwork research could not establish a usable official rank-icon set; uses Unicode league symbols with text fallback and no third-party hotlinks. See `GAME_TRACKER_POSTS.md` for provenance, behavior and delivery limits.

@@ -130,12 +130,12 @@ enum GameAnnouncementRenderer {
     private static func playerLabel(_ change: GameRankChange, style: GameAnnouncementStyle) -> String {
         let name = escapeMarkdown(truncate(change.displayName, 100))
         let icon = style.shares(.rankTier) ? change.currentTier?.emoji : nil
-        return [icon, name].compactMap { $0 }.joined(separator: " ")
+        let identity = isValidMentionID(change.discordUserID) ? "\(name) | <@\(change.discordUserID)>" : name
+        return [icon, identity].compactMap { $0 }.joined(separator: " ")
     }
 
     private static func rankSection(_ change: GameRankChange, style: GameAnnouncementStyle, progress: Bool) -> String {
-        let mention = style.layout == .minimal && style.mentionPlayer && isValidMentionID(change.discordUserID) ? " <@\(change.discordUserID)>" : ""
-        return "**\(playerLabel(change, style: style))**\(mention)\n" + rankDetails(change, style: style, progress: progress)
+        return "**\(playerLabel(change, style: style))**\n" + rankDetails(change, style: style, progress: progress)
     }
 
     private static func rankDetails(_ change: GameRankChange, style: GameAnnouncementStyle, progress: Bool) -> String {
