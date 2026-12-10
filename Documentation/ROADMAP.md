@@ -9,6 +9,10 @@
 
 ## Recent Engineering Log
 
+### 2026-12-11 — Prepare source-only GitHub push
+
+- User authorized pushing local `main` while deferring all publishing. ShipHook Developer confirms **Managed · Manual Releases**. The push-tip commit carries `[skip ci]` to suppress GitHub's automatic website deployment and `[shiphook skip]` to mark the source sync as non-release work. No ShipHook build/check/publish endpoint or release action is requested. Untracked local duplicate files are excluded from the commit and push.
+
 ### 2026-12-11 — Merge SwiftBot 2.0 into local main
 
 - Fast-forwarded local `main` from `c66e8d7` to `96715f6` (`SwiftBot_2.0`) after the validated blocker fixes and fingerprint hover update. The app tree is identical to the reviewed feature branch; the full suite previously passed 994 tests and the final UI build passed. No push, ShipHook request, deployment, or publication was performed; `origin/main` remains at `c66e8d7`.
