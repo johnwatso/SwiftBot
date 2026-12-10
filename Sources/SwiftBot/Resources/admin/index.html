@@ -677,6 +677,8 @@
     .signin-discord:active, .signin-passkey:active { transform: scale(0.98); }
     .signin-discord:focus-visible, .signin-passkey:focus-visible, .signin-submit:focus-visible, .signin-link:focus-visible { outline: 3px solid color-mix(in srgb, #5865f2 55%, transparent); outline-offset: 2px; }
     .signin-discord svg, .signin-passkey svg { width: 22px; height: 22px; flex: 0 0 auto; }
+    .signin-passkey svg { transition: color 0.15s ease; }
+    .signin-passkey:not(:disabled):hover svg, .signin-passkey:focus-visible svg { color: #ec4899; }
     .signin-discord.is-loading { pointer-events: none; opacity: 0.85; }
     .signin-discord.is-loading svg { animation: ai-pulse 1s ease-in-out infinite; }
     .signin-discord.hidden, .signin-passkey.hidden { display: none; }
