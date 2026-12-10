@@ -9,6 +9,15 @@
 
 ## Recent Engineering Log
 
+### 2026-12-11 — SwiftBot 2.0 merge readiness
+
+- `_working-tree_` (reviewed `548054f` against `origin/main` at `c66e8d7`): labelled Ruru integration and Preferred Primary as beta in the 2.0 release notes and documented incomplete setup, backup enrollment, failover, and return. Ruru beta gaps are accepted limitations for this merge review.
+- Refreshed the build number to `2026121023` at the time of the release-prep edit and regenerated the project; marketing version stays `2.0`. Consulted ShipHook Developer.app: publishing remains ShipHook's responsibility. No publish, remote build, commit, push, or merge was triggered.
+- [ ] Merge blocker: webhook Keychain-write failure leaves the secret URL inline and permits saving it to ordinary JSON. Confirmed using the actual store source with controlled Keychain/model stubs; fix the failure path before merging.
+- [ ] Merge blocker: resolve the admin server, WebUI, project settings, and generated-project conflicts with current main, then validate the merged result. Preserve main's stable feed and 1.x release-note history; ShipHook must generate the eventual 2.0 feed from its release artifact.
+- [ ] Validation blocker: bundled cloudflared is `2026.12.0`, but `THIRD-PARTY-NOTICES.md` still lists `2026.10.7`; refresh the generated notices and rerun the affected suite.
+- Validation: Debug app build passed; built Info.plist confirms `2.0` / `2026121023` and the expected Sparkle URL/key. Full Debug XCTest run: 985 tests, one failure (the cloudflared notice mismatch). Admin inline JavaScript and whitespace checks passed; Sparkle validation passed with the expected prepublication feed/version warning. Details and remaining live rollout checks are recorded in `Documentation/MERGE_READINESS_2_0.md`.
+
 ### 2026-11-27 — SwiftBot 1.27.7: finals.id Team key, session stats, weekly club recap
 
 - [x] Optional finals.id Team key alongside the personal key (`GameProviderConnectionSettings.teamToken`, Keychain `game-provider-team-token-finalsID`, SwiftMesh `gameProviderTokens["finalsID.team"]`). Rank and session requests try the team key first and fall through on 401/403/404 (`AppModel.firstVisible`); `/v1/me`, club sync, roster fallback and the recap stay on the personal key. Set from Game Tracker › Connections in the WebUI.
