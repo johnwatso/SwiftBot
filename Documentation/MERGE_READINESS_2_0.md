@@ -5,8 +5,10 @@
 The three blockers identified against `548054f` are fixed on `SwiftBot_2.0`.
 `origin/main` at `c66e8d7` was merged **into the feature branch** in `42bd662`;
 the fixes and regression tests are committed in `fdad296`.
-Local `main` still points to `c66e8d7`. No push, deployment, restart, or publish
-was performed. Ruru remains an accepted beta limitation in the release notes.
+At the user's request, local `main` was subsequently fast-forwarded from
+`c66e8d7` to `96715f6` (`SwiftBot_2.0`). `origin/main` remains at `c66e8d7`.
+No push, deployment, restart, or publish was performed. Ruru remains an
+accepted beta limitation in the release notes.
 
 ## Blocker fixes
 
@@ -67,7 +69,7 @@ changes within one actor turn.
 - JavaScript passkey handler success/cancellation checks: passed.
 - Working-tree whitespace check: passed.
 - Built Info.plist: verified `2.0` / `2026121100`, with the expected Sparkle
-  URL and public key. Main remains unchanged and is an ancestor of the branch.
+  URL and public key. The validated feature-branch app tree is now on local main.
 - Sparkle validation: passed with the expected prepublication version warning.
   The stable feed is `1.27.8`, its signed enclosure is reachable, the beta feed
   is empty, and the bundled cloudflared version is current.

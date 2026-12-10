@@ -9,6 +9,10 @@
 
 ## Recent Engineering Log
 
+### 2026-12-11 — Merge SwiftBot 2.0 into local main
+
+- Fast-forwarded local `main` from `c66e8d7` to `96715f6` (`SwiftBot_2.0`) after the validated blocker fixes and fingerprint hover update. The app tree is identical to the reviewed feature branch; the full suite previously passed 994 tests and the final UI build passed. No push, ShipHook request, deployment, or publication was performed; `origin/main` remains at `c66e8d7`.
+
 ### 2026-12-11 — Resolve 2.0 blockers and improve passkey sign-in
 
 - `42bd662` merges current main (`c66e8d7`) into `SwiftBot_2.0`; main itself is unchanged. Resolved the server/WebUI/version conflicts and removed identical security helper/test duplicates produced by the automatic merge. Kept 2.0's runtime UI, marketing version `2.0`, refreshed build `2026121100`, and main's stable feed/release-note history.
