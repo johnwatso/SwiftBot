@@ -105,7 +105,8 @@ extension AppModel {
                 rankName: baseline?.rankName,
                 score: baseline?.score,
                 rankIndex: baseline?.metrics[.rankTier].map { Int($0) },
-                discordUserID: player.discordUserID
+                discordUserID: player.discordUserID,
+                season: baseline?.season
             ),
             style: settings.gameTracking.announcementStyle
         )
@@ -171,14 +172,13 @@ extension AppModel {
         detail: String,
         at timestamp: Date
     ) async {
-        var state = await gameTrackingStateStore.load()
-        state.record(GameTrackingHistoryEntry(
-            timestamp: timestamp,
-            kind: kind,
-            title: title,
-            detail: detail
-        ))
-        try? await gameTrackingStateStore.save(state)
-        gameTrackingHistory = state.history
+        do {
+            let state = try await gameTrackingStateStore.appendHistory(GameTrackingHistoryEntry(
+                timestamp: timestamp, kind: kind, title: title, detail: detail
+            ))
+            gameTrackingHistory = state.history
+        } catch {
+            logs.append("[ERR] Could not save Game Tracker session history: \(error.localizedDescription)")
+        }
     }
 }

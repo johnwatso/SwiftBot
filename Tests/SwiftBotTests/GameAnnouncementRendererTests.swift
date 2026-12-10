@@ -68,21 +68,20 @@ final class GameAnnouncementRendererTests: XCTestCase {
             changes: [promotion()], checkedAt: Date(), style: GameAnnouncementStyle()
         )
         let embed = try XCTUnwrap((messages.first?.payload["embeds"] as? [[String: Any]])?.first)
-        XCTAssertEqual(embed["title"] as? String, "▲ Ranked up to Gold 1")
+        XCTAssertEqual(embed["title"] as? String, "THE FINALS · Ranked update")
         XCTAssertEqual(embed["color"] as? Int, 0xF1C40F)
         let description = try XCTUnwrap(embed["description"] as? String)
-        XCTAssertTrue(description.contains("**Gold 1**"), description)
+        XCTAssertTrue(description.contains("Gold 1"), description)
         XCTAssertTrue(description.contains("1,840 SR to Platinum 4"), description)
-        let fields = try XCTUnwrap(embed["fields"] as? [[String: Any]])
-        XCTAssertTrue(fields.contains { ($0["value"] as? String) == "Gold 2 → **Gold 1**" })
-        XCTAssertTrue(fields.contains { ($0["value"] as? String)?.contains("#56,866") == true })
-        XCTAssertFalse(fields.contains { ($0["value"] as? String)?.contains("12") == true && ($0["name"] as? String) == "Rank" })
+        XCTAssertTrue(description.contains("▲ Rank up: Gold 2 → Gold 1"), description)
+        XCTAssertTrue(description.contains("Leaderboard #56,866 (▲ up 1,204)"), description)
+
     }
 
-    func testCardSplitsIntoMessagesOfTenEmbeds() {
+    func testCardCombinesTwelvePlayersIntoOnePost() {
         let changes = (0..<12).map { _ in promotion() }
         let messages = GameAnnouncementRenderer.rankUpdateMessages(changes: changes, checkedAt: Date(), style: GameAnnouncementStyle())
-        XCTAssertEqual(messages.map { ($0.payload["embeds"] as? [Any])?.count }, [10, 2])
+        XCTAssertEqual(messages.count, 1)
         XCTAssertEqual(messages.flatMap(\.targetIDs).count, 12)
     }
 
@@ -111,7 +110,7 @@ final class GameAnnouncementRendererTests: XCTestCase {
         let message = try XCTUnwrap(GameAnnouncementRenderer.rankUpdateMessages(changes: [promotion()], checkedAt: Date(), style: style).first)
         XCTAssertNil(message.payload["embeds"])
         let content = try XCTUnwrap(message.payload["content"] as? String)
-        XCTAssertTrue(content.contains("ranked up to") && content.contains("Gold 1"), content)
+        XCTAssertTrue(content.contains("▲ Rank up") && content.contains("Gold 1"), content)
     }
 
     func testCustomAccentColour() throws {
@@ -140,7 +139,7 @@ final class GameAnnouncementRendererTests: XCTestCase {
             + ((embed["fields"] as? [[String: Any]]) ?? []).compactMap { $0["value"] as? String }.joined()
         XCTAssertFalse(text.contains("#56,866"), text)
         XCTAssertFalse(text.contains("Gold"), text)
-        XCTAssertEqual(embed["title"] as? String, "▲ +860 SR", "Falls back to the shared SR headline")
+        XCTAssertEqual(embed["title"] as? String, "THE FINALS · Ranked update")
     }
 
     func testSessionCardOnlySharesTickedStats() throws {
@@ -156,7 +155,8 @@ final class GameAnnouncementRendererTests: XCTestCase {
         ), style: style)
         let embed = try XCTUnwrap((payload["embeds"] as? [[String: Any]])?.first)
         let names = ((embed["fields"] as? [[String: Any]]) ?? []).compactMap { $0["name"] as? String }
-        XCTAssertEqual(names, ["Duration", "Wins"])
+        XCTAssertEqual(names, ["Wins"])
+        XCTAssertEqual(embed["description"] as? String, "Duration: 10m")
     }
 
     func testLegacyShowSwitchesMigrateToSharedStats() throws {
@@ -205,4 +205,158 @@ final class GameAnnouncementRendererTests: XCTestCase {
         XCTAssertEqual(points.count, 2)
         XCTAssertEqual(points.last?.metrics?["leaderboardPosition"], 55_000)
     }
+    func testAllLayoutsRespectDiscordLimitsAndKeepEveryPlayer() throws {
+        let changes = (0..<100).map { index in
+            GameRankChange(targetID: UUID(), game: .theFinals, provider: .finalsID, destinationChannelID: "c",
+                playerID: "p\(index)", displayName: String(repeating: "😀", count: 50) + "\(index)", season: "s12",
+                rankName: "Platinum 4", previousScore: 30_000, currentScore: 30_172,
+                previousMetrics: GameMetricSet([.leaderboardPosition: 40_563]),
+                currentMetrics: GameMetricSet([.leaderboardPosition: 40_470]))
+        }
+        for layout in GameAnnouncementStyle.Layout.allCases {
+            var style = GameAnnouncementStyle(); style.layout = layout
+            let messages = GameAnnouncementRenderer.rankUpdateMessages(changes: changes, checkedAt: Date(), style: style)
+            XCTAssertEqual(Set(messages.flatMap(\.targetIDs)), Set(changes.map(\.targetID)))
+            XCTAssertEqual(messages.flatMap(\.targetIDs).count, changes.count)
+            for message in messages {
+                XCTAssertLessThanOrEqual((message.payload["content"] as? String ?? "").utf16.count, 2000)
+                let embeds = message.payload["embeds"] as? [[String: Any]] ?? []
+                XCTAssertLessThanOrEqual(embeds.count, 10)
+                XCTAssertLessThanOrEqual(GameAnnouncementRenderer.embedTextLength(embeds), 6000)
+                for embed in embeds {
+                    XCTAssertLessThanOrEqual((embed["description"] as? String ?? "").utf16.count, 4096)
+                    let fields = embed["fields"] as? [[String: Any]] ?? []
+                    XCTAssertLessThanOrEqual(fields.count, 25)
+                    for field in fields {
+                        XCTAssertLessThanOrEqual((field["value"] as? String ?? "").utf16.count, 1024)
+                    }
+                }
+            }
+        }
+    }
+
+    func testCombinedPostHasOneTitleFooterAndSectionsWithRankIcons() throws {
+        let changes = GameAnnouncementRenderer.combinedSamples(first: promotion())
+        for layout in [GameAnnouncementStyle.Layout.card, .compact] {
+            var style = GameAnnouncementStyle(); style.layout = layout
+            let messages = GameAnnouncementRenderer.rankUpdateMessages(changes: changes, checkedAt: Date(), style: style)
+            XCTAssertEqual(messages.count, 1)
+            let embeds = try XCTUnwrap(messages[0].payload["embeds"] as? [[String: Any]])
+            XCTAssertEqual(embeds.filter { $0["title"] != nil }.count, 1)
+            XCTAssertEqual(embeds.filter { $0["footer"] != nil }.count, 1)
+            let text = String(data: try JSONSerialization.data(withJSONObject: embeds), encoding: .utf8)!
+            for name in ["Tyr", "Max (sample)", "Sam (sample)", "Platinum 4", "Silver 1"] { XCTAssertTrue(text.contains(name), text) }
+            XCTAssertTrue(text.contains("💠") && text.contains("🥈"), text)
+        }
+    }
+
+    func testDifferentDestinationsNeverCombine() {
+        let first = promotion()
+        let other = GameRankChange(targetID: UUID(), game: first.game, provider: first.provider,
+            destinationChannelID: "other", playerID: "other", displayName: "Other", season: first.season,
+            rankName: nil, previousScore: 30_000, currentScore: 30_100)
+        let messages = GameAnnouncementRenderer.rankUpdateMessages(changes: [first, other], checkedAt: Date(), style: GameAnnouncementStyle())
+        XCTAssertEqual(messages.count, 2)
+        XCTAssertTrue(messages.allSatisfy { $0.targetIDs.count == 1 })
+    }
+
+    func testSharingHidesProgressIconsLeaderboardAndTemplateValues() throws {
+        var style = GameAnnouncementStyle()
+        style.sharedStats = []
+        style.rankTitleTemplate = "{rank} {score} {delta} {leaderboard}"
+        let message = try XCTUnwrap(GameAnnouncementRenderer.rankUpdateMessages(changes: [promotion()], checkedAt: Date(), style: style).first)
+        let text = String(data: try JSONSerialization.data(withJSONObject: message.payload), encoding: .utf8)!
+        for hidden in ["Gold", "28,160", "56,866", "🥇", "█"] { XCTAssertFalse(text.contains(hidden), text) }
+    }
+
+    func testLossAndTopRankDoNotInventNextThreshold() throws {
+        let loss = GameRankChange(targetID: UUID(), game: .theFinals, provider: .finalsID, destinationChannelID: "c",
+            playerID: "loss", displayName: "Loss", season: "s12", rankName: "Gold 1", previousScore: 30_100, currentScore: 29_900,
+            previousRankName: "Platinum 4", previousMetrics: GameMetricSet([.rankTier: 13]), currentMetrics: GameMetricSet([.rankTier: 12]))
+        let embed = GameAnnouncementRenderer.rankCard(loss, checkedAt: Date(), style: GameAnnouncementStyle())
+        let text = try XCTUnwrap(embed["description"] as? String)
+        XCTAssertTrue(text.contains("▼ Rank down")); XCTAssertTrue(text.contains("-200 SR"))
+        let ruby = GameRankChange(targetID: UUID(), game: .theFinals, provider: .finalsID, destinationChannelID: "c",
+            playerID: "ruby", displayName: "Ruby", season: "s12", rankName: "Ruby", previousScore: 60_000, currentScore: 60_100,
+            currentMetrics: GameMetricSet([.rankTier: 21]))
+        let rubyText = GameAnnouncementRenderer.rankCard(ruby, checkedAt: Date(), style: GameAnnouncementStyle())["description"] as? String ?? ""
+        XCTAssertFalse(rubyText.contains(" SR to "))
+    }
+
+    func testDeliveryIntentSurvivesRestartAndLimitsNonceRetries() throws {
+        var state = GameTrackingRuntimeState()
+        let now = Date()
+        var post = GameRankPendingPost(channelID: "c", style: GameAnnouncementStyle(), players: [], payload: Data("{}".utf8), baselines: [:])
+        XCTAssertTrue(post.canRetry(at: now))
+        post.attemptedAt = now
+        state.pendingRankPosts = [post]
+        let restored = try JSONDecoder().decode(GameTrackingRuntimeState.self, from: JSONEncoder().encode(state))
+        XCTAssertEqual(restored.pendingRankPosts[0].nonce, post.nonce)
+        XCTAssertEqual(restored.pendingRankPosts[0].payload, post.payload)
+        XCTAssertTrue(restored.pendingRankPosts[0].canRetry(at: now.addingTimeInterval(60)))
+        XCTAssertFalse(restored.pendingRankPosts[0].canRetry(at: now.addingTimeInterval(121)))
+        XCTAssertFalse(restored.pendingRankPosts[0].canRetry(at: now.addingTimeInterval(-1)))
+        let legacy = try JSONDecoder().decode(GameTrackingRuntimeState.self, from: Data("{}".utf8))
+        XCTAssertTrue(legacy.pendingRankPosts.isEmpty)
+    }
+
+    func testOnlyAcknowledgedChunkAdvancesBaselinesAndAckIsIdempotent() throws {
+        let snapshot = GameRankSnapshot(game: .theFinals, provider: .finalsID, playerID: "p", displayName: "P",
+            season: "s12", rankName: "Platinum 4", score: 30_172, updatedAt: nil)
+        let baseline = GameRankBaseline(snapshot: snapshot, displayName: "P", recordedAt: Date())
+        let first = GameRankPendingPost(channelID: "c", style: GameAnnouncementStyle(), players: [], payload: Data("{}".utf8), baselines: ["first": baseline])
+        let second = GameRankPendingPost(channelID: "c", style: GameAnnouncementStyle(), players: [], payload: Data("{}".utf8), baselines: ["second": baseline])
+        var state = GameTrackingRuntimeState()
+        state.pendingRankPosts = [first, second]
+        XCTAssertTrue(state.acknowledgeRankPost(nonce: first.nonce))
+        XCTAssertFalse(state.acknowledgeRankPost(nonce: first.nonce))
+        XCTAssertNotNil(state.baselinesByTargetID["first"])
+        XCTAssertNil(state.baselinesByTargetID["second"])
+        XCTAssertEqual(state.pendingRankPosts, [second])
+        let sent = try second.discordPayload()
+        let retried = try JSONDecoder().decode(GameRankPendingPost.self, from: JSONEncoder().encode(second)).discordPayload()
+        XCTAssertEqual(sent["nonce"] as? String, retried["nonce"] as? String)
+        XCTAssertEqual(retried["enforce_nonce"] as? Bool, true)
+    }
+
+    func testCorruptDeliveryStateCannotBeSilentlyResetBeforeSend() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        try Data("not JSON".utf8).write(to: url)
+        let store = GameTrackingStateStore(url: url)
+        do { _ = try await store.loadForDelivery(); XCTFail("Corrupt intent must block sending") }
+        catch { /* The original journal stays intact for recovery. */ }
+        XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), "not JSON")
+    }
+
+    func testSessionTitleStatsAreNotRepeatedAsFieldsAndHiddenValuesStayHidden() throws {
+        var style = GameAnnouncementStyle()
+        style.sessionTitleTemplate = "{player}: {matches} matches, {wins} wins in {duration}"
+        style.sharedStats = [.matchesPlayed]
+        var totals = GameSessionSummaryBuilder.Totals(); totals.matches = 6; totals.wins = 2
+        let now = Date()
+        let context = GameAnnouncementRenderer.SessionContext(
+            session: GameSession(userID: "u", guildID: "g", gameName: "THE FINALS", startedAt: now.addingTimeInterval(-600), endedAt: now),
+            displayName: "P", game: .theFinals, providerName: "finals.id", totals: totals, rankName: nil, score: nil, rankIndex: nil)
+        let payload = GameAnnouncementRenderer.sessionMessage(context, style: style)
+        let embed = try XCTUnwrap((payload["embeds"] as? [[String: Any]])?.first)
+        XCTAssertEqual(embed["title"] as? String, "P: 6 matches,  wins in 10m")
+        XCTAssertEqual(embed["description"] as? String, "")
+        XCTAssertTrue((embed["fields"] as? [[String: Any]] ?? []).isEmpty)
+    }
+
+    func testSessionHistoryAndBaselineClearPreservePreparedRankPosts() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let store = GameTrackingStateStore(url: url)
+        let post = GameRankPendingPost(channelID: "c", style: GameAnnouncementStyle(), players: [], payload: Data("{}".utf8), baselines: [:])
+        var state = GameTrackingRuntimeState(); state.pendingRankPosts = [post]
+        try await store.save(state)
+        _ = try await store.appendHistory(GameTrackingHistoryEntry(timestamp: Date(), kind: .sessionEnded, title: "Session", detail: "P"))
+        _ = try await store.clearBaseline(for: "p")
+        let restored = try await store.loadForDelivery()
+        XCTAssertEqual(restored.pendingRankPosts, [post])
+        XCTAssertEqual(restored.history.first?.title, "Session")
+    }
+
 }

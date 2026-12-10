@@ -5439,13 +5439,21 @@
     #gametrackerStyle .ub-item-sub { white-space: normal; overflow: visible; overflow-wrap: anywhere; }
     .gt-style-swatch { width: 34px; height: 34px; border-radius: 10px; flex: none; display: flex; align-items: center; justify-content: center; background: var(--gt-swatch, #f1c40f); color: #1b1b1f; }
     .gt-style-swatch svg { width: 17px; height: 17px; }
-    #modalOverlay.gt-style-modal .modal { width: min(1040px, 100%); }
-    .gt-style-editor { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 440px); gap: 18px; align-items: start; }
-    @media (max-width: 860px) { .gt-style-editor { grid-template-columns: minmax(0, 1fr); } }
-    .gt-style-editor .automation-editor-row { align-items: center; }
-    .gt-style-editor .automation-editor-row > label { padding-top: 0; }
-    .gt-style-editor .field-input { height: 38px; border-radius: 10px; padding: 0 12px; font-size: 13px; width: 100%; box-sizing: border-box; }
+    #modalOverlay.gt-style-modal .modal { width: min(1180px, calc(100vw - 24px)); }
+    #modalOverlay.gt-style-modal .modal-body { display: block; overflow-x: hidden; }
+    #modalOverlay.gt-style-modal .modal-footer { flex-wrap: wrap; }
+    .gt-style-editor { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24px; align-items: start; min-width: 0; }
+    .gt-style-editor > * { min-width: 0; }
+    #modalOverlay.gt-style-modal .automation-editor-row { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+    #modalOverlay.gt-style-modal .automation-editor-row > label { width: auto; padding: 0; }
+    #modalOverlay.gt-style-modal .segmented { display: flex; flex-wrap: wrap; max-width: 100%; }
+    #modalOverlay.gt-style-modal .segmented button { flex: 1 1 auto; min-width: 0; white-space: normal; }
+    .gt-style-editor .field-input { min-width: 0; width: 100%; box-sizing: border-box; }
     .gt-style-editor .wiki-advanced { margin-top: 14px; }
+    @media (max-width: 1040px) {
+      .gt-style-editor { grid-template-columns: minmax(0, 1fr); }
+      #modalOverlay.gt-style-modal .gt-preview-wrap { position: static; }
+    }
     .gt-color { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
     .gt-color input[type="color"] { width: 30px; height: 26px; padding: 0; border: 1px solid var(--ub-stroke); border-radius: 7px; background: none; cursor: pointer; }
     .gt-vars { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
@@ -14381,6 +14389,39 @@
           <span><strong>${escapeHTML(n.title)}</strong><br>${escapeHTML(n.body)}</span>
         </div>`).join('');
 
+      const pendingDeliveries = data.pendingRankDeliveries || [];
+      if (pendingDeliveries.length) {
+        notice.classList.remove('hidden');
+        notice.insertAdjacentHTML('beforeend', `<div class="ub-notice glass"><span><strong>Ranked delivery needs review</strong><br>Check Discord before retrying an unconfirmed post.
+          ${pendingDeliveries.map(p => `<button class="secondary-action" type="button" data-rank-review="${escapeHTML(p.nonce)}" ${readOnly ? 'disabled' : ''}>Review ${escapeHTML(p.players.join(', '))}</button>`).join('')}
+        </span></div>`);
+        notice.querySelectorAll('[data-rank-review]').forEach(button => button.addEventListener('click', () => {
+          const pending = pendingDeliveries.find(p => p.nonce === button.dataset.rankReview);
+          let payload = {};
+          try { payload = JSON.parse(pending.payload); } catch {}
+          showModal('Review ranked delivery', `<p>Compare this prepared post with Discord in channel ${escapeHTML(pending.channelID)}. An unknown result is held to avoid duplicate posts.</p>
+            ${discordMessageHTML(payload, data.members)}`, `
+            <button class="secondary-action" type="button" data-resolution="discard">Discard</button>
+            <button class="secondary-action" type="button" data-resolution="delivered">Already delivered</button>
+            <button class="primary-action" type="button" data-resolution="missing">Confirmed missing: retry</button>`);
+          document.querySelectorAll('#modalFooter [data-resolution]').forEach(b => b.addEventListener('click', async () => {
+            const resolution = b.dataset.resolution;
+            const question = resolution === 'missing' ? 'Retry this post? It may duplicate a post if Discord already received it.'
+              : resolution === 'discard' ? 'Discard this prepared post? The next check will re-evaluate these players with current settings.'
+              : 'Confirm this post is already in Discord? Its players will not be posted again for this change.';
+            if (!await confirmDialog('Resolve ranked delivery', question, 'Confirm')) return;
+            b.disabled = true;
+            try {
+              await postGameTrackerUpdate({ action: 'resolveRankDelivery', deliveryNonce: pending.nonce, deliveryResolution: resolution });
+              hideModal();
+            } catch (error) {
+              b.disabled = false;
+              setMessage(requestErrorText(error, 'Could not resolve this delivery. Check current settings and try again.'), 'error');
+            }
+          }));
+        }));
+      }
+
       // Players
       const players = data.players || [];
       if (!players.length) {
@@ -14761,8 +14802,11 @@
       (data.catalog?.providers || []).forEach(p => (p.metrics || []).forEach(m => { if (!allStats.some(x => x.id === m.id)) allStats.push(m); }));
       const testable = (data.players || []).filter(p => p.destinationChannelID);
       let tab = 'rank';
+      let sample = 'combined';
+      let selectedTestPlayer = testable[0]?.id || '';
       let preview = data.stylePreview || {};
       let previewSeq = 0;
+      let editorActive = true;
 
       showModal('Game Tracker post settings', '<div id="gtStyleBody" class="gt-style-editor"></div>', `
         <div class="modal-footer-start">
@@ -14775,6 +14819,7 @@
       `, { wide: true, extraClass: 'gt-style-modal' });
 
       const body = document.getElementById('gtStyleBody');
+      modalDismissHandler = () => { editorActive = false; previewSeq++; };
       const seg = (name, value, options, locked = off) => `
         <div class="segmented prefs-seg" data-seg="${name}" role="radiogroup">
           ${Object.entries(options).map(([v, label]) => `<button type="button" role="radio" data-value="${v}" class="${v === value ? 'active' : ''}" aria-checked="${v === value}" ${locked}>${label}</button>`).join('')}
@@ -14790,7 +14835,8 @@
 
       const previewHTML = () => {
         let payload = {};
-        try { payload = JSON.parse((tab === 'session' ? preview.session : preview.rankUpdate) || '{}'); } catch {}
+        try { payload = JSON.parse((tab === 'session' ? preview.session : sample === 'combined' ? preview.combinedRankUpdate : preview.rankUpdate) || '{}'); } catch {}
+        if (!payload.content && !payload.embeds?.length) return '<div class="placeholder">Loading rendered sample…</div>';
         return discordMessageHTML(payload, data.members);
       };
       const paintPreview = () => {
@@ -14801,9 +14847,16 @@
       const refreshPreview = async () => {
         const seq = ++previewSeq;
         try {
-          const next = await postJSON('/api/gametracker/preview', draft);
-          if (seq === previewSeq && next && typeof next === 'object') { preview = next; paintPreview(); }
-        } catch (e) { console.error(e); }
+          const next = await postJSON('/api/gametracker/preview', { ...draft, previewPlayerID: selectedTestPlayer });
+          if (editorActive && seq === previewSeq && next && typeof next === 'object') {
+            preview = next;
+            const hint = document.getElementById('gtStyleHint');
+            if (hint.textContent.startsWith('Preview could not refresh')) hint.textContent = '';
+            paintPreview();
+          }
+        } catch (e) {
+          if (editorActive && seq === previewSeq) document.getElementById('gtStyleHint').textContent = 'Preview could not refresh. Try again before saving.';
+        }
       };
 
       // Nothing to post on means nothing is ever posted; say so rather than
@@ -14822,7 +14875,7 @@
             ${section('palette', 'Look',
               row('Layout', seg('layout', draft.layout, GT_LAYOUTS)
                 + `<div class="ub-help">${card
-                  ? 'One card per player, grouped into messages of up to 10 cards.'
+                  ? 'One ranked post with a concise section for each player and a progress bar.'
                   : minimal ? 'A short text update listing the players whose ranks changed.'
                   : 'One combined rank-update card listing all players whose ranks changed.'} Changes are grouped by game and channel within the same check; players do not need to have played together.</div>`)
               + (minimal ? '' : row('Accent', `<div class="gt-color">${seg('accent', draft.accent, { rank: 'League', direction: 'Up / Down', custom: 'Custom' })}
@@ -14841,7 +14894,7 @@
             ${minimal ? '' : `
             <details class="wiki-advanced automation-editor-section" ${draft.rankTitleTemplate || draft.sessionTitleTemplate || draft.footerText ? 'open' : ''}>
               <summary><i class="lucide" data-lucide="type"></i> Custom text</summary>
-              ${card ? textRow('rankTitleTemplate', 'Rank title', 'Automatic, e.g. ▲ Ranked up to Gold 1', ['player', 'rank', 'previousRank', 'delta', 'score', 'unit', 'leaderboard']) : ''}
+              ${card ? textRow('rankTitleTemplate', 'Single-player title', 'Automatic, e.g. ▲ Ranked up to Gold 1', ['player', 'rank', 'previousRank', 'delta', 'score', 'unit', 'leaderboard']) : ''}
               ${card ? textRow('sessionTitleTemplate', 'Session title', '{player} played for {duration}', ['player', 'game', 'duration', 'matches', 'wins', 'kd', 'sr', 'rank']) : ''}
               ${textRow('footerText', 'Footer', 'Season 11 · Data provided by finals.id', ['game', 'provider', 'season'])}
             </details>`}
@@ -14849,15 +14902,17 @@
           <div class="gt-preview-wrap">
             <div class="gt-preview-head">
               ${seg('tab', tab, { rank: 'Rank update', session: 'Session' }, '')}
-              <span class="gt-preview-note">Sample data</span>
+              <span class="gt-preview-note">Sample data · not live results</span>
             </div>
+            ${tab === 'rank' ? seg('sample', sample, { single: 'One player', combined: 'Combined players' }, '') : ''}
             <div id="gtStylePreview">${previewHTML()}</div>
-            ${testable.length > 1 ? `<select id="gtTestPlayer" class="field-select" aria-label="Send the test to">${testable.map(p => `<option value="${escapeHTML(p.id)}">Test with ${escapeHTML(p.displayName)} → #${escapeHTML(p.destinationChannelName)}</option>`).join('')}</select>` : ''}
+            ${testable.length > 1 ? `<select id="gtTestPlayer" class="field-select" aria-label="Send the test to">${testable.map(p => `<option value="${escapeHTML(p.id)}" ${p.id === selectedTestPlayer ? 'selected' : ''}>Test with ${escapeHTML(gameTrackerPlayerName(p))} → #${escapeHTML(p.destinationChannelName)}</option>`).join('')}</select>` : ''}
           </div>`;
 
         body.querySelectorAll('[data-seg] button').forEach(btn => btn.addEventListener('click', () => {
           const name = btn.closest('[data-seg]').dataset.seg;
           if (name === 'tab') { tab = btn.dataset.value; render(); return; }
+          if (name === 'sample') { sample = btn.dataset.value; render(); return; }
           if (draft[name] === btn.dataset.value) return;
           draft[name] = btn.dataset.value;
           render();
@@ -14871,14 +14926,16 @@
           validateDraft();
           refreshPreview();
         }));
-        let typing = null;
+        body.querySelector('#gtTestPlayer')?.addEventListener('change', e => {
+          selectedTestPlayer = e.target.value;
+          refreshPreview();
+        });
         body.querySelectorAll('[data-text]').forEach(input => {
           const vars = body.querySelector(`[data-vars-for="${input.dataset.text}"]`);
           input.addEventListener('focus', () => vars?.classList.add('is-open'));
           input.addEventListener('input', () => {
             draft[input.dataset.text] = input.value;
-            clearTimeout(typing);
-            typing = setTimeout(refreshPreview, 250);
+            refreshPreview();
           });
         });
         // Placeholder chips insert at the cursor of their own field.
@@ -14894,16 +14951,17 @@
       };
       render();
       validateDraft();
+      refreshPreview();
 
       document.getElementById('gtSendTest')?.addEventListener('click', async (e) => {
         const button = e.currentTarget;
-        const playerID = document.getElementById('gtTestPlayer')?.value || testable[0]?.id;
+        const playerID = selectedTestPlayer;
         button.disabled = true;
         try {
-          await postJSON('/api/gametracker/update', { action: 'sendTest', playerID, style: draft });
+          await postJSON('/api/gametracker/update', { action: 'sendTest', playerID, style: draft, combinedPreview: sample === 'combined' });
           document.getElementById('gtStyleHint').textContent = 'Test posts sent.';
         } catch (error) {
-          document.getElementById('gtStyleHint').textContent = error.message || 'Could not send the test posts.';
+          document.getElementById('gtStyleHint').textContent = requestErrorText(error, 'Could not send the test posts.');
         } finally {
           button.disabled = false;
         }
@@ -14912,10 +14970,11 @@
         e.currentTarget.disabled = true;
         try {
           await postGameTrackerUpdate({ action: 'updateStyle', style: { ...draft, rankTitleTemplate: draft.rankTitleTemplate.trim(), sessionTitleTemplate: draft.sessionTitleTemplate.trim(), footerText: draft.footerText.trim() } });
+          editorActive = false;
           hideModal();
         } catch (error) {
           e.currentTarget.disabled = false;
-          document.getElementById('gtStyleHint').textContent = error.message || 'Could not save the style.';
+          document.getElementById('gtStyleHint').textContent = requestErrorText(error, 'Could not save the style.');
         }
       });
     }

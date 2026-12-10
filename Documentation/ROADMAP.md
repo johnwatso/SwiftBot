@@ -9,6 +9,14 @@
 
 ## Recent Engineering Log
 
+### 2026-12-11 — Discord post editor and combined ranked updates
+
+- Investigated per-player Card embed repetition, Compact's unbounded fields, a check-admission race during club sync, deferred baseline saves, overlapping editor columns, stale single-player previews and premature test-send success.
+- Reworked ranked rendering into packed player sections with one shared title/footer, explicit rank transitions, selected stats/progress and leaderboard direction. Sessions no longer repeat default summaries/fields. Added a durable prepared-post journal, stable retry nonces, immediate per-message baseline receipts, fail-closed journal reads and an operator review path for old ambiguous sends.
+- Fixed responsive editor panes, draft preview refresh and dismissal, selected test-player persistence, combined samples, and awaited test-send results. Rank artwork research could not establish a usable official rank-icon set; uses Unicode league symbols with text fallback and no third-party hotlinks. See `GAME_TRACKER_POSTS.md` for provenance, behavior and delivery limits.
+- Validation: final Xcode Debug build/test run passed **107 tests, zero failures**, covering the renderer, THE FINALS evaluator, metrics/providers, sessions, API update validation and Discord transport. Browser checks covered combined/single previews, session output, selected player, Save/reopen, Cancel and narrow-screen scrolling. Inline JavaScript and whitespace checks pass. Existing unrelated lint warnings remain; no new scoped lint warnings.
+- Work is isolated on `codex/game-tracker-posts`, based on the prior unpublished WebUI fixes. No release metadata, live service or Discord channel changed; browser Send test was exercised only against the local fixture server.
+
 ### 2026-12-11 — Restore WebUI appearance after 2.0
 
 - Follow-up: removed animated sidebar scroll masks and the sidebar entrance effect; restored a visible thin scrollbar and stronger 12pt theme-aware section headings. Scrolling workspace cards and buttons now tint the wallpaper without moving backdrop-blur layers; stationary sidebar/dialog glass remains. These changes address suspected compositor seams; transient artifacts on the user's Safari still need confirmation on that device.

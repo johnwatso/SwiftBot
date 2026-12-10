@@ -1334,7 +1334,6 @@ extension AppModel {
             return online ? "ready" : "off"
         }
 
-
         return AdminWebAIBotsPayload(
             online: online,
             modelName: online ? appleIntelligenceModelName : nil,
@@ -2338,13 +2337,13 @@ extension AppModel {
             },
             gameTrackerUpdater: { [weak self] update in
                 guard let model = self else { return false }
-                return await MainActor.run { model.applyAdminWebGameTrackerUpdate(update) }
+                return await model.applyAdminWebGameTrackerUpdate(update)
             },
-            gameTrackerStylePreviewer: { [weak self] style in
+            gameTrackerStylePreviewer: { [weak self] style, playerID in
                 guard let model = self else {
                     return AdminWebGameTrackerStylePreview(rankUpdate: "{}", session: "{}")
                 }
-                return await MainActor.run { model.gameTrackerStylePreview(style: style) }
+                return await MainActor.run { model.gameTrackerStylePreview(style: style, playerID: playerID) }
             },
             mediaGameArtworkProvider: { gameName in
                 await RecordingGameArtworkResponder.response(for: gameName)
@@ -3892,7 +3891,11 @@ extension AppModel {
                 destinationChannelID: tracking.clubRecap.destinationChannelID,
                 weekday: tracking.clubRecap.weekday,
                 lastPostedAt: tracking.clubRecap.lastPostedAt
-            )
+            ),
+            pendingRankDeliveries: gameTrackingPendingRankPosts.map {
+                .init(payload: String(data: $0.payload, encoding: .utf8) ?? "{}", nonce: $0.nonce, channelID: $0.channelID,
+                      players: $0.players.map(\.resolvedDisplayName), attemptedAt: $0.attemptedAt)
+            }
         )
     }
 
@@ -3983,13 +3986,14 @@ extension AppModel {
             rankName: currentTier?.name,
             score: score,
             rankIndex: currentTier?.ladderPosition,
-            discordUserID: player?.discordUserID ?? ""
+            discordUserID: player?.discordUserID ?? "",
+            season: baseline?.season ?? "s12"
         )
         return (change, session)
     }
 
-    func gameTrackerStylePreview(style: GameAnnouncementStyle) -> AdminWebGameTrackerStylePreview {
-        let samples = gameTrackerSamples(for: gameTrackerSamplePlayer())
+    func gameTrackerStylePreview(style: GameAnnouncementStyle, playerID: UUID? = nil) -> AdminWebGameTrackerStylePreview {
+        let samples = gameTrackerSamples(for: gameTrackerSamplePlayer(id: playerID))
         let rank = GameAnnouncementRenderer.rankUpdateMessages(
             changes: [samples.change], checkedAt: Date(), style: style
         ).first?.payload ?? [:]
@@ -3999,12 +4003,13 @@ extension AppModel {
                   let text = String(data: data, encoding: .utf8) else { return "{}" }
             return text
         }
-        return AdminWebGameTrackerStylePreview(rankUpdate: json(rank), session: json(session))
+        let combined = GameAnnouncementRenderer.rankUpdateMessages(changes: GameAnnouncementRenderer.combinedSamples(first: samples.change), checkedAt: Date(), style: style).first?.payload ?? [:]
+        return AdminWebGameTrackerStylePreview(rankUpdate: json(rank), session: json(session), combinedRankUpdate: json(combined))
     }
 
     /// Posts the preview samples to a player's real channel so the operator
     /// can see them in Discord. Marked "Test post" in the footer.
-    func sendGameTrackerTestAnnouncement(playerID: UUID?, style draft: GameAnnouncementStyle? = nil) async -> Bool {
+    func sendGameTrackerTestAnnouncement(playerID: UUID?, style draft: GameAnnouncementStyle? = nil, combined: Bool = false) async -> Bool {
         guard let player = gameTrackerSamplePlayer(id: playerID),
               !player.destinationChannelID.isEmpty else { return false }
         // The editor tests its unsaved draft, so what's posted matches the preview.
@@ -4013,7 +4018,7 @@ extension AppModel {
         let samples = gameTrackerSamples(for: player)
         var ok = true
         for message in GameAnnouncementRenderer.rankUpdateMessages(
-            changes: [samples.change], checkedAt: Date(), style: style, isTest: true
+            changes: combined ? GameAnnouncementRenderer.combinedSamples(first: samples.change) : [samples.change], checkedAt: Date(), style: style, isTest: true
         ) {
             ok = await sendPayload(channelId: player.destinationChannelID, payload: message.payload, action: "gameTrackerRankUpdate") && ok
         }
@@ -4030,7 +4035,7 @@ extension AppModel {
 
     /// Applies one WebUI Game Tracker edit through the same methods the
     /// native view uses, so saving, monitoring and baselines behave alike.
-    func applyAdminWebGameTrackerUpdate(_ update: AdminWebGameTrackerUpdate) -> Bool {
+    func applyAdminWebGameTrackerUpdate(_ update: AdminWebGameTrackerUpdate) async -> Bool {
         // Failover nodes receive Game Tracker settings from the primary.
         guard !isFailoverManagedNode else { return false }
         switch update.action {
@@ -4103,12 +4108,15 @@ extension AppModel {
             style.normalize()
             settings.gameTracking.announcementStyle = style
             gameTrackingSettingsDidChange()
+        case .resolveRankDelivery:
+            guard let nonce = update.deliveryNonce, let resolution = update.deliveryResolution else { return false }
+            return await resolveGameRankDelivery(nonce: nonce, resolution: resolution)
         case .sendTest:
             guard gameTrackerSamplePlayer(id: update.playerID.flatMap(UUID.init(uuidString:)))?
                 .destinationChannelID.isEmpty == false else { return false }
             let id = update.playerID.flatMap(UUID.init(uuidString:))
             let draft = update.style
-            Task { await self.sendGameTrackerTestAnnouncement(playerID: id, style: draft) }
+            return await sendGameTrackerTestAnnouncement(playerID: id, style: draft, combined: update.combinedPreview == true)
         case .postClubRecap:
             guard !settings.gameTracking.clubRecap.destinationChannelID.isEmpty else { return false }
             Task { await self.postClubRecap() }

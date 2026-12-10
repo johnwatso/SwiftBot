@@ -33,113 +33,179 @@ enum GameAnnouncementRenderer {
         style: GameAnnouncementStyle,
         isTest: Bool = false
     ) -> [Message] {
-        let sorted = changes.sorted {
-            $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending
-        }
-        guard !sorted.isEmpty else { return [] }
-
-        switch style.layout {
-        case .card:
-            return stride(from: 0, to: sorted.count, by: maxEmbedsPerMessage).map { start in
-                let batch = Array(sorted[start..<min(start + maxEmbedsPerMessage, sorted.count)])
-                var payload: [String: Any] = [
-                    "embeds": batch.map { rankCard($0, checkedAt: checkedAt, style: style, isTest: isTest) }
-                ]
-                applyMentions(batch.map(\.discordUserID), style: style, to: &payload)
-                return Message(payload: payload, targetIDs: batch.map(\.targetID))
+        // A renderer must never join destinations even if a caller forgets to group.
+        let groups = Dictionary(grouping: changes) { "\($0.destinationChannelID)|\($0.game.rawValue)|\($0.provider.rawValue)" }
+        return groups.keys.sorted().flatMap { key -> [Message] in
+            let sorted = groups[key]!.sorted {
+                if $0.displayName == $1.displayName { return $0.targetID.uuidString < $1.targetID.uuidString }
+                return $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending
             }
-
-        case .compact:
-            var embed = GameTrackingNotificationBuilder.embed(changes: sorted, checkedAt: checkedAt, shared: style.sharedStats)
-            if let color = accentColor(style: style, tier: sorted.count == 1 ? sorted[0].currentTier : nil, direction: nil) {
-                embed["color"] = color
-            }
-            embed["footer"] = ["text": footer(
-                style: style, game: sorted[0].game, providerName: sorted[0].provider.displayName,
-                season: sorted.count == 1 ? sorted[0].season : "", isTest: isTest
-            )]
-            var payload: [String: Any] = ["embeds": [embed]]
-            applyMentions(sorted.map(\.discordUserID), style: style, to: &payload)
-            return [Message(payload: payload, targetIDs: sorted.map(\.targetID))]
-
-        case .minimal:
-            let lines = sorted.map { minimalLine($0, style: style) }
-            return chunk(lines: lines, prefix: isTest ? "*Test post*" : nil).map { range, text in
-                var payload: [String: Any] = ["content": text]
-                let batch = Array(sorted[range])
-                if style.mentionPlayer {
-                    payload["allowed_mentions"] = ["parse": [], "users": validMentionIDs(batch.map(\.discordUserID))]
-                } else {
-                    payload["allowed_mentions"] = ["parse": []]
+            if style.layout == .minimal {
+                let sections = sorted.map { rankSection($0, style: style, progress: false) }
+                let first = sorted[0]
+                let title = "**\(first.game.displayName) · Ranked \(sorted.count == 1 ? "update" : "updates")**"
+                let credit = footer(style: style, game: first.game, providerName: first.provider.displayName, season: first.season, isTest: false)
+                return chunk(lines: sections, prefix: (isTest ? "*Test post*\n" : "") + title, suffix: credit).map { range, text in
+                    let batch = Array(sorted[range])
+                    var payload: [String: Any] = ["content": text]
+                    // Mentions are already in player sections, so don't overwrite the content.
+                    payload["allowed_mentions"] = ["parse": [], "users": style.mentionPlayer ? validMentionIDs(batch.map(\.discordUserID)) : []]
+                    return Message(payload: payload, targetIDs: batch.map(\.targetID))
                 }
-                return Message(payload: payload, targetIDs: batch.map(\.targetID))
             }
+            // Add as many complete player sections as fit in one Discord message.
+            // Card uses descriptions; Compact uses wide fields. Both pack further
+            // embeds into the same message before starting another post.
+            var result: [Message] = []
+            var batch: [GameRankChange] = []
+            for change in sorted {
+                if !batch.isEmpty && rankEmbeds(batch + [change], checkedAt: checkedAt, style: style, isTest: isTest) == nil {
+                    result.append(rankMessage(batch, checkedAt: checkedAt, style: style, isTest: isTest))
+                    batch = []
+                }
+                batch.append(change)
+            }
+            if !batch.isEmpty { result.append(rankMessage(batch, checkedAt: checkedAt, style: style, isTest: isTest)) }
+            return result
         }
     }
 
-    static func rankCard(
-        _ change: GameRankChange,
-        checkedAt: Date,
-        style: GameAnnouncementStyle,
-        isTest: Bool = false
-    ) -> [String: Any] {
-        // Everything is recorded; only what the style shares appears here.
-        let tier = style.shares(.rankTier) ? change.currentTier : nil
-        let unit = change.game.scoreUnit
-        let hasScore = style.shares(.rankedScore) && (change.currentScore != 0 || change.previousScore != 0)
+    private static func rankMessage(_ changes: [GameRankChange], checkedAt: Date, style: GameAnnouncementStyle, isTest: Bool) -> Message {
+        var payload: [String: Any] = ["embeds": rankEmbeds(changes, checkedAt: checkedAt, style: style, isTest: isTest) ?? []]
+        applyMentions(changes.map(\.discordUserID), style: style, to: &payload)
+        return Message(payload: payload, targetIDs: changes.map(\.targetID))
+    }
 
-        // Headline standing, then the progress bar towards the next division.
-        var standing = "**\(change.displayName)**"
-        if let tier {
-            standing += " is \(tier.emoji) **\(tier.name)**"
-        }
-        if hasScore {
-            standing += " · \(change.currentScore.formatted()) \(unit)"
-        }
-        var description = [standing]
-        if style.showProgress, let tier, hasScore, let progress = tier.progress(score: change.currentScore),
-           let nextScore = tier.nextScore, let nextName = tier.nextName {
-            let remaining = max(0, nextScore - change.currentScore)
-            description.append("`\(progressBar(progress))` \(remaining.formatted()) \(unit) to \(nextName)")
-        }
-
-        var fields: [[String: Any]] = []
-        if change.tierMovement != 0, let previous = change.previousTier, let tier {
-            fields.append(field("Rank", "\(previous.name) → **\(tier.name)**"))
-        }
-        if hasScore, change.delta != 0 {
-            fields.append(field("\(unit) change", "**\(signed(change.delta))** → \(change.currentScore.formatted())"))
-        }
-        if style.shares(.leaderboardPosition), let position = change.currentMetrics[.leaderboardPosition] {
-            var value = "**\(GameMetricID.leaderboardPosition.formatted(position))**"
-            if let before = change.previousMetrics[.leaderboardPosition], before != position {
-                value += " (\(GameMetricID.leaderboardPosition.formattedDelta(position - before)))"
+    private static func rankEmbeds(_ changes: [GameRankChange], checkedAt: Date, style: GameAnnouncementStyle, isTest: Bool) -> [[String: Any]]? {
+        guard let first = changes.first else { return [] }
+        var embeds: [[String: Any]] = []
+        for change in changes {
+            let text = rankSection(change, style: style, progress: style.layout == .card)
+            if style.layout == .compact {
+                let section = field(playerLabel(change, style: style), rankDetails(change, style: style, progress: false), inline: false)
+                if embeds.isEmpty || ((embeds.last?["fields"] as? [[String: Any]])?.count ?? 0) == 25 { embeds.append(["fields": [[String: Any]]()]) }
+                var fields = embeds[embeds.count - 1]["fields"] as? [[String: Any]] ?? []
+                fields.append(section)
+                embeds[embeds.count - 1]["fields"] = fields
+            } else {
+                let index = embeds.count - 1
+                let before = index >= 0 ? (embeds[index]["description"] as? String ?? "") : ""
+                let candidate = before.isEmpty ? text : before + "\n\n" + text
+                if index < 0 || candidate.utf16.count > 4096 { embeds.append(["description": text]) } else { embeds[index]["description"] = candidate }
             }
-            fields.append(field("Leaderboard", value))
         }
-        let shown: Set<GameMetricID> = [.rankedScore, .rankTier, .leaderboardPosition]
-        for movement in change.metricChanges where !shown.contains(movement.metric) && style.shares(movement.metric) {
-            fields.append(field(movement.metric.displayName, "**\(movement.formattedCurrent)** (\(movement.formattedDelta))"))
-        }
-        let moved = Set(change.metricChanges.map(\.metric)).union(shown)
-        for metric in change.contextMetrics.presentMetrics where !moved.contains(metric) && style.shares(metric) {
-            guard let value = change.contextMetrics[metric] else { continue }
-            fields.append(field(metric.displayName, change.game.formattedMetric(metric, value)))
-        }
+        let seasons = Array(Set(changes.map(\.season))).sorted()
+        let footerText = footer(style: style, game: first.game, providerName: first.provider.displayName,
+                                season: seasons.count == 1 ? seasons[0] : "", isTest: isTest)
+        let title = changes.count == 1 && !style.rankTitleTemplate.isEmpty
+            ? rankTitle(first, style: style)
+            : "\(first.game.displayName) · Ranked \(changes.count == 1 ? "update" : "updates")"
+        embeds[0]["title"] = truncate(title, 256)
+        embeds[embeds.count - 1]["footer"] = ["text": footerText]
+        embeds[embeds.count - 1]["timestamp"] = ISO8601DateFormatter().string(from: checkedAt)
+        let directions = Set(changes.map(direction))
+        let tiers = changes.compactMap { style.shares(.rankTier) ? $0.currentTier : nil }
+        let commonTier = Set(tiers.map(\.league)).count == 1 ? tiers.first : nil
+        let color = accentColor(style: style, tier: commonTier, direction: directions.count == 1 ? directions.first : 0) ?? fallbackColor
+        for i in embeds.indices { embeds[i]["color"] = color }
+        let mentions = style.mentionPlayer ? validMentionIDs(changes.map(\.discordUserID)) : []
+        guard embeds.count <= maxEmbedsPerMessage, embedTextLength(embeds) <= 6000,
+              mentions.count <= 100, mentions.map({ "<@\($0)>" }).joined(separator: " ").utf16.count <= 2000 else { return nil }
+        return embeds
+    }
 
-        var embed: [String: Any] = [
-            "author": ["name": "\(change.game.displayName) · Ranked"],
-            "title": truncate(rankTitle(change, style: style), 256),
-            "description": description.joined(separator: "\n"),
-            "color": accentColor(style: style, tier: tier, direction: direction(change)) ?? fallbackColor,
-            "footer": ["text": footer(
-                style: style, game: change.game, providerName: change.provider.displayName,
-                season: change.season, isTest: isTest
-            )],
-            "timestamp": ISO8601DateFormatter().string(from: checkedAt)
+    /// Discord counts UTF-16 units. Include all embed text in the shared 6000 budget.
+    static func embedTextLength(_ embeds: [[String: Any]]) -> Int {
+        embeds.reduce(0) { total, embed in
+            let main = ["title", "description"].reduce(0) { $0 + (embed[$1] as? String ?? "").utf16.count }
+            let footer = (embed["footer"] as? [String: Any])?["text"] as? String ?? ""
+            let author = (embed["author"] as? [String: Any])?["name"] as? String ?? ""
+            let fields = (embed["fields"] as? [[String: Any]] ?? []).reduce(0) {
+                $0 + ($1["name"] as? String ?? "").utf16.count + ($1["value"] as? String ?? "").utf16.count
+            }
+            return total + main + footer.utf16.count + author.utf16.count + fields
+        }
+    }
+
+    private static func playerLabel(_ change: GameRankChange, style: GameAnnouncementStyle) -> String {
+        let name = escapeMarkdown(truncate(change.displayName, 100))
+        let icon = style.shares(.rankTier) ? change.currentTier?.emoji : nil
+        return [icon, name].compactMap { $0 }.joined(separator: " ")
+    }
+
+    private static func rankSection(_ change: GameRankChange, style: GameAnnouncementStyle, progress: Bool) -> String {
+        let mention = style.layout == .minimal && style.mentionPlayer && isValidMentionID(change.discordUserID) ? " <@\(change.discordUserID)>" : ""
+        return "**\(playerLabel(change, style: style))**\(mention)\n" + rankDetails(change, style: style, progress: progress)
+    }
+
+    private static func rankDetails(_ change: GameRankChange, style: GameAnnouncementStyle, progress: Bool) -> String {
+        var lines: [String] = []
+        let tier = style.shares(.rankTier) ? change.currentTier : nil
+        if let tier, change.tierMovement != 0 {
+            let previous = change.previousTier.map { "\($0.name) → " } ?? ""
+            lines.append("**\(change.tierMovement > 0 ? "▲ Rank up" : "▼ Rank down"): \(previous)\(tier.name)**")
+        }
+        var standing: [String] = []
+        if let tier, change.tierMovement == 0 {
+            standing.append(tier.name)
+        } else if tier == nil, style.shares(.rankTier), let rank = change.rankName {
+            standing.append(escapeMarkdown(truncate(rank, 80)))
+        }
+        let hasScore = style.shares(.rankedScore) && (change.currentScore != 0 || change.previousScore != 0 || change.currentMetrics[.rankedScore] != nil)
+        if hasScore {
+            standing.append("\(change.currentScore.formatted()) \(change.game.scoreUnit)")
+            if change.delta != 0 { standing.append("\(change.delta > 0 ? "▲" : "▼") \(signed(change.delta)) \(change.game.scoreUnit)") }
+        }
+        if !standing.isEmpty { lines.append(standing.joined(separator: " · ")) }
+        if style.showProgress, hasScore, let tier, let fraction = tier.progress(score: change.currentScore), let next = tier.nextScore, let nextName = tier.nextName {
+            let bar = progress ? "`\(progressBar(fraction, width: 8))` " : ""
+            lines.append("\(bar)\((next - change.currentScore).formatted()) \(change.game.scoreUnit) to \(nextName)")
+        }
+        if style.shares(.leaderboardPosition), let position = change.currentMetrics[.leaderboardPosition], position > 0 {
+            var value = "Leaderboard #\(Int(position).formatted())"
+            if let previous = change.previousMetrics[.leaderboardPosition], previous > 0, previous != position {
+                let movement = Int(previous - position)
+                value += " (\(movement > 0 ? "▲ up" : "▼ down") \(abs(movement).formatted()))"
+            }
+            lines.append(value)
+        }
+        let special: Set<GameMetricID> = [.rankedScore, .rankTier, .leaderboardPosition]
+        for metric in GameMetricID.allCases where !special.contains(metric) && style.shares(metric) {
+            if let movement = change.metricChanges.first(where: { $0.metric == metric }) {
+                lines.append("\(metric.displayName): \(movement.formattedCurrent) (\(movement.formattedDelta))")
+            } else if let value = change.currentMetrics[metric] ?? change.contextMetrics[metric] {
+                lines.append("\(metric.displayName): \(change.game.formattedMetric(metric, value))")
+            }
+        }
+        return lines.isEmpty ? "Stats updated." : lines.joined(separator: "\n")
+    }
+
+    /// Explicitly fictional companions for the combined preview/test. No live
+    /// player's unselected channel or mention is ever used for these samples.
+    static func combinedSamples(first: GameRankChange) -> [GameRankChange] {
+        let extras: [(String, (Int, Int), (Double, Double))] = [
+            ("Max (sample)", (31_747, 31_089), (19_605, 20_382)),
+            ("Sam (sample)", (19_574, 19_375), (34_355, 34_041))
         ]
-        if !fields.isEmpty { embed["fields"] = fields }
-        return embed
+        return [first] + extras.map { name, scores, positions in
+            let (score, before) = scores
+            let (position, previousPosition) = positions
+            return GameRankChange(
+                targetID: UUID(), game: first.game, provider: first.provider,
+                destinationChannelID: first.destinationChannelID, playerID: name, displayName: name,
+                season: first.season, rankName: nil, previousScore: before, currentScore: score,
+                metricChanges: [GameMetricChange(metric: .rankedScore, previous: Double(before), current: Double(score))],
+                previousMetrics: GameMetricSet([.rankedScore: Double(before), .leaderboardPosition: previousPosition]),
+                currentMetrics: GameMetricSet([.rankedScore: Double(score), .leaderboardPosition: position]))
+        }
+    }
+
+    static func rankCard(_ change: GameRankChange, checkedAt: Date, style: GameAnnouncementStyle, isTest: Bool = false) -> [String: Any] {
+        rankEmbeds([change], checkedAt: checkedAt, style: style, isTest: isTest)?.first ?? [:]
+    }
+
+    private static func escapeMarkdown(_ text: String) -> String {
+        text.reduce("") { result, character in result + ("\\`*_~|<>".contains(character) ? "\\" : "") + String(character) }
     }
 
     static func rankTitle(_ change: GameRankChange, style: GameAnnouncementStyle) -> String {
@@ -150,13 +216,13 @@ enum GameAnnouncementRenderer {
                 .map { GameMetricID.leaderboardPosition.formatted($0) } ?? ""
             return fill(template, [
                 "player": change.displayName,
-                "rank": change.currentTier?.name ?? change.rankName ?? "",
-                "previousRank": change.previousTier?.name ?? change.previousRankName ?? "",
-                "score": change.currentScore.formatted(),
-                "delta": signed(change.delta),
+                "rank": style.shares(.rankTier) ? (change.currentTier?.name ?? change.rankName ?? "") : "",
+                "previousRank": style.shares(.rankTier) ? (change.previousTier?.name ?? change.previousRankName ?? "") : "",
+                "score": style.shares(.rankedScore) ? change.currentScore.formatted() : "",
+                "delta": style.shares(.rankedScore) ? signed(change.delta) : "",
                 "unit": unit,
                 "game": change.game.displayName,
-                "leaderboard": leaderboard
+                "leaderboard": style.shares(.leaderboardPosition) ? leaderboard : ""
             ])
         }
         if style.shares(.rankTier), change.tierMovement != 0, let tier = change.currentTier {
@@ -170,37 +236,6 @@ enum GameAnnouncementRenderer {
             return "\(movement.metric.displayName) \(movement.formattedCurrent) (\(movement.formattedDelta))"
         }
         return "Stats updated"
-    }
-
-    private static func minimalLine(_ change: GameRankChange, style: GameAnnouncementStyle) -> String {
-        let arrow: String
-        switch direction(change) {
-        case 1: arrow = "▲"
-        case -1: arrow = "▼"
-        default: arrow = "•"
-        }
-        var who = "**\(change.displayName)**"
-        if style.mentionPlayer, isValidMentionID(change.discordUserID) {
-            who = "<@\(change.discordUserID)>"
-        }
-        var parts: [String] = []
-        let tier = style.shares(.rankTier) ? change.currentTier : nil
-        if change.tierMovement != 0, let tier {
-            parts.append("\(change.tierMovement > 0 ? "ranked up to" : "dropped to") \(tier.emoji) **\(tier.name)**")
-        } else if let tier {
-            parts.append("\(tier.emoji) \(tier.name)")
-        }
-        if style.shares(.rankedScore), change.delta != 0 {
-            parts.append("\(change.currentScore.formatted()) \(change.game.scoreUnit) (\(signed(change.delta)))")
-        }
-        for movement in change.metricChanges
-        where movement.metric != .rankedScore && movement.metric != .rankTier && style.shares(movement.metric) {
-            parts.append("\(movement.metric.displayName) \(movement.formattedCurrent) (\(movement.formattedDelta))")
-        }
-        if style.shares(.leaderboardPosition), let position = change.currentMetrics[.leaderboardPosition] {
-            parts.append(GameMetricID.leaderboardPosition.formatted(position))
-        }
-        return "\(arrow) \(who) " + parts.joined(separator: " · ")
     }
 
     // MARK: - Sessions
@@ -217,6 +252,7 @@ enum GameAnnouncementRenderer {
         var score: Int?
         var rankIndex: Int?
         var discordUserID: String = ""
+        var season: String? = nil
 
         var gameName: String { game?.displayName ?? session.gameName }
 
@@ -232,112 +268,44 @@ enum GameAnnouncementRenderer {
     ) -> [String: Any] {
         let duration = GameSessionSummaryBuilder.durationText(context.session.duration)
         let totals = context.totals.flatMap { $0.matches > 0 ? $0 : nil }
-
-        switch style.layout {
-        case .compact:
-            var embed = GameSessionSummaryBuilder.embed(
-                session: context.session,
-                displayName: context.displayName,
-                game: context.game,
-                providerName: context.providerName,
-                totals: context.totals
-            )
-            if let color = accentColor(style: style, tier: context.tier, direction: nil) { embed["color"] = color }
-            let fieldMetric: [String: GameMetricID] = [
-                "Matches": .matchesPlayed, "Wins": .wins, "Eliminations": .kills, "K/D": .killDeathRatio, "Damage": .damage,
-                "SR": .rankedScore, "Top weapon": .kills
-            ]
-            embed["fields"] = (embed["fields"] as? [[String: Any]])?.filter { field in
-                guard let name = field["name"] as? String, let metric = fieldMetric[name] else { return true }
-                return style.shares(metric)
-            }
-            if !style.footerText.isEmpty || isTest {
-                embed["footer"] = ["text": sessionFooter(context, style: style, isTest: isTest)]
-            }
-            var payload: [String: Any] = ["embeds": [embed]]
-            applyMentions([context.discordUserID], style: style, to: &payload)
-            return payload
-
-        case .minimal:
-            var who = "**\(context.displayName)**"
-            if style.mentionPlayer, isValidMentionID(context.discordUserID) {
-                who = "<@\(context.discordUserID)>"
-            }
-            var line = "🎮 \(who) played \(context.gameName) for \(duration)"
-            if let totals, !highlightParts(totals, style: style).isEmpty {
-                line += " — " + highlightParts(totals, style: style).map { "\($0.value) \($0.label)" }.joined(separator: " · ")
-            }
-            if isTest { line = "*Test post*\n" + line }
-            return [
-                "content": truncate(line, maxContentLength),
-                "allowed_mentions": style.mentionPlayer
-                    ? ["parse": [], "users": validMentionIDs([context.discordUserID])]
-                    : ["parse": []]
-            ]
-
-        case .card:
-            var fields: [[String: Any]] = [field("Duration", duration)]
-            if style.shares(.rankTier), let tier = context.tier {
-                var value = "\(tier.emoji) **\(tier.name)**"
-                if style.shares(.rankedScore), let score = context.score, score > 0, let unit = context.game?.scoreUnit {
-                    value += " · \(score.formatted()) \(unit)"
-                }
-                fields.append(field("Rank", value))
-            }
-            if let totals {
-                if style.shares(.matchesPlayed) {
-                    fields.append(field(
-                        "Matches",
-                        totals.rankedMatches > 0 ? "\(totals.matches) (\(totals.rankedMatches) ranked)" : "\(totals.matches)"
-                    ))
-                }
-                if style.shares(.wins) { fields.append(field("Wins", "\(totals.wins)")) }
-                if style.shares(.kills) {
-                    fields.append(field(
-                        "Eliminations",
-                        style.shares(.deaths) ? "\(totals.kills) / \(totals.deaths) deaths" : "\(totals.kills)"
-                    ))
-                } else if style.shares(.deaths) {
-                    fields.append(field("Deaths", "\(totals.deaths)"))
-                }
-                if style.shares(.killDeathRatio), let ratio = totals.killDeathRatio {
-                    fields.append(field("K/D", String(format: "%.2f", ratio)))
-                }
-                if style.shares(.damage), totals.damage > 0 {
-                    fields.append(field("Damage", Int(totals.damage.rounded()).formatted()))
-                }
-                if style.shares(.rankedScore), let delta = totals.rankedScoreDelta {
-                    fields.append(field("SR", GameSessionSummaryBuilder.signedDelta(delta)))
-                }
-                if style.shares(.kills), let weapon = GameSessionSummaryBuilder.topWeaponText(totals) {
-                    fields.append(field("Top weapon", weapon))
-                }
-            }
-
-            let description: String
-            if let totals, !highlightParts(totals, style: style).isEmpty {
-                description = highlightParts(totals, style: style).map { "**\($0.value)** \($0.label)" }.joined(separator: " · ")
-            } else if totals != nil {
-                description = "Session complete."
-            } else if context.providerName == nil {
-                description = "Session detected from Discord presence."
-            } else {
-                description = "No completed matches found for this session."
-            }
-
-            var embed: [String: Any] = [
-                "author": ["name": "\(context.gameName) · Session"],
-                "title": truncate(sessionTitle(context, style: style), 256),
-                "description": description,
-                "color": accentColor(style: style, tier: context.tier, direction: nil) ?? fallbackColor,
-                "fields": fields,
-                "footer": ["text": sessionFooter(context, style: style, isTest: isTest)],
-                "timestamp": ISO8601DateFormatter().string(from: context.session.endedAt ?? Date())
-            ]
-            var payload: [String: Any] = ["embeds": [embed]]
-            applyMentions([context.discordUserID], style: style, to: &payload)
-            return payload
+        var fields: [[String: Any]] = []
+        if style.shares(.rankTier), let tier = context.tier { fields.append(field("Rank", "\(tier.emoji) \(tier.name)")) }
+        if style.shares(.rankedScore), let score = context.score, score > 0 { fields.append(field("Ranked score", "\(score.formatted()) \(context.game?.scoreUnit ?? "SR")")) }
+        if let totals {
+            if style.shares(.matchesPlayed) { fields.append(field("Matches", "\(totals.matches)" + (totals.rankedMatches > 0 ? " (\(totals.rankedMatches) ranked)" : ""))) }
+            if style.shares(.wins) { fields.append(field("Wins", "\(totals.wins)")) }
+            if style.shares(.kills) { fields.append(field("Kills", "\(totals.kills)")) }
+            if style.shares(.deaths) { fields.append(field("Deaths", "\(totals.deaths)")) }
+            if style.shares(.killDeathRatio), let kd = totals.killDeathRatio { fields.append(field("K/D", String(format: "%.2f", kd))) }
+            if style.shares(.damage), totals.damage > 0 { fields.append(field("Damage", Int(totals.damage.rounded()).formatted())) }
+            if style.shares(.rankedScore), let delta = totals.rankedScoreDelta { fields.append(field("Session SR change", GameSessionSummaryBuilder.signedDelta(delta))) }
+            if style.shares(.kills), let weapon = GameSessionSummaryBuilder.topWeaponText(totals) { fields.append(field("Top weapon", weapon)) }
         }
+        let title = style.sessionTitleTemplate.isEmpty ? "\(context.displayName) · Session" : sessionTitle(context, style: style)
+        let templateFields = ["{matches}": "Matches", "{wins}": "Wins", "{kd}": "K/D", "{sr}": "Session SR change", "{rank}": "Rank"]
+        let alreadyInTitle = Set(templateFields.filter { style.sessionTitleTemplate.contains($0.key) }.map(\.value))
+        fields.removeAll { alreadyInTitle.contains($0["name"] as? String ?? "") }
+        var descriptions: [String] = []
+        if !style.sessionTitleTemplate.contains("{duration}") { descriptions.append("Duration: \(duration)") }
+        if totals == nil { descriptions.append(context.providerName == nil ? "Detected from Discord presence." : "No completed matches found.") }
+        let description = descriptions.joined(separator: "\n")
+        if style.layout == .minimal {
+            let details = fields.map { "\($0["name"] as? String ?? ""): \($0["value"] as? String ?? "")" }.joined(separator: " · ")
+            let mention = style.mentionPlayer && isValidMentionID(context.discordUserID) ? "<@\(context.discordUserID)> " : ""
+            let text = (isTest ? "*Test post*\n" : "") + mention + "**\(escapeMarkdown(truncate(title, 256)))**\n" + description
+                + (details.isEmpty ? "" : "\n" + details) + "\n" + sessionFooter(context, style: style, isTest: false)
+            return ["content": truncate(text, maxContentLength), "allowed_mentions": ["parse": [], "users": style.mentionPlayer ? validMentionIDs([context.discordUserID]) : []]]
+        }
+        if style.layout == .compact { for i in fields.indices { fields[i]["inline"] = false } }
+        let tier = style.shares(.rankTier) ? context.tier : nil
+        let embed: [String: Any] = [
+            "title": truncate(title, 256), "description": description, "fields": fields,
+            "color": accentColor(style: style, tier: tier, direction: nil) ?? fallbackColor,
+            "footer": ["text": sessionFooter(context, style: style, isTest: isTest)]
+        ]
+        var payload: [String: Any] = ["embeds": [embed]]
+        applyMentions([context.discordUserID], style: style, to: &payload)
+        return payload
     }
 
     static func sessionTitle(_ context: SessionContext, style: GameAnnouncementStyle) -> String {
@@ -351,45 +319,26 @@ enum GameAnnouncementRenderer {
             "player": context.displayName,
             "game": context.gameName,
             "duration": duration,
-            "matches": totals.map { "\($0.matches)" } ?? "0",
-            "wins": totals.map { "\($0.wins)" } ?? "0",
-            "kd": totals?.killDeathRatio.map { String(format: "%.2f", $0) } ?? "–",
-            "sr": totals?.rankedScoreDelta.map(GameSessionSummaryBuilder.signedDelta) ?? "",
-            "rank": context.tier?.name ?? context.rankName ?? ""
+            "matches": style.shares(.matchesPlayed) ? (totals.map { "\($0.matches)" } ?? "") : "",
+            "wins": style.shares(.wins) ? (totals.map { "\($0.wins)" } ?? "") : "",
+            "kd": style.shares(.killDeathRatio) ? (totals?.killDeathRatio.map { String(format: "%.2f", $0) } ?? "") : "",
+            "sr": style.shares(.rankedScore) ? (totals?.rankedScoreDelta.map(GameSessionSummaryBuilder.signedDelta) ?? "") : "",
+            "rank": style.shares(.rankTier) ? (context.tier?.name ?? context.rankName ?? "") : ""
         ])
-    }
-
-    private static func highlightParts(
-        _ totals: GameSessionSummaryBuilder.Totals,
-        style: GameAnnouncementStyle
-    ) -> [(value: String, label: String)] {
-        var parts: [(value: String, label: String)] = []
-        if style.shares(.matchesPlayed) {
-            parts.append(("\(totals.matches)", totals.matches == 1 ? "match" : "matches"))
-        }
-        if style.shares(.wins) {
-            parts.append(("\(totals.wins)", totals.wins == 1 ? "win" : "wins"))
-        }
-        if style.shares(.killDeathRatio), let ratio = totals.killDeathRatio {
-            parts.append((String(format: "%.2f", ratio), "K/D"))
-        }
-        if style.shares(.rankedScore), let delta = totals.rankedScoreDelta {
-            parts.append((GameSessionSummaryBuilder.signedDelta(delta), "SR"))
-        }
-        return parts
     }
 
     private static func sessionFooter(_ context: SessionContext, style: GameAnnouncementStyle, isTest: Bool) -> String {
         if style.footerText.isEmpty {
-            let base = context.providerName.map { "Data provided by \($0)" } ?? "Detected from Discord presence"
+            let parts = [style.showSeason ? context.season.map(seasonLabel) : nil, context.providerName ?? "Detected from Discord presence"]
+            let base = parts.compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
             return isTest ? "Test post · \(base)" : base
         }
         let text = fill(style.footerText, [
             "game": context.gameName,
             "provider": context.providerName ?? "Discord presence",
-            "season": ""
+            "season": style.showSeason ? context.season.map(seasonLabel) ?? "" : ""
         ])
-        return isTest ? "Test post · \(text)" : text
+        return truncate(isTest ? "Test post · \(text)" : text, 2048)
     }
 
     // MARK: - Shared pieces
@@ -433,15 +382,15 @@ enum GameAnnouncementRenderer {
         let seasonText = style.showSeason ? seasonLabel(season) : ""
         let text: String
         if style.footerText.isEmpty {
-            text = [seasonText, "Data provided by \(providerName)"].filter { !$0.isEmpty }.joined(separator: " · ")
+            text = [seasonText, providerName].filter { !$0.isEmpty }.joined(separator: " · ")
         } else {
             text = fill(style.footerText, [
                 "game": game.displayName,
                 "provider": providerName,
-                "season": seasonLabel(season)
+                "season": seasonText
             ])
         }
-        return isTest ? "Test post · \(text)" : text
+        return truncate(isTest ? "Test post · \(text)" : text, 2048)
     }
 
     /// "s11" → "Season 11"; anything else is shown as the provider wrote it.
@@ -476,7 +425,13 @@ enum GameAnnouncementRenderer {
     }
 
     private static func truncate(_ text: String, _ limit: Int) -> String {
-        text.count <= limit ? text : String(text.prefix(limit - 1)) + "…"
+        guard text.utf16.count > limit else { return text }
+        var result = ""
+        for character in text {
+            if (result + String(character)).utf16.count > limit - 1 { break }
+            result.append(character)
+        }
+        return result + "…"
     }
 
     static func isValidMentionID(_ id: String) -> Bool {
@@ -499,23 +454,25 @@ enum GameAnnouncementRenderer {
     }
 
     /// Splits plain-text lines into messages under Discord's content limit.
-    private static func chunk(lines: [String], prefix: String?) -> [(Range<Int>, String)] {
+    private static func chunk(lines: [String], prefix: String?, suffix: String? = nil) -> [(Range<Int>, String)] {
         var result: [(Range<Int>, String)] = []
         var start = 0
         var text = prefix ?? ""
+        let ending = suffix.map { "\n" + $0 } ?? ""
         for (index, line) in lines.enumerated() {
-            let candidate = text.isEmpty ? line : text + "\n" + line
-            if candidate.count > maxContentLength, index > start {
-                result.append((start..<index, text))
+            let candidate = text.isEmpty ? line : text + "\n\n" + line
+            if (candidate + ending).utf16.count > maxContentLength, index > start {
+                result.append((start..<index, text + ending))
                 start = index
-                text = truncate(line, maxContentLength)
+                text = (prefix.map { $0 + "\n\n" } ?? "") + line
             } else {
-                text = truncate(candidate, maxContentLength)
+                text = candidate
             }
         }
-        result.append((start..<lines.count, text))
+        result.append((start..<lines.count, text + ending))
         return result
     }
+
 }
 
 // MARK: - Weekly club recap

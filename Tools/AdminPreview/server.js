@@ -94,7 +94,8 @@ RENDERER_SOURCES.forEach((f) => fs.watchFile(f, { interval: 1500 }, () => { rend
 
 function renderGamePostPreview(style) {
   if (rendererReady) {
-    const player = (gametracker.players || []).find((p) => p.isEnabled && p.score) || gametracker.players?.[0];
+    const player = gametracker.players?.find(p => p.id === style.previewPlayerID)
+      || (gametracker.players || []).find((p) => p.isEnabled && p.score) || gametracker.players?.[0];
     try {
       return JSON.parse(execFileSync(RENDERER_BIN, [], {
         input: JSON.stringify({ style, player: player && { displayName: player.displayName, score: player.score, rankName: player.rankName, season: player.season, discordUserID: player.discordUserID } }),
@@ -708,6 +709,7 @@ async function handleAPI(req, res, pathname, query) {
       return sendJSON(res, { ok: true });
     }
     if (pathname === '/api/gametracker/preview') {
+      if (!rendererReady) return sendJSON(res, { message: 'Sample renderer is compiling. Try again shortly.' }, 503);
       return sendJSON(res, renderGamePostPreview(body));
     }
     if (pathname === '/api/gametracker/update') {

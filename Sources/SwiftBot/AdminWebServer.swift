@@ -634,6 +634,15 @@ struct AdminWebGameTrackerPayload: Codable {
     var stylePreview: AdminWebGameTrackerStylePreview?
     var clubSync: AdminWebGameTrackerClubSyncPayload = AdminWebGameTrackerClubSyncPayload()
     var clubRecap: AdminWebGameTrackerClubRecapPayload = AdminWebGameTrackerClubRecapPayload()
+    var pendingRankDeliveries: [AdminWebGameRankDelivery] = []
+}
+
+struct AdminWebGameRankDelivery: Codable {
+    let payload: String
+    let nonce: String
+    let channelID: String
+    let players: [String]
+    let attemptedAt: Date?
 }
 
 /// Weekly club recap state for the Automation card.
@@ -663,6 +672,7 @@ struct AdminWebGameTrackerClubSyncPayload: Codable {
 struct AdminWebGameTrackerStylePreview: Codable {
     let rankUpdate: String
     let session: String
+    var combinedRankUpdate: String? = nil
 }
 
 struct AdminWebMemberOption: Codable {
@@ -694,6 +704,7 @@ struct AdminWebGameTrackerUpdate: Codable, Validatable {
         case sendTest
         /// Posts the weekly club recap now.
         case postClubRecap
+        case resolveRankDelivery
     }
 
     struct PlayerInput: Codable {
@@ -716,6 +727,9 @@ struct AdminWebGameTrackerUpdate: Codable, Validatable {
     var sessionTrackingEnabled: Bool?
     var checkHour: Int?
     var style: GameAnnouncementStyle?
+    var combinedPreview: Bool?
+    var deliveryNonce: String?
+    var deliveryResolution: String?
     var clubSyncEnabled: Bool?
     var clubSyncChannelID: String?
     var clubSyncIncludeLeaderboard: Bool?
@@ -725,6 +739,11 @@ struct AdminWebGameTrackerUpdate: Codable, Validatable {
 
     func validate() throws {
         switch action {
+        case .resolveRankDelivery:
+            guard let deliveryNonce, !deliveryNonce.isEmpty,
+                  let deliveryResolution, ["delivered", "missing", "discard"].contains(deliveryResolution) else {
+                throw ValidationError.invalidValue("Choose a pending delivery and a resolution")
+            }
         case .upsertPlayer:
             guard let player else { throw ValidationError.invalidValue("Player is required") }
             guard let game = GameID(rawValue: player.game),
@@ -1917,7 +1936,7 @@ actor AdminWebServer {
     private var gameTrackerProvider: (@Sendable () async -> AdminWebGameTrackerPayload)?
     private var gameTrackerCheckRunner: (@Sendable () async -> Bool)?
     private var gameTrackerUpdater: (@Sendable (AdminWebGameTrackerUpdate) async -> Bool)?
-    private var gameTrackerStylePreviewer: (@Sendable (GameAnnouncementStyle) async -> AdminWebGameTrackerStylePreview)?
+    private var gameTrackerStylePreviewer: (@Sendable (GameAnnouncementStyle, UUID?) async -> AdminWebGameTrackerStylePreview)?
     /// Saves (token) or removes (nil) a provider credential; returns a
     /// `GameProviderCredentialResult` raw value.
     private var gameProviderCredentialUpdater: (@Sendable (String, String?) async -> String)?
@@ -2076,7 +2095,7 @@ actor AdminWebServer {
         gameTrackerProvider: @escaping @Sendable () async -> AdminWebGameTrackerPayload,
         gameTrackerCheckRunner: @escaping @Sendable () async -> Bool,
         gameTrackerUpdater: @escaping @Sendable (AdminWebGameTrackerUpdate) async -> Bool,
-        gameTrackerStylePreviewer: (@Sendable (GameAnnouncementStyle) async -> AdminWebGameTrackerStylePreview)? = nil,
+        gameTrackerStylePreviewer: (@Sendable (GameAnnouncementStyle, UUID?) async -> AdminWebGameTrackerStylePreview)? = nil,
         mediaGameArtworkProvider: @escaping @Sendable (String) async -> BinaryHTTPResponse?,
         accessProvider: @escaping @Sendable () async -> AdminWebAccessPayload,
         activityProvider: @escaping @Sendable (Int) async -> AdminWebActivityPayload,
@@ -3797,7 +3816,9 @@ actor AdminWebServer {
                 return jsonResponse(["error": "invalid_payload"], status: "400 Bad Request")
             }
             style.normalize()
-            if let preview = await gameTrackerStylePreviewer?(style) {
+            let selection = (try? JSONSerialization.jsonObject(with: request.body)) as? [String: Any]
+            let playerID = (selection?["previewPlayerID"] as? String).flatMap(UUID.init(uuidString:))
+            if let preview = await gameTrackerStylePreviewer?(style, playerID) {
                 return codableResponse(preview)
             }
             return jsonResponse(["error": "gametracker_unavailable"], status: "503 Service Unavailable")

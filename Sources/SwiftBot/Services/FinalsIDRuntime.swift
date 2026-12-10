@@ -5,8 +5,8 @@ actor GameTrackingStateStore {
     private let encoder: JSONEncoder
     private let decoder: JSONDecoder
 
-    init(filename: String = SwiftBotStorage.gameTrackingStateFileName) {
-        url = SwiftBotStorage.folderURL().appendingPathComponent(filename)
+    init(filename: String = SwiftBotStorage.gameTrackingStateFileName, url: URL? = nil) {
+        self.url = url ?? SwiftBotStorage.folderURL().appendingPathComponent(filename)
         encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         encoder.dateEncodingStrategy = .iso8601
@@ -19,6 +19,29 @@ actor GameTrackingStateStore {
               let state = try? decoder.decode(GameTrackingRuntimeState.self, from: data) else {
             return GameTrackingRuntimeState()
         }
+        return state
+    }
+
+    /// Sending must fail closed if the delivery journal cannot be decoded.
+    func loadForDelivery() throws -> GameTrackingRuntimeState {
+        guard FileManager.default.fileExists(atPath: url.path) else { return GameTrackingRuntimeState() }
+        return try decoder.decode(GameTrackingRuntimeState.self, from: Data(contentsOf: url))
+    }
+
+    // These mutations are one actor turn, so session/history writers cannot
+    // save an old copy over a newly prepared ranked delivery journal.
+    func appendHistory(_ entry: GameTrackingHistoryEntry) throws -> GameTrackingRuntimeState {
+        var state = try loadForDelivery()
+        state.record(entry)
+        try save(state)
+        return state
+    }
+
+    func clearBaseline(for id: String) throws -> GameTrackingRuntimeState {
+        var state = try loadForDelivery()
+        state.baselinesByTargetID[id] = nil
+        state.rankUnavailableByTargetID[id] = nil
+        try save(state)
         return state
     }
 

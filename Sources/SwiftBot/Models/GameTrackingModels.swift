@@ -922,8 +922,36 @@ struct GameTrackingHistoryEntry: Codable, Hashable, Identifiable, Sendable {
     let detail: String
 }
 
+/// A prepared ranked post is persisted before sending. Retries reuse its exact
+/// payload and nonce; acknowledged chunks advance only their own baselines.
+struct GameRankPendingPost: Codable, Hashable, Sendable {
+    var nonce: String = String(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(24))
+    let channelID: String
+    let style: GameAnnouncementStyle
+    let players: [GameTrackedPlayer]
+    let payload: Data
+    let baselines: [String: GameRankBaseline]
+    var attemptedAt: Date?
+
+    func discordPayload() throws -> [String: Any] {
+        guard var object = try JSONSerialization.jsonObject(with: payload) as? [String: Any] else {
+            throw CocoaError(.coderReadCorrupt)
+        }
+        object["nonce"] = nonce
+        object["enforce_nonce"] = true
+        return object
+    }
+
+    func canRetry(at now: Date) -> Bool {
+        // Discord only remembers nonces for a few minutes. An older unknown
+        // result is held for review instead of risking another announcement.
+        attemptedAt.map { (0..<120).contains(now.timeIntervalSince($0)) } ?? true
+    }
+}
+
 struct GameTrackingRuntimeState: Codable, Hashable, Sendable {
     var baselinesByTargetID: [String: GameRankBaseline] = [:]
+    var pendingRankPosts: [GameRankPendingPost] = []
     var lastAttemptAt: Date?
     var lastSuccessfulCheckAt: Date?
     var history: [GameTrackingHistoryEntry] = []
@@ -933,6 +961,7 @@ struct GameTrackingRuntimeState: Codable, Hashable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case baselinesByTargetID
+        case pendingRankPosts
         case lastAttemptAt
         case lastSuccessfulCheckAt
         case history
@@ -947,6 +976,7 @@ struct GameTrackingRuntimeState: Codable, Hashable, Sendable {
             [String: GameRankBaseline].self,
             forKey: .baselinesByTargetID
         ) ?? [:]
+        pendingRankPosts = try container.decodeIfPresent([GameRankPendingPost].self, forKey: .pendingRankPosts) ?? []
         lastAttemptAt = try container.decodeIfPresent(Date.self, forKey: .lastAttemptAt)
         lastSuccessfulCheckAt = try container.decodeIfPresent(Date.self, forKey: .lastSuccessfulCheckAt)
         history = try container.decodeIfPresent([GameTrackingHistoryEntry].self, forKey: .history) ?? []
@@ -954,6 +984,14 @@ struct GameTrackingRuntimeState: Codable, Hashable, Sendable {
             [String: String].self,
             forKey: .rankUnavailableByTargetID
         ) ?? [:]
+    }
+
+    @discardableResult
+    mutating func acknowledgeRankPost(nonce: String) -> Bool {
+        guard let index = pendingRankPosts.firstIndex(where: { $0.nonce == nonce }) else { return false }
+        let post = pendingRankPosts.remove(at: index)
+        for (id, baseline) in post.baselines { baselinesByTargetID[id] = baseline }
+        return true
     }
 
     mutating func record(_ entry: GameTrackingHistoryEntry) {

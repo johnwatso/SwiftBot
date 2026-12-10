@@ -35,4 +35,10 @@ final class AdminWebGameTrackerUpdateTests: XCTestCase {
         XCTAssertNoThrow(try AdminWebGameTrackerUpdate(action: .updateSettings, checkHour: 23).validate())
         XCTAssertThrowsError(try AdminWebGameTrackerUpdate(action: .updateSettings, checkHour: 24).validate())
     }
+    func testDeliveryResolutionRequiresKnownActionAndNonce() throws {
+        XCTAssertThrowsError(try AdminWebGameTrackerUpdate(action: .resolveRankDelivery).validate())
+        XCTAssertThrowsError(try AdminWebGameTrackerUpdate(action: .resolveRankDelivery, deliveryNonce: "pending", deliveryResolution: "guess").validate())
+        XCTAssertNoThrow(try AdminWebGameTrackerUpdate(action: .resolveRankDelivery, deliveryNonce: "pending", deliveryResolution: "delivered").validate())
+    }
+
 }

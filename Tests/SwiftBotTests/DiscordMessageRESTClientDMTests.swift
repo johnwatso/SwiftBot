@@ -106,6 +106,37 @@ final class DiscordMessageRESTClientDMTests: XCTestCase {
 
     // MARK: - Helpers
 
+    func testRankedRetryKeepsNonceAndEnforcementOnTheWire() async throws {
+        let post = GameRankPendingPost(channelID: "ranked-channel", style: GameAnnouncementStyle(), players: [],
+            payload: Data(#"{"content":"Ranked update"}"#.utf8), baselines: [:])
+        let requests = expectation(description: "original and retry")
+        requests.expectedFulfillmentCount = 2
+        MockURLProtocol.setHandler { request in
+            XCTAssertEqual(request.url?.path, "/api/v10/channels/ranked-channel/messages")
+            var bytes = request.httpBody ?? Data()
+            if bytes.isEmpty, let stream = request.httpBodyStream {
+                stream.open()
+                defer { stream.close() }
+                var buffer = [UInt8](repeating: 0, count: 1024)
+                while stream.hasBytesAvailable {
+                    let count = stream.read(&buffer, maxLength: buffer.count)
+                    guard count > 0 else { break }
+                    bytes.append(contentsOf: buffer.prefix(count))
+                }
+            }
+            let body = try JSONSerialization.jsonObject(with: bytes) as? [String: Any]
+            XCTAssertEqual(body?["nonce"] as? String, post.nonce)
+            XCTAssertEqual(body?["enforce_nonce"] as? Bool, true)
+            XCTAssertEqual(body?["content"] as? String, "Ranked update")
+            requests.fulfill()
+            return (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data(#"{"id":"same-message"}"#.utf8))
+        }
+        let client = DiscordMessageRESTClient(session: makeMockSession())
+        _ = try await client.sendMessage(channelId: post.channelID, payload: post.discordPayload(), token: "test-token")
+        _ = try await client.sendMessage(channelId: post.channelID, payload: post.discordPayload(), token: "test-token")
+        await fulfillment(of: [requests], timeout: 2)
+    }
+
     private func makeMockSession() -> URLSession {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [MockURLProtocol.self]

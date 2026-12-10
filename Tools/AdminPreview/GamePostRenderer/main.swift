@@ -68,7 +68,7 @@ let session = GameAnnouncementRenderer.SessionContext(
                          startedAt: end.addingTimeInterval(-5_040), endedAt: end),
     displayName: name, game: game, providerName: GameProviderID.finalsID.displayName,
     totals: totals, rankName: currentTier?.name, score: score,
-    rankIndex: currentTier?.ladderPosition, discordUserID: userID
+    rankIndex: currentTier?.ladderPosition, discordUserID: userID, season: input.player?.season ?? "s12"
 )
 
 func json(_ payload: [String: Any]) -> String {
@@ -76,5 +76,6 @@ func json(_ payload: [String: Any]) -> String {
     return String(data: data, encoding: .utf8) ?? "{}"
 }
 let rank = GameAnnouncementRenderer.rankUpdateMessages(changes: [change], checkedAt: end, style: style).first?.payload ?? [:]
-let output = ["rankUpdate": json(rank), "session": json(GameAnnouncementRenderer.sessionMessage(session, style: style))]
+let combined = GameAnnouncementRenderer.rankUpdateMessages(changes: GameAnnouncementRenderer.combinedSamples(first: change), checkedAt: end, style: style).first?.payload ?? [:]
+let output = ["rankUpdate": json(rank), "combinedRankUpdate": json(combined), "session": json(GameAnnouncementRenderer.sessionMessage(session, style: style))]
 FileHandle.standardOutput.write(try JSONSerialization.data(withJSONObject: output))

@@ -14,6 +14,86 @@ private struct GameAnnouncementGroupKey: Hashable {
 }
 
 extension AppModel {
+    /// Persist intent before sending and each acknowledged chunk immediately.
+    /// Unknown results older than Discord's nonce window remain held, not replayed.
+    private func deliverPendingGameRankPosts(state: inout GameTrackingRuntimeState) async -> Bool {
+        publishGameTrackingState(state)
+        while !state.pendingRankPosts.isEmpty {
+            var post = state.pendingRankPosts[0]
+            guard post.canRetry(at: Date()) else {
+                gameTrackingStatusText = "Ranked post needs delivery review"
+                logs.append("[WARN] Ranked post \(post.nonce) has an unknown delivery result; automatic resend held to prevent duplicates.")
+                return false
+            }
+            // Deleted/disabled players or changed destinations must not leak a queued post.
+            let stillAllowed = settings.gameTracking.announcementStyle == post.style && post.players.allSatisfy { player in
+                settings.gameTracking.enabledPlayers.contains(player)
+            }
+            guard stillAllowed else {
+                gameTrackingStatusText = "Queued ranked post needs review: player or destination changed"
+                return false
+            }
+            do {
+                let payload = try post.discordPayload()
+                if post.attemptedAt == nil { post.attemptedAt = Date() }
+                state.pendingRankPosts[0] = post
+                try await gameTrackingStateStore.save(state)
+                var delivered = await sendPayload(channelId: post.channelID, payload: payload, action: "gameTrackerRankUpdate")
+                if !delivered, post.canRetry(at: Date()) {
+                    delivered = await sendPayload(channelId: post.channelID, payload: payload, action: "gameTrackerRankUpdate")
+                }
+                guard delivered else {
+                    gameTrackingStatusText = "Ranked delivery unconfirmed; retry within two minutes or review before resending"
+                    return false
+                }
+                state.acknowledgeRankPost(nonce: post.nonce)
+                state.record(GameTrackingHistoryEntry(
+                    timestamp: Date(), kind: .announcement,
+                    title: "Ranked update posted", detail: "\(post.baselines.count) player(s) · channel \(post.channelID)"))
+                try await gameTrackingStateStore.save(state)
+                publishGameTrackingState(state)
+            } catch {
+                gameTrackingStatusText = "Ranked delivery paused: journal error"
+                logs.append("[ERR] Ranked delivery: \(error.localizedDescription)")
+                return false
+            }
+        }
+        return true
+    }
+
+    /// An operator checks Discord before resolving an ambiguous delivery.
+    func resolveGameRankDelivery(nonce: String, resolution: String) async -> Bool {
+        guard !gameTrackingCheckInProgress else { return false }
+        gameTrackingCheckInProgress = true
+        defer { gameTrackingCheckInProgress = false }
+        do {
+            var state = try await gameTrackingStateStore.loadForDelivery()
+            guard let index = state.pendingRankPosts.firstIndex(where: { $0.nonce == nonce }) else { return false }
+            let post = state.pendingRankPosts[index]
+            switch resolution {
+            case "delivered":
+                state.acknowledgeRankPost(nonce: post.nonce)
+            case "missing":
+                state.pendingRankPosts[index].attemptedAt = nil
+            case "discard":
+                // Do not advance baselines; the next check re-evaluates current settings.
+                state.pendingRankPosts.remove(at: index)
+            default: return false
+            }
+            state.record(GameTrackingHistoryEntry(
+                timestamp: Date(), kind: .check,
+                title: "Ranked delivery reviewed", detail: "\(nonce) · \(resolution)"))
+            try await gameTrackingStateStore.save(state)
+            publishGameTrackingState(state)
+            if resolution == "missing" { return await deliverPendingGameRankPosts(state: &state) }
+            gameTrackingStatusText = "Delivery reviewed; ready for next check"
+            return true
+        } catch {
+            logs.append("[ERR] Could not resolve ranked delivery: \(error.localizedDescription)")
+            return false
+        }
+    }
+
     func configureGameTrackingMonitoring() {
         let snapshot = GameTrackingMonitoringSnapshot(
             tracking: settings.gameTracking,
@@ -95,6 +175,9 @@ extension AppModel {
 
     func runGameTrackingCheck(trigger: String = "Manual") async {
         guard !gameTrackingCheckInProgress else { return }
+        // Reserve before the first await (club sync), including manual checks.
+        gameTrackingCheckInProgress = true
+        defer { gameTrackingCheckInProgress = false }
         // Club sync first: it can add the players this check is about to poll,
         // including the first ones on an otherwise empty list.
         if status == .running {
@@ -121,20 +204,27 @@ extension AppModel {
             return
         }
 
-        gameTrackingCheckInProgress = true
         gameTrackingStatusText = "Checking…"
-        defer { gameTrackingCheckInProgress = false }
 
         let checkedAt = Date()
-        var runtimeState = await gameTrackingStateStore.load()
-        runtimeState.lastAttemptAt = checkedAt
-        try? await gameTrackingStateStore.save(runtimeState)
+        var runtimeState: GameTrackingRuntimeState
+        do {
+            runtimeState = try await gameTrackingStateStore.loadForDelivery()
+            guard await deliverPendingGameRankPosts(state: &runtimeState) else { return }
+            runtimeState.lastAttemptAt = checkedAt
+            try await gameTrackingStateStore.save(runtimeState)
+        } catch {
+            gameTrackingStatusText = "Ranked delivery paused: state could not be saved or read"
+            logs.append("[ERR] Game Tracker delivery journal: \(error.localizedDescription)")
+            return
+        }
 
+        let checkedSettings = settings.gameTracking
         var changedSnapshots: [(change: GameRankChange, baseline: GameRankBaseline)] = []
         var successfulFetches = 0
         var failures: [String] = []
 
-        for target in settings.gameTracking.enabledPlayers {
+        for target in checkedSettings.enabledPlayers {
             guard !Task.isCancelled else { return }
             do {
                 let snapshot = try await fetchGameRankSnapshot(for: target)
@@ -160,7 +250,7 @@ extension AppModel {
                     target: target,
                     current: snapshot,
                     previous: runtimeState.baselinesByTargetID[key],
-                    announceOn: settings.gameTracking.announcementStyle.effectiveAnnounceOn
+                    announceOn: checkedSettings.announcementStyle.effectiveAnnounceOn
                 )
                 switch evaluation {
                 case .establishBaseline:
@@ -198,58 +288,32 @@ extension AppModel {
 
         var sentAnnouncements = 0
         let groups = Dictionary(grouping: changedSnapshots) { entry in
-            GameAnnouncementGroupKey(
-                channelID: entry.change.destinationChannelID,
-                game: entry.change.game,
-                provider: entry.change.provider
-            )
+            GameAnnouncementGroupKey(channelID: entry.change.destinationChannelID, game: entry.change.game, provider: entry.change.provider)
         }
-        let style = settings.gameTracking.announcementStyle
-        for (key, entries) in groups {
-            // Card layout can need several messages (10 embeds each); only the
-            // players in a delivered message advance their baseline.
-            let messages = GameAnnouncementRenderer.rankUpdateMessages(
-                changes: entries.map(\.change),
-                checkedAt: checkedAt,
-                style: style
-            )
-            var delivered: Set<UUID> = []
+        let style = checkedSettings.announcementStyle
+        for (key, entries) in groups.sorted(by: { $0.key.channelID < $1.key.channelID }) {
+            let messages = GameAnnouncementRenderer.rankUpdateMessages(changes: entries.map(\.change), checkedAt: checkedAt, style: style)
             for message in messages {
-                let ok = await sendPayload(
-                    channelId: key.channelID,
-                    payload: message.payload,
-                    action: "gameTrackerRankUpdate"
-                )
-                if ok { delivered.formUnion(message.targetIDs) }
-            }
-            let sentEntries = entries.filter { delivered.contains($0.change.targetID) }
-            if !sentEntries.isEmpty {
-                sentAnnouncements += 1
-                for entry in sentEntries {
-                    runtimeState.baselinesByTargetID[entry.change.targetID.uuidString] = entry.baseline
+                do {
+                    let ids = Set(message.targetIDs)
+                    let baselines = Dictionary(uniqueKeysWithValues: entries.filter { ids.contains($0.change.targetID) }.map { ($0.change.targetID.uuidString, $0.baseline) })
+                    let data = try JSONSerialization.data(withJSONObject: message.payload, options: [.sortedKeys])
+                    runtimeState.pendingRankPosts.append(GameRankPendingPost(
+                        channelID: key.channelID, style: style,
+                        players: checkedSettings.enabledPlayers.filter { ids.contains($0.id) }, payload: data, baselines: baselines))
+                } catch {
+                    failures.append("Could not prepare ranked update: \(error.localizedDescription)")
                 }
-                let summary = sentEntries.map { entry -> String in
-                    let change = entry.change
-                    if change.tierMovement != 0, let tier = change.currentTier {
-                        return "\(change.displayName) → \(tier.name)"
-                    }
-                    let sign = change.delta > 0 ? "+" : ""
-                    return "\(change.displayName) \(sign)\(change.delta)"
-                }.joined(separator: ", ")
-                runtimeState.record(GameTrackingHistoryEntry(
-                    timestamp: checkedAt,
-                    kind: .announcement,
-                    title: "Rank update posted",
-                    detail: "\(key.game.displayName) · \(summary)"
-                ))
-                logs.append("[OK] Game Tracker ranked update sent: \(summary).")
-            }
-            if sentEntries.count < entries.count {
-                failures.append(
-                    "Discord delivery failed for \(key.game.displayName); previous baselines were retained for retry."
-                )
             }
         }
+        do { try await gameTrackingStateStore.save(runtimeState) } catch {
+            gameTrackingStatusText = "Ranked delivery paused: could not save prepared posts"
+            logs.append("[ERR] Game Tracker: \(error.localizedDescription)")
+            return
+        }
+        let preparedCount = runtimeState.pendingRankPosts.count
+        guard await deliverPendingGameRankPosts(state: &runtimeState) else { return }
+        sentAnnouncements = preparedCount
 
         if successfulFetches > 0 {
             runtimeState.lastSuccessfulCheckAt = checkedAt
@@ -615,11 +679,12 @@ extension AppModel {
         gameTrackingBaselines[playerID] = nil
         gameTrackingRankUnavailable[playerID] = nil
         Task {
-            var state = await gameTrackingStateStore.load()
-            state.baselinesByTargetID[playerID.uuidString] = nil
-            state.rankUnavailableByTargetID[playerID.uuidString] = nil
-            try? await gameTrackingStateStore.save(state)
-            publishGameTrackingState(state)
+            do {
+                let state = try await gameTrackingStateStore.clearBaseline(for: playerID.uuidString)
+                publishGameTrackingState(state)
+            } catch {
+                logs.append("[ERR] Could not clear Game Tracker baseline: \(error.localizedDescription)")
+            }
         }
     }
 
@@ -660,6 +725,7 @@ extension AppModel {
     }
 
     private func publishGameTrackingState(_ state: GameTrackingRuntimeState) {
+        gameTrackingPendingRankPosts = state.pendingRankPosts
         gameTrackingLastCheckAt = state.lastSuccessfulCheckAt
         gameTrackingHistory = state.history
         gameTrackingBaselines = Dictionary(uniqueKeysWithValues: state.baselinesByTargetID.compactMap { key, value in
