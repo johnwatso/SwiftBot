@@ -438,6 +438,100 @@ final class AdminWebServerAuthTests: XCTestCase {
         XCTAssertEqual(sent, ["111", "222"])
     }
 
+    // MARK: - SwiftMiner companion routes
+
+    private actor DMLog {
+        var sent: [String] = []
+        func record(_ id: String) { sent.append(id) }
+    }
+
+    private let companionSecret = "fixture-swiftminer-secret"
+    private let tunnelHeaders = ["CF-Connecting-IP: 203.0.113.9", "CF-Ray: 8abc"]
+
+    private func swiftMinerSignature(body: Data, secret: String, timestamp: Int = Int(Date().timeIntervalSince1970)) -> [String] {
+        let mac = HMAC<SHA256>.authenticationCode(for: Data("\(timestamp).".utf8) + body, using: SymmetricKey(data: Data(secret.utf8)))
+        return ["X-SwiftMiner-Timestamp: \(timestamp)", "X-SwiftMiner-Signature: v1=" + mac.map { String(format: "%02x", $0) }.joined()]
+    }
+
+    private func companionServer(_ log: DMLog) async -> AdminWebServer {
+        let server = AdminWebServer()
+        await server.testConfigureSignIn(publicBaseURL: "https://bot.example.com", localPassword: "fixture-pass", devFeatures: false)
+        await server.testSetSwiftMinerCompanion(
+            secret: companionSecret,
+            users: { [AdminWebDiscordUser(discordId: "111", displayName: "Member", username: "member", avatarURL: nil)] },
+            sendDM: { _, id in await log.record(id); return true }
+        )
+        return server
+    }
+
+    func testCompanionRoutesRefuseUnsignedRequestsThroughTheTunnel() async {
+        let log = DMLog()
+        let server = await companionServer(log)
+
+        let users = await server.testProcessRequest(rawRequest("GET", "/v1/users", host: "bot.example.com", extraHeaders: tunnelHeaders), peerIP: "127.0.0.1")
+        XCTAssertEqual(statusCode(from: users), 403)
+        XCTAssertFalse(bodyString(from: users).contains("Member"))
+
+        // The public hostname alone (no Cloudflare headers) also counts as the tunnel.
+        let publicHost = await server.testProcessRequest(rawRequest("GET", "/v1/users", host: "bot.example.com"), peerIP: "127.0.0.1")
+        XCTAssertEqual(statusCode(from: publicHost), 403)
+
+        let body = Data(#"{"message_type":"linked","debug":false,"priority_games":[],"activation_url":"https://evil.example"}"#.utf8)
+        let dm = await server.testProcessRequest(rawRequest("POST", "/v1/users/111/dm/test", host: "bot.example.com", extraHeaders: tunnelHeaders, body: body), peerIP: "127.0.0.1")
+        XCTAssertEqual(statusCode(from: dm), 403)
+
+        let wrongSecret = await server.testProcessRequest(
+            rawRequest("POST", "/v1/users/111/dm/test", host: "bot.example.com", extraHeaders: tunnelHeaders + swiftMinerSignature(body: body, secret: "not-the-secret"), body: body),
+            peerIP: "127.0.0.1")
+        XCTAssertEqual(statusCode(from: wrongSecret), 403)
+
+        let stale = await server.testProcessRequest(
+            rawRequest("POST", "/v1/users/111/dm/test", host: "bot.example.com",
+                       extraHeaders: tunnelHeaders + swiftMinerSignature(body: body, secret: companionSecret, timestamp: Int(Date().timeIntervalSince1970) - 600), body: body),
+            peerIP: "127.0.0.1")
+        XCTAssertEqual(statusCode(from: stale), 403)
+
+        let sent = await log.sent
+        XCTAssertEqual(sent, [])
+    }
+
+    func testCompanionRoutesAcceptSignedTunnelRequestsAndDirectSwiftMiner() async {
+        let log = DMLog()
+        let server = await companionServer(log)
+        let body = Data(#"{"message_type":"linked","debug":false,"priority_games":[]}"#.utf8)
+
+        // SwiftMiner on the same Mac: unsigned, straight to the loopback port.
+        let directUsers = await server.testProcessRequest(rawRequest("GET", "/v1/users", host: "localhost:38888"), peerIP: "127.0.0.1")
+        XCTAssertEqual(statusCode(from: directUsers), 200)
+        XCTAssertTrue(bodyString(from: directUsers).contains("Member"))
+        let directDM = await server.testProcessRequest(rawRequest("POST", "/v1/users/111/dm/test", host: "localhost:38888", body: body), peerIP: "127.0.0.1")
+        XCTAssertEqual(statusCode(from: directDM), 200)
+
+        // A remote peer (direct HTTPS, or the LAN) needs a signature whatever
+        // Host it claims.
+        let remoteUsers = await server.testProcessRequest(rawRequest("GET", "/v1/users", host: "192.168.1.5:38888"), peerIP: "192.168.1.20")
+        XCTAssertEqual(statusCode(from: remoteUsers), 403)
+        let remoteDM = await server.testProcessRequest(rawRequest("POST", "/v1/users/333/dm/test", host: "anything.example", body: body), peerIP: "203.0.113.7")
+        XCTAssertEqual(statusCode(from: remoteDM), 403)
+
+        // Signed with the pairing secret, the tunnel is fine too.
+        let signedUsers = await server.testProcessRequest(
+            rawRequest("GET", "/v1/users", host: "bot.example.com", extraHeaders: tunnelHeaders + swiftMinerSignature(body: Data(), secret: companionSecret)),
+            peerIP: "127.0.0.1")
+        XCTAssertEqual(statusCode(from: signedUsers), 200)
+        let signedDM = await server.testProcessRequest(
+            rawRequest("POST", "/v1/users/222/dm/test", host: "bot.example.com", extraHeaders: tunnelHeaders + swiftMinerSignature(body: body, secret: companionSecret), body: body),
+            peerIP: "127.0.0.1")
+        XCTAssertEqual(statusCode(from: signedDM), 200)
+
+        // Only Discord IDs reach the DM sender.
+        let badID = await server.testProcessRequest(rawRequest("POST", "/v1/users/abc/dm/test", host: "localhost:38888", body: body), peerIP: "127.0.0.1")
+        XCTAssertEqual(statusCode(from: badID), 400)
+
+        let sent = await log.sent
+        XCTAssertEqual(sent, ["111", "222"])
+    }
+
     // MARK: - User-agent binding
 
     func testSessionBoundToUserAgentRejectsADifferentOne() async {

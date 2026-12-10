@@ -23,7 +23,11 @@
     }
     h1 { margin: 0 0 6px; font-size: 30px; line-height: 1.15; }
     .meta { margin: 0 0 24px; color: #52606d; font-size: 14px; }
+    h2 { margin: 28px 0 10px; font-size: 20px; }
     p { margin: 0 0 16px; }
+    ul { margin: 0 0 16px; padding-left: 22px; }
+    li { margin: 0 0 8px; }
+    code { font: 14px ui-monospace, SFMono-Regular, Menlo, monospace; }
     a { color: #0a67a3; text-decoration: none; }
     a:hover { text-decoration: underline; }
     @media (prefers-color-scheme: dark) {
@@ -39,10 +43,33 @@
 </head>
 <body>
   <main>
-    <h1>Delete docs/release-notes/1.27.1.html</h1>
-    <p class="meta">Version 1.27.1</p>
-    <p>Delete docs/release-notes/1.27.1.html</p>
-    <p><strong>Commit:</strong> <a href="https://github.com/johnwatso/SwiftBot/commit/c34f24d9bc9a7cdec8aee07a6dc4c6f6be4d9900">c34f24d</a></p>
+    <h1>SwiftBot 1.27.1</h1>
+    <p class="meta">Version 1.27.1 · Build 2026100415</p>
+    <p>SwiftBot 1.27.1 adds a clearer web overview, optional admin passkeys, and more controls for Game Tracker, Sweep, Rewind, and software updates.</p>
+    <h2>🌐 More control from the browser</h2>
+    <ul>
+      <li>The Overview refreshes automatically with plain-language bot status, grouped voice sessions, and a filterable activity feed.</li>
+      <li>This Week highlights active features, meaningful changes, and issues while hiding empty statistics. New weekly counters begin collecting after this update.</li>
+      <li>Start, stop, restart, check permissions, install updates, and test or reconnect the Announcer from the web. Welcome Flow, Sweep, and Patchy gain clearer test controls.</li>
+    </ul>
+    <h2>🔑 Optional admin passkeys</h2>
+    <ul>
+      <li>Add and manage Discord-linked admin passkeys from Preferences, then use the secondary passkey action on the sign-in page.</li>
+      <li>Passkeys are stored securely and apply to this Mac and web address. Discord remains available for recovery. SwiftMiner pairing credentials move to the macOS Keychain.</li>
+    </ul>
+    <h2>🎮 Game Tracker and Sweep</h2>
+    <ul>
+      <li>Customise announcement style, shared statistics, and text with a preview. Game-provider credentials can be entered securely from the browser.</li>
+      <li>Game Tracker supports leaderboard positions and records completed play sessions for analytics.</li>
+      <li>Sweep focuses on substantial cleanup, groups preview actions by reason, and remembers dismissed suggestions for 30 days.</li>
+    </ul>
+    <h2>⏪ More useful Rewind recaps</h2>
+    <ul>
+      <li>Rewind adds personal signature words and improved phrase ranking.</li>
+      <li>Recap DMs can target active members; the new default requires recent conversation activity as well as participation in the recap period.</li>
+      <li>Patchy diagnostics appear in Activity, and downloaded updates can be installed and relaunched from the web.</li>
+    </ul>
+    <p><strong>Release commit:</strong> <a href="https://github.com/johnwatso/SwiftBot/commit/c34f24d">c34f24d</a></p>
   </main>
 </body>
 </html>

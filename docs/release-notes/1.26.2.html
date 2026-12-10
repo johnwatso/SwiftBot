@@ -23,7 +23,11 @@
     }
     h1 { margin: 0 0 6px; font-size: 30px; line-height: 1.15; }
     .meta { margin: 0 0 24px; color: #52606d; font-size: 14px; }
+    h2 { margin: 28px 0 10px; font-size: 20px; }
     p { margin: 0 0 16px; }
+    ul { margin: 0 0 16px; padding-left: 22px; }
+    li { margin: 0 0 8px; }
+    code { font: 14px ui-monospace, SFMono-Regular, Menlo, monospace; }
     a { color: #0a67a3; text-decoration: none; }
     a:hover { text-decoration: underline; }
     @media (prefers-color-scheme: dark) {
@@ -39,13 +43,21 @@
 </head>
 <body>
   <main>
-    <h1>Prepare SwiftBot 1.26.2</h1>
-    <p class="meta">Version 1.26.2</p>
-    <p>Prepare SwiftBot 1.26.2</p>
-<p>Renders SwiftMiner's new friend invitations. A SwiftMiner operator can now<br>pick someone from the connected Discord server and have SwiftBot deliver<br>an invitation to connect their own Twitch account.</p>
-<p>This is the one DM whose recipient may never have heard of SwiftMiner, so<br>it leads with what SwiftMiner is, carries the invitation link as its<br>primary button and an explainer as a secondary one, and says plainly that<br>signing in happens on Twitch and shares no credentials with the inviter.<br>No activation code or Twitch activation URL appears in the message.</p>
-<p>It also never falls back to advertising the operator's dashboard, which<br>the recipient cannot sign in to, and the per-type notification<br>preferences do not gate it: those describe ongoing alerts for an existing<br>miner, and none of them should silence a one-off invitation sent by hand.</p>
-    <p><strong>Commit:</strong> <a href="https://github.com/johnwatso/SwiftBot/commit/bcbb4186c62a8a7a9309d68226be9d8ef83089e7">bcbb418</a></p>
+    <h1>SwiftBot 1.26.2</h1>
+    <p class="meta">Version 1.26.2 · Build 2026091015</p>
+    <p>SwiftBot 1.26.2 lets SwiftMiner operators invite friends through Discord and makes the setup confirmation simpler.</p>
+    <h2>🔗 SwiftMiner friend invitations</h2>
+    <ul>
+      <li>Choose a member of the connected Discord server in SwiftMiner and have SwiftBot deliver an invitation to connect their own Twitch account.</li>
+      <li>The DM explains SwiftMiner, names the inviter, includes the invitation expiry, and offers a setup link plus a What Is SwiftMiner explainer.</li>
+      <li>Sign-in happens on Twitch; credentials are not shared with the inviter. The invitation opens the recipient’s setup flow rather than the operator’s dashboard.</li>
+      <li>Manually sent invitations are delivered independently of ongoing miner notification preferences.</li>
+    </ul>
+    <h2>✅ Simpler setup confirmation</h2>
+    <ul>
+      <li>The standalone setup flow ends with a simple animated checkmark.</li>
+    </ul>
+    <p><strong>Release commit:</strong> <a href="https://github.com/johnwatso/SwiftBot/commit/bcbb418">bcbb418</a></p>
   </main>
 </body>
 </html>

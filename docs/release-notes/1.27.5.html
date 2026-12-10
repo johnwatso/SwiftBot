@@ -23,7 +23,11 @@
     }
     h1 { margin: 0 0 6px; font-size: 30px; line-height: 1.15; }
     .meta { margin: 0 0 24px; color: #52606d; font-size: 14px; }
+    h2 { margin: 28px 0 10px; font-size: 20px; }
     p { margin: 0 0 16px; }
+    ul { margin: 0 0 16px; padding-left: 22px; }
+    li { margin: 0 0 8px; }
+    code { font: 14px ui-monospace, SFMono-Regular, Menlo, monospace; }
     a { color: #0a67a3; text-decoration: none; }
     a:hover { text-decoration: underline; }
     @media (prefers-color-scheme: dark) {
@@ -41,13 +45,41 @@
   <main>
     <h1>SwiftBot 1.27.5</h1>
     <p class="meta">Version 1.27.5 · Build 2026112712</p>
-    <p><strong>Game Tracker: finals.id club support.</strong> A personal finals.id key can no longer read other players' profiles, so tracked teammates showed as “Rank hidden”. SwiftBot now reads their SR from the roster of the club your finals.id account is in, which a personal key can still see.</p>
-    <p><strong>Club sync.</strong> A new <em>Sync finals.id club</em> switch in Game Tracker › Automation adds every named club member as a tracked player before each check, posting to the channel you choose. Members finals.id only knows from the top-10,000 leaderboard can be included or left out. Opted-out “Anonymous” members are never added.</p>
-    <p>Synced players who leave the club are paused, then resumed if they come back. Players you added yourself are never paused. Deleting a synced player stops the sync adding them again. A failed or empty roster read changes nothing.</p>
-    <p>Each new player's first check records their current SR without posting. Rank-change announcements start from the next check. Play-session stats (kills, deaths, damage) still need the player's own finals.id data, which a personal key can't read for other players.</p>
-    <p><strong>Fixes.</strong> Release builds compile again: Lookup's autocomplete reply no longer trips Swift's strict concurrency check.</p>
-    <p>Includes the unreleased 1.27.4 changes.</p>
-    <p><strong>Commits:</strong> <a href="https://github.com/johnwatso/SwiftBot/commit/976b7c1">976b7c1</a>, <a href="https://github.com/johnwatso/SwiftBot/commit/53645de">53645de</a>, <a href="https://github.com/johnwatso/SwiftBot/commit/b6ec5d14054920b830047285d898b544594bb514">b6ec5d1</a></p>
+    <p>SwiftBot 1.27.5 keeps Game Tracker ranks working with personal finals.id keys, overhauls Lookup and music cards, and moves feature settings fully into the Web Interface.</p>
+    <h2>🎮 Game Tracker and finals.id clubs</h2>
+    <ul>
+      <li>Tracked players whose finals.id profile a personal key can't read now get their SR and rank from your club's roster, instead of showing "Rank hidden".</li>
+      <li>A new Sync finals.id club switch in Game Tracker › Automation adds every named club member as a tracked player before each check. Members who leave are paused and resumed if they return. Players you add yourself are never paused, and synced players you delete aren't added again.</li>
+      <li>A new player's first check records their SR without posting. Rank-change announcements start from the next check.</li>
+    </ul>
+    <h2>🔎 Lookup</h2>
+    <ul>
+      <li>Slash replies are the wiki card itself, with Open on wiki and Not this one? buttons.</li>
+      <li>Queries autocomplete, and a <code>vs</code> option compares two items stat by stat.</li>
+      <li>Infoboxes are read more reliably across Fandom and wiki.gg wikis. THE FINALS lookups and garbled characters in summaries are fixed.</li>
+      <li>AI replies can look up an item a question names before answering (Answer questions in chat, on by default). The Web Interface editor gains a Try it preview, starter wikis, aliases and usage stats.</li>
+    </ul>
+    <h2>🎵 Music cards</h2>
+    <ul>
+      <li>YouTube and YouTube Music links, including Shorts and radio links, are identified more reliably. A link the catalogue can't match still gets a card from its own title and artwork.</li>
+      <li>Cards reply to the shared message and show album, year, length and full-width cover art.</li>
+      <li>The Web Interface's music link watcher previews the card SwiftBot would post.</li>
+    </ul>
+    <h2>🖥️ Mac app and Web Interface</h2>
+    <ul>
+      <li>The Mac app is now a host console with Overview, Discord, Recordings, Web Interface, SwiftMesh and Integrations pages. Feature settings live in the Web Interface, and the old native feature pages and Remote Control mode are removed.</li>
+      <li>Launch at Login moves to Settings › General.</li>
+      <li>Every channel picker in the Web Interface filters as you type.</li>
+      <li>The Web Interface adds automation simulation, Clear Cached Data, Activity export and clear, and Kick &amp; re-invite. Password sign-in is refused through the public tunnel, and an expired session returns to sign-in.</li>
+    </ul>
+    <h2>🔗 SwiftMesh and reliability</h2>
+    <ul>
+      <li>Coordinated failover and handback, per-node credential approval, and an optional ownership witness with Ruru preferred-primary support.</li>
+      <li>Rewind keeps a presence archive and a server journal beside its message archive.</li>
+      <li>Avatars are cached at startup for members with nicknames, SwiftMiner's Edit games form submits again, and "Media is added" automations now start the media scan.</li>
+    </ul>
+    <p>Includes the unreleased 1.27.4.</p>
+    <p><strong>Release commit:</strong> <a href="https://github.com/johnwatso/SwiftBot/commit/b6ec5d1">b6ec5d1</a></p>
   </main>
 </body>
 </html>

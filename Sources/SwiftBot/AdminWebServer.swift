@@ -6979,6 +6979,16 @@ extension AdminWebServer {
         return URL(string: "http://127.0.0.1:\(port)")!
     }
 
+    func testSetSwiftMinerCompanion(
+        secret: String,
+        users: @escaping @Sendable () async -> [AdminWebDiscordUser],
+        sendDM: @escaping @Sendable (SwiftMinerDMRequest, String) async -> Bool
+    ) {
+        companionSSOConfigProvider = { (hostnames: [], secret: secret) }
+        discordUsersProvider = users
+        swiftMinerTestDMSender = sendDM
+    }
+
     /// Mints a media access token exactly as `GET /api/media/access-token` does.
     func testMintMediaAccessToken(sessionID: String) -> String {
         mintMediaAccessToken(sessionID: sessionID).token

@@ -23,7 +23,11 @@
     }
     h1 { margin: 0 0 6px; font-size: 30px; line-height: 1.15; }
     .meta { margin: 0 0 24px; color: #52606d; font-size: 14px; }
+    h2 { margin: 28px 0 10px; font-size: 20px; }
     p { margin: 0 0 16px; }
+    ul { margin: 0 0 16px; padding-left: 22px; }
+    li { margin: 0 0 8px; }
+    code { font: 14px ui-monospace, SFMono-Regular, Menlo, monospace; }
     a { color: #0a67a3; text-decoration: none; }
     a:hover { text-decoration: underline; }
     @media (prefers-color-scheme: dark) {
@@ -39,17 +43,21 @@
 </head>
 <body>
   <main>
-    <h1>Add Rewind message archive and prepare SwiftBot 1.26.1</h1>
-    <p class="meta">Version 1.26.1</p>
-    <p>Add Rewind message archive and prepare SwiftBot 1.26.1</p>
-<p>Rewind archives guild message text so an arbitrary word or phrase can be<br>counted retroactively, and rolls the same traffic into per-day counters for<br>leaderboards and a year-in-review.</p>
-<p>Storage is append-only JSONL month shards plus per-day aggregate JSON under<br>`rewind/&lt;guildID&gt;/`. Deliberately not part of AnalyticsRuntimeStore, which<br>re-encodes its whole file on every append — fine at command volume, ruinous at<br>message volume. Files are written 0600 inside 0700 directories, and `start()`<br>narrows an archive created before that was true; the archive is also excluded<br>from Time Machine by default, since a backup target is usually less protected<br>than the machine holding it.</p>
-<p>Ingest hangs off handleMessageCreate above the bot guard and above that<br>handler's early returns, so the include-bots setting can see bot traffic and a<br>watched music link cannot silently drop a message. Timestamps come from the<br>snowflake so live ingest and the REST backfill derive dates identically.</p>
-<p>`/rewind query:&lt;phrase&gt;` counts occurrences over the whole archive. Matching<br>runs on the token stream rather than raw substrings, so &quot;how often is&quot; matches<br>&quot;How often IS this?&quot; while &quot;is&quot; never matches inside &quot;island&quot;.</p>
-<p>Collection ships off. The admin web mirror is read-only and admin-gated: its<br>top words and phrases are verbatim fragments of members' messages, not<br>operational metrics like the analytics feed beside it.</p>
-<p>Also drives the dashboard sidebar from a declared layout instead of hand-written<br>rows, with a test that every SidebarItem is reachable — Rewind first shipped<br>with an enum case and a detail view but no row, which compiled and rendered in<br>the web UI while being unreachable in the app.</p>
-<p>Co-Authored-By: Claude Opus 5 &lt;noreply@anthropic.com&gt;</p>
-    <p><strong>Commit:</strong> <a href="https://github.com/johnwatso/SwiftBot/commit/94f9cc6655b82bf874bfd49bacd4a4e5f25ba801">94f9cc6</a></p>
+    <h1>SwiftBot 1.26.1</h1>
+    <p class="meta">Version 1.26.1 · Build 2026090311</p>
+    <p>SwiftBot 1.26.1 introduces a Rewind message archive for historical phrase searches, leaderboards, and year-in-review summaries.</p>
+    <h2>⏪ Search your server’s history</h2>
+    <ul>
+      <li>Archive server message text and daily activity counts, then use <code>/rewind query:&lt;phrase&gt;</code> to count a word or phrase across retained history.</li>
+      <li>Search handles case and punctuation naturally: a search for “is” does not count it inside “island”.</li>
+      <li>Message collection is off by default. The web view is read-only and restricted to admins because its words and phrases come from member messages.</li>
+    </ul>
+    <h2>🔒 Local archive and clearer navigation</h2>
+    <ul>
+      <li>Archive files use restrictive local permissions and are excluded from Time Machine by default.</li>
+      <li>The dashboard sidebar reliably includes Rewind and the other feature pages.</li>
+    </ul>
+    <p><strong>Release commit:</strong> <a href="https://github.com/johnwatso/SwiftBot/commit/94f9cc6">94f9cc6</a></p>
   </main>
 </body>
 </html>

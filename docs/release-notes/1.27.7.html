@@ -23,7 +23,11 @@
     }
     h1 { margin: 0 0 6px; font-size: 30px; line-height: 1.15; }
     .meta { margin: 0 0 24px; color: #52606d; font-size: 14px; }
+    h2 { margin: 28px 0 10px; font-size: 20px; }
     p { margin: 0 0 16px; }
+    ul { margin: 0 0 16px; padding-left: 22px; }
+    li { margin: 0 0 8px; }
+    code { font: 14px ui-monospace, SFMono-Regular, Menlo, monospace; }
     ul { margin: -8px 0 16px; padding-left: 22px; }
     a { color: #0a67a3; text-decoration: none; }
     a:hover { text-decoration: underline; }
@@ -42,19 +46,25 @@
   <main>
     <h1>SwiftBot 1.27.7</h1>
     <p class="meta">Version 1.27.7 · Build 2026112715</p>
-    <p><strong>finals.id Team key.</strong> Game Tracker › Connections has a new <em>finals.id Team Key</em> row next to your personal key. A Team key reads what your team's members agreed to share, such as profiles, matches and play sessions, which a personal key can't. SwiftBot tries the Team key first and falls back to your personal key and the club roster, so players outside the team keep working. Club sync and the weekly recap always use the personal key. The Team key is kept in the Keychain on the Mac and copied to SwiftMesh failover Macs.</p>
-    <p><strong>Better play-session posts.</strong> Session summaries now come from finals.id's own play sessions: matches, wins, kills, deaths, damage, plus the session's <strong>SR change</strong> (e.g. +282 SR) and <strong>top weapon</strong> (e.g. FCAR · 28 kills). Custom session titles can use <code>{sr}</code>. If finals.id has no matching session, SwiftBot adds up the player's rounds as before. For other players this needs the Team key.</p>
-    <p><strong>Weekly club recap.</strong> A new Automation option posts your club's last 7 days on the day you choose, sent with the daily ranked check:</p>
+    <p>SwiftBot 1.27.7 gets more out of finals.id, with Team keys, richer play-session posts and a weekly club recap.</p>
+    <h2>🔑 finals.id Team key</h2>
     <ul>
-      <li>club rank, and how far it moved since the last recap</li>
-      <li>combined SR</li>
-      <li>matches (with the ranked share), wins and win rate, K/D, eliminations, damage and revives</li>
-      <li>ranked results on their own</li>
-      <li>the top three weapons and top three ranked members</li>
+      <li>Game Tracker › Connections has a new finals.id Team Key row next to your personal key. It reads what your team's members agreed to share, including profiles, matches and play sessions.</li>
+      <li>SwiftBot tries the Team key first and falls back to your personal key and the club roster, so players outside the team keep working.</li>
+      <li>The Team key is stored in the Keychain and copied to SwiftMesh failover Macs.</li>
     </ul>
-    <p><em>Post now</em> sends one immediately.</p>
+    <h2>📊 Better play-session posts</h2>
+    <ul>
+      <li>Session summaries come from finals.id's own play sessions: matches, wins, kills, deaths and damage, plus the session's SR change (e.g. +282 SR) and top weapon (e.g. FCAR · 28 kills).</li>
+      <li>Custom session titles can use <code>{sr}</code>. If finals.id has no matching session, SwiftBot adds up the player's rounds as before.</li>
+    </ul>
+    <h2>🏆 Weekly club recap</h2>
+    <ul>
+      <li>A new Automation option posts your club's last 7 days on the day you choose: club rank and movement, combined SR, matches, wins and win rate, K/D, eliminations, damage, revives, ranked results, and the top weapons and ranked members.</li>
+      <li>Post now sends one immediately.</li>
+    </ul>
     <p>Includes the unreleased 1.27.6.</p>
-    <p><strong>Commits:</strong> <a href="https://github.com/johnwatso/SwiftBot/commit/90bfab0">90bfab0</a>, <a href="https://github.com/johnwatso/SwiftBot/commit/4c84796">4c84796</a>, <a href="https://github.com/johnwatso/SwiftBot/commit/23bb2d7">23bb2d7</a>, <a href="https://github.com/johnwatso/SwiftBot/commit/91a08e9ab9f83e00c2ce23b6d6e944db2f8cf794">91a08e9</a></p>
+    <p><strong>Release commit:</strong> <a href="https://github.com/johnwatso/SwiftBot/commit/91a08e9">91a08e9</a></p>
   </main>
 </body>
 </html>
