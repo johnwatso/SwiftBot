@@ -406,12 +406,19 @@ final class AdminWebServerAuthTests: XCTestCase {
         let server = await companionServer(log)
         let body = Data(#"{"message_type":"linked","debug":false,"priority_games":[]}"#.utf8)
 
-        // SwiftMiner today: unsigned, straight to the Mac's port.
+        // SwiftMiner on the same Mac: unsigned, straight to the loopback port.
         let directUsers = await server.testProcessRequest(rawRequest("GET", "/v1/users", host: "localhost:38888"), peerIP: "127.0.0.1")
         XCTAssertEqual(statusCode(from: directUsers), 200)
         XCTAssertTrue(bodyString(from: directUsers).contains("Member"))
-        let directDM = await server.testProcessRequest(rawRequest("POST", "/v1/users/111/dm/test", host: "192.168.1.5:38888", body: body), peerIP: "192.168.1.20")
+        let directDM = await server.testProcessRequest(rawRequest("POST", "/v1/users/111/dm/test", host: "localhost:38888", body: body), peerIP: "127.0.0.1")
         XCTAssertEqual(statusCode(from: directDM), 200)
+
+        // A remote peer (direct HTTPS, or the LAN) needs a signature whatever
+        // Host it claims.
+        let remoteUsers = await server.testProcessRequest(rawRequest("GET", "/v1/users", host: "192.168.1.5:38888"), peerIP: "192.168.1.20")
+        XCTAssertEqual(statusCode(from: remoteUsers), 403)
+        let remoteDM = await server.testProcessRequest(rawRequest("POST", "/v1/users/333/dm/test", host: "anything.example", body: body), peerIP: "203.0.113.7")
+        XCTAssertEqual(statusCode(from: remoteDM), 403)
 
         // Signed with the pairing secret, the tunnel is fine too.
         let signedUsers = await server.testProcessRequest(
