@@ -1834,6 +1834,11 @@ actor AdminWebServer {
     private var passkeyChallenges: [String: PasskeyChallenge] = [:]
     private var passkeyUsersInFlight: Set<String> = []
     private var passkeyRequestBuckets: [String: [Date]] = [:]
+    /// Anonymous Discord sign-in starts per client, so one visitor cannot
+    /// fill `pendingStates` (each start allocates a state and PKCE verifier).
+    private var oauthStartBuckets: [String: [Date]] = [:]
+    private let maxPendingOAuthStates = 1_000
+    private let oauthStartsPerClientPerMinute = 30
     /// Analytics takes seconds to build (Rewind and media scans), so recent
     /// results are reused and concurrent requests share one build instead of
     /// piling up and starving /api/overview.
@@ -2385,13 +2390,17 @@ actor AdminWebServer {
                     do {
                         let peerIP = channel.remoteAddress?.ipAddress
                         let tlsHandler = NIOSSLServerHandler(context: sslContext)
+                        // Same 15s budget the plain listener gives a request:
+                        // without it a client could hold sockets open forever
+                        // by never finishing its headers.
+                        let idleHandler = IdleStateHandler(readTimeout: .seconds(Int64(self.requestReadTimeout)))
                         let httpHandler = AdminWebNIOHTTPHandler(
                             maxHTTPRequestSize: self.maxHTTPRequestSize,
                             processor: { requestData, streamSender in
                                 return await self.process(requestData, peerIP: peerIP, streamSender: streamSender)
                             }
                         )
-                        try channel.pipeline.syncOperations.addHandlers(tlsHandler, httpHandler)
+                        try channel.pipeline.syncOperations.addHandlers(tlsHandler, idleHandler, httpHandler)
                         return channel.eventLoop.makeSucceededFuture(())
                     } catch {
                         return channel.eventLoop.makeFailedFuture(error)
@@ -2610,7 +2619,7 @@ actor AdminWebServer {
             if lower.hasPrefix("content-length:"),
                let value = lower.split(separator: ":").last,
                let count = Int(value.trimmingCharacters(in: .whitespaces)) {
-                return count
+                return min(max(count, 0), Int(Int32.max))
             }
         }
         return 0
@@ -4827,6 +4836,7 @@ actor AdminWebServer {
             return redirectResponse(to: callbackOrigin.url + "/auth/discord/login")
         }
 
+        if let refusal = oauthStartRefusal(request) { return refusal }
         let state = randomToken()
         let codeVerifier = randomToken() // High-entropy random string
         let codeChallenge = base64URLEncode(sha256(codeVerifier))
@@ -4912,6 +4922,7 @@ actor AdminWebServer {
             )
         }
 
+        if let refusal = oauthStartRefusal(request) { return refusal }
         let state = randomToken()
         let codeVerifier = randomToken()
         let codeChallenge = base64URLEncode(sha256(codeVerifier))
@@ -4970,7 +4981,7 @@ actor AdminWebServer {
             return jsonResponse(["error": "invalid_payload"], status: "400 Bad Request")
         }
 
-        let peerKey = request.peerIP ?? "unknown"
+        let peerKey = rateLimitClientKey(request)
         let attemptKey = "\(peerKey)|\(username.lowercased())"
         if isBucketLocked(localLoginAttempts[attemptKey] ?? RateLimitBucket()) {
             audit(source: "Web Auth", actor: "local:\(username)", action: "Login blocked", detail: "Rate limit lockout · \(peerKey)", level: "warning")
@@ -5853,6 +5864,45 @@ actor AdminWebServer {
         }
     }
 
+    /// Who to rate-limit. Behind cloudflared every visitor's socket peer is
+    /// 127.0.0.1, so a per-socket bucket is one bucket for the whole internet
+    /// and a single visitor can exhaust it. Only a loopback peer (cloudflared
+    /// on this Mac) is trusted to name the real client; a direct LAN or TLS
+    /// client could put anything in the header.
+    private func rateLimitClientKey(_ request: HTTPRequest) -> String {
+        if Self.isLoopbackPeer(request.peerIP),
+           let forwarded = request.headers["cf-connecting-ip"]?.trimmingCharacters(in: .whitespaces),
+           !forwarded.isEmpty, forwarded.count <= 64,
+           forwarded.allSatisfy({ $0.isHexDigit || $0 == "." || $0 == ":" }) {
+            return "cf:" + forwarded.lowercased()
+        }
+        return request.peerIP ?? "unknown"
+    }
+
+    /// Sliding one-minute window: true (and records the hit) while `key` is
+    /// under `limit`, and the table under `maxKeys`.
+    private func allowRequest(_ buckets: inout [String: [Date]], key: String, limit: Int, maxKeys: Int = 1_000, now: Date = Date()) -> Bool {
+        buckets = buckets.mapValues { $0.filter { now.timeIntervalSince($0) < 60 } }.filter { !$0.value.isEmpty }
+        guard (buckets[key]?.count ?? 0) < limit, buckets[key] != nil || buckets.count < maxKeys else { return false }
+        buckets[key, default: []].append(now)
+        return true
+    }
+
+    /// Bounds anonymous OAuth starts. Returns a 429 page when refused.
+    private func oauthStartRefusal(_ request: HTTPRequest) -> Data? {
+        pruneExpiredState()
+        guard pendingStates.count < maxPendingOAuthStates,
+              allowRequest(&oauthStartBuckets, key: rateLimitClientKey(request), limit: oauthStartsPerClientPerMinute) else {
+            return oauthErrorPageResponse(
+                status: "429 Too Many Requests",
+                title: "Too many sign-in attempts",
+                message: "Wait a minute, then try signing in again.",
+                detail: "SwiftBot limits how often sign-in can be started."
+            )
+        }
+        return nil
+    }
+
     /// Loopback peers: a local browser, or a tunnel (cloudflared) on the same
     /// Mac that has already terminated TLS.
     nonisolated static func isLoopbackPeer(_ peerIP: String?) -> Bool {
@@ -5940,10 +5990,13 @@ actor AdminWebServer {
     }
 
     /// Mints a short-lived signed token granting media access for the given session.
-    /// Format: base64url(payload) "." base64url(hmac) where payload is "<sessionID>:<expiryEpoch>".
+    /// Format: base64url(payload) "." base64url(hmac) where payload is "<session binding>:<expiryEpoch>".
     private func mintMediaAccessToken(sessionID: String) -> (token: String, expiresAt: Date) {
         let expiresAt = Date().addingTimeInterval(mediaAccessTokenTTL)
-        let payload = "\(sessionID):\(Int(expiresAt.timeIntervalSince1970))"
+        // The token travels in media URLs (history, logs, shared links), so it
+        // must never carry the session cookie value. Bind it to a keyed digest
+        // of the session instead; only this server can map it back.
+        let payload = "\(mediaSessionBinding(for: sessionID)):\(Int(expiresAt.timeIntervalSince1970))"
         let payloadData = Data(payload.utf8)
         let signature = HMAC<SHA256>.authenticationCode(for: payloadData, using: serverSigningKey())
         let signatureData = Data(signature)
@@ -5951,8 +6004,19 @@ actor AdminWebServer {
         return (token, expiresAt)
     }
 
+    /// Keyed, one-way stand-in for a session ID inside media tokens.
+    private func mediaSessionBinding(for sessionID: String) -> String {
+        let mac = HMAC<SHA256>.authenticationCode(for: Data("media-session:\(sessionID)".utf8), using: serverSigningKey())
+        return base64URLEncode(Data(mac))
+    }
+
     /// Validates a media access token; returns the bound session ID on success.
     private func validateMediaAccessToken(_ token: String) -> String? {
+        guard let binding = validatedMediaTokenBinding(token) else { return nil }
+        return sessions.keys.first { constantTimeEquals(mediaSessionBinding(for: $0), binding) }
+    }
+
+    private func validatedMediaTokenBinding(_ token: String) -> String? {
         let parts = token.split(separator: ".", maxSplits: 1).map(String.init)
         guard parts.count == 2,
               let payloadData = base64URLDecode(parts[0]),
@@ -6678,6 +6742,16 @@ private final class AdminWebNIOHTTPHandler: ChannelInboundHandler, @unchecked Se
         }
     }
 
+    func userInboundEventTriggered(context: ChannelHandlerContext, event: Any) {
+        // Nothing read within the timeout: drop the connection. A request that
+        // is already being processed is left to finish.
+        if let idle = event as? IdleStateHandler.IdleStateEvent, idle == .read, !isProcessing {
+            context.close(promise: nil)
+            return
+        }
+        context.fireUserInboundEventTriggered(event)
+    }
+
     func channelInactive(context: ChannelHandlerContext) {
         processorTask?.cancel()
         processorTask = nil
@@ -6724,9 +6798,13 @@ private final class AdminWebNIOHTTPHandler: ChannelInboundHandler, @unchecked Se
             return nil
         }
         let headerData = buffer[..<headerRange.upperBound]
+        // A negative or absurd Content-Length used to trap (`0..<negative`,
+        // integer overflow) and take the whole app down. `parseContentLength`
+        // clamps it to 0...Int32.max; the size guard in `channelRead` rejects
+        // anything larger than the request limit before it is buffered.
         let contentLength = parseContentLength(headerData)
-        let bodyEnd = headerRange.upperBound + contentLength
-        guard buffer.count >= bodyEnd else { return nil }
+        let (bodyEnd, overflow) = headerRange.upperBound.addingReportingOverflow(contentLength)
+        guard !overflow, bodyEnd >= headerRange.upperBound, buffer.count >= bodyEnd else { return nil }
         let request = buffer.subdata(in: 0..<bodyEnd)
         let remainder = buffer.subdata(in: bodyEnd..<buffer.count)
         let close = clientRequestedClose(headerData)
@@ -6769,7 +6847,7 @@ private final class AdminWebNIOHTTPHandler: ChannelInboundHandler, @unchecked Se
             if lower.hasPrefix("content-length:"),
                let value = lower.split(separator: ":").last,
                let count = Int(value.trimmingCharacters(in: .whitespaces)) {
-                return count
+                return min(max(count, 0), Int(Int32.max))
             }
         }
         return 0
@@ -7052,15 +7130,14 @@ extension AdminWebServer {
         }
         passkeyChallenges = passkeyChallenges.filter { $0.value.expiresAt > Date() }
         // Bound anonymous challenge allocation and expensive verification work.
-        passkeyRequestBuckets = passkeyRequestBuckets.mapValues { $0.filter { Date().timeIntervalSince($0) < 60 } }.filter { !$0.value.isEmpty }
+        // Keyed by the real client (see `rateLimitClientKey`): keyed by socket
+        // peer, one tunnel visitor could spend everyone's budget.
         if request.method != "GET" {
-            let bucket = request.peerIP ?? "unknown"
-            guard (passkeyRequestBuckets[bucket]?.count ?? 0) < 20,
-                passkeyChallenges.count < 500, passkeyRequestBuckets.count < 1000
+            guard passkeyChallenges.count < 500,
+                allowRequest(&passkeyRequestBuckets, key: rateLimitClientKey(request), limit: 20)
             else {
                 return jsonResponse(["error": "rate_limited"], status: "429 Too Many Requests")
             }
-            passkeyRequestBuckets[bucket, default: []].append(Date())
         }
         let manager = passkeyManager(origin: origin)
         do {

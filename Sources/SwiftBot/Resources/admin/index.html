@@ -10187,8 +10187,8 @@
       const node = document.getElementById(nodeId);
       node.innerHTML = rows.map(row => `
         <div class="info-row">
-          <span class="label">${row.label}</span>
-          <span class="value">${row.value}</span>
+          <span class="label">${escapeHTML(row.label)}</span>
+          <span class="value">${escapeHTML(row.value)}</span>
         </div>
       `).join('');
     }
@@ -18227,14 +18227,14 @@
       ]);
       renderEvents('diagVoice', overview.recentVoice || [], 'No recent voice activity', item => `
         <div class="event-item ok">
-          <div class="event-title">${item.description}</div>
-          <div class="event-time">${item.timeText}</div>
+          <div class="event-title">${escapeHTML(item.description)}</div>
+          <div class="event-time">${escapeHTML(item.timeText)}</div>
         </div>
       `);
       renderEvents('diagCommands', overview.recentCommands || [], 'No recent command activity', item => `
         <div class="event-item ${item.ok ? 'ok' : 'error'}">
-          <div class="event-title">${item.title}</div>
-          <div class="event-time">${item.timeText}</div>
+          <div class="event-title">${escapeHTML(item.title)}</div>
+          <div class="event-time">${escapeHTML(item.timeText)}</div>
         </div>
       `);
 
@@ -20356,8 +20356,8 @@
       let emptyText = 'No recent activity';
       let formatter = item => `
         <div class="event-item ${item.ok ? 'ok' : 'error'}">
-          <div class="event-title">${item.title}</div>
-          <div class="event-time">${item.timeText}</div>
+          <div class="event-title">${escapeHTML(item.title)}</div>
+          <div class="event-time">${escapeHTML(item.timeText)}</div>
         </div>
       `;
 
@@ -20440,8 +20440,8 @@
           emptyText = 'No recent voice activity';
           formatter = item => `
             <div class="event-item ok">
-              <div class="event-title">${item.description}</div>
-              <div class="event-time">${item.timeText}</div>
+              <div class="event-title">${escapeHTML(item.description)}</div>
+              <div class="event-time">${escapeHTML(item.timeText)}</div>
             </div>
           `;
           break;
@@ -20470,8 +20470,8 @@
           emptyText = 'No recent voice activity';
           formatter = item => `
             <div class="event-item ok">
-              <div class="event-title">${item.description}</div>
-              <div class="event-time">${item.timeText}</div>
+              <div class="event-title">${escapeHTML(item.description)}</div>
+              <div class="event-time">${escapeHTML(item.timeText)}</div>
             </div>
           `;
           break;
