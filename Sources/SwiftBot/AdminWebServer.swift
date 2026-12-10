@@ -2247,7 +2247,16 @@ actor AdminWebServer {
     private func startPlainHTTPServer() async {
         do {
             let port = NWEndpoint.Port(rawValue: UInt16(config.port)) ?? NWEndpoint.Port(integerLiteral: 38888)
-            let listener = try NWListener(using: .tcp, on: port)
+            // `NWListener(using:on:)` listens on every interface. Cleartext is
+            // only allowed on loopback (see `restart()`), so pin the socket to
+            // loopback too: before this the origin answered the whole LAN.
+            // cloudflared, and a reverse proxy in OrbStack via
+            // host.docker.internal, both arrive on loopback.
+            let parameters = NWParameters.tcp
+            let normalizedHost = config.bindHost.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let loopbackHost: NWEndpoint.Host = (normalizedHost == "::1" || normalizedHost == "[::1]") ? .ipv6(.loopback) : .ipv4(.loopback)
+            parameters.requiredLocalEndpoint = .hostPort(host: loopbackHost, port: port)
+            let listener = try NWListener(using: parameters)
             markListenerReady(usingTLS: false)
             listener.newConnectionHandler = { [weak self] connection in
                 guard let self else { return }
@@ -5388,7 +5397,10 @@ actor AdminWebServer {
            Self.hasValidSwiftMinerSignature(headers: request.headers, body: request.body, secret: secret) {
             return true
         }
-        return !isPublicTunnelRequest(request)
+        // Unsigned calls only from this Mac and not via the public hostname.
+        // The direct-HTTPS listener accepts remote peers, and their Host
+        // header is theirs to choose, so the hostname check alone isn't enough.
+        return Self.isLoopbackPeer(request.peerIP) && !isPublicTunnelRequest(request)
     }
 
     /// Discord snowflakes are decimal unsigned integers. Keeping this check at
