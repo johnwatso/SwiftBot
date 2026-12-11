@@ -16,6 +16,8 @@ struct Input: Decodable {
     }
     var style: GameAnnouncementStyle
     var player: Player?
+    var rankEmojis: [String: String]?
+    var sampleDiscordIDs: [String]?
 }
 
 let input = try JSONDecoder().decode(Input.self, from: FileHandle.standardInput.readDataToEndOfFile())
@@ -75,7 +77,12 @@ func json(_ payload: [String: Any]) -> String {
     let data = (try? JSONSerialization.data(withJSONObject: payload)) ?? Data("{}".utf8)
     return String(data: data, encoding: .utf8) ?? "{}"
 }
-let rank = GameAnnouncementRenderer.rankUpdateMessages(changes: [change], checkedAt: end, style: style).first?.payload ?? [:]
-let combined = GameAnnouncementRenderer.rankUpdateMessages(changes: GameAnnouncementRenderer.combinedSamples(first: change), checkedAt: end, style: style).first?.payload ?? [:]
-let output = ["rankUpdate": json(rank), "combinedRankUpdate": json(combined), "session": json(GameAnnouncementRenderer.sessionMessage(session, style: style))]
+let rankEmojis = input.rankEmojis ?? [:]
+var combinedChanges = GameAnnouncementRenderer.combinedSamples(first: change)
+for (index, id) in (input.sampleDiscordIDs ?? []).enumerated() where index + 1 < combinedChanges.count {
+    combinedChanges[index + 1].discordUserID = id
+}
+let rank = GameAnnouncementRenderer.rankUpdateMessages(changes: [change], checkedAt: end, style: style, rankEmojis: rankEmojis).first?.payload ?? [:]
+let combined = GameAnnouncementRenderer.rankUpdateMessages(changes: combinedChanges, checkedAt: end, style: style, rankEmojis: rankEmojis).first?.payload ?? [:]
+let output = ["rankUpdate": json(rank), "combinedRankUpdate": json(combined), "session": json(GameAnnouncementRenderer.sessionMessage(session, style: style, rankEmojis: rankEmojis))]
 FileHandle.standardOutput.write(try JSONSerialization.data(withJSONObject: output))

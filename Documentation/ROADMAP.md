@@ -1467,3 +1467,5 @@ The platform should eventually achieve:
 - Lower regression risk
 
 - 2026-12-11: Added explicit per-server THE FINALS rank emoji installation under Game Tracker → Announcements. Bundled 21 official leaderboard originals with hashes/provenance and licence caveat; checks Create Expressions/capacity, reuses owned badges, preserves output gates, renders destination-specific badges in posts/previews with Unicode fallback. Clarified Rank/Session preview-only controls. Debug build and 115 focused tests passed; local preview only, no live uploads or publishing.
+
+- 2026-12-11: Added dev-only `RANK_ARTWORK=1` AdminPreview mode using bundled official artwork, the real Swift renderer and clearly labelled example Discord links for combined sample companions. Isolated renderer binaries per preview port to prevent concurrent compiler output collisions. Browser verified three loaded rank images and linked headings; no Discord sends.

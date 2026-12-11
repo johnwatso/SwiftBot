@@ -7,6 +7,8 @@
 // checked in a browser without building and running the macOS app.
 //
 //   node Tools/AdminPreview/server.js        → http://127.0.0.1:4179
+//   RANK_ARTWORK=1 PORT=4188 node Tools/AdminPreview/server.js
+//                                            → official rank artwork + sample links
 //   SHOWCASE=1 PORT=4180 node Tools/AdminPreview/server.js
 //                                            → tidy data for website screenshots
 //   HOST=0.0.0.0 PORT=4180 node Tools/AdminPreview/server.js
@@ -23,6 +25,13 @@ const path = require('path');
 const fixtures = require('./fixtures');
 // SHOWCASE=1 swaps the dev fixtures for a tidy server to screenshot (showcase.js).
 const SHOWCASE = !!process.env.SHOWCASE;
+// Local-only artwork demo: no guild emoji IDs or Discord writes required.
+const RANK_ARTWORK = process.env.RANK_ARTWORK === '1';
+const SAMPLE_DISCORD_IDS = ['999999999999999991', '999999999999999992'];
+if (RANK_ARTWORK) fixtures.gametracker.members.push(
+  { id: SAMPLE_DISCORD_IDS[0], name: 'max_example' },
+  { id: SAMPLE_DISCORD_IDS[1], name: 'sam_example' }
+);
 const showcase = SHOWCASE ? require('./showcase') : null;
 if (showcase) showcase(fixtures);
 const { execFile, execFileSync } = require('child_process');
@@ -61,7 +70,7 @@ const MIME = {
 // the bot would post. Rebuilt when any of the Swift sources change; until it
 // is ready, or without swiftc, the pre-rendered fixtures stand in.
 const RENDERER_DIR = path.join(__dirname, 'GamePostRenderer');
-const RENDERER_BIN = path.join(__dirname, '.build', 'game-post-renderer');
+const RENDERER_BIN = path.join(__dirname, '.build', `game-post-renderer-${PORT}`);
 const APP_SOURCES = path.resolve(__dirname, '../../Sources/SwiftBot');
 const RENDERER_SOURCES = [
   ...fs.readdirSync(RENDERER_DIR).filter((f) => f.endsWith('.swift')).map((f) => path.join(RENDERER_DIR, f)),
@@ -98,7 +107,7 @@ function renderGamePostPreview(style) {
       || (gametracker.players || []).find((p) => p.isEnabled && p.score) || gametracker.players?.[0];
     try {
       return JSON.parse(execFileSync(RENDERER_BIN, [], {
-        input: JSON.stringify({ style, player: player && { displayName: player.displayName, score: player.score, rankName: player.rankName, season: player.season, discordUserID: player.discordUserID } }),
+        input: JSON.stringify({ style, rankEmojis: RANK_ARTWORK ? Object.fromEntries(fs.readdirSync(path.join(ROOT, 'assets/ranks/the-finals')).filter(file => file.endsWith('.png')).map((file, i) => { const name = 'swiftbot_tf_' + file.slice(0, -4).replaceAll('-', '_'); return [name, `<:${name}:${String(900000000000000000n + BigInt(i))}>`]; })) : {}, sampleDiscordIDs: RANK_ARTWORK ? SAMPLE_DISCORD_IDS : [], player: player && { displayName: player.displayName, score: player.score, rankName: player.rankName, season: player.season, discordUserID: player.discordUserID } }),
         timeout: 3000
       }).toString());
     } catch (error) {
@@ -1138,6 +1147,11 @@ const server = http.createServer(async (req, res) => {
       'Content-Type': MIME[path.extname(filePath)] || 'application/octet-stream',
       'Cache-Control': 'no-store'
     });
+    if (RANK_ARTWORK && relative === '/index.html') {
+      return res.end(String(data)
+        .replace('https://cdn.discordapp.com/emojis/${id}.png?size=32', '/assets/ranks/the-finals/${name.slice("swiftbot_tf_".length).replaceAll("_", "-")}.png')
+        .replace('Sample data · not live results', 'Sample data · official artwork · Max/Sam Discord links are examples'));
+    }
     // The page builds the signed-in avatar from a Discord CDN hash; in
     // showcase mode, point it at the local avatar instead.
     if (SHOWCASE && relative === '/index.html') {
