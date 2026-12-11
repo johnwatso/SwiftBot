@@ -342,10 +342,15 @@ extension AppModel {
 
         patchyMonitorTask = Task { [weak self] in
             guard let self else { return }
+            // SwiftMiner targets aren't polled; they post when SwiftMiner
+            // announces a campaign. This catches a target that missed its
+            // game's active campaign (added, enabled or retargeted later).
+            await self.backfillSwiftMinerCampaignTargets()
             await self.runPatchyMonitoringCycle(trigger: "Startup")
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 300_000_000_000)
                 if Task.isCancelled { break }
+                await self.backfillSwiftMinerCampaignTargets()
                 await self.runPatchyMonitoringCycle(trigger: "Scheduled")
             }
         }

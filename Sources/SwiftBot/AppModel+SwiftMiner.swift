@@ -867,52 +867,50 @@ extension AppModel {
         }
 
         // Every campaign is remembered, targeted or not, so the WebUI can
-        // offer its game. A campaign seen before is a redelivery: skip it.
+        // offer its game and a target added later can backfill it.
+        // Redelivery is deduped per target, not globally: a target that
+        // hasn't posted this campaign yet still gets it.
         var campaigns = settings.patchy.swiftMinerCampaigns ?? []
         let isNewCampaign = PatchySwiftMinerCampaignRouter.remember(announcement, in: &campaigns)
         settings.patchy.swiftMinerCampaigns = campaigns
-        guard isNewCampaign else {
-            persistSettingsQuietly()
-            appendPatchyLog("SwiftMiner campaign \(announcement.campaignName) already announced; skipped.")
-            return swiftMinerWebhookResponse(status: "200 OK", payload: ["ok": true, "delivered": 0, "duplicate": true])
-        }
 
-        let targets = settings.patchy.sourceTargets.filter { target in
+        let matching = settings.patchy.sourceTargets.filter { target in
             target.isEnabled
                 && !target.channelId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 && PatchySwiftMinerCampaignRouter.target(target, matches: announcement)
         }
 
-        guard !targets.isEmpty else {
+        guard !matching.isEmpty else {
             persistSettingsQuietly()
             appendPatchyLog("SwiftMiner campaign ignored: no Patchy target for \(announcement.gameName).")
             return swiftMinerWebhookResponse(status: "202 Accepted", payload: ["ok": true, "delivered": false])
         }
 
+        var record = settings.patchy.swiftMinerPostedCampaigns ?? [:]
+        for target in matching {
+            // A target from before per-target records is seeded with what
+            // was remembered before this delivery, so a new campaign still
+            // posts and a redelivered one stays skipped as before.
+            PatchySwiftMinerCampaignRouter.seedPostedRecordIfNeeded(
+                for: target,
+                campaigns: campaigns.filter { !(isNewCampaign && $0.campaignId == announcement.campaignId) },
+                in: &record
+            )
+        }
+        settings.patchy.swiftMinerPostedCampaigns = record
+
+        let targets = matching.filter {
+            !PatchySwiftMinerCampaignRouter.hasPosted(announcement.campaignId, target: $0, in: record)
+        }
+        guard !targets.isEmpty else {
+            persistSettingsQuietly()
+            appendPatchyLog("SwiftMiner campaign \(announcement.campaignName) already posted to every matching target; skipped.")
+            return swiftMinerWebhookResponse(status: "200 OK", payload: ["ok": true, "delivered": 0, "duplicate": true])
+        }
+
         var delivered = 0
         for target in targets {
-            let validation = await validatePatchyTarget(target)
-            guard validation.isValid else {
-                updatePatchyTargetRuntimeState(id: target.id) { entry in
-                    entry.lastCheckedAt = Date()
-                    entry.lastStatus = validation.detail
-                }
-                appendPatchyLog("SwiftMiner campaign skipped target \(target.channelId): \(validation.detail)")
-                continue
-            }
-
-            let delivery = await sendPatchyNotificationDetailed(
-                channelId: target.channelId,
-                message: PatchySwiftMinerCampaignRouter.fallbackMessage(for: announcement),
-                embedJSON: PatchySwiftMinerCampaignRouter.embedJSON(for: announcement, target: target),
-                roleIDs: target.roleIDs
-            )
-            updatePatchyTargetRuntimeState(id: target.id) { entry in
-                entry.lastCheckedAt = Date()
-                entry.lastRunAt = delivery.ok ? Date() : entry.lastRunAt
-                entry.lastStatus = delivery.detail
-            }
-            if delivery.ok {
+            if await postSwiftMinerCampaign(announcement, to: target) {
                 delivered += 1
             }
         }
@@ -920,6 +918,91 @@ extension AppModel {
 
         addEvent(ActivityEvent(timestamp: Date(), kind: .command, message: "SwiftMiner campaign \(announcement.gameName) routed to \(delivered) Patchy target(s)"))
         return swiftMinerWebhookResponse(status: "200 OK", payload: ["ok": true, "delivered": delivered])
+    }
+
+    /// Posts each SwiftMiner target's active campaign when it hasn't posted
+    /// it yet: a target added, enabled or switched to a game after SwiftMiner
+    /// announced that game's campaign, which SwiftMiner never resends. Runs
+    /// with Patchy monitoring, so on startup, after any target change, and
+    /// on the monitoring interval.
+    func backfillSwiftMinerCampaignTargets(now: Date = Date()) async {
+        guard shouldProcessPrimaryGatewayActions else { return }
+        let campaigns = settings.patchy.swiftMinerCampaigns ?? []
+        let targets = settings.patchy.sourceTargets.filter { $0.source == .swiftMiner }
+
+        var record = settings.patchy.swiftMinerPostedCampaigns ?? [:]
+        let before = record
+        PatchySwiftMinerCampaignRouter.pruneRecord(&record, keeping: settings.patchy.sourceTargets)
+        for target in targets where target.isEnabled {
+            PatchySwiftMinerCampaignRouter.seedPostedRecordIfNeeded(for: target, campaigns: campaigns, in: &record)
+        }
+        if record != before {
+            settings.patchy.swiftMinerPostedCampaigns = record
+            persistSettingsQuietly()
+        }
+
+        var posted = 0
+        for target in targets {
+            guard let campaign = PatchySwiftMinerCampaignRouter.backfillCampaign(
+                for: target,
+                in: campaigns,
+                posted: settings.patchy.swiftMinerPostedCampaigns ?? [:],
+                now: now
+            ) else { continue }
+            appendPatchyLog("SwiftMiner backfill: posting \(campaign.campaignName) to \(target.channelId).")
+            if await postSwiftMinerCampaign(campaign, to: target) {
+                posted += 1
+            }
+        }
+        guard posted > 0 else { return }
+        persistSettingsQuietly()
+        addEvent(ActivityEvent(timestamp: Date(), kind: .command, message: "SwiftMiner campaign backfill posted to \(posted) Patchy target(s)"))
+    }
+
+    /// Posts `announcement` to `target` and records it as posted on success.
+    /// Returns false when it was skipped, already in flight, or failed.
+    private func postSwiftMinerCampaign(
+        _ announcement: PatchySwiftMinerCampaignAnnouncement,
+        to target: PatchySourceTarget
+    ) async -> Bool {
+        let key = "\(target.id.uuidString)|\(announcement.campaignId)"
+        guard !swiftMinerCampaignPostsInFlight.contains(key),
+              !PatchySwiftMinerCampaignRouter.hasPosted(
+                  announcement.campaignId,
+                  target: target,
+                  in: settings.patchy.swiftMinerPostedCampaigns ?? [:]
+              ) else {
+            return false
+        }
+        swiftMinerCampaignPostsInFlight.insert(key)
+        defer { swiftMinerCampaignPostsInFlight.remove(key) }
+
+        let validation = await validatePatchyTarget(target)
+        guard validation.isValid else {
+            updatePatchyTargetRuntimeState(id: target.id) { entry in
+                entry.lastCheckedAt = Date()
+                entry.lastStatus = validation.detail
+            }
+            appendPatchyLog("SwiftMiner campaign skipped target \(target.channelId): \(validation.detail)")
+            return false
+        }
+
+        let delivery = await sendPatchyNotificationDetailed(
+            channelId: target.channelId,
+            message: PatchySwiftMinerCampaignRouter.fallbackMessage(for: announcement),
+            embedJSON: PatchySwiftMinerCampaignRouter.embedJSON(for: announcement, target: target),
+            roleIDs: target.roleIDs
+        )
+        updatePatchyTargetRuntimeState(id: target.id) { entry in
+            entry.lastCheckedAt = Date()
+            entry.lastRunAt = delivery.ok ? Date() : entry.lastRunAt
+            entry.lastStatus = delivery.detail
+        }
+        guard delivery.ok else { return false }
+        var record = settings.patchy.swiftMinerPostedCampaigns ?? [:]
+        PatchySwiftMinerCampaignRouter.recordPosted(announcement.campaignId, target: target, in: &record)
+        settings.patchy.swiftMinerPostedCampaigns = record
+        return true
     }
 
     private func swiftMinerWebhookResponse(status: String, payload: [String: Any]) -> (status: String, body: Data) {

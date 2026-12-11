@@ -298,6 +298,10 @@ struct PatchySettings: Codable, Hashable {
     // WebUI's game picker and stops a redelivered webhook posting twice.
     // Optional so settings saved before it existed still decode.
     var swiftMinerCampaigns: [PatchySwiftMinerCampaignAnnouncement]?
+    // Target id -> SwiftMiner campaign IDs that target has posted, newest
+    // first. Kept here rather than on the target because target edits
+    // replace the whole target. Optional for the same reason as above.
+    var swiftMinerPostedCampaigns: [String: [String]]?
 
     // Legacy fields kept for migration compatibility.
     var source: PatchySourceKind = .nvidia

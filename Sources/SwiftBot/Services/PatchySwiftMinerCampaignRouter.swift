@@ -76,8 +76,12 @@ enum PatchySwiftMinerCampaignRouter {
     /// How many announced campaigns SwiftBot keeps for the game picker.
     static let rememberedCampaignLimit = 60
 
+    /// How many posted campaign IDs SwiftBot keeps per target.
+    static let postedCampaignLimit = 60
+
     /// Records `announcement` at the front of `campaigns`. Returns `false`
-    /// when that campaign was already announced, so it isn't posted again.
+    /// when that campaign was already remembered. Whether a target still
+    /// needs to post it is decided per target with `hasPosted`.
     @discardableResult
     static func remember(
         _ announcement: PatchySwiftMinerCampaignAnnouncement,
@@ -106,6 +110,88 @@ enum PatchySwiftMinerCampaignRouter {
         in campaigns: [PatchySwiftMinerCampaignAnnouncement]
     ) -> PatchySwiftMinerCampaignAnnouncement? {
         campaigns.first { self.target(target, matches: $0) }
+    }
+
+    /// A campaign is active until its end date. One without an end date is
+    /// never backfilled, since there's no telling whether it is still running.
+    static func isActive(_ announcement: PatchySwiftMinerCampaignAnnouncement, now: Date) -> Bool {
+        guard let endsAt = parseDate(announcement.endsAt) else { return false }
+        return endsAt > now
+    }
+
+    /// Whether `target` has already posted `campaignId`.
+    static func hasPosted(
+        _ campaignId: String,
+        target: PatchySourceTarget,
+        in record: [String: [String]]
+    ) -> Bool {
+        record[target.id.uuidString]?.contains(campaignId) ?? false
+    }
+
+    /// Notes that `target` posted `campaignId`, newest first.
+    static func recordPosted(
+        _ campaignId: String,
+        target: PatchySourceTarget,
+        in record: inout [String: [String]]
+    ) {
+        var posted = record[target.id.uuidString] ?? []
+        posted.removeAll { $0 == campaignId }
+        posted.insert(campaignId, at: 0)
+        if posted.count > postedCampaignLimit {
+            posted.removeLast(posted.count - postedCampaignLimit)
+        }
+        record[target.id.uuidString] = posted
+    }
+
+    /// Starts the posted record for a target that has none. Before targets
+    /// kept one, a campaign was posted to every matching target as it
+    /// arrived; a target that has posted before (`lastRunAt`) is assumed to
+    /// be caught up on everything remembered, so backfill doesn't repeat
+    /// those posts. A target that never posted starts empty and gets the
+    /// game's active campaign.
+    static func seedPostedRecordIfNeeded(
+        for target: PatchySourceTarget,
+        campaigns: [PatchySwiftMinerCampaignAnnouncement],
+        in record: inout [String: [String]]
+    ) {
+        guard record[target.id.uuidString] == nil else { return }
+        guard target.lastRunAt != nil else {
+            record[target.id.uuidString] = []
+            return
+        }
+        record[target.id.uuidString] = Array(
+            campaigns
+                .filter { self.target(target, matches: $0) }
+                .map(\.campaignId)
+                .prefix(postedCampaignLimit)
+        )
+    }
+
+    /// The campaign `target` should post now that it didn't get from a
+    /// webhook: its game's newest active campaign, when the target hasn't
+    /// posted it. SwiftMiner announces each campaign once, so a target added
+    /// (or enabled, or switched to the game) after the announcement would
+    /// otherwise never post it. Only the newest is considered, so an older
+    /// campaign is never posted after a newer one.
+    static func backfillCampaign(
+        for target: PatchySourceTarget,
+        in campaigns: [PatchySwiftMinerCampaignAnnouncement],
+        posted record: [String: [String]],
+        now: Date
+    ) -> PatchySwiftMinerCampaignAnnouncement? {
+        guard target.isEnabled,
+              !target.channelId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              let newest = campaigns.first(where: { self.target(target, matches: $0) && isActive($0, now: now) }),
+              !hasPosted(newest.campaignId, target: target, in: record) else {
+            return nil
+        }
+        return newest
+    }
+
+    /// Drops posted records for targets that no longer exist.
+    static func pruneRecord(_ record: inout [String: [String]], keeping targets: [PatchySourceTarget]) {
+        let ids = Set(targets.map(\.id.uuidString))
+        record = record.filter { ids.contains($0.key) }
     }
 
     static func fallbackMessage(for announcement: PatchySwiftMinerCampaignAnnouncement) -> String {
@@ -187,8 +273,18 @@ enum PatchySwiftMinerCampaignRouter {
     }
 
     private static func discordTimestamp(from isoString: String?) -> String? {
-        guard let isoString, let date = ISO8601DateFormatter().date(from: isoString) else { return nil }
+        guard let date = parseDate(isoString) else { return nil }
         return "<t:\(Int(date.timeIntervalSince1970)):R>"
+    }
+
+    private static func parseDate(_ isoString: String?) -> Date? {
+        guard let isoString = isoString?.trimmingCharacters(in: .whitespacesAndNewlines), !isoString.isEmpty else {
+            return nil
+        }
+        if let date = ISO8601DateFormatter().date(from: isoString) { return date }
+        let fractional = ISO8601DateFormatter()
+        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return fractional.date(from: isoString)
     }
 
     private static func validURLString(_ value: String?) -> String? {

@@ -159,6 +159,9 @@ final class AppModel: ObservableObject {
     @Published var patchyIsCycleRunning = false
     @Published var patchyLastCycleAt: Date?
     var patchyTargetValidationCache: [String: (isValid: Bool, detail: String, validatedAt: Date)] = [:]
+    /// "targetID|campaignID" pairs being posted, so the webhook and the
+    /// backfill can't both post the same campaign to one target.
+    var swiftMinerCampaignPostsInFlight: Set<String> = []
     @Published var adminWebResolvedBaseURL: String = ""
     /// Whether the admin web server's listener is up, as of its last configure/restart.
     @Published var adminWebIsListening = false
