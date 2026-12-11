@@ -101,7 +101,11 @@ final class MeshSyncTests: XCTestCase {
         // extract body after \r\n\r\n
         guard let marker = resp.range(of: Data("\r\n\r\n".utf8)) else { return nil }
         let bodyData = Data(resp[marker.upperBound...])
-        return try? JSONDecoder().decode(MeshSyncPayload.self, from: bodyData)
+        // Mesh replies now carry AES-GCM bytes; only the HTTP header is text.
+        XCTAssertNil(try? JSONDecoder().decode(MeshSyncPayload.self, from: bodyData), "Resync must not expose plaintext records")
+        guard let key = try? MeshCrypto.deriveKey(from: "s"),
+              let plaintext = try? MeshCrypto.open(bodyData, using: key) else { return nil }
+        return try? JSONDecoder().decode(MeshSyncPayload.self, from: plaintext)
     }
 
     private func makeHTTPRequest(method: String, path: String, headers: [String: String], body: Data) -> Data {
@@ -115,7 +119,8 @@ final class MeshSyncTests: XCTestCase {
     }
 
     private func statusCode(from response: Data) -> Int {
-        guard let text = String(data: response, encoding: .utf8),
+        guard let boundary = response.range(of: Data("\r\n\r\n".utf8)),
+              let text = String(data: response[..<boundary.lowerBound], encoding: .utf8),
               let first = text.components(separatedBy: "\r\n").first else { return -1 }
         let parts = first.split(separator: " ")
         guard parts.count >= 2, let code = Int(parts[1]) else { return -1 }

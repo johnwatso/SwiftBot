@@ -1477,3 +1477,9 @@ The platform should eventually achieve:
 - 2026-12-11: Added dev-only `RANK_ARTWORK=1` AdminPreview mode using bundled official artwork, the real Swift renderer and clearly labelled example Discord links for combined sample companions. Isolated renderer binaries per preview port to prevent concurrent compiler output collisions. Browser verified three loaded rank images and linked headings; no Discord sends.
 
 - 2026-12-11: Reduced rank emoji installation from 21 division badges to six league badges to save 15 server slots. All divisions share their league emoji, full division names stay in text, installer UI and local artwork preview reflect six slots. Uses representative division-1 originals plus Ruby; no live emojis deleted or uploaded.
+
+### 2026-12-11 — SwiftBot 2.0.1 release preparation
+
+- User authorized build/version bump and stable publication through ShipHook Developer. Prepared 2.0.1 (2026121120), regenerated Xcode settings with no unrelated drift, and curated release notes including Ruru beta and the unresolved Apple Passwords notification. Sparkle validation passes with the expected prior-release feed warning; bundled cloudflared is current (2026.12.0). ShipHook will generate the release feed and versioned HTML from the published artifact.
+
+- Release preflight: Debug app build and all 1,027 tests passed after updating legacy mesh/wiki test helpers for encrypted response bodies; production crypto unchanged. Built Info.plist verified 2.0.1 / 2026121120 with unchanged Sparkle feed/key. Live feed remains 2.0 / 2026121111 pending ShipHook publication.

@@ -4,7 +4,7 @@ import XCTest
 /// Phase 3 Wiki-cache replication tests.
 final class WikiSyncTests: XCTestCase {
 
-    func testWikiCacheSync() async {
+    func testWikiCacheSync() async throws {
         let leaderCache = WikiContextCache()
         let standbyCache = WikiContextCache()
         
@@ -57,7 +57,10 @@ final class WikiSyncTests: XCTestCase {
             return
         }
         let bodyData = Data(resp[marker.upperBound...])
-        let pulledEntries = try? JSONDecoder().decode([WikiContextEntry].self, from: bodyData)
+        XCTAssertNil(try? JSONDecoder().decode([WikiContextEntry].self, from: bodyData), "Wiki cache must not be exposed as plaintext")
+        let key = try MeshCrypto.deriveKey(from: "s")
+        let plaintext = try MeshCrypto.open(bodyData, using: key)
+        let pulledEntries = try? JSONDecoder().decode([WikiContextEntry].self, from: plaintext)
         
         XCTAssertNotNil(pulledEntries)
         XCTAssertEqual(pulledEntries?.count, 1)
@@ -88,7 +91,8 @@ final class WikiSyncTests: XCTestCase {
     }
 
     private func statusCode(from response: Data) -> Int {
-        guard let text = String(data: response, encoding: .utf8),
+        guard let boundary = response.range(of: Data("\r\n\r\n".utf8)),
+              let text = String(data: response[..<boundary.lowerBound], encoding: .utf8),
               let first = text.components(separatedBy: "\r\n").first else { return -1 }
         let parts = first.split(separator: " ")
         guard parts.count >= 2, let code = Int(parts[1]) else { return -1 }
