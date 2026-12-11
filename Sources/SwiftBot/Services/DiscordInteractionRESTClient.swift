@@ -3,6 +3,7 @@ import Foundation
 struct DiscordInteractionRESTClient {
     let restBase: URL
     private let transport: DiscordRESTTransport
+    private static let webhookSession = OutboundURLValidator.makeNoRedirectSession(timeoutInterval: 15)
 
     init(session: URLSession, restBase: URL, limiter: DiscordRateLimiter = .shared) {
         self.restBase = restBase
@@ -161,13 +162,13 @@ struct DiscordInteractionRESTClient {
     }
 
     func sendWebhook(url: String, content: String) async throws {
-        guard let webhookUrl = URL(string: url) else { return }
+        let webhookUrl = try OutboundURLValidator.validatePublicHTTPSURL(url, resolveDNS: true)
         var req = URLRequest(url: webhookUrl)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try JSONSerialization.data(withJSONObject: ["content": content])
 
-        let (_, response) = try await transport.perform(req)
+        let (_, response) = try await Self.webhookSession.data(for: req)
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
             throw NSError(domain: "DiscordService", code: -1, userInfo: [NSLocalizedDescriptionKey: "Failed to send webhook"])
         }

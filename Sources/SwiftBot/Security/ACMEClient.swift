@@ -704,18 +704,21 @@ actor ACMEClient {
         try FileManager.default.createDirectory(
             at: storageDirectoryURL,
             withIntermediateDirectories: true,
-            attributes: nil
+            attributes: [.posixPermissions: 0o700]
         )
+        try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: storageDirectoryURL.path)
     }
 
     private func loadOrCreateAccountKey() throws -> P256.Signing.PrivateKey {
         if FileManager.default.fileExists(atPath: accountKeyURL.path) {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: accountKeyURL.path)
             let pem = try String(contentsOf: accountKeyURL, encoding: .utf8)
             return try P256.Signing.PrivateKey(pemRepresentation: pem)
         }
 
         let key = P256.Signing.PrivateKey()
         try key.pemRepresentation.write(to: accountKeyURL, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: accountKeyURL.path)
         return key
     }
 

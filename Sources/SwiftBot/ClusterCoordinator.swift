@@ -667,14 +667,25 @@ actor ClusterCoordinator {
            committed.targetNodeID == transfer.targetNodeID {
             return sealedResponse((try? encoder.encode(committed)) ?? Data())
         }
-        // After a commit is recorded, the replay above must keep answering even
-        // if the preference has since changed: the old owner has already closed.
-        if transfer.automatic == true, phase != "abort" {
+        // When Ed25519 credential enrollment is active (`credentialPublicKeyProvider != nil`),
+        // require a verified node identity on all non-abort handbacks (both manual and automatic)
+        // so a revoked or unenrolled peer holding only `clusterSharedSecret` cannot demote the Primary.
+        if phase != "abort", credentialPublicKeyProvider != nil {
+            guard let claimed = transfer.targetNodeID, claimed == verifiedNodeID else {
+                meshLogger.warning("Handback \(phase, privacy: .public) rejected: unverified node identity")
+                return httpResponse(status: "403 Forbidden", body: Data(#"{"error":"target_identity_unverified"}"#.utf8))
+            }
+            if transfer.automatic == true {
+                guard MeshPrimaryPreferenceDecision.acceptsAutomaticHandback(primaryPreference, verifiedTargetNodeID: claimed, now: .now) else {
+                    if pendingHandback?.transferID == transfer.transferID { await abortPendingHandback(transfer.transferID) }
+                    return httpResponse(status: "409 Conflict", body: staleTermResponseBody(reason: "not_preferred_primary"))
+                }
+            }
+        } else if transfer.automatic == true, phase != "abort" {
             guard let claimed = transfer.targetNodeID, claimed == verifiedNodeID else {
                 return httpResponse(status: "403 Forbidden", body: Data(#"{"error":"target_identity_unverified"}"#.utf8))
             }
             guard MeshPrimaryPreferenceDecision.acceptsAutomaticHandback(primaryPreference, verifiedTargetNodeID: claimed, now: .now) else {
-                // Changed after prepare: nothing is committed yet, so unfreeze now.
                 if pendingHandback?.transferID == transfer.transferID { await abortPendingHandback(transfer.transferID) }
                 return httpResponse(status: "409 Conflict", body: staleTermResponseBody(reason: "not_preferred_primary"))
             }
@@ -2066,7 +2077,13 @@ actor ClusterCoordinator {
             }
         }
 
-        let sig = meshSignature(method: method, nonce: nonce, timestamp: timestamp, path: path, body: wireBody)
+        let signedTarget: String
+        if !path.contains("?"), let query = request.url?.query, !query.isEmpty {
+            signedTarget = "\(path)?\(query)"
+        } else {
+            signedTarget = path
+        }
+        let sig = meshSignature(method: method, nonce: nonce, timestamp: timestamp, path: signedTarget, body: wireBody)
         request.setValue(nonce, forHTTPHeaderField: "X-Mesh-Nonce")
         request.setValue(String(timestamp), forHTTPHeaderField: "X-Mesh-Timestamp")
         request.setValue(sig, forHTTPHeaderField: "X-Mesh-Signature")
@@ -2391,7 +2408,7 @@ actor ClusterCoordinator {
         //   - Standalone mode + empty sharedSecret → open (local-only node, no cluster traffic expected).
         if request.path != "/health" {
             let normalizedSecret = sharedSecret.trimmingCharacters(in: .whitespacesAndNewlines)
-            if mode != .standalone && normalizedSecret.isEmpty {
+            if (mode != .standalone || request.path.hasPrefix("/v1/media/")) && normalizedSecret.isEmpty {
                 let now = ContinuousClock.now
                 if lastMissingSecretWarning.map({ $0.duration(to: now) >= .seconds(60) }) ?? true {
                     lastMissingSecretWarning = now
@@ -2400,9 +2417,9 @@ actor ClusterCoordinator {
                 return httpResponse(status: "401 Unauthorized", body: Data(#"{"error":"unauthorized"}"#.utf8))
             }
             if !normalizedSecret.isEmpty {
-                // verify-then-decrypt: HMAC is computed over the wire body
-                // (ciphertext), so validation runs without touching crypto.
-                guard verifyMeshAuth(headers: request.headers, method: request.method, path: request.path, body: request.body) else {
+                // verify-then-decrypt: HMAC is computed over the full request target
+                // (path + query string) and wire body (ciphertext).
+                guard verifyMeshAuth(headers: request.headers, method: request.method, path: request.rawTarget, body: request.body) else {
                     meshLogger.warning("Mesh auth rejected: invalid HMAC, stale timestamp, or replay for path \(request.path, privacy: .public)")
                     return httpResponse(status: "401 Unauthorized", body: Data(#"{"error":"unauthorized"}"#.utf8))
                 }
@@ -2706,7 +2723,7 @@ actor ClusterCoordinator {
             headers[name] = value
         }
 
-        return HTTPRequest(method: String(parts[0]), path: path, query: query, headers: headers, body: body)
+        return HTTPRequest(method: String(parts[0]), path: path, rawTarget: rawTarget, query: query, headers: headers, body: body)
     }
 
     /// A 200 whose body is sealed with the mesh key. Mesh requests are signed
@@ -4061,17 +4078,27 @@ actor ClusterCoordinator {
     }
 
     private func handleMeshLeaderChanged(_ body: Data) async -> Data {
-        guard let payload = try? decoder.decode(MeshLeaderChangedPayload.self, from: body) else {
+        guard mode != .leader else {
+            meshLogger.warning("Rejected leader-changed notification while running as active leader")
+            return httpResponse(status: "409 Conflict", body: staleTermResponseBody(reason: "active_leader_cannot_be_redirected"))
+        }
+        guard let payload = try? decoder.decode(MeshLeaderChangedPayload.self, from: body),
+              let validatedAddress = normalizedBaseURL(payload.leaderAddress),
+              !validatedAddress.isEmpty else {
             return httpResponse(status: "400 Bad Request", body: Data(#"{"error":"invalid_payload"}"#.utf8))
         }
-        // Split-brain guard: reject stale or equal terms. Include our higher
-        // term so the requester can detect it is no longer authoritative.
+        // Split-brain guard: reject stale/equal terms AND absurd term jumps
+        // (e.g. Int.max) that would permanently poison cluster term state.
         guard payload.term > leaderTerm else {
             return httpResponse(status: "409 Conflict", body: staleTermResponseBody(reason: "stale_term"))
         }
+        guard payload.term - leaderTerm <= 1_000 else {
+            meshLogger.warning("Rejected leader-changed with excessive term jump: \(payload.term) vs \(self.leaderTerm)")
+            return httpResponse(status: "400 Bad Request", body: Data(#"{"error":"excessive_term_jump"}"#.utf8))
+        }
 
         leaderTerm = payload.term
-        leaderAddress = payload.leaderAddress
+        leaderAddress = validatedAddress
         initialSyncCompletedLeaderBaseURL = nil
         snapshot.leaderTerm = leaderTerm
         snapshot.leaderAddress = leaderAddress
@@ -4258,19 +4285,19 @@ actor ClusterCoordinator {
         guard let body = try? encoder.encode(payload) else {
             return httpResponse(status: "500 Internal Server Error", body: Data(#"{"error":"encode_failed"}"#.utf8))
         }
-        return httpResponse(status: "200 OK", body: body)
+        return sealedResponse(body)
     }
 
     private func handleMeshWikiCacheSync() async -> Data {
         if let data = await meshHandler?("wiki-cache") {
-            return httpResponse(status: "200 OK", body: data)
+            return sealedResponse(data)
         }
         return httpResponse(status: "404 Not Found", body: Data(#"{"error":"cache_unavailable"}"#.utf8))
     }
 
     private func handleMeshSweepPoliciesSync() async -> Data {
         if let data = await meshHandler?("sweep-policies") {
-            return httpResponse(status: "200 OK", body: data)
+            return sealedResponse(data)
         }
         return httpResponse(status: "404 Not Found", body: Data(#"{"error":"sweep_unavailable"}"#.utf8))
     }
@@ -4370,8 +4397,9 @@ actor ClusterCoordinator {
         request.timeoutInterval = 15
         do {
             let (data, response) = try await meshSession.data(for: request)
-            guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { return nil }
-            return try? decoder.decode(MeshSyncPayload.self, from: data)
+            guard let http = response as? HTTPURLResponse, http.statusCode == 200,
+                  let plaintext = openSealedResponse(data) else { return nil }
+            return try? decoder.decode(MeshSyncPayload.self, from: plaintext)
         } catch {
             return nil
         }
@@ -4635,7 +4663,7 @@ actor ClusterCoordinator {
         do {
             let (data, response) = try await meshSession.data(for: request)
             guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { return nil }
-            return data
+            return openSealedResponse(data)
         } catch {
             return nil
         }
@@ -4655,7 +4683,7 @@ actor ClusterCoordinator {
         do {
             let (data, response) = try await meshSession.data(for: request)
             guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { return nil }
-            return data
+            return openSealedResponse(data)
         } catch {
             return nil
         }
@@ -4752,6 +4780,7 @@ private struct WorkerRegistrationResponse: Codable {
 private struct HTTPRequest {
     let method: String
     let path: String
+    let rawTarget: String
     let query: [String: String]
     let headers: [String: String]
     /// Mutable so the HMAC-then-decrypt path in `processHTTPRequest` can swap
