@@ -635,6 +635,8 @@ struct AdminWebGameTrackerPayload: Codable {
     var clubSync: AdminWebGameTrackerClubSyncPayload = AdminWebGameTrackerClubSyncPayload()
     var clubRecap: AdminWebGameTrackerClubRecapPayload = AdminWebGameTrackerClubRecapPayload()
     var pendingRankDeliveries: [AdminWebGameRankDelivery] = []
+    var emojiServers: [AdminWebSimpleOption] = []
+    var rankEmojiStatus: String = ""
 }
 
 struct AdminWebGameRankDelivery: Codable {
@@ -705,6 +707,7 @@ struct AdminWebGameTrackerUpdate: Codable, Validatable {
         /// Posts the weekly club recap now.
         case postClubRecap
         case resolveRankDelivery
+        case installRankEmojis
     }
 
     struct PlayerInput: Codable {
@@ -728,6 +731,7 @@ struct AdminWebGameTrackerUpdate: Codable, Validatable {
     var checkHour: Int?
     var style: GameAnnouncementStyle?
     var combinedPreview: Bool?
+    var emojiGuildID: String?
     var deliveryNonce: String?
     var deliveryResolution: String?
     var clubSyncEnabled: Bool?
@@ -739,6 +743,10 @@ struct AdminWebGameTrackerUpdate: Codable, Validatable {
 
     func validate() throws {
         switch action {
+        case .installRankEmojis:
+            guard let emojiGuildID, !emojiGuildID.isEmpty, emojiGuildID.allSatisfy(\.isNumber) else {
+                throw ValidationError.invalidValue("Choose a server for the rank badges")
+            }
         case .resolveRankDelivery:
             guard let deliveryNonce, !deliveryNonce.isEmpty,
                   let deliveryResolution, ["delivered", "missing", "discard"].contains(deliveryResolution) else {

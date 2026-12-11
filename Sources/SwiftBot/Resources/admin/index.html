@@ -14645,6 +14645,8 @@
       html = html.replace(/`([^`]+)`/g, '<code>$1</code>');
       html = html.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
       html = html.replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>');
+      html = html.replace(/&lt;:(swiftbot_tf_[a-z0-9_]+):(\d{15,21})&gt;/g, (_, name, id) =>
+        `<img class="dc-rank-emoji" src="https://cdn.discordapp.com/emojis/${id}.png?size=32" alt=":${name}:" width="20" height="20" style="vertical-align:middle;object-fit:contain">`);
       html = html.replace(/&lt;@!?(\d+)&gt;/g, (_, id) => {
         const name = (members || []).find(m => m.id === id)?.name || 'member';
         return `<span class="dc-mention">@${escapeHTML(name)}</span>`;
@@ -14784,9 +14786,34 @@
                 <i class="lucide ub-item-chevron" data-lucide="chevron-right"></i>
               </button>
             </div>
+            <div class="ub-item" style="padding:16px;display:flex;flex-wrap:wrap;gap:12px;align-items:center">
+              <div class="ub-item-text" style="flex:1 1 220px">
+                <div class="ub-item-title">THE FINALS rank badges</div>
+                <div class="ub-item-sub">Install 21 official rank badges for inline player icons. Needs Create Expressions permission and free emoji slots. Existing SwiftBot badges are reused.</div>
+                <div class="ub-item-sub" role="status">${escapeHTML(data.rankEmojiStatus || '')}</div>
+              </div>
+              <select id="gtEmojiServer" aria-label="Server for rank badges" ${readOnly ? 'disabled' : ''}>
+                ${(data.emojiServers || []).map(server => `<option value="${escapeHTML(server.id)}">${escapeHTML(server.name)}</option>`).join('')}
+              </select>
+              <button id="gtEmojiInstall" class="secondary-action" type="button" ${readOnly || !(data.emojiServers || []).length ? 'disabled' : ''}>Install rank emojis</button>
+            </div>
           </div>
         </section>`;
       host.querySelector('#gtStyleOpen').addEventListener('click', () => openGameTrackerStyleEditor());
+      host.querySelector('#gtEmojiInstall').addEventListener('click', async (event) => {
+        const button = event.currentTarget;
+        const serverID = host.querySelector('#gtEmojiServer').value;
+        const server = (data.emojiServers || []).find(item => item.id === serverID);
+        if (!server || !await confirmDialog({ title: `Install rank badges in ${server.name}?`, message: 'SwiftBot will add up to 21 static emojis. Existing SwiftBot badges are reused and no emojis are deleted.', confirmLabel: 'Install' })) return;
+        button.disabled = true;
+        try {
+          await postGameTrackerUpdate({ action: 'installRankEmojis', emojiGuildID: serverID });
+        } catch (error) {
+          await loadGameTracker();
+          renderGameTrackerView();
+          host.querySelector('[role="status"]').textContent = gameTrackerData.rankEmojiStatus || requestErrorText(error, 'Could not install rank badges.');
+        }
+      });
       refreshIcons();
     }
 
@@ -14901,9 +14928,11 @@
           </div>
           <div class="gt-preview-wrap">
             <div class="gt-preview-head">
-              ${seg('tab', tab, { rank: 'Rank update', session: 'Session' }, '')}
+              <strong>Preview</strong>
               <span class="gt-preview-note">Sample data · not live results</span>
             </div>
+            ${seg('tab', tab, { rank: 'Rank update', session: 'Session' }, '')}
+            <p class="ub-help" style="margin:0;">Switching this preview does not turn posts on or off. Layout, accent and sharing apply to both post types. Posting is controlled separately under Automation.</p>
             ${tab === 'rank' ? seg('sample', sample, { single: 'One player', combined: 'Combined players' }, '') : ''}
             <div id="gtStylePreview">${previewHTML()}</div>
             ${testable.length > 1 ? `<select id="gtTestPlayer" class="field-select" aria-label="Send the test to">${testable.map(p => `<option value="${escapeHTML(p.id)}" ${p.id === selectedTestPlayer ? 'selected' : ''}>Test with ${escapeHTML(gameTrackerPlayerName(p))} → #${escapeHTML(p.destinationChannelName)}</option>`).join('')}</select>` : ''}

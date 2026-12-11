@@ -137,6 +137,102 @@ final class DiscordMessageRESTClientDMTests: XCTestCase {
         await fulfillment(of: [requests], timeout: 2)
     }
 
+    private func rankEmojiHandler(_ request: URLRequest, permission: String = "8796093022208", inventory: [[String: Any]] = []) throws -> (HTTPURLResponse, Data) {
+        let path = request.url!.path
+        var json: Any = [:]
+        switch path {
+        case "/api/v10/users/@me/guilds": json = [["id": "guild", "permissions": permission]]
+        case "/api/v10/users/@me": json = ["id": "123456789012345678"]
+        case "/api/v10/guilds/guild": json = ["premium_tier": 0, "features": []]
+        case "/api/v10/guilds/guild/emojis":
+            if request.httpMethod == "POST" {
+                var bytes = request.httpBody ?? Data()
+                if let stream = request.httpBodyStream {
+                    stream.open()
+                    defer { stream.close() }
+                    var buffer = [UInt8](repeating: 0, count: 1024)
+                    while stream.hasBytesAvailable {
+                        let count = stream.read(&buffer, maxLength: buffer.count)
+                        guard count > 0 else { break }
+                        bytes.append(contentsOf: buffer.prefix(count))
+                    }
+                }
+                let body = try XCTUnwrap(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
+                XCTAssertEqual(body["name"] as? String, "swiftbot_tf_gold_1")
+                XCTAssertEqual(body["image"] as? String, "data:image/png;base64,AQID")
+                XCTAssertEqual(body["roles"] as? [String], [])
+                json = ["id": "987654321012345678", "name": "swiftbot_tf_gold_1"]
+            } else { json = inventory }
+        default: XCTFail("Unexpected request: \(path)")
+        }
+        return (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, try JSONSerialization.data(withJSONObject: json))
+    }
+
+    func testRankEmojiInstallerCreatesMissingBadge() async throws {
+        MockURLProtocol.setHandler { try self.rankEmojiHandler($0) }
+        let result = try await DiscordMessageRESTClient(session: makeMockSession()).installFinalsRankEmojis(
+            guildID: "guild", images: ["swiftbot_tf_gold_1": Data([1, 2, 3])], token: "test", canSend: { true })
+        XCTAssertEqual(result["swiftbot_tf_gold_1"], "<:swiftbot_tf_gold_1:987654321012345678>")
+    }
+
+    func testRankEmojiInstallerReusesOwnedBadgeWithoutPosting() async throws {
+        MockURLProtocol.setHandler { request in
+            XCTAssertNotEqual(request.httpMethod, "POST")
+            return try self.rankEmojiHandler(request, inventory: [["id": "987654321012345678", "name": "swiftbot_tf_gold_1", "user": ["id": "123456789012345678"]]])
+        }
+        let result = try await DiscordMessageRESTClient(session: makeMockSession()).installFinalsRankEmojis(
+            guildID: "guild", images: ["swiftbot_tf_gold_1": Data([1])], token: "test", canSend: { true })
+        XCTAssertEqual(result.count, 1)
+    }
+
+    func testRankEmojiInstallerRefusesMissingCreatePermission() async {
+        MockURLProtocol.setHandler { request in
+            XCTAssertEqual(request.url?.path, "/api/v10/users/@me/guilds")
+            return try self.rankEmojiHandler(request, permission: "1073741824")
+        }
+        do {
+            _ = try await DiscordMessageRESTClient(session: makeMockSession()).installFinalsRankEmojis(
+                guildID: "guild", images: ["swiftbot_tf_gold_1": Data([1])], token: "test", canSend: { true })
+            XCTFail("Manage Expressions alone must not authorize creation")
+        } catch { XCTAssertTrue(error.localizedDescription.contains("Create Expressions")) }
+    }
+
+    func testRankEmojiInstallerRefusesFullServerAndLeavesEmojisUntouched() async {
+        MockURLProtocol.setHandler { request in
+            XCTAssertNotEqual(request.httpMethod, "POST")
+            return try self.rankEmojiHandler(request, inventory: (0..<50).map { ["id": String($0), "name": "existing_\($0)"] })
+        }
+        do {
+            _ = try await DiscordMessageRESTClient(session: makeMockSession()).installFinalsRankEmojis(
+                guildID: "guild", images: ["swiftbot_tf_gold_1": Data([1])], token: "test", canSend: { true })
+            XCTFail("Expected capacity refusal")
+        } catch { XCTAssertTrue(error.localizedDescription.contains("slots")) }
+    }
+
+    func testRankEmojiInstallerDoesNotOverwriteAnotherCreatorsBadge() async {
+        MockURLProtocol.setHandler { request in
+            XCTAssertNotEqual(request.httpMethod, "POST")
+            return try self.rankEmojiHandler(request, inventory: [["id": "987654321012345678", "name": "swiftbot_tf_gold_1", "user": ["id": "other-bot"]]])
+        }
+        do {
+            _ = try await DiscordMessageRESTClient(session: makeMockSession()).installFinalsRankEmojis(
+                guildID: "guild", images: ["swiftbot_tf_gold_1": Data([1])], token: "test", canSend: { true })
+            XCTFail("Expected collision refusal")
+        } catch { XCTAssertTrue(error.localizedDescription.contains("left unchanged")) }
+    }
+
+    func testRankEmojiInstallerOutputGateStopsCreate() async {
+        MockURLProtocol.setHandler { request in
+            XCTAssertNotEqual(request.httpMethod, "POST")
+            return try self.rankEmojiHandler(request)
+        }
+        do {
+            _ = try await DiscordMessageRESTClient(session: makeMockSession()).installFinalsRankEmojis(
+                guildID: "guild", images: ["swiftbot_tf_gold_1": Data([1])], token: "test", canSend: { false })
+            XCTFail("Expected output guard to stop create")
+        } catch { XCTAssertTrue(error is CancellationError) }
+    }
+
     private func makeMockSession() -> URLSession {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [MockURLProtocol.self]

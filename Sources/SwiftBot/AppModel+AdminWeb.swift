@@ -2343,7 +2343,9 @@ extension AppModel {
                 guard let model = self else {
                     return AdminWebGameTrackerStylePreview(rankUpdate: "{}", session: "{}")
                 }
-                return await MainActor.run { model.gameTrackerStylePreview(style: style, playerID: playerID) }
+                let channelID = await MainActor.run { model.gameTrackerSamplePlayer(id: playerID)?.destinationChannelID ?? "" }
+                let aliases = channelID.isEmpty ? [:] : await model.gameRankEmojiAliases(channelID: channelID)
+                return await MainActor.run { model.gameTrackerStylePreview(style: style, playerID: playerID, rankEmojis: aliases) }
             },
             mediaGameArtworkProvider: { gameName in
                 await RecordingGameArtworkResponder.response(for: gameName)
@@ -3895,7 +3897,9 @@ extension AppModel {
             pendingRankDeliveries: gameTrackingPendingRankPosts.map {
                 .init(payload: String(data: $0.payload, encoding: .utf8) ?? "{}", nonce: $0.nonce, channelID: $0.channelID,
                       players: $0.players.map(\.resolvedDisplayName), attemptedAt: $0.attemptedAt)
-            }
+            },
+            emojiServers: connectedServers.map { .init(id: $0.key, name: $0.value) }.sorted { $0.name < $1.name },
+            rankEmojiStatus: gameTrackingRankEmojiStatus
         )
     }
 
@@ -3992,18 +3996,18 @@ extension AppModel {
         return (change, session)
     }
 
-    func gameTrackerStylePreview(style: GameAnnouncementStyle, playerID: UUID? = nil) -> AdminWebGameTrackerStylePreview {
+    func gameTrackerStylePreview(style: GameAnnouncementStyle, playerID: UUID? = nil, rankEmojis: [String: String] = [:]) -> AdminWebGameTrackerStylePreview {
         let samples = gameTrackerSamples(for: gameTrackerSamplePlayer(id: playerID))
         let rank = GameAnnouncementRenderer.rankUpdateMessages(
-            changes: [samples.change], checkedAt: Date(), style: style
+            changes: [samples.change], checkedAt: Date(), style: style, rankEmojis: rankEmojis
         ).first?.payload ?? [:]
-        let session = GameAnnouncementRenderer.sessionMessage(samples.session, style: style)
+        let session = GameAnnouncementRenderer.sessionMessage(samples.session, style: style, rankEmojis: rankEmojis)
         func json(_ payload: [String: Any]) -> String {
             guard let data = try? JSONSerialization.data(withJSONObject: payload),
                   let text = String(data: data, encoding: .utf8) else { return "{}" }
             return text
         }
-        let combined = GameAnnouncementRenderer.rankUpdateMessages(changes: GameAnnouncementRenderer.combinedSamples(first: samples.change), checkedAt: Date(), style: style).first?.payload ?? [:]
+        let combined = GameAnnouncementRenderer.rankUpdateMessages(changes: GameAnnouncementRenderer.combinedSamples(first: samples.change), checkedAt: Date(), style: style, rankEmojis: rankEmojis).first?.payload ?? [:]
         return AdminWebGameTrackerStylePreview(rankUpdate: json(rank), session: json(session), combinedRankUpdate: json(combined))
     }
 
@@ -4016,15 +4020,16 @@ extension AppModel {
         var style = draft ?? settings.gameTracking.announcementStyle
         style.normalize()
         let samples = gameTrackerSamples(for: player)
+        let aliases = await gameRankEmojiAliases(channelID: player.destinationChannelID)
         var ok = true
         for message in GameAnnouncementRenderer.rankUpdateMessages(
-            changes: combined ? GameAnnouncementRenderer.combinedSamples(first: samples.change) : [samples.change], checkedAt: Date(), style: style, isTest: true
+            changes: combined ? GameAnnouncementRenderer.combinedSamples(first: samples.change) : [samples.change], checkedAt: Date(), style: style, isTest: true, rankEmojis: aliases
         ) {
             ok = await sendPayload(channelId: player.destinationChannelID, payload: message.payload, action: "gameTrackerRankUpdate") && ok
         }
         ok = await sendPayload(
             channelId: player.destinationChannelID,
-            payload: GameAnnouncementRenderer.sessionMessage(samples.session, style: style, isTest: true),
+            payload: GameAnnouncementRenderer.sessionMessage(samples.session, style: style, isTest: true, rankEmojis: aliases),
             action: "gameTrackerSessionSummary"
         ) && ok
         logs.append(ok
@@ -4108,6 +4113,9 @@ extension AppModel {
             style.normalize()
             settings.gameTracking.announcementStyle = style
             gameTrackingSettingsDidChange()
+        case .installRankEmojis:
+            guard let guildID = update.emojiGuildID else { return false }
+            return await installGameRankEmojis(guildID: guildID)
         case .resolveRankDelivery:
             guard let nonce = update.deliveryNonce, let resolution = update.deliveryResolution else { return false }
             return await resolveGameRankDelivery(nonce: nonce, resolution: resolution)

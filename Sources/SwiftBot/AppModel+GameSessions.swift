@@ -95,6 +95,7 @@ extension AppModel {
         ))
 
         let baseline = gameTrackingBaselines[player.id]
+        let rankEmojis = await gameRankEmojiAliases(channelID: player.destinationChannelID)
         let payload = GameAnnouncementRenderer.sessionMessage(
             .init(
                 session: session,
@@ -108,7 +109,8 @@ extension AppModel {
                 discordUserID: player.discordUserID,
                 season: baseline?.season
             ),
-            style: settings.gameTracking.announcementStyle
+            style: settings.gameTracking.announcementStyle,
+            rankEmojis: rankEmojis
         )
 
         let sent = await sendPayload(

@@ -1080,6 +1080,30 @@ actor DiscordService {
         return Date(timeIntervalSince1970: Double(ms) / 1000.0)
     }
 
+    private var rankEmojiInstalls: Set<String> = []
+    private var rankEmojiCache: [String: (at: Date, aliases: [String: String])] = [:]
+
+    func finalsRankEmojiAliases(guildID: String, token: String) async -> [String: String] {
+        if let cached = rankEmojiCache[guildID], Date().timeIntervalSince(cached.at) < 60 { return cached.aliases }
+        guard let inventory = try? await messageRESTClient.rankEmojiInventory(guildID: guildID, token: token) else { return [:] }
+        var aliases: [String: String] = [:]
+        for emoji in inventory where emoji.available != false && emoji.animated != true && (emoji.roles ?? []).isEmpty {
+            guard let name = emoji.name, name.hasPrefix("swiftbot_tf_") else { continue }
+            aliases[name] = "<:\(name):\(emoji.id)>"
+        }
+        rankEmojiCache[guildID] = (Date(), aliases)
+        return aliases
+    }
+
+    func installFinalsRankEmojis(guildID: String, images: [String: Data], token: String) async throws -> Int {
+        guard outputAllowed, rankEmojiInstalls.insert(guildID).inserted else { throw CancellationError() }
+        defer { rankEmojiInstalls.remove(guildID) }
+        let aliases = try await messageRESTClient.installFinalsRankEmojis(guildID: guildID, images: images, token: token,
+            canSend: { await self.outputAllowed })
+        rankEmojiCache[guildID] = (Date(), aliases)
+        return aliases.count
+    }
+
     /// Replace `:name:` shorthand with the `<:name:id>` token Discord needs for
     /// custom emoji, using the guild's emoji list. Unmatched shorthand is left
     /// as-is (it may be a Unicode emoji or just text). Read-only; best-effort.

@@ -175,6 +175,7 @@ final class AppModel: ObservableObject {
     @Published var gameTrackingNextCheckAt: Date?
     @Published var gameTrackingBaselines: [UUID: GameRankBaseline] = [:]
     @Published var gameTrackingPendingRankPosts: [GameRankPendingPost] = []
+    @Published var gameTrackingRankEmojiStatus = ""
     /// "Rank hidden" / "Unranked this season" for players with no score to track.
     @Published var gameTrackingRankUnavailable: [UUID: String] = [:]
     @Published var gameTrackingHistory: [GameTrackingHistoryEntry] = []

@@ -31,7 +31,8 @@ enum GameAnnouncementRenderer {
         changes: [GameRankChange],
         checkedAt: Date,
         style: GameAnnouncementStyle,
-        isTest: Bool = false
+        isTest: Bool = false,
+        rankEmojis: [String: String] = [:]
     ) -> [Message] {
         // A renderer must never join destinations even if a caller forgets to group.
         let groups = Dictionary(grouping: changes) { "\($0.destinationChannelID)|\($0.game.rawValue)|\($0.provider.rawValue)" }
@@ -41,7 +42,7 @@ enum GameAnnouncementRenderer {
                 return $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending
             }
             if style.layout == .minimal {
-                let sections = sorted.map { rankSection($0, style: style, progress: false) }
+                let sections = sorted.map { rankSection($0, style: style, progress: false, rankEmojis: rankEmojis) }
                 let first = sorted[0]
                 let title = "**\(first.game.displayName) · Ranked \(sorted.count == 1 ? "update" : "updates")**"
                 let credit = footer(style: style, game: first.game, providerName: first.provider.displayName, season: first.season, isTest: false)
@@ -59,30 +60,30 @@ enum GameAnnouncementRenderer {
             var result: [Message] = []
             var batch: [GameRankChange] = []
             for change in sorted {
-                if !batch.isEmpty && rankEmbeds(batch + [change], checkedAt: checkedAt, style: style, isTest: isTest) == nil {
-                    result.append(rankMessage(batch, checkedAt: checkedAt, style: style, isTest: isTest))
+                if !batch.isEmpty && rankEmbeds(batch + [change], checkedAt: checkedAt, style: style, isTest: isTest, rankEmojis: rankEmojis) == nil {
+                    result.append(rankMessage(batch, checkedAt: checkedAt, style: style, isTest: isTest, rankEmojis: rankEmojis))
                     batch = []
                 }
                 batch.append(change)
             }
-            if !batch.isEmpty { result.append(rankMessage(batch, checkedAt: checkedAt, style: style, isTest: isTest)) }
+            if !batch.isEmpty { result.append(rankMessage(batch, checkedAt: checkedAt, style: style, isTest: isTest, rankEmojis: rankEmojis)) }
             return result
         }
     }
 
-    private static func rankMessage(_ changes: [GameRankChange], checkedAt: Date, style: GameAnnouncementStyle, isTest: Bool) -> Message {
-        var payload: [String: Any] = ["embeds": rankEmbeds(changes, checkedAt: checkedAt, style: style, isTest: isTest) ?? []]
+    private static func rankMessage(_ changes: [GameRankChange], checkedAt: Date, style: GameAnnouncementStyle, isTest: Bool, rankEmojis: [String: String]) -> Message {
+        var payload: [String: Any] = ["embeds": rankEmbeds(changes, checkedAt: checkedAt, style: style, isTest: isTest, rankEmojis: rankEmojis) ?? []]
         applyMentions(changes.map(\.discordUserID), style: style, to: &payload)
         return Message(payload: payload, targetIDs: changes.map(\.targetID))
     }
 
-    private static func rankEmbeds(_ changes: [GameRankChange], checkedAt: Date, style: GameAnnouncementStyle, isTest: Bool) -> [[String: Any]]? {
+    private static func rankEmbeds(_ changes: [GameRankChange], checkedAt: Date, style: GameAnnouncementStyle, isTest: Bool, rankEmojis: [String: String]) -> [[String: Any]]? {
         guard let first = changes.first else { return [] }
         var embeds: [[String: Any]] = []
         for change in changes {
-            let text = rankSection(change, style: style, progress: style.layout == .card)
+            let text = rankSection(change, style: style, progress: style.layout == .card, rankEmojis: rankEmojis)
             if style.layout == .compact {
-                let section = field(playerLabel(change, style: style), rankDetails(change, style: style, progress: false), inline: false)
+                let section = field(playerLabel(change, style: style, rankEmojis: rankEmojis), rankDetails(change, style: style, progress: false), inline: false)
                 if embeds.isEmpty || ((embeds.last?["fields"] as? [[String: Any]])?.count ?? 0) == 25 { embeds.append(["fields": [[String: Any]]()]) }
                 var fields = embeds[embeds.count - 1]["fields"] as? [[String: Any]] ?? []
                 fields.append(section)
@@ -127,15 +128,15 @@ enum GameAnnouncementRenderer {
         }
     }
 
-    private static func playerLabel(_ change: GameRankChange, style: GameAnnouncementStyle) -> String {
+    private static func playerLabel(_ change: GameRankChange, style: GameAnnouncementStyle, rankEmojis: [String: String]) -> String {
         let name = escapeMarkdown(truncate(change.displayName, 100))
-        let icon = style.shares(.rankTier) ? change.currentTier?.emoji : nil
+        let icon = style.shares(.rankTier) ? change.currentTier.map { rankSymbol($0, aliases: rankEmojis) } : nil
         let identity = isValidMentionID(change.discordUserID) ? "\(name) | <@\(change.discordUserID)>" : name
         return [icon, identity].compactMap { $0 }.joined(separator: " ")
     }
 
-    private static func rankSection(_ change: GameRankChange, style: GameAnnouncementStyle, progress: Bool) -> String {
-        return "**\(playerLabel(change, style: style))**\n" + rankDetails(change, style: style, progress: progress)
+    private static func rankSection(_ change: GameRankChange, style: GameAnnouncementStyle, progress: Bool, rankEmojis: [String: String]) -> String {
+        return "**\(playerLabel(change, style: style, rankEmojis: rankEmojis))**\n" + rankDetails(change, style: style, progress: progress)
     }
 
     private static func rankDetails(_ change: GameRankChange, style: GameAnnouncementStyle, progress: Bool) -> String {
@@ -200,8 +201,15 @@ enum GameAnnouncementRenderer {
         }
     }
 
-    static func rankCard(_ change: GameRankChange, checkedAt: Date, style: GameAnnouncementStyle, isTest: Bool = false) -> [String: Any] {
-        rankEmbeds([change], checkedAt: checkedAt, style: style, isTest: isTest)?.first ?? [:]
+    static func rankCard(_ change: GameRankChange, checkedAt: Date, style: GameAnnouncementStyle, isTest: Bool = false, rankEmojis: [String: String] = [:]) -> [String: Any] {
+        rankEmbeds([change], checkedAt: checkedAt, style: style, isTest: isTest, rankEmojis: rankEmojis)?.first ?? [:]
+    }
+
+    static func rankSymbol(_ tier: GameRankTier, aliases: [String: String]) -> String {
+        let prefix = "<:\(tier.finalsEmojiName):"
+        guard let token = aliases[tier.finalsEmojiName], token.hasPrefix(prefix), token.hasSuffix(">"),
+              isValidMentionID(String(token.dropFirst(prefix.count).dropLast())) else { return tier.emoji }
+        return token
     }
 
     private static func escapeMarkdown(_ text: String) -> String {
@@ -264,12 +272,13 @@ enum GameAnnouncementRenderer {
     static func sessionMessage(
         _ context: SessionContext,
         style: GameAnnouncementStyle,
-        isTest: Bool = false
+        isTest: Bool = false,
+        rankEmojis: [String: String] = [:]
     ) -> [String: Any] {
         let duration = GameSessionSummaryBuilder.durationText(context.session.duration)
         let totals = context.totals.flatMap { $0.matches > 0 ? $0 : nil }
         var fields: [[String: Any]] = []
-        if style.shares(.rankTier), let tier = context.tier { fields.append(field("Rank", "\(tier.emoji) \(tier.name)")) }
+        if style.shares(.rankTier), let tier = context.tier { fields.append(field("Rank", "\(rankSymbol(tier, aliases: rankEmojis)) \(tier.name)")) }
         if style.shares(.rankedScore), let score = context.score, score > 0 { fields.append(field("Ranked score", "\(score.formatted()) \(context.game?.scoreUnit ?? "SR")")) }
         if let totals {
             if style.shares(.matchesPlayed) { fields.append(field("Matches", "\(totals.matches)" + (totals.rankedMatches > 0 ? " (\(totals.rankedMatches) ranked)" : ""))) }

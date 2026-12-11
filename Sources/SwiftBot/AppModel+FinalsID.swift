@@ -14,6 +14,37 @@ private struct GameAnnouncementGroupKey: Hashable {
 }
 
 extension AppModel {
+    func gameRankEmojiAliases(channelID: String) async -> [String: String] {
+        var guildID = availableTextChannelsByServer.first { $0.value.contains { $0.id == channelID } }?.key
+        if guildID == nil, let channel = try? await service.fetchChannel(channelId: channelID, token: settings.token) {
+            if case .string(let id) = channel["guild_id"] { guildID = id }
+        }
+        guard let guildID else { return [:] }
+        return await service.finalsRankEmojiAliases(guildID: guildID, token: settings.token)
+    }
+
+    func installGameRankEmojis(guildID: String) async -> Bool {
+        guard !isFailoverManagedNode, connectedServers[guildID] != nil,
+              ActionDispatcher.canSend(clusterMode: runtimeClusterMode, action: "installRankEmojis", log: { logs.append($0) }) else { return false }
+        do {
+            var images: [String: Data] = [:]
+            for asset in TheFinalsRankLadder.emojiAssetNames {
+                guard let url = Bundle.main.url(forResource: asset, withExtension: "png", subdirectory: "admin/assets/ranks/the-finals"),
+                      let image = TheFinalsRankLadder.emojiPNG(try Data(contentsOf: url)) else {
+                    gameTrackingRankEmojiStatus = "Rank artwork is missing from this app build."
+                    return false
+                }
+                images[TheFinalsRankLadder.emojiName(asset: asset)] = image
+            }
+            let count = try await service.installFinalsRankEmojis(guildID: guildID, images: images, token: settings.token)
+            gameTrackingRankEmojiStatus = "\(count) rank badges ready in \(connectedServers[guildID] ?? "the server")."
+            return true
+        } catch {
+            gameTrackingRankEmojiStatus = error is CancellationError ? "Installation stopped because this node cannot change Discord." : error.localizedDescription
+            return false
+        }
+    }
+
     /// Persist intent before sending and each acknowledged chunk immediately.
     /// Unknown results older than Discord's nonce window remain held, not replayed.
     private func deliverPendingGameRankPosts(state: inout GameTrackingRuntimeState) async -> Bool {
@@ -292,7 +323,8 @@ extension AppModel {
         }
         let style = checkedSettings.announcementStyle
         for (key, entries) in groups.sorted(by: { $0.key.channelID < $1.key.channelID }) {
-            let messages = GameAnnouncementRenderer.rankUpdateMessages(changes: entries.map(\.change), checkedAt: checkedAt, style: style)
+            let aliases = await gameRankEmojiAliases(channelID: key.channelID)
+            let messages = GameAnnouncementRenderer.rankUpdateMessages(changes: entries.map(\.change), checkedAt: checkedAt, style: style, rankEmojis: aliases)
             for message in messages {
                 do {
                     let ids = Set(message.targetIDs)

@@ -454,7 +454,7 @@ async function handleAPI(req, res, pathname, query) {
       case '/api/wikibridge': return sendJSON(res, wikibridge);
       case '/api/sweep': return sendJSON(res, sweep);
       case '/api/gametracker': {
-        return sendJSON(res, { ...gametracker, stylePreview: renderGamePostPreview(gametracker.announcementStyle || {}) });
+        return sendJSON(res, { ...gametracker, emojiServers: [{id:'123456789012345678',name:'Preview server'}], stylePreview: renderGamePostPreview(gametracker.announcementStyle || {}) });
       }
       case '/api/media': {
         const game = query.get ? query.get('game') : query.game;
@@ -733,6 +733,8 @@ async function handleAPI(req, res, pathname, query) {
       } else if (body.action === 'setPlayerEnabled') {
         const player = players.find((p) => p.id === body.playerID);
         if (player) player.isEnabled = !!body.enabled;
+      } else if (body.action === 'installRankEmojis') {
+        gametracker.rankEmojiStatus = 'Preview only: 21 rank badges ready. No Discord server was changed.';
       } else if (body.action === 'updateStyle') {
         gametracker.announcementStyle = { ...body.style };
       } else if (body.action === 'postClubRecap') {

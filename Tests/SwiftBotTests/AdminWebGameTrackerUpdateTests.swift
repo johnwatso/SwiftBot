@@ -14,6 +14,12 @@ final class AdminWebGameTrackerUpdateTests: XCTestCase {
         )
     }
 
+    func testRankEmojiInstallationRequiresServerID() {
+        XCTAssertThrowsError(try AdminWebGameTrackerUpdate(action: .installRankEmojis).validate())
+        XCTAssertThrowsError(try AdminWebGameTrackerUpdate(action: .installRankEmojis, emojiGuildID: "../server").validate())
+        XCTAssertNoThrow(try AdminWebGameTrackerUpdate(action: .installRankEmojis, emojiGuildID: "123456789012345678").validate())
+    }
+
     func testValidPlayerPasses() {
         let update = AdminWebGameTrackerUpdate(action: .upsertPlayer, player: player())
         XCTAssertNoThrow(try update.validate())

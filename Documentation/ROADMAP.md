@@ -11,6 +11,8 @@
 
 ### 2026-12-11 — Discord post editor and combined ranked updates
 
+- Clarified that Rank update/Session switches only the preview, while Automation controls sending. Found the official Embark leaderboard PNG set and inspected/downloaded all 21 divisions locally with source URLs/hashes; artwork remains outside the app pending the distribution/Discord emoji approach.
+
 - Follow-up: ranked player headings now read `Player name | @Discord account` for linked profiles across Card, Compact and Minimal. Unlinked profiles keep their name; mention permissions still follow the existing ping setting.
 
 - Investigated per-player Card embed repetition, Compact's unbounded fields, a check-admission race during club sync, deferred baseline saves, overlapping editor columns, stale single-player previews and premature test-send success.
@@ -1463,3 +1465,5 @@ The platform should eventually achieve:
 - Easier AI-assisted development
 - Easier contributor onboarding
 - Lower regression risk
+
+- 2026-12-11: Added explicit per-server THE FINALS rank emoji installation under Game Tracker → Announcements. Bundled 21 official leaderboard originals with hashes/provenance and licence caveat; checks Create Expressions/capacity, reuses owned badges, preserves output gates, renders destination-specific badges in posts/previews with Unicode fallback. Clarified Rank/Session preview-only controls. Debug build and 115 focused tests passed; local preview only, no live uploads or publishing.

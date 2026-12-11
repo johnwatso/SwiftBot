@@ -1,4 +1,6 @@
 import Foundation
+import CoreGraphics
+import ImageIO
 
 /// A named rank division such as "Gold 1". Providers report a rank as a bare
 /// index (finals.id's `rankIndex: 12`) plus a league name ("Gold"); people
@@ -18,6 +20,10 @@ struct GameRankTier: Hashable, Sendable {
     let nextName: String?
     /// Position on the ladder, used to tell a promotion from a demotion.
     let ladderPosition: Int
+
+    var finalsEmojiName: String {
+        "swiftbot_tf_" + league.lowercased() + (division.map { "_\($0)" } ?? "")
+    }
 
     var name: String {
         division.map { "\(league) \($0)" } ?? league
@@ -59,6 +65,31 @@ extension GameID {
 /// 2,500 SR per division from 0, then Ruby for the top 500 on the leaderboard.
 /// finals.id numbers it from 1 (Bronze 4) to 20 (Diamond 1) and 21 (Ruby).
 enum TheFinalsRankLadder {
+    static var emojiAssetNames: [String] {
+        ["bronze", "silver", "gold", "platinum", "diamond"].flatMap { league in
+            (1...4).map { "\(league)-\($0)" }
+        } + ["ruby"]
+    }
+
+    static func emojiName(asset: String) -> String {
+        "swiftbot_tf_" + asset.replacingOccurrences(of: "-", with: "_")
+    }
+
+    /// Discord's upload format, generated from the bundled original PNGs.
+    static func emojiPNG(_ data: Data) -> Data? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
+              let context = CGContext(data: nil, width: 128, height: 128, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        context.interpolationQuality = .high
+        context.draw(image, in: CGRect(x: 0, y: 0, width: 128, height: 128))
+        let result = NSMutableData()
+        guard let resized = context.makeImage(), let destination = CGImageDestinationCreateWithData(result, "public.png" as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(destination, resized, nil)
+        guard CGImageDestinationFinalize(destination) else { return nil }
+        return result as Data
+    }
+
     static let divisionWidth = 2_500
     static let rubyIndex = 21
 

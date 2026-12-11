@@ -1,4 +1,5 @@
 import XCTest
+import ImageIO
 @testable import SwiftBot
 
 final class GameAnnouncementRendererTests: XCTestCase {
@@ -61,6 +62,37 @@ final class GameAnnouncementRendererTests: XCTestCase {
             currentMetrics: GameMetricSet([.rankTier: 12, .leaderboardPosition: 56_866]),
             discordUserID: "412378964087275541"
         )
+    }
+
+    func testAllOfficialRankAssetsAreBundledAndResizeForDiscord() throws {
+        XCTAssertEqual(TheFinalsRankLadder.emojiAssetNames.count, 21)
+        for asset in TheFinalsRankLadder.emojiAssetNames {
+            let url = try XCTUnwrap(Bundle.main.url(forResource: asset, withExtension: "png", subdirectory: "admin/assets/ranks/the-finals"))
+            let resized = try XCTUnwrap(TheFinalsRankLadder.emojiPNG(Data(contentsOf: url)))
+            XCTAssertLessThan(resized.count, 256 * 1024)
+            let source = try XCTUnwrap(CGImageSourceCreateWithData(resized as CFData, nil))
+            let image = try XCTUnwrap(CGImageSourceCreateImageAtIndex(source, 0, nil))
+            XCTAssertEqual(image.width, 128)
+            XCTAssertEqual(image.height, 128)
+        }
+        XCTAssertNil(TheFinalsRankLadder.emojiPNG(Data([1, 2, 3])))
+    }
+
+    func testInstalledRankEmojiIsUsedWithSafeFallback() throws {
+        let name = "swiftbot_tf_gold_1"
+        let token = "<:\(name):987654321012345678>"
+        for layout in [GameAnnouncementStyle.Layout.card, .compact, .minimal] {
+            var style = GameAnnouncementStyle()
+            style.layout = layout
+            let messages = GameAnnouncementRenderer.rankUpdateMessages(changes: [promotion(), promotion()], checkedAt: Date(), style: style, rankEmojis: [name: token])
+            let json = String(decoding: try JSONSerialization.data(withJSONObject: messages[0].payload), as: UTF8.self)
+            XCTAssertTrue(json.contains(token), json)
+            let fallback = GameAnnouncementRenderer.rankUpdateMessages(changes: [promotion()], checkedAt: Date(), style: style, rankEmojis: [name: "<:wrong:987654321012345678>"])
+            XCTAssertFalse(String(describing: fallback[0].payload).contains("<:wrong:"))
+            style.sharedStats.remove(.rankTier)
+            let hidden = GameAnnouncementRenderer.rankUpdateMessages(changes: [promotion()], checkedAt: Date(), style: style, rankEmojis: [name: token])
+            XCTAssertFalse(String(describing: hidden[0].payload).contains(token))
+        }
     }
 
     func testCardAnnouncesPromotionWithTierColourAndProgress() throws {

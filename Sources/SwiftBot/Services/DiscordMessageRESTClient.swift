@@ -386,6 +386,86 @@ struct DiscordMessageRESTClient {
         }
     }
 
+    struct RankEmoji: Decodable, Sendable {
+        struct Creator: Decodable, Sendable { let id: String }
+        let id: String
+        let name: String?
+        let user: Creator?
+        let animated: Bool?
+        let managed: Bool?
+        let available: Bool?
+        let roles: [String]?
+    }
+
+    func rankEmojiInventory(guildID: String, token: String) async throws -> [RankEmoji] {
+        let data = try await rankEmojiRequest(path: "guilds/\(guildID)/emojis", token: token)
+        return try JSONDecoder().decode([RankEmoji].self, from: data)
+    }
+
+    /// Permission and capacity checks happen before the first create. A retry
+    /// re-lists and reuses the bot's existing names; no emojis are ever deleted.
+    func installFinalsRankEmojis(guildID: String, images: [String: Data], token: String,
+                                 canSend: @escaping @Sendable () async -> Bool) async throws -> [String: String] {
+        func failure(_ message: String) -> NSError { NSError(domain: "RankEmojis", code: 1, userInfo: [NSLocalizedDescriptionKey: message]) }
+        let guilds = try JSONSerialization.jsonObject(with: await rankEmojiRequest(path: "users/@me/guilds", token: token)) as? [[String: Any]] ?? []
+        guard let guild = guilds.first(where: { $0["id"] as? String == guildID }),
+              let raw = guild["permissions"] as? String, let permissions = UInt64(raw),
+              permissions & (1 << 43) != 0 || permissions & (1 << 3) != 0 else {
+            throw failure("SwiftBot needs Create Expressions permission in this server.")
+        }
+        let identity = try JSONSerialization.jsonObject(with: await rankEmojiRequest(path: "users/@me", token: token)) as? [String: Any]
+        guard let botID = identity?["id"] as? String else { throw failure("Could not identify the bot account.") }
+        let details = try JSONSerialization.jsonObject(with: await rankEmojiRequest(path: "guilds/\(guildID)", token: token)) as? [String: Any] ?? [:]
+        let tier = details["premium_tier"] as? Int ?? 0
+        let capacity = [50, 100, 150, 250][min(max(tier, 0), 3)]
+        let featureCapacity = (details["features"] as? [String] ?? []).contains("MORE_EMOJI") ? 200 : 0
+        let inventory = try await rankEmojiInventory(guildID: guildID, token: token)
+        var result: [String: String] = [:]
+        for name in images.keys {
+            let named = inventory.filter { $0.name == name }
+            if let emoji = named.first(where: { $0.user?.id == botID && $0.animated != true && $0.managed != true && $0.available != false && ($0.roles ?? []).isEmpty }) {
+                result[name] = "<:\(name):\(emoji.id)>"
+            } else if !named.isEmpty {
+                throw failure("Emoji \(name) already exists but is not an unrestricted SwiftBot badge. It was left unchanged.")
+            }
+        }
+        let missing = images.keys.filter { result[$0] == nil }.sorted()
+        let used = inventory.filter { $0.animated != true }.count
+        guard used + missing.count <= max(capacity, featureCapacity) else {
+            throw failure("Not enough emoji slots. SwiftBot needs \(missing.count) free static slots; no emojis were removed.")
+        }
+        for name in missing {
+            guard let image = images[name], image.count <= 256 * 1024 else { throw failure("Rank image exceeds Discord's size limit.") }
+            let body = try JSONSerialization.data(withJSONObject: ["name": name, "image": "data:image/png;base64," + image.base64EncodedString(), "roles": []])
+            // On an ambiguous network failure, stop. A subsequent explicit install
+            // re-lists the server rather than blindly repeating the create.
+            let data = try await rankEmojiRequest(path: "guilds/\(guildID)/emojis", token: token, body: body, canSend: canSend)
+            let created = try JSONDecoder().decode(RankEmoji.self, from: data)
+            result[name] = "<:\(name):\(created.id)>"
+        }
+        return result
+    }
+
+    private func rankEmojiRequest(path: String, token: String, body: Data? = nil,
+                                  canSend: (@Sendable () async -> Bool)? = nil) async throws -> Data {
+        var request = URLRequest(url: restBase.appendingPathComponent(path))
+        request.httpMethod = body == nil ? "GET" : "POST"
+        request.timeoutInterval = 20
+        request.setValue("Bot \(token)", forHTTPHeaderField: "Authorization")
+        if let body {
+            request.httpBody = body
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.setValue("SwiftBot rank badge installation", forHTTPHeaderField: "X-Audit-Log-Reason")
+        }
+        let (data, response) = try await transport.perform(request, canSend: canSend)
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            let code = (response as? HTTPURLResponse)?.statusCode ?? -1
+            let reason = code == 403 ? "Create Expressions permission is missing." : code == 429 ? "Discord rate-limited emoji installation. Try again later; existing badges will be reused." : "Discord could not complete emoji installation (\(code)). Retry to resume missing badges."
+            throw NSError(domain: "RankEmojis", code: code, userInfo: [NSLocalizedDescriptionKey: reason])
+        }
+        return data
+    }
+
     /// Bulk-delete 2–100 messages in a single request. Discord rejects the
     /// whole batch (400) if any message is older than 14 days or a duplicate,
     /// so the caller must pre-filter to recent, unique IDs.

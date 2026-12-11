@@ -1,0 +1,133 @@
+{
+  "owner": "Embark Studios AB",
+  "sourcePage": "https://id.embark.games/leaderboards",
+  "downloaded": "2026-12-11",
+  "files": [
+    {
+      "file": "bronze-1.png",
+      "source": "https://id.embark.games/images/leaderboards/leagues/bronze-1.png",
+      "sha256": "4c686fa49966ab3a2c6a5f744dc62f2f633afaee0d94c5b934b7be5678af485b",
+      "bytes": 30504
+    },
+    {
+      "file": "bronze-2.png",
+      "source": "https://id.embark.games/images/leaderboards/leagues/bronze-2.png",
+      "sha256": "3556015d5acd58e42ff0dea4749263d130f0ef87947a70a41667c2f030a823bd",
+      "bytes": 30117
+    },
+    {
+      "file": "bronze-3.png",
+      "source": "https://id.embark.games/images/leaderboards/leagues/bronze-3.png",
+      "sha256": "ef22cf0be36553e6817e7793fc9d4556082c45ded2f4cc3d7c1e46fc54c3063e",
+      "bytes": 28966
+    },
+    {
+      "file": "bronze-4.png",
+      "source": "https://id.embark.games/images/leaderboards/leagues/bronze-4.png",
+      "sha256": "9c883e5c7c6eb7b551db7d773d32a021a874046ffc95a47941aed50836f91079",
+      "bytes": 27896
+    },
+    {
+      "file": "diamond-1.png",
+      "source": "https://id.embark.games/images/leaderboards/leagues/diamond-1.png",
+      "sha256": "79e86401a64d62405057b534d1ff6b38c87db4bc70f3b6fa4368229c2d124821",
+      "bytes": 62924
+    },
+    {
+      "file": "diamond-2.png",
+      "source": "https://id.embark.games/images/leaderboards/leagues/diamond-2.png",
+      "sha256": "326307db1097305b26cacd529c272e8a34c496516e7e52eddfd3545c99765709",
+      "bytes": 62564
+    },
+    {
+      "file": "diamond-3.png",
+      "source": "https://id.embark.games/images/leaderboards/leagues/diamond-3.png",
+      "sha256": "a62b334bca2200c17c81e68acb6f4fe28cf6f86ef12a27f10ef3493ed3aa9153",
+      "bytes": 62110
+    },
+    {
+      "file": "diamond-4.png",
+      "source": "https://id.embark.games/images/leaderboards/leagues/diamond-4.png",
+      "sha256": "ad5d408dc1c8649abcd205c8b7b990863d44ce57459c0003eb277508f2734aaf",
+      "bytes": 61710
+    },
+    {
+      "file": "gold-1.png",
+      "source": "https://id.embark.games/images/leaderboards/leagues/gold-1.png",
+      "sha256": "3525835a74dda4f2c0e50f49551d84cf45c34868f400b004e3e736e9e722887a",
+      "bytes": 31394
+    },
+    {
+      "file": "gold-2.png",
+      "source": "https://id.embark.games/images/leaderboards/leagues/gold-2.png",
+      "sha256": "3b49b9975abbcb59b5fd2b57bf2d34f4336646330a99038719fb7df3bba7c876",
+      "bytes": 30557
+    },
+    {
+      "file": "gold-3.png",
+      "source": "https://id.embark.games/images/leaderboards/leagues/gold-3.png",
+      "sha256": "db5263f976c12ea4257b7c4afc566632ae425ab6595e521a39335f8ab10fe355",
+      "bytes": 29343
+    },
+    {
+      "file": "gold-4.png",
+      "source": "https://id.embark.games/images/leaderboards/leagues/gold-4.png",
+      "sha256": "1ce92c8d9986c28538444240a07f35e10dd1288823e759c074be7ed0ec1a46be",
+      "bytes": 28225
+    },
+    {
+      "file": "platinum-1.png",
+      "source": "https://id.embark.games/images/leaderboards/leagues/platinum-1.png",
+      "sha256": "7aa1671fd7348d02b38d1295e97bf3e88375764964ba1636648d81a0c47c72d9",
+      "bytes": 53144
+    },
+    {
+      "file": "platinum-2.png",
+      "source": "https://id.embark.games/images/leaderboards/leagues/platinum-2.png",
+      "sha256": "2dcda2438ab1d40a1675cef01bc7ebe20eb81e3f486d65adc34886b6c6e26372",
+      "bytes": 52780
+    },
+    {
+      "file": "platinum-3.png",
+      "source": "https://id.embark.games/images/leaderboards/leagues/platinum-3.png",
+      "sha256": "5636e5ce7ba252b0b25bdf29bd21a63bff079c290ab29fea69cd080d9d76c3a0",
+      "bytes": 52046
+    },
+    {
+      "file": "platinum-4.png",
+      "source": "https://id.embark.games/images/leaderboards/leagues/platinum-4.png",
+      "sha256": "ef3d749c3239213b36c41a261df3aee25ab35924cf5ced608c3e5443c5cd354b",
+      "bytes": 51269
+    },
+    {
+      "file": "ruby.png",
+      "source": "https://id.embark.games/images/leaderboards/leagues/ruby.png",
+      "sha256": "1b1a979ef42610085e9f10609f031e91f85885b08b6c2627655ebb526bf4824f",
+      "bytes": 69108
+    },
+    {
+      "file": "silver-1.png",
+      "source": "https://id.embark.games/images/leaderboards/leagues/silver-1.png",
+      "sha256": "05293afc447354064a934b6f6c530da06457408131d938debf43d8f552a96903",
+      "bytes": 28075
+    },
+    {
+      "file": "silver-2.png",
+      "source": "https://id.embark.games/images/leaderboards/leagues/silver-2.png",
+      "sha256": "f609393d152dd256e761fadb1f17f7b3e3fe78da59eb90e5105d26acad840abb",
+      "bytes": 27310
+    },
+    {
+      "file": "silver-3.png",
+      "source": "https://id.embark.games/images/leaderboards/leagues/silver-3.png",
+      "sha256": "aa6d69312c3fc12a3370157e2fef9502f0fb4e55c89722f7224c539507241383",
+      "bytes": 26081
+    },
+    {
+      "file": "silver-4.png",
+      "source": "https://id.embark.games/images/leaderboards/leagues/silver-4.png",
+      "sha256": "24001ac825b421d12ced17e1ca42ff18ad55c8e179b79299eef9c72eeaa0db10",
+      "bytes": 24973
+    }
+  ]
+}
