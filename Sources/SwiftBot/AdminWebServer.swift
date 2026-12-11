@@ -1,4 +1,5 @@
 import Foundation
+import os
 import WebAuthn
 import Security
 import RecordingsKit
@@ -1515,7 +1516,22 @@ struct AdminWebWikiSourcePatch: Codable, Validatable {
     let source: WikiSource
 
     func validate() throws {
-        // WikiSource validation (mostly URL or key patterns)
+        let trimmedBase = source.baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedBase.isEmpty else {
+            throw ValidationError.invalidValue("Wiki base URL must not be empty.")
+        }
+        let prefixed = trimmedBase.lowercased().hasPrefix("https://") ? trimmedBase : (trimmedBase.lowercased().hasPrefix("http://") ? trimmedBase : "https://\(trimmedBase)")
+        let validatedBase: URL
+        do {
+            validatedBase = try OutboundURLValidator.validatePublicHTTPSURL(prefixed, resolveDNS: false)
+        } catch {
+            throw ValidationError.unsafeURL(source.baseURL)
+        }
+        do {
+            _ = try OutboundURLValidator.validatedRelativeURL(baseURL: validatedBase, relativePath: source.apiPath)
+        } catch {
+            throw ValidationError.unsafeURL(source.apiPath)
+        }
     }
 }
 
@@ -2036,6 +2052,8 @@ actor AdminWebServer {
     /// attacker rotating usernames from a single IP still hits the cap. When the
     /// peer IP is unknown (rare) we fall back to keying on the username alone.
     private var localLoginAttempts: [String: RateLimitBucket] = [:]
+    private var localLoginIPAttempts: [String: RateLimitBucket] = [:]
+    private let localLoginMaxTrackedKeys = 1_000
     private let loginFailureWindow: TimeInterval = 5 * 60
     private let loginFailureThreshold = 5
     private let loginLockoutDuration: TimeInterval = 15 * 60
@@ -2426,12 +2444,11 @@ actor AdminWebServer {
                     do {
                         let peerIP = channel.remoteAddress?.ipAddress
                         let tlsHandler = NIOSSLServerHandler(context: sslContext)
-                        // Same 15s budget the plain listener gives a request:
-                        // without it a client could hold sockets open forever
-                        // by never finishing its headers.
                         let idleHandler = IdleStateHandler(readTimeout: .seconds(Int64(self.requestReadTimeout)))
                         let httpHandler = AdminWebNIOHTTPHandler(
                             maxHTTPRequestSize: self.maxHTTPRequestSize,
+                            requestReadTimeout: self.requestReadTimeout,
+                            maxConcurrentConnections: self.maxConcurrentConnections,
                             processor: { requestData, streamSender in
                                 return await self.process(requestData, peerIP: peerIP, streamSender: streamSender)
                             }
@@ -2858,11 +2875,12 @@ actor AdminWebServer {
             return serveAsset(named: "node-role", ext: "js")
         case ("GET", let path) where path.hasPrefix("/assets/games/"):
             let filename = path.replacingOccurrences(of: "/assets/games/", with: "")
-            let parts = filename.split(separator: ".", maxSplits: 1).map(String.init)
-            guard parts.count == 2 else {
+            guard !filename.contains("/"), !filename.contains(".."),
+                  filename.range(of: "^[a-z0-9-]+\\.png$", options: .regularExpression) != nil else {
                 return httpResponse(status: "404 Not Found", body: Data("Not Found".utf8))
             }
-            return serveAsset(named: parts[0], ext: parts[1], subdirectories: ["admin/games", "Resources/admin/games"])
+            let stem = String(filename.dropLast(4))
+            return serveAsset(named: stem, ext: "png", subdirectories: ["admin/games", "Resources/admin/games"])
         case ("GET", "/health"):
             let paired = await swiftMinerPairedProvider?() ?? false
             return jsonResponse(["status": "ok", "paired": paired])
@@ -2991,9 +3009,22 @@ actor AdminWebServer {
             let result = await provider()
             return httpResponse(status: result.status, body: result.body, contentType: "application/json; charset=utf-8")
         case ("POST", "/v1/tunnel/hostnames"):
-            // Companion-app (SwiftMiner) hostname registration. The handler
-            // verifies the shared-secret HMAC itself and fails closed, since
-            // this endpoint mutates Cloudflare configuration.
+            // Companion-app (SwiftMiner) hostname registration. Reject requests
+            // arriving over the public tunnel or non-loopback peers, then verify
+            // the shared-secret HMAC inside the handler (fail-closed).
+            guard Self.isLoopbackPeer(request.peerIP), !isPublicTunnelRequest(request) else {
+                audit(
+                    source: "Tunnel",
+                    actor: rateLimitClientKey(request),
+                    action: "Tunnel registration rejected",
+                    detail: "POST /v1/tunnel/hostnames blocked from non-loopback or public tunnel ingress",
+                    level: "warning"
+                )
+                return jsonResponse(
+                    ["error": "tunnel_registration_local_only", "message": "Companion tunnel registration is only permitted from loopback on this Mac."],
+                    status: "403 Forbidden"
+                )
+            }
             guard let handler = swiftMinerTunnelHostnameHandler else {
                 return jsonResponse(["error": "unavailable"], status: "503 Service Unavailable")
             }
@@ -4438,6 +4469,17 @@ actor AdminWebServer {
                   detect.baseURL.count <= 300 else {
                 return jsonResponse(["error": "invalid_payload"], status: "400 Bad Request")
             }
+            let detectTrimmed = detect.baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            let detectPrefixed = detectTrimmed.lowercased().hasPrefix("https://") ? detectTrimmed : (detectTrimmed.lowercased().hasPrefix("http://") ? detectTrimmed : "https://\(detectTrimmed)")
+            do {
+                let validBase = try OutboundURLValidator.validatePublicHTTPSURL(detectPrefixed, resolveDNS: false)
+                if let apiPath = detect.apiPath, !apiPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    _ = try OutboundURLValidator.validatedRelativeURL(baseURL: validBase, relativePath: apiPath)
+                }
+            } catch {
+                audit(source: "WikiBridge", actor: "\(session.username) (\(session.userID))", action: "Outbound URL rejected", detail: "detect blocked unsafe URL", level: "warning")
+                return jsonResponse(["error": "unsafe_url", "message": error.localizedDescription], status: "400 Bad Request")
+            }
             guard let site = await detectWikiSite?(detect) else {
                 return jsonResponse(["error": "not_mediawiki"], status: "404 Not Found")
             }
@@ -4456,6 +4498,12 @@ actor AdminWebServer {
                   !preview.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                   preview.query.count <= 200 else {
                 return jsonResponse(["error": "invalid_payload"], status: "400 Bad Request")
+            }
+            do {
+                try AdminWebWikiSourcePatch(source: preview.source).validate()
+            } catch {
+                audit(source: "WikiBridge", actor: "\(session.username) (\(session.userID))", action: "Outbound URL rejected", detail: "preview blocked unsafe URL", level: "warning")
+                return jsonResponse(["error": "unsafe_url", "message": error.localizedDescription], status: "400 Bad Request")
             }
             guard let body = await previewWikiSource?(preview) else {
                 return jsonResponse(["error": "no_result"], status: "404 Not Found")
@@ -4821,7 +4869,9 @@ actor AdminWebServer {
 
     private func serveAsset(named name: String, ext: String, subdirectories: [String] = []) -> Data {
         let baseDirectories = ["Resources", "admin", "admin/assets", "Resources/admin", "Resources/admin/assets"]
-        let candidates: [(Bundle, String)] = (subdirectories + baseDirectories).map { (.main, $0) }
+        let candidates: [(Bundle, String)] = subdirectories.isEmpty
+            ? baseDirectories.map { (.main, $0) }
+            : subdirectories.map { (.main, $0) }
 
         let contentType: String = {
             switch ext.lowercased() {
@@ -4842,7 +4892,8 @@ actor AdminWebServer {
             }
         }
 
-        if let url = Bundle.main.url(forResource: name, withExtension: ext),
+        if subdirectories.isEmpty,
+           let url = Bundle.main.url(forResource: name, withExtension: ext),
            let data = try? Data(contentsOf: url) {
             return httpResponse(status: "200 OK", body: data, contentType: contentType)
         }
@@ -5006,8 +5057,8 @@ actor AdminWebServer {
         guard config.localAuthEnabled else {
             return jsonResponse(["error": "local_auth_disabled"], status: "403 Forbidden")
         }
-        guard !isPublicTunnelRequest(request) else {
-            audit(source: "Web Auth", actor: "local", action: "Login blocked", detail: "Password sign-in tried through the public address", level: "warning")
+        guard !isPublicTunnelRequest(request), Self.isLocalNetworkOrLoopbackPeer(request.peerIP) else {
+            audit(source: "Web Auth", actor: "local", action: "Login blocked", detail: "Password sign-in tried from non-local or public address", level: "warning")
             return jsonResponse(["error": "local_auth_local_only"], status: "403 Forbidden")
         }
 
@@ -5021,7 +5072,8 @@ actor AdminWebServer {
 
         let peerKey = rateLimitClientKey(request)
         let attemptKey = "\(peerKey)|\(username.lowercased())"
-        if isBucketLocked(localLoginAttempts[attemptKey] ?? RateLimitBucket()) {
+        if isBucketLocked(localLoginAttempts[attemptKey] ?? RateLimitBucket())
+            || isBucketLocked(localLoginIPAttempts[peerKey] ?? RateLimitBucket()) {
             audit(source: "Web Auth", actor: "local:\(username)", action: "Login blocked", detail: "Rate limit lockout · \(peerKey)", level: "warning")
             return jsonResponse(["error": "rate_limited"], status: "429 Too Many Requests")
         }
@@ -5035,14 +5087,19 @@ actor AdminWebServer {
             constantTimeEquals(password, expectedPassword)
 
         guard credentialsValid else {
+            pruneLocalLoginBucketsIfNeeded()
             var bucket = localLoginAttempts[attemptKey] ?? RateLimitBucket()
             registerFailedAttempt(&bucket, threshold: loginFailureThreshold)
             localLoginAttempts[attemptKey] = bucket
+            var ipBucket = localLoginIPAttempts[peerKey] ?? RateLimitBucket()
+            registerFailedAttempt(&ipBucket, threshold: loginFailureThreshold * 2)
+            localLoginIPAttempts[peerKey] = ipBucket
             audit(source: "Web Auth", actor: "local:\(username)", action: "Login failed", detail: "Invalid credentials · \(peerKey)", level: "warning")
             return jsonResponse(["error": "invalid_credentials"], status: "401 Unauthorized")
         }
 
         localLoginAttempts[attemptKey] = nil
+        localLoginIPAttempts[peerKey] = nil
 
         let session = makeSession(
             userID: "local:\(expectedUsername)",
@@ -5291,6 +5348,9 @@ actor AdminWebServer {
     private func handleLogout(request: HTTPRequest) -> Data {
         if let sessionID = cookie(named: "swiftbot_admin_session", request: request) {
             if let session = sessions[sessionID] {
+                guard validateCSRF(session: session, request: request) else {
+                    return jsonResponse(["error": "csrf_mismatch"], status: "403 Forbidden")
+                }
                 audit(source: "Web Auth", actor: "\(session.username) (\(session.userID))", action: "Logged out", level: "info")
             }
             sessions.removeValue(forKey: sessionID)
@@ -5657,15 +5717,69 @@ actor AdminWebServer {
     /// LAN), which is how SwiftMiner reaches SwiftBot today; through the public
     /// tunnel they are refused.
     private func companionRequestAllowed(_ request: HTTPRequest) async -> Bool {
-        if let secret = await companionSSOConfigProvider?().secret.trimmingCharacters(in: .whitespacesAndNewlines),
-           !secret.isEmpty,
-           Self.hasValidSwiftMinerSignature(headers: request.headers, body: request.body, secret: secret) {
+        let secret = (await companionSSOConfigProvider?().secret ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !secret.isEmpty else {
+            return false
+        }
+        if Self.hasValidSwiftMinerSignature(headers: request.headers, body: request.body, secret: secret) {
             return true
         }
-        // Unsigned calls only from this Mac and not via the public hostname.
-        // The direct-HTTPS listener accepts remote peers, and their Host
-        // header is theirs to choose, so the hostname check alone isn't enough.
-        return Self.isLoopbackPeer(request.peerIP) && !isPublicTunnelRequest(request)
+        audit(
+            source: "Companion Auth",
+            actor: rateLimitClientKey(request),
+            action: "Companion request rejected",
+            detail: "Missing or invalid SwiftMiner HMAC signature on \(request.path)",
+            level: "warning"
+        )
+        return false
+    }
+
+    private func pruneLocalLoginBucketsIfNeeded(now: Date = Date()) {
+        if localLoginAttempts.count >= localLoginMaxTrackedKeys {
+            localLoginAttempts = localLoginAttempts.filter { _, bucket in
+                (bucket.lockedUntil.map { $0 > now } ?? false)
+                    || bucket.failures.contains(where: { now.timeIntervalSince($0) < loginFailureWindow })
+            }
+            if localLoginAttempts.count >= localLoginMaxTrackedKeys {
+                localLoginAttempts.removeAll(keepingCapacity: true)
+            }
+        }
+        if localLoginIPAttempts.count >= localLoginMaxTrackedKeys {
+            localLoginIPAttempts = localLoginIPAttempts.filter { _, bucket in
+                (bucket.lockedUntil.map { $0 > now } ?? false)
+                    || bucket.failures.contains(where: { now.timeIntervalSince($0) < loginFailureWindow })
+            }
+            if localLoginIPAttempts.count >= localLoginMaxTrackedKeys {
+                localLoginIPAttempts.removeAll(keepingCapacity: true)
+            }
+        }
+    }
+
+    /// Returns `true` when `peerIP` is a loopback, RFC 1918 LAN, IPv6 ULA, or link-local address.
+    /// Rejects nil/unknown or globally routable internet IPs so direct-TLS callers cannot
+    /// spoof `Host: 127.0.0.1` to reach `/auth/local/login`.
+    static func isLocalNetworkOrLoopbackPeer(_ peerIP: String?) -> Bool {
+        guard let raw = peerIP?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+            return false
+        }
+        if isLoopbackPeer(raw) { return true }
+        var host = raw.lowercased()
+        if let zone = host.firstIndex(of: "%") { host = String(host[..<zone]) }
+        if host.hasPrefix("::ffff:") { host = String(host.dropFirst(7)) }
+        var v4 = in_addr()
+        if inet_pton(AF_INET, host, &v4) == 1 {
+            let ip = UInt32(bigEndian: v4.s_addr)
+            return (ip & 0xFF00_0000) == 0x0A00_0000 // 10.0.0.0/8
+                || (ip & 0xFFF0_0000) == 0xAC10_0000 // 172.16.0.0/12
+                || (ip & 0xFFFF_0000) == 0xC0A8_0000 // 192.168.0.0/16
+                || (ip & 0xFFFF_0000) == 0xA9FE_0000 // 169.254.0.0/16
+        }
+        var v6 = in6_addr()
+        if inet_pton(AF_INET6, host, &v6) == 1 {
+            let bytes = withUnsafeBytes(of: &v6) { Array($0) }
+            return (bytes[0] & 0xFE) == 0xFC || (bytes[0] == 0xFE && (bytes[1] & 0xC0) == 0x80)
+        }
+        return false
     }
 
     private func companionForbiddenResponse() -> Data {
@@ -6712,24 +6826,57 @@ private final class AdminWebNIOHTTPHandler: ChannelInboundHandler, @unchecked Se
         "HTTP/1.1 400 Bad Request\r\nContent-Length: 11\r\nContent-Type: text/plain; charset=utf-8\r\nConnection: close\r\n\r\nBad Request".utf8
     )
 
+    private static let activeConnectionCounter = OSAllocatedUnfairLock(initialState: 0)
+
     private let maxHTTPRequestSize: Int
+    private let requestReadTimeout: TimeInterval
+    private let maxConcurrentConnections: Int
     private let processor: @Sendable (Data, @escaping @Sendable (Data) async throws -> Void) async -> Data
     private var buffer = Data()
     private var isProcessing = false
     private var hasWrittenResponse = false
+    private var hasAcquiredConnectionSlot = false
+    private var requestStartDate: Date?
     private var processorTask: Task<Void, Never>?
 
     private struct SendableContext: @unchecked Sendable {
         let value: ChannelHandlerContext
     }
 
-    init(maxHTTPRequestSize: Int, processor: @escaping @Sendable (Data, @escaping @Sendable (Data) async throws -> Void) async -> Data) {
+    init(
+        maxHTTPRequestSize: Int,
+        requestReadTimeout: TimeInterval = 15,
+        maxConcurrentConnections: Int = 128,
+        processor: @escaping @Sendable (Data, @escaping @Sendable (Data) async throws -> Void) async -> Data
+    ) {
         self.maxHTTPRequestSize = maxHTTPRequestSize
+        self.requestReadTimeout = requestReadTimeout
+        self.maxConcurrentConnections = maxConcurrentConnections
         self.processor = processor
+    }
+
+    func channelActive(context: ChannelHandlerContext) {
+        let allowed = Self.activeConnectionCounter.withLock { count -> Bool in
+            guard count < maxConcurrentConnections else { return false }
+            count += 1
+            return true
+        }
+        guard allowed else {
+            context.close(promise: nil)
+            return
+        }
+        hasAcquiredConnectionSlot = true
+        context.fireChannelActive()
     }
 
     func channelRead(context: ChannelHandlerContext, data: NIOAny) {
         var chunk = unwrapInboundIn(data)
+        if requestStartDate == nil {
+            requestStartDate = Date()
+        } else if let started = requestStartDate, Date().timeIntervalSince(started) > requestReadTimeout {
+            context.close(promise: nil)
+            return
+        }
         if let bytes = chunk.readBytes(length: chunk.readableBytes) {
             buffer.append(contentsOf: bytes)
         }
@@ -6744,41 +6891,45 @@ private final class AdminWebNIOHTTPHandler: ChannelInboundHandler, @unchecked Se
     }
 
     private func tryProcessNextRequest(context: ChannelHandlerContext) {
-        guard !isProcessing,
-              !hasWrittenResponse,
-              let frame = Self.extractNextHTTPRequest(buffer) else {
+        guard !isProcessing, !hasWrittenResponse else { return }
+        switch Self.extractNextHTTPRequest(buffer) {
+        case .incomplete:
             return
-        }
+        case .invalid:
+            writeResponse(Self.badRequestResponse, context: context, closeAfterWrite: true)
+            return
+        case .frame(let frame):
+            isProcessing = true
+            requestStartDate = nil
+            let requestData = frame.request
+            buffer = frame.remainder
+            let clientRequestedClose = frame.connectionClose
 
-        isProcessing = true
-        let requestData = frame.request
-        buffer = frame.remainder
-        let clientRequestedClose = frame.connectionClose
-
-        let contextBox = SendableContext(value: context)
-        let eventLoop = context.eventLoop
-        let processor = processor
-        processorTask = Task { [weak self] in
-            let streamingHandler = self
-            let response = await processor(requestData, { data in
-                let promise = eventLoop.makePromise(of: Void.self)
-                eventLoop.execute {
-                    streamingHandler?.hasWrittenResponse = true
-                    var chunk = contextBox.value.channel.allocator.buffer(capacity: data.count)
-                    chunk.writeBytes(data)
-                    contextBox.value.writeAndFlush(NIOAny(chunk), promise: promise)
+            let contextBox = SendableContext(value: context)
+            let eventLoop = context.eventLoop
+            let processor = processor
+            processorTask = Task { [weak self] in
+                let streamingHandler = self
+                let response = await processor(requestData, { data in
+                    let promise = eventLoop.makePromise(of: Void.self)
+                    eventLoop.execute {
+                        streamingHandler?.hasWrittenResponse = true
+                        var chunk = contextBox.value.channel.allocator.buffer(capacity: data.count)
+                        chunk.writeBytes(data)
+                        contextBox.value.writeAndFlush(NIOAny(chunk), promise: promise)
+                    }
+                    try await promise.futureResult.get()
+                })
+                let serverRequestedClose = response.isEmpty || Self.responseRequestsClose(response)
+                eventLoop.execute { [weak self] in
+                    guard let handler = self else { return }
+                    if response.isEmpty { contextBox.value.close(promise: nil); return }
+                    handler.writeResponse(
+                        response,
+                        context: contextBox.value,
+                        closeAfterWrite: clientRequestedClose || serverRequestedClose
+                    )
                 }
-                try await promise.futureResult.get()
-            })
-            let serverRequestedClose = response.isEmpty || Self.responseRequestsClose(response)
-            eventLoop.execute { [weak self] in
-                guard let handler = self else { return }
-                if response.isEmpty { contextBox.value.close(promise: nil); return }
-                handler.writeResponse(
-                    response,
-                    context: contextBox.value,
-                    closeAfterWrite: clientRequestedClose || serverRequestedClose
-                )
             }
         }
     }
@@ -6794,6 +6945,12 @@ private final class AdminWebNIOHTTPHandler: ChannelInboundHandler, @unchecked Se
     }
 
     func channelInactive(context: ChannelHandlerContext) {
+        if hasAcquiredConnectionSlot {
+            hasAcquiredConnectionSlot = false
+            Self.activeConnectionCounter.withLock { count in
+                count = max(0, count - 1)
+            }
+        }
         processorTask?.cancel()
         processorTask = nil
     }
@@ -6834,22 +6991,27 @@ private final class AdminWebNIOHTTPHandler: ChannelInboundHandler, @unchecked Se
         let connectionClose: Bool
     }
 
-    private static func extractNextHTTPRequest(_ buffer: Data) -> HTTPFrame? {
+    private enum HTTPFrameResult {
+        case incomplete
+        case invalid
+        case frame(HTTPFrame)
+    }
+
+    private static func extractNextHTTPRequest(_ buffer: Data) -> HTTPFrameResult {
         guard let headerRange = buffer.range(of: Data("\r\n\r\n".utf8)) else {
-            return nil
+            return .incomplete
         }
         let headerData = buffer[..<headerRange.upperBound]
-        // A negative or absurd Content-Length used to trap (`0..<negative`,
-        // integer overflow) and take the whole app down. `parseContentLength`
-        // clamps it to 0...Int32.max; the size guard in `channelRead` rejects
-        // anything larger than the request limit before it is buffered.
-        let contentLength = parseContentLength(headerData)
+        guard let contentLength = parseValidatedContentLength(headerData) else {
+            return .invalid
+        }
         let (bodyEnd, overflow) = headerRange.upperBound.addingReportingOverflow(contentLength)
-        guard !overflow, bodyEnd >= headerRange.upperBound, buffer.count >= bodyEnd else { return nil }
+        guard !overflow, bodyEnd >= headerRange.upperBound else { return .invalid }
+        guard buffer.count >= bodyEnd else { return .incomplete }
         let request = buffer.subdata(in: 0..<bodyEnd)
         let remainder = buffer.subdata(in: bodyEnd..<buffer.count)
         let close = clientRequestedClose(headerData)
-        return HTTPFrame(request: request, remainder: remainder, connectionClose: close)
+        return .frame(HTTPFrame(request: request, remainder: remainder, connectionClose: close))
     }
 
     private static func clientRequestedClose(_ headerData: Data.SubSequence) -> Bool {
@@ -6878,20 +7040,35 @@ private final class AdminWebNIOHTTPHandler: ChannelInboundHandler, @unchecked Se
     }
 
     private static func isCompleteHTTPRequest(_ buffer: Data) -> Bool {
-        extractNextHTTPRequest(buffer) != nil
+        if case .frame = extractNextHTTPRequest(buffer) { return true }
+        return false
     }
 
-    private static func parseContentLength(_ headerData: Data.SubSequence) -> Int {
-        guard let text = String(data: Data(headerData), encoding: .utf8) else { return 0 }
-        for line in text.split(separator: "\r\n") {
-            let lower = line.lowercased()
-            if lower.hasPrefix("content-length:"),
-               let value = lower.split(separator: ":").last,
-               let count = Int(value.trimmingCharacters(in: .whitespaces)) {
-                return min(max(count, 0), Int(Int32.max))
+    /// Rejects `Transfer-Encoding` and duplicate/malformed `Content-Length` headers
+    /// to prevent HTTP request smuggling / desync.
+    private static func parseValidatedContentLength(_ headerData: Data.SubSequence) -> Int? {
+        guard let text = String(data: Data(headerData), encoding: .utf8) else { return nil }
+        var foundLength: Int?
+        for line in text.split(separator: "\r\n").dropFirst() {
+            guard let colon = line.firstIndex(of: ":") else { continue }
+            let name = line[..<colon].trimmingCharacters(in: .whitespaces).lowercased()
+            let value = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+            if name == "transfer-encoding" {
+                return nil
+            }
+            if name == "content-length" {
+                guard foundLength == nil,
+                      !value.isEmpty,
+                      value.allSatisfy(\.isASCII),
+                      value.allSatisfy(\.isNumber),
+                      let count = Int(value),
+                      count >= 0, count <= Int(Int32.max) else {
+                    return nil
+                }
+                foundLength = count
             }
         }
-        return 0
+        return foundLength ?? 0
     }
 }
 
@@ -7317,6 +7494,7 @@ extension AdminWebServer {
     }
 }
 
+#if DEBUG
 extension AdminWebServer {
     /// Isolated HTTP fixtures exercise the real verifier without touching the
     /// user's Keychain or contacting Discord.
@@ -7368,3 +7546,4 @@ extension AdminWebServer {
         config.devFeaturesEnabled = devFeatures
     }
 }
+#endif

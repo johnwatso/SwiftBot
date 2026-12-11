@@ -24,19 +24,15 @@ enum ValidationError: Error, LocalizedError {
 }
 
 extension Validatable {
-    /// Validates that a URL is HTTPS and does not point to a loopback address.
+    /// Validates that a URL is HTTPS and targets a globally routable host (blocking
+    /// loopback, private LAN, link-local, CGNAT, multicast, `.local`, and embedded credentials).
     func validateSecureURL(_ urlString: String?) throws {
         guard let urlString = urlString?.trimmingCharacters(in: .whitespacesAndNewlines), !urlString.isEmpty else { return }
-        guard let url = URL(string: urlString) else {
+        do {
+            _ = try OutboundURLValidator.validatePublicHTTPSURL(urlString, resolveDNS: false)
+        } catch OutboundURLValidator.Error.malformedURL {
             throw ValidationError.invalidValue("Malformed URL: \(urlString)")
-        }
-        guard url.scheme?.lowercased() == "https" else {
-            throw ValidationError.unsafeURL(urlString)
-        }
-        
-        let host = url.host?.lowercased() ?? ""
-        let forbidden = ["localhost", "127.0.0.1", "::1", "[::1]", "0.0.0.0"]
-        if forbidden.contains(where: { host.contains($0) }) {
+        } catch {
             throw ValidationError.unsafeURL(urlString)
         }
     }

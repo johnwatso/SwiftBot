@@ -56,11 +56,6 @@ actor TunnelManager: TunnelProvider {
         }
     }
 
-    private static let fallbackBinaryPaths = [
-        "/usr/local/bin/cloudflared",
-        "/opt/homebrew/bin/cloudflared"
-    ]
-
     private let osLogger = Logger(subsystem: "com.swiftbot", category: "security")
     private var desiredConfiguration: TunnelRuntimeConfiguration?
     private var process: Process?
@@ -549,10 +544,8 @@ actor TunnelManager: TunnelProvider {
             throw Error.cloudflaredNotExecutable
         }
 
-        if let fallbackPath = fallbackBinaryPaths.first(where: { fileManager.isExecutableFile(atPath: $0) }) {
-            return URL(fileURLWithPath: fallbackPath)
-        }
-
+        // Security: never fall back to unverified Homebrew/system binaries when
+        // launching cloudflared with TUNNEL_TOKEN in its environment.
         throw Error.missingCloudflaredBinary
     }
 

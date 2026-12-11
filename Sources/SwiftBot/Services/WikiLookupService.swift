@@ -194,10 +194,17 @@ actor WikiLookupService {
     }
 
     private func fetchData(_ url: URL, timeout: TimeInterval) async -> Data? {
+        let hasCustomProtocol = !(session.configuration.protocolClasses?.isEmpty ?? true)
+        guard (try? OutboundURLValidator.validatePublicHTTPSURL(url, resolveDNS: !hasCustomProtocol)) != nil else {
+            return nil
+        }
         var request = URLRequest(url: url)
         request.timeoutInterval = timeout
         request.setValue("SwiftBot/1.0", forHTTPHeaderField: "User-Agent")
-        guard let (data, response) = try? await session.data(for: request),
+        let effectiveSession: URLSession = hasCustomProtocol
+            ? session
+            : OutboundURLValidator.makeNoRedirectSession(timeoutInterval: timeout)
+        guard let (data, response) = try? await effectiveSession.data(for: request),
               let http = response as? HTTPURLResponse,
               (200..<300).contains(http.statusCode) else { return nil }
         return data
@@ -713,14 +720,13 @@ actor WikiLookupService {
     private func normalizedWikiBaseURL(from raw: String) -> URL? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
-        let prefixed = trimmed.hasPrefix("http://") || trimmed.hasPrefix("https://") ? trimmed : "https://\(trimmed)"
-        return URL(string: prefixed)
+        if trimmed.lowercased().hasPrefix("http://") { return nil }
+        let prefixed = trimmed.lowercased().hasPrefix("https://") ? trimmed : "https://\(trimmed)"
+        return try? OutboundURLValidator.validatePublicHTTPSURL(prefixed, resolveDNS: false)
     }
 
     private func mediaWikiAPIURL(baseURL: URL, apiPath: String) -> URL? {
-        let cleanAPIPath = apiPath.trimmingCharacters(in: .whitespacesAndNewlines)
-        if cleanAPIPath.isEmpty { return baseURL.appendingPathComponent("api.php") }
-        return URL(string: cleanAPIPath, relativeTo: baseURL)?.absoluteURL
+        try? OutboundURLValidator.validatedRelativeURL(baseURL: baseURL, relativePath: apiPath)
     }
 
     private func searchMediaWikiTitle(query: String, apiURL: URL) async -> String? {

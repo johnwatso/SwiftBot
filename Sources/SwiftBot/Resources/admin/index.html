@@ -14000,11 +14000,13 @@
 
     function gamePillHTML(name) {
       const gameName = String(name || 'Unknown');
+      const safeName = escapeHTML(gameName);
+      const safeInitials = escapeHTML(gameInitials(gameName));
       const logoURL = gameLogoMap[gameName] || '';
       const iconHTML = logoURL
-        ? `<img src="${logoURL}" alt="${gameName}" style="width:22px;height:22px;border-radius:999px;object-fit:cover;">`
-        : `<span style="width:22px;height:22px;border-radius:999px;background:${gameColor(gameName)};display:inline-flex;align-items:center;justify-content:center;color:#0b0d12;font-weight:800;font-size:10px;">${gameInitials(gameName)}</span>`;
-      return `<span class="chip" style="display:inline-flex;align-items:center;gap:6px;">${iconHTML}<span>${gameName}</span></span>`;
+        ? `<img src="${logoURL}" alt="${safeName}" style="width:22px;height:22px;border-radius:999px;object-fit:cover;">`
+        : `<span style="width:22px;height:22px;border-radius:999px;background:${gameColor(gameName)};display:inline-flex;align-items:center;justify-content:center;color:#0b0d12;font-weight:800;font-size:10px;">${safeInitials}</span>`;
+      return `<span class="chip" style="display:inline-flex;align-items:center;gap:6px;">${iconHTML}<span>${safeName}</span></span>`;
     }
 
     function mediaTokenFromURL(url) {
@@ -21613,7 +21615,10 @@
     });
 
     async function logout() {
-      await fetch('/auth/logout', { method: 'POST' });
+      await fetch('/auth/logout', {
+        method: 'POST',
+        headers: csrfToken ? { 'X-Admin-CSRF': csrfToken } : {}
+      });
       rememberSignedInUser(null, { signedOut: true });
       csrfToken = null;
       mediaAccessToken = null;

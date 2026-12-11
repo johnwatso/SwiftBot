@@ -39,29 +39,13 @@ enum KeychainHelper {
     @discardableResult
     static func save(_ value: String, account: String) -> Bool {
         guard let data = value.data(using: .utf8) else { return false }
-        if usesInMemoryStore {
-            testStore.withLock { $0[account] = data }
-            return true
-        }
-        noteRealAccess()
-
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
-            kSecValueData as String: data,
-            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlocked
-        ]
-
-        // Delete any existing item before saving the new one.
-        SecItemDelete(query as CFDictionary)
-
-        let status = SecItemAdd(query as CFDictionary, nil)
-        return status == errSecSuccess
+        return update(data, account: account)
     }
 
     /// Writes in place rather than delete-then-add, so a failure (Keychain
-    /// locked, say) can't lose the existing item. Used for passkeys.
+    /// locked, say) can't lose the existing item. Uses `*ThisDeviceOnly` so
+    /// host-local secrets (Cloudflare API/tunnel tokens, mesh secrets, etc.)
+    /// do not sync via iCloud Keychain.
     @discardableResult
     static func update(_ data: Data, account: String) -> Bool {
         if usesInMemoryStore {
@@ -75,11 +59,15 @@ enum KeychainHelper {
             kSecAttrService as String: service,
             kSecAttrAccount as String: account
         ]
-        let status = SecItemUpdate(query as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+        let attributesToUpdate: [String: Any] = [
+            kSecValueData as String: data,
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        ]
+        let status = SecItemUpdate(query as CFDictionary, attributesToUpdate as CFDictionary)
         if status == errSecItemNotFound {
             var item = query
             item[kSecValueData as String] = data
-            item[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlocked
+            item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
             return SecItemAdd(item as CFDictionary, nil) == errSecSuccess
         }
         return status == errSecSuccess

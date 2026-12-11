@@ -245,10 +245,10 @@ actor AutomationService {
 
         case .messageMatchesRegex:
             let pattern = filter.text ?? ""
-            guard !pattern.isEmpty else { return false }
+            guard !pattern.isEmpty, Self.isSafeRegexPattern(pattern) else { return false }
             let hay = event.messageContent ?? ""
-            return (try? NSRegularExpression(pattern: pattern))?
-                .firstMatch(in: hay, range: NSRange(hay.startIndex..., in: hay)) != nil
+            guard let regex = Self.compiledRegex(for: pattern) else { return false }
+            return regex.firstMatch(in: hay, range: NSRange(hay.startIndex..., in: hay)) != nil
 
         case .messageIsReply:
             guard case .message(let payload) = event else { return false }
@@ -1367,5 +1367,93 @@ extension AutomationService {
 
     nonisolated static func scheduleCursorKey(for rule: Automations.Rule) -> String {
         rule.trigger.kind == .scheduledEvent ? rule.id + ":event:" + (rule.trigger.eventId ?? "") : rule.id
+    }
+
+    // MARK: - ReDoS-Hardened Regex Helper
+
+    private nonisolated(unsafe) static var regexCache: [String: NSRegularExpression] = [:]
+    private static let regexCacheLock = NSLock()
+    private static let regexMaxPatternLength = 256
+    private static let regexMaxCacheEntries = 128
+
+    /// Rejects overly long patterns, backreferences, lookarounds, and nested quantifiers
+    /// (e.g. `(a+)+`, `(a*)*`, `(a|aa)+`) that trigger catastrophic backtracking in ICU regex.
+    nonisolated static func isSafeRegexPattern(_ pattern: String) -> Bool {
+        guard !pattern.isEmpty, pattern.utf8.count <= regexMaxPatternLength else { return false }
+        // Reject backreferences (\1..\9) and lookaround assertions ((?=...), (?!...), (?<=...), (?<!...)).
+        if pattern.range(of: #"\\[1-9]"#, options: .regularExpression) != nil { return false }
+        if pattern.contains("(?=") || pattern.contains("(?!") || pattern.contains("(?<=") || pattern.contains("(?<!") {
+            return false
+        }
+        // Track group nesting and whether an inner group contains a quantifier or alternation;
+        // if that group is itself followed by a quantifier (`+`, `*`, `{`), reject it.
+        var groupHasQuantifierOrAlt: [Bool] = []
+        var escaped = false
+        var inCharClass = false
+        let chars = Array(pattern)
+        var i = 0
+        while i < chars.count {
+            let c = chars[i]
+            if escaped {
+                escaped = false
+                i += 1
+                continue
+            }
+            if c == "\\" {
+                escaped = true
+                i += 1
+                continue
+            }
+            if c == "[" && !inCharClass {
+                inCharClass = true
+                i += 1
+                continue
+            }
+            if c == "]" && inCharClass {
+                inCharClass = false
+                i += 1
+                continue
+            }
+            if !inCharClass {
+                if c == "(" {
+                    groupHasQuantifierOrAlt.append(false)
+                } else if c == ")" {
+                    let hadInner = groupHasQuantifierOrAlt.popLast() ?? false
+                    let next: Character? = (i + 1 < chars.count) ? chars[i + 1] : nil
+                    let groupQuantified = next == "+" || next == "*" || next == "{"
+                    if hadInner && groupQuantified {
+                        return false
+                    }
+                    if (hadInner || groupQuantified), !groupHasQuantifierOrAlt.isEmpty {
+                        groupHasQuantifierOrAlt[groupHasQuantifierOrAlt.count - 1] = true
+                    }
+                } else if c == "+" || c == "*" || c == "{" || c == "|" {
+                    if !groupHasQuantifierOrAlt.isEmpty {
+                        groupHasQuantifierOrAlt[groupHasQuantifierOrAlt.count - 1] = true
+                    }
+                }
+            }
+            i += 1
+        }
+        return true
+    }
+
+    nonisolated static func compiledRegex(for pattern: String) -> NSRegularExpression? {
+        guard isSafeRegexPattern(pattern) else { return nil }
+        regexCacheLock.lock()
+        if let cached = regexCache[pattern] {
+            regexCacheLock.unlock()
+            return cached
+        }
+        regexCacheLock.unlock()
+
+        guard let compiled = try? NSRegularExpression(pattern: pattern) else { return nil }
+        regexCacheLock.lock()
+        if regexCache.count >= regexMaxCacheEntries {
+            regexCache.removeAll(keepingCapacity: true)
+        }
+        regexCache[pattern] = compiled
+        regexCacheLock.unlock()
+        return compiled
     }
 }

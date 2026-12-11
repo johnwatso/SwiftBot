@@ -3024,6 +3024,9 @@ extension AppModel {
         case invalidHostname
         case invalidService
         case conflictsWithSwiftBotHostname
+        case disallowedDomain
+        case unapprovedServicePort
+        case tooManyHostnames
 
         var errorDescription: String? {
             switch self {
@@ -3035,36 +3038,116 @@ extension AppModel {
                 return "Service must be a local http URL like http://localhost:8080."
             case .conflictsWithSwiftBotHostname:
                 return "That hostname is already used by SwiftBot itself."
+            case .disallowedDomain:
+                return "Companion hostname must belong to SwiftBot's configured Cloudflare domain."
+            case .unapprovedServicePort:
+                return "Companion destination port does not match an approved companion service."
+            case .tooManyHostnames:
+                return "Maximum number of companion tunnel hostnames reached."
             }
         }
     }
 
-    /// Registers (or updates) a companion app's hostname on SwiftBot's existing
-    /// Cloudflare tunnel: persists it, merges it into tunnel ingress, and
-    /// ensures the DNS CNAME. Idempotent. Returns the public URL.
-    func registerCompanionTunnelHostname(hostname rawHostname: String, service rawService: String, label: String) async throws -> String {
+    static let maxCompanionTunnelHostnames = 4
+
+    /// Validates a companion tunnel registration request without performing network calls.
+    /// Extracted for direct security unit testing.
+    func validateCompanionTunnelRegistration(
+        hostname rawHostname: String,
+        service rawService: String
+    ) throws -> (hostname: String, service: String) {
         let hostname = rawHostname.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let service = rawService.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        // Hostname: bare DNS name, no scheme/path/port.
+        // Hostname: bare DNS name, no scheme/path/port/consecutive dots.
         guard !hostname.isEmpty,
               !hostname.contains("/"), !hostname.contains(":"),
+              !hostname.contains(".."),
+              !hostname.hasPrefix("."), !hostname.hasSuffix("."),
               hostname.contains("."),
-              hostname.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "-" || $0 == "." }) else {
+              hostname.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "-" || $0 == "." }),
+              OutboundURLValidator.checkIPLiteralIsGloballyRoutable(hostname) == nil else {
             throw CompanionTunnelHostnameError.invalidHostname
         }
-        guard hostname != effectiveAdminWebHostname().lowercased() else {
+        let swiftBotHost = effectiveAdminWebHostname().lowercased()
+        guard hostname != swiftBotHost else {
             throw CompanionTunnelHostnameError.conflictsWithSwiftBotHostname
         }
-        // Service: strictly a loopback http origin — the tunnel must only ever
-        // route into this machine.
+
+        // Enforce that the companion hostname belongs to SwiftBot's configured zone/domain.
+        var expectedDomain = settings.adminWebUI.selectedZoneName
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        if expectedDomain.isEmpty {
+            let labels = swiftBotHost.split(separator: ".")
+            if labels.count >= 2 {
+                expectedDomain = labels.dropFirst().joined(separator: ".")
+            }
+        }
+        guard !expectedDomain.isEmpty,
+              hostname == expectedDomain || hostname.hasSuffix(".\(expectedDomain)") else {
+            throw CompanionTunnelHostnameError.disallowedDomain
+        }
+
+        // Service: strictly a loopback http origin with an explicit unprivileged port.
         guard let serviceURL = URL(string: service),
               serviceURL.scheme?.lowercased() == "http",
+              serviceURL.user == nil, serviceURL.password == nil,
               let serviceHost = serviceURL.host?.lowercased(),
               serviceHost == "localhost" || serviceHost == "127.0.0.1",
-              serviceURL.path.isEmpty || serviceURL.path == "/" else {
+              let port = serviceURL.port,
+              (1024...65535).contains(port),
+              serviceURL.path.isEmpty || serviceURL.path == "/",
+              serviceURL.query == nil, serviceURL.fragment == nil else {
             throw CompanionTunnelHostnameError.invalidService
         }
+
+        // Never allow exposing SwiftBot itself, SwiftMesh, or Ruru's default authority port.
+        let forbiddenPorts: Set<Int> = [
+            settings.adminWebUI.port,
+            settings.clusterListenPort,
+            38990
+        ]
+        guard !forbiddenPorts.contains(port) else {
+            throw CompanionTunnelHostnameError.unapprovedServicePort
+        }
+
+        // Require the destination port to match either the paired SwiftMiner loopback endpoint
+        // or an already operator-approved additional tunnel entry.
+        var approvedPorts: Set<Int> = []
+        if let pairedURL = URL(string: settings.swiftMiner.baseURL.trimmingCharacters(in: .whitespacesAndNewlines)),
+           let pairedHost = pairedURL.host?.lowercased(),
+           (pairedHost == "localhost" || pairedHost == "127.0.0.1"),
+           let pairedPort = pairedURL.port {
+            approvedPorts.insert(pairedPort)
+        }
+        for existing in settings.adminWebUI.additionalTunnelHostnames {
+            if let existingURL = URL(string: existing.service), let existingPort = existingURL.port {
+                approvedPorts.insert(existingPort)
+            }
+        }
+        guard approvedPorts.contains(port) else {
+            throw CompanionTunnelHostnameError.unapprovedServicePort
+        }
+
+        let alreadyExists = settings.adminWebUI.additionalTunnelHostnames.contains {
+            $0.hostname.lowercased() == hostname
+        }
+        if !alreadyExists && settings.adminWebUI.additionalTunnelHostnames.count >= Self.maxCompanionTunnelHostnames {
+            throw CompanionTunnelHostnameError.tooManyHostnames
+        }
+
+        return (hostname, "http://localhost:\(port)")
+    }
+
+    /// Registers (or updates) a companion app's hostname on SwiftBot's existing
+    /// Cloudflare tunnel: validates hostname/port, merges it into tunnel ingress,
+    /// ensures the DNS CNAME, and only persists trusted local state after both
+    /// Cloudflare operations succeed. Idempotent. Returns the public URL.
+    func registerCompanionTunnelHostname(hostname rawHostname: String, service rawService: String, label: String) async throws -> String {
+        let validated = try validateCompanionTunnelRegistration(hostname: rawHostname, service: rawService)
+        let hostname = validated.hostname
+        let service = validated.service
 
         let apiToken = CloudflareDNSProvider.normalizedAPIToken(from: settings.adminWebUI.cloudflareAPIToken)
         let tunnelID = settings.adminWebUI.publicAccessTunnelID
@@ -3074,16 +3157,15 @@ extension AppModel {
             throw CompanionTunnelHostnameError.tunnelNotConfigured
         }
 
-        // Upsert into settings first so every later reconfiguration includes it.
-        var entries = settings.adminWebUI.additionalTunnelHostnames
-        if let index = entries.firstIndex(where: { $0.hostname.lowercased() == hostname }) {
-            entries[index].service = service
-            entries[index].label = label
+        // Build candidate list without mutating persisted settings yet: failed
+        // Cloudflare calls must never poison `additionalTunnelHostnames` or SSO.
+        var candidateEntries = settings.adminWebUI.additionalTunnelHostnames
+        if let index = candidateEntries.firstIndex(where: { $0.hostname.lowercased() == hostname }) {
+            candidateEntries[index].service = service
+            candidateEntries[index].label = label
         } else {
-            entries.append(AdditionalTunnelHostname(hostname: hostname, service: service, label: label))
+            candidateEntries.append(AdditionalTunnelHostname(hostname: hostname, service: service, label: label))
         }
-        settings.adminWebUI.additionalTunnelHostnames = entries
-        saveSettings()
 
         let tunnel = CloudflareTunnelClient.TunnelSummary(
             accountID: accountID,
@@ -3101,7 +3183,7 @@ extension AppModel {
                 tunnel,
                 hostname: swiftBotHostname,
                 originURL: originURL,
-                additionalRules: additionalTunnelIngressRules()
+                additionalRules: candidateEntries.map { ($0.hostname, $0.service) }
             )
         } catch {
             logs.append("⚠️ Companion ingress update failed for \(hostname): \(error)")
@@ -3125,6 +3207,10 @@ extension AppModel {
             throw CompanionTunnelStepError(step: "creating the DNS record", underlying: error)
         }
         logs.append("DNS route ensured for \(hostname)")
+
+        // Only persist trusted local state and SSO allowlist after both Cloudflare steps succeed.
+        settings.adminWebUI.additionalTunnelHostnames = candidateEntries
+        saveSettings()
 
         return "https://\(hostname)"
     }
@@ -3200,13 +3286,17 @@ extension AppModel {
             return json(["ok": true, "publicURL": publicURL], "200 OK")
         } catch let error as CompanionTunnelHostnameError {
             let code: String
+            let status: String
             switch error {
-            case .tunnelNotConfigured: code = "tunnel_not_configured"
-            case .invalidHostname: code = "invalid_hostname"
-            case .invalidService: code = "invalid_service"
-            case .conflictsWithSwiftBotHostname: code = "hostname_conflict"
+            case .tunnelNotConfigured: code = "tunnel_not_configured"; status = "409 Conflict"
+            case .invalidHostname: code = "invalid_hostname"; status = "400 Bad Request"
+            case .invalidService: code = "invalid_service"; status = "400 Bad Request"
+            case .conflictsWithSwiftBotHostname: code = "hostname_conflict"; status = "409 Conflict"
+            case .disallowedDomain: code = "disallowed_domain"; status = "403 Forbidden"
+            case .unapprovedServicePort: code = "unapproved_service_port"; status = "403 Forbidden"
+            case .tooManyHostnames: code = "too_many_hostnames"; status = "409 Conflict"
             }
-            return json(["error": code, "message": error.localizedDescription], "409 Conflict")
+            return json(["error": code, "message": error.localizedDescription], status)
         } catch {
             return json(["error": "cloudflare_error", "message": error.localizedDescription], "502 Bad Gateway")
         }

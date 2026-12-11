@@ -206,7 +206,11 @@ actor MeshWitnessClient {
         settings.waitsForConnectivity = false
         settings.timeoutIntervalForRequest = 5
         settings.timeoutIntervalForResource = 5
-        self.session = session ?? URLSession(configuration: settings)
+        self.session = session ?? URLSession(
+            configuration: settings,
+            delegate: NoRedirectURLSessionDelegate.shared,
+            delegateQueue: nil
+        )
     }
 
     func configure(_ configuration: MeshWitnessConfiguration, nodeID: String, nodeName: String = "") {

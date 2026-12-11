@@ -224,6 +224,8 @@ actor ConfigStore {
         // 2. If not, and disk settings HAS a token, move it to Keychain and clear from disk.
         // 3. If Keychain HAS a token, ensure disk settings token is empty.
 
+        var migratedAnySecret = false
+
         if let keychainToken = KeychainHelper.loadToken() {
             settings.token = keychainToken
             lastToken = keychainToken
@@ -232,8 +234,7 @@ actor ConfigStore {
             let tokenToMigrate = settings.token
             if KeychainHelper.saveToken(tokenToMigrate) {
                 lastToken = tokenToMigrate
-                // Token successfully moved to Keychain.
-                // We'll return the settings with the token, but future saves will clear it from disk.
+                migratedAnySecret = true
             }
         }
 
@@ -243,6 +244,7 @@ actor ConfigStore {
             let secretToMigrate = settings.adminWebUI.discordOAuth.clientSecret
             if KeychainHelper.save(secretToMigrate, account: adminDiscordClientSecretAccount) {
                 settings.adminWebUI.discordOAuth.clientSecret = secretToMigrate
+                migratedAnySecret = true
             }
         }
 
@@ -252,6 +254,7 @@ actor ConfigStore {
             let passwordToMigrate = settings.adminWebUI.localAuthPassword
             if KeychainHelper.save(passwordToMigrate, account: adminWebLocalAuthPasswordAccount) {
                 settings.adminWebUI.localAuthPassword = passwordToMigrate
+                migratedAnySecret = true
             }
         }
         lastAdminWebLocalAuthPassword = settings.adminWebUI.localAuthPassword
@@ -262,6 +265,7 @@ actor ConfigStore {
             let tokenToMigrate = settings.adminWebUI.cloudflareAPIToken
             if KeychainHelper.save(tokenToMigrate, account: adminWebCloudflareTokenAccount) {
                 settings.adminWebUI.cloudflareAPIToken = tokenToMigrate
+                migratedAnySecret = true
             }
         }
         lastAdminWebCloudflareToken = settings.adminWebUI.cloudflareAPIToken
@@ -272,6 +276,7 @@ actor ConfigStore {
             let tokenToMigrate = settings.adminWebUI.publicAccessTunnelToken
             if KeychainHelper.save(tokenToMigrate, account: adminWebPublicAccessTunnelTokenAccount) {
                 settings.adminWebUI.publicAccessTunnelToken = tokenToMigrate
+                migratedAnySecret = true
             }
         }
         lastAdminWebPublicAccessTunnelToken = settings.adminWebUI.publicAccessTunnelToken
@@ -291,7 +296,9 @@ actor ConfigStore {
             } else {
                 let pending = settings.gameProviders.token(for: providerID)
                 if !pending.isEmpty {
-                    _ = KeychainHelper.save(pending, account: account)
+                    if KeychainHelper.save(pending, account: account) {
+                        migratedAnySecret = true
+                    }
                 }
             }
             lastGameProviderTokens[providerID] = settings.gameProviders.token(for: providerID)
@@ -312,7 +319,7 @@ actor ConfigStore {
         let migratedWebhookSecret = loadKeychainBacked(&settings.swiftMiner.webhookSecret, account: swiftMinerWebhookSecretAccount)
         lastSwiftMinerAPIKey = settings.swiftMiner.apiKey
         lastSwiftMinerWebhookSecret = settings.swiftMiner.webhookSecret
-        if migratedAPIKey || migratedWebhookSecret {
+        if migratedAnySecret || migratedAPIKey || migratedWebhookSecret {
             try? writeSettingsFile(settings)
         }
 

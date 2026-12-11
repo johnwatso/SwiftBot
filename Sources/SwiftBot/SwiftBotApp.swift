@@ -276,11 +276,45 @@ struct SwiftBotApp: App {
               let payload = components.queryItems?.first(where: { $0.name == "b" })?.value,
               !payload.isEmpty else { return }
 
+        guard let bundle = try? appModel.decodeSwiftMinerPairingToken(payload) else {
+            appModel.logs.append("⚠️ [SwiftMiner] Rejected malformed pairing deep link.")
+            return
+        }
+
+        let alreadyPaired = !appModel.settings.swiftMiner.webhookSecret.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let endpoint = bundle.swiftMinerEndpoint.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        presentMainWindow()
+
+        let alert = NSAlert()
+        alert.alertStyle = alreadyPaired ? .critical : .informational
+        alert.messageText = alreadyPaired
+            ? "Replace Existing SwiftMiner Pairing?"
+            : "Pair SwiftBot with SwiftMiner?"
+        alert.informativeText = """
+            An external link requested to pair SwiftBot with SwiftMiner (\(endpoint.isEmpty ? "unknown endpoint" : endpoint)).
+
+            Approving this will \(alreadyPaired ? "overwrite your existing SwiftMiner API key and webhook secret, and " : "")enable the Admin Web UI so SwiftMiner can communicate with SwiftBot.
+
+            Only approve if you just clicked Pair in SwiftMiner on this Mac.
+            """
+        alert.addButton(withTitle: alreadyPaired ? "Replace Pairing" : "Approve Pairing")
+        alert.addButton(withTitle: "Cancel")
+
+        let response = alert.runModal()
+        guard response == .alertFirstButtonReturn else {
+            appModel.logs.append("ℹ️ [SwiftMiner] Operator declined pairing deep link for \(endpoint).")
+            return
+        }
+
         let result = appModel.applySwiftMinerPairingToken(payload)
         appModel.swiftMinerPairingStatusSucceeded = result.ok
         appModel.swiftMinerPairingStatusMessage = result.ok
             ? "SwiftMiner paired successfully. Discord DMs are ready."
             : result.message
+        appModel.logs.append(result.ok
+            ? "✅ [SwiftMiner] Operator approved pairing for \(endpoint)."
+            : "⚠️ [SwiftMiner] Approved pairing failed: \(result.message)")
 
         appModel.requestedSidebarItem = .integrations
         presentMainWindow()

@@ -651,6 +651,7 @@ actor CertificateManager {
         try ensureCertificatesDirectory()
         try certificatePEM.write(to: importedCertificateURL, atomically: true, encoding: .utf8)
         try privateKeyPEM.write(to: importedPrivateKeyURL, atomically: true, encoding: .utf8)
+        try fileManager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: importedPrivateKeyURL.path)
         try fullChainPEM.write(to: importedFullChainURL, atomically: true, encoding: .utf8)
 
         if chainPEM.isEmpty {
@@ -786,6 +787,7 @@ actor CertificateManager {
 
         try certificatePEM.write(to: certificateURL, atomically: true, encoding: .utf8)
         try privateKeyPEM.write(to: privateKeyURL, atomically: true, encoding: .utf8)
+        try fileManager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: privateKeyURL.path)
 
         let metadata = CertificateMetadata(domain: domain, expiresAt: expiresAt, renewedAt: Date())
         let metadataData = try JSONEncoder().encode(metadata)
@@ -831,8 +833,9 @@ actor CertificateManager {
         try fileManager.createDirectory(
             at: certificatesDirectoryURL,
             withIntermediateDirectories: true,
-            attributes: nil
+            attributes: [.posixPermissions: 0o700]
         )
+        try? fileManager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: certificatesDirectoryURL.path)
     }
 
     private func concatenatePEMBlocks(primary: String, additional: String) -> String {

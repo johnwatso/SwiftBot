@@ -406,11 +406,22 @@ final class AdminWebServerAuthTests: XCTestCase {
         let server = await companionServer(log)
         let body = Data(#"{"message_type":"linked","debug":false,"priority_games":[]}"#.utf8)
 
-        // SwiftMiner on the same Mac: unsigned, straight to the loopback port.
-        let directUsers = await server.testProcessRequest(rawRequest("GET", "/v1/users", host: "localhost:38888"), peerIP: "127.0.0.1")
+        // Unsigned loopback requests are rejected (AUD-05): even local processes
+        // must prove possession of the SwiftMiner pairing secret.
+        let unsignedDirectUsers = await server.testProcessRequest(rawRequest("GET", "/v1/users", host: "localhost:38888"), peerIP: "127.0.0.1")
+        XCTAssertEqual(statusCode(from: unsignedDirectUsers), 403)
+        let unsignedDirectDM = await server.testProcessRequest(rawRequest("POST", "/v1/users/111/dm/test", host: "localhost:38888", body: body), peerIP: "127.0.0.1")
+        XCTAssertEqual(statusCode(from: unsignedDirectDM), 403)
+
+        // Signed loopback requests from SwiftMiner on the same Mac succeed.
+        let directUsers = await server.testProcessRequest(
+            rawRequest("GET", "/v1/users", host: "localhost:38888", extraHeaders: swiftMinerSignature(body: Data(), secret: companionSecret)),
+            peerIP: "127.0.0.1")
         XCTAssertEqual(statusCode(from: directUsers), 200)
         XCTAssertTrue(bodyString(from: directUsers).contains("Member"))
-        let directDM = await server.testProcessRequest(rawRequest("POST", "/v1/users/111/dm/test", host: "localhost:38888", body: body), peerIP: "127.0.0.1")
+        let directDM = await server.testProcessRequest(
+            rawRequest("POST", "/v1/users/111/dm/test", host: "localhost:38888", extraHeaders: swiftMinerSignature(body: body, secret: companionSecret), body: body),
+            peerIP: "127.0.0.1")
         XCTAssertEqual(statusCode(from: directDM), 200)
 
         // A remote peer (direct HTTPS, or the LAN) needs a signature whatever
@@ -431,7 +442,9 @@ final class AdminWebServerAuthTests: XCTestCase {
         XCTAssertEqual(statusCode(from: signedDM), 200)
 
         // Only Discord IDs reach the DM sender.
-        let badID = await server.testProcessRequest(rawRequest("POST", "/v1/users/abc/dm/test", host: "localhost:38888", body: body), peerIP: "127.0.0.1")
+        let badID = await server.testProcessRequest(
+            rawRequest("POST", "/v1/users/abc/dm/test", host: "localhost:38888", extraHeaders: swiftMinerSignature(body: body, secret: companionSecret), body: body),
+            peerIP: "127.0.0.1")
         XCTAssertEqual(statusCode(from: badID), 400)
 
         let sent = await log.sent
