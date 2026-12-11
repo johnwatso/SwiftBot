@@ -14789,7 +14789,7 @@
             <div class="ub-item" style="padding:16px;display:flex;flex-wrap:wrap;gap:12px;align-items:center">
               <div class="ub-item-text" style="flex:1 1 220px">
                 <div class="ub-item-title">THE FINALS rank badges</div>
-                <div class="ub-item-sub">Install 21 official rank badges for inline player icons. Needs Create Expressions permission and free emoji slots. Existing SwiftBot badges are reused.</div>
+                <div class="ub-item-sub">Install 6 league badges using official rank artwork for inline player icons. Needs Create Expressions permission and free emoji slots. Existing SwiftBot badges are reused.</div>
                 <div class="ub-item-sub" role="status">${escapeHTML(data.rankEmojiStatus || '')}</div>
               </div>
               <select id="gtEmojiServer" aria-label="Server for rank badges" ${readOnly ? 'disabled' : ''}>
@@ -14804,7 +14804,7 @@
         const button = event.currentTarget;
         const serverID = host.querySelector('#gtEmojiServer').value;
         const server = (data.emojiServers || []).find(item => item.id === serverID);
-        if (!server || !await confirmDialog({ title: `Install rank badges in ${server.name}?`, message: 'SwiftBot will add up to 21 static emojis. Existing SwiftBot badges are reused and no emojis are deleted.', confirmLabel: 'Install' })) return;
+        if (!server || !await confirmDialog({ title: `Install rank badges in ${server.name}?`, message: 'SwiftBot will add up to 6 static emojis (one per league). Existing SwiftBot badges are reused and no emojis are deleted.', confirmLabel: 'Install' })) return;
         button.disabled = true;
         try {
           await postGameTrackerUpdate({ action: 'installRankEmojis', emojiGuildID: serverID });

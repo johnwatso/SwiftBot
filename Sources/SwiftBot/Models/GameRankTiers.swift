@@ -22,7 +22,7 @@ struct GameRankTier: Hashable, Sendable {
     let ladderPosition: Int
 
     var finalsEmojiName: String {
-        "swiftbot_tf_" + league.lowercased() + (division.map { "_\($0)" } ?? "")
+        "swiftbot_tf_" + league.lowercased()
     }
 
     var name: String {
@@ -66,13 +66,12 @@ extension GameID {
 /// finals.id numbers it from 1 (Bronze 4) to 20 (Diamond 1) and 21 (Ruby).
 enum TheFinalsRankLadder {
     static var emojiAssetNames: [String] {
-        ["bronze", "silver", "gold", "platinum", "diamond"].flatMap { league in
-            (1...4).map { "\(league)-\($0)" }
-        } + ["ruby"]
+        // One representative official badge per league. Divisions stay in text.
+        ["bronze", "silver", "gold", "platinum", "diamond"].map { "\($0)-1" } + ["ruby"]
     }
 
     static func emojiName(asset: String) -> String {
-        "swiftbot_tf_" + asset.replacingOccurrences(of: "-", with: "_")
+        "swiftbot_tf_" + String(asset.split(separator: "-").first ?? Substring(asset))
     }
 
     /// Discord's upload format, generated from the bundled original PNGs.

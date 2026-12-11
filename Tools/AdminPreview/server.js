@@ -107,7 +107,7 @@ function renderGamePostPreview(style) {
       || (gametracker.players || []).find((p) => p.isEnabled && p.score) || gametracker.players?.[0];
     try {
       return JSON.parse(execFileSync(RENDERER_BIN, [], {
-        input: JSON.stringify({ style, rankEmojis: RANK_ARTWORK ? Object.fromEntries(fs.readdirSync(path.join(ROOT, 'assets/ranks/the-finals')).filter(file => file.endsWith('.png')).map((file, i) => { const name = 'swiftbot_tf_' + file.slice(0, -4).replaceAll('-', '_'); return [name, `<:${name}:${String(900000000000000000n + BigInt(i))}>`]; })) : {}, sampleDiscordIDs: RANK_ARTWORK ? SAMPLE_DISCORD_IDS : [], player: player && { displayName: player.displayName, score: player.score, rankName: player.rankName, season: player.season, discordUserID: player.discordUserID } }),
+        input: JSON.stringify({ style, rankEmojis: RANK_ARTWORK ? Object.fromEntries(fs.readdirSync(path.join(ROOT, 'assets/ranks/the-finals')).filter(file => file.endsWith('-1.png') || file === 'ruby.png').map((file, i) => { const name = 'swiftbot_tf_' + file.slice(0, -4).split('-')[0]; return [name, `<:${name}:${String(900000000000000000n + BigInt(i))}>`]; })) : {}, sampleDiscordIDs: RANK_ARTWORK ? SAMPLE_DISCORD_IDS : [], player: player && { displayName: player.displayName, score: player.score, rankName: player.rankName, season: player.season, discordUserID: player.discordUserID } }),
         timeout: 3000
       }).toString());
     } catch (error) {
@@ -743,7 +743,7 @@ async function handleAPI(req, res, pathname, query) {
         const player = players.find((p) => p.id === body.playerID);
         if (player) player.isEnabled = !!body.enabled;
       } else if (body.action === 'installRankEmojis') {
-        gametracker.rankEmojiStatus = 'Preview only: 21 rank badges ready. No Discord server was changed.';
+        gametracker.rankEmojiStatus = 'Preview only: 6 rank badges ready. No Discord server was changed.';
       } else if (body.action === 'updateStyle') {
         gametracker.announcementStyle = { ...body.style };
       } else if (body.action === 'postClubRecap') {
@@ -1149,7 +1149,7 @@ const server = http.createServer(async (req, res) => {
     });
     if (RANK_ARTWORK && relative === '/index.html') {
       return res.end(String(data)
-        .replace('https://cdn.discordapp.com/emojis/${id}.png?size=32', '/assets/ranks/the-finals/${name.slice("swiftbot_tf_".length).replaceAll("_", "-")}.png')
+        .replace('https://cdn.discordapp.com/emojis/${id}.png?size=32', '/assets/ranks/the-finals/${(name === "swiftbot_tf_ruby" ? "ruby" : name.slice("swiftbot_tf_".length) + "-1")}.png')
         .replace('Sample data · not live results', 'Sample data · official artwork · Max/Sam Discord links are examples'));
     }
     // The page builds the signed-in avatar from a Discord CDN hash; in

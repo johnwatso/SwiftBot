@@ -64,8 +64,20 @@ final class GameAnnouncementRendererTests: XCTestCase {
         )
     }
 
-    func testAllOfficialRankAssetsAreBundledAndResizeForDiscord() throws {
-        XCTAssertEqual(TheFinalsRankLadder.emojiAssetNames.count, 21)
+    func testAllDivisionsShareSixLeagueEmojiNamesWithoutChangingRankText() throws {
+        var names: Set<String> = []
+        for index in 1...21 {
+            let tier = try XCTUnwrap(GameID.theFinals.rankTier(index: index, score: nil, league: nil))
+            names.insert(tier.finalsEmojiName)
+            XCTAssertEqual(tier.finalsEmojiName, "swiftbot_tf_" + tier.league.lowercased())
+            if let division = tier.division { XCTAssertTrue(tier.name.hasSuffix(" \(division)")) }
+        }
+        XCTAssertEqual(names, Set(TheFinalsRankLadder.emojiAssetNames.map(TheFinalsRankLadder.emojiName)))
+        XCTAssertEqual(names.count, 6)
+    }
+
+    func testSixLeagueRankAssetsAreBundledAndResizeForDiscord() throws {
+        XCTAssertEqual(TheFinalsRankLadder.emojiAssetNames.count, 6)
         for asset in TheFinalsRankLadder.emojiAssetNames {
             let url = try XCTUnwrap(Bundle.main.url(forResource: asset, withExtension: "png", subdirectory: "admin/assets/ranks/the-finals"))
             let resized = try XCTUnwrap(TheFinalsRankLadder.emojiPNG(Data(contentsOf: url)))
@@ -79,7 +91,7 @@ final class GameAnnouncementRendererTests: XCTestCase {
     }
 
     func testInstalledRankEmojiIsUsedWithSafeFallback() throws {
-        let name = "swiftbot_tf_gold_1"
+        let name = "swiftbot_tf_gold"
         let token = "<:\(name):987654321012345678>"
         for layout in [GameAnnouncementStyle.Layout.card, .compact, .minimal] {
             var style = GameAnnouncementStyle()
