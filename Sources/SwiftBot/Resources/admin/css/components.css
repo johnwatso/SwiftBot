@@ -821,7 +821,6 @@
     .ac-icon-choice svg { width: 16px; height: 16px; }
     .ac-icon-choice:hover { color: var(--text); }
     .ac-icon-choice.is-selected { color: var(--text); border-color: var(--accent, #0a84ff); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent, #0a84ff) 35%, transparent); }
-    .ac-icon-choice:focus-visible { outline: 2px solid var(--focus-color); outline-offset: 2px; }
     .ac-behaviour-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 10px; }
     #modalOverlay .ac-behaviour-chip { justify-content: flex-start; }
     #modalOverlay .ac-combo input.ac-combo-input { padding-left: 36px; }

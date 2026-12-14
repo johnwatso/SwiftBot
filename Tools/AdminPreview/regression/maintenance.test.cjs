@@ -41,6 +41,10 @@ for (const engine of [undefined, webkit]) {
       assert.equal(await entry.count(), 1);
       assert.equal(await group.locator('[aria-checked=true]').count(), 1);
       assert.ok(await group.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+      assert.ok(await first.evaluate(el => {
+        const style = getComputedStyle(el);
+        return style.outlineStyle !== 'none' && parseFloat(style.outlineWidth) >= 2;
+      }), selector + ' keyboard focus ring');
       const rect = await first.boundingBox();
       assert.ok(rect.width >= 24 && rect.height >= 24);
     };

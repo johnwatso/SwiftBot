@@ -292,6 +292,9 @@ test('Drift guard treats a narrowed selector list as a removal, and still flags 
   }
   assert.ok(additions('css/design-system.css', '.primary-action {}', '.primary-action.is-special { padding: 0 }').length);
   assert.ok(additions('css/design-system.css', '', '.special-switch { background: var(--accent) }').length);
+  assert.ok(flagged('', '.editor .ac-tint-choice { width: 16px }').length);
+  assert.ok(additions('css/design-system.css', '', '.editor-swatch { padding: 0 }').length);
+  assert.deepEqual(additions('css/design-system.css', '', '.ac-tint-choice { width: 26px }', '.ac-tint-choice { width: 26px }'), []);
   const button = '.primary-action { padding: 2px }';
   assert.ok(flagged('@media(max-width:400px){' + button + '}', button).length);
   assert.ok(flagged('@media print{@supports(display:grid){' + button + '}}', '@supports(display:grid){' + button + '}').length);

@@ -7,7 +7,7 @@ const postcss = require('postcss');
 const root = path.resolve(__dirname, '../../..');
 const admin = 'Sources/SwiftBot/Resources/admin/';
 const primitives = /\.(?:primary-action|secondary-action|tertiary-action|mini-btn|icon-btn|field-(?:input|select|textarea)|segmented|search-field|tab-strip(?:-btn)?|filter-chip|badge|op-status-badge|ub-item(?:-main|-title)?|switch(?:-track|-knob)?|modal(?:-panel|-footer|-body)?|data-table|action-popover)\b/;
-const variant = /\.[\w-]+-(?:btn|button|pill|chip|segmented|switch|toggle|badge|tabs?|input|select)\b/;
+const variant = /\.[\w-]+-(?:btn|button|pill|chip|segmented|switch|toggle|badge|tabs?|input|select|choice|swatch)\b/;
 const chrome = /^(?:color|background.*|border.*|box-shadow|font.*|line-height|padding.*|(?:min-|max-)?(?:width|height|inline-size|block-size)|opacity|appearance|outline.*)$/;
 const inline = /\bstyle\s*=\s*(["'])(.*?)\1/gs;
 const layout = /(?:^|;)\s*(?:display|position|flex[\w-]*|grid[\w-]*|gap|align-[\w-]+|justify-[\w-]+|margin[\w-]*|padding[\w-]*|(?:min-|max-)?(?:width|height)|border-radius|color|background[\w-]*|font[\w-]*)\s*:/i;
