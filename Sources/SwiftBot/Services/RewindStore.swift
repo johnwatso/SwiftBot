@@ -1,4 +1,5 @@
 import Foundation
+import OSLog
 
 /// The Rewind archive.
 ///
@@ -928,20 +929,39 @@ actor RewindStore {
     ///
     /// The trade is real and is surfaced in the UI: an excluded archive is not
     /// recoverable from a backup if the disk fails.
-    func setBackupExclusion(_ excluded: Bool) {
-        ensureDirectory(rootURL)
-        var url = rootURL
+    @discardableResult
+    func setBackupExclusion(_ excluded: Bool) -> Bool {
+        let logger = Logger(subsystem: "com.swiftbot", category: "rewind.store")
         var values = URLResourceValues()
         values.isExcludedFromBackup = excluded
-        try? url.setResourceValues(values)
+        do {
+            try FileManager.default.createDirectory(
+                at: rootURL, withIntermediateDirectories: true, attributes: Self.directoryAttributes
+            )
+            // During rapid changes the first read can match, then revert to the
+            // previous flag. Let metadata settle before verifying the write.
+            // Keep the update in one actor turn so later toggles cannot overtake it.
+            for attempt in 0..<3 {
+                var url = rootURL
+                try url.setResourceValues(values)
+                Thread.sleep(forTimeInterval: 0.002 * Double(1 << attempt))
+                if try backupExclusionFlag() == excluded { return true }
+            }
+            logger.error("Rewind backup exclusion did not match the requested value after three writes")
+        } catch {
+            logger.error("Could not apply Rewind backup exclusion: \(error.localizedDescription, privacy: .private)")
+        }
+        return false
+    }
+
+    private func backupExclusionFlag() throws -> Bool {
+        var url = rootURL
+        url.removeCachedResourceValue(forKey: .isExcludedFromBackupKey)
+        return try url.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup ?? false
     }
 
     func isExcludedFromBackup() -> Bool {
-        // URL resource values can stay cached until the run loop advances.
-        // A read immediately after changing the flag must see the disk value.
-        var url = rootURL
-        url.removeCachedResourceValue(forKey: .isExcludedFromBackupKey)
-        return (try? url.resourceValues(forKeys: [.isExcludedFromBackupKey]))?.isExcludedFromBackup ?? false
+        (try? backupExclusionFlag()) ?? false
     }
 
     // MARK: - File permissions

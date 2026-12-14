@@ -576,6 +576,30 @@ final class RewindTests: XCTestCase {
         XCTAssertEqual(flags, [true, false, true, false])
     }
 
+    func testBackupExclusionRapidChangesReachTheDirectory() async throws {
+        let directory = makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RewindStore(rootURL: directory)
+        for step in 0..<64 {
+            let expected = step.isMultiple(of: 2)
+            let applied = await store.setBackupExclusion(expected)
+            XCTAssertTrue(applied, "Write failed at step \(step)")
+            let fresh = URL(fileURLWithPath: directory.path, isDirectory: true)
+            let values = try fresh.resourceValues(forKeys: [.isExcludedFromBackupKey])
+            XCTAssertEqual(values.isExcludedFromBackup ?? false, expected, "Step \(step)")
+        }
+    }
+
+    func testBackupExclusionRejectsAFileInPlaceOfTheArchiveDirectory() async throws {
+        let directory = makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appendingPathComponent("file")
+        try Data().write(to: file)
+        let store = RewindStore(rootURL: file)
+        let applied = await store.setBackupExclusion(false)
+        XCTAssertFalse(applied)
+    }
+
     func testBackupExclusionCreatesTheArchiveFolderIfMissing() async {
         // The toggle can be flipped before a single message is archived.
         let directory = makeDirectory().appendingPathComponent("not-yet-created", isDirectory: true)
