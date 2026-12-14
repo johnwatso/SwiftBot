@@ -115,7 +115,8 @@ final class AdminWebCopyTests: XCTestCase {
         // A guild can have hundreds of text channels, so the picker filters as
         // you type instead of rendering every channel as a checkbox.
         XCTAssertTrue(html.contains("AC_CHANNEL_RESULT_LIMIT"), "Text-channel results must be capped")
-        XCTAssertTrue(html.contains(#"id="acChannelSearch""#), "Text channels must be searchable")
+        XCTAssertTrue(html.contains(#"id="acTextChannels" multiple data-channel-picker"#), "Text channels must use the shared searchable channel picker")
+        XCTAssertTrue(html.contains(#"role="combobox""#), "The shared channel picker must be a searchable combobox")
         XCTAssertFalse(html.contains("ac-text-channel-cb"), "The unbounded text-channel checkbox list was replaced")
 
         // `symbol` is rendered natively with Image(systemName:), so the stored

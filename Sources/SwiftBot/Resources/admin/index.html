@@ -8607,172 +8607,39 @@
     // this never renders them all at once — only the matches for what's typed.
     const AC_CHANNEL_RESULT_LIMIT = 50;
 
+    // The Announcer stores channel names, so its options use the name as the value. Names
+    // that are configured but no longer listed stay selected rather than being dropped.
     function mountAnnouncerChannelPicker(config, serverId) {
       const root = document.getElementById('acChannelPicker');
       if (!root) return;
 
-      if (!serverId) {
-        root.innerHTML = '<div class="ac-note" style="margin:0;">Select a voice channel first to load text channels.</div>';
+      const available = serverId ? (announcerData.textChannelsByServer[serverId] || []) : [];
+      if (!serverId || available.length === 0) {
+        root.innerHTML = `<div class="ac-note">${serverId ? 'No text channels found for this server.' : 'Select a voice channel first to load text channels.'}</div>`;
         return;
       }
 
-      const available = announcerData.textChannelsByServer[serverId] || [];
-      if (available.length === 0) {
-        root.innerHTML = '<div class="ac-note" style="margin:0;">No text channels found for this server.</div>';
-        return;
-      }
-
+      const listed = new Set(available.map(ch => ch.name));
+      const names = [...config.textChannels.filter(name => !listed.has(name)), ...available.map(ch => ch.name)];
       root.innerHTML = `
-        <div id="acChannelChips" class="ac-chips"></div>
-        <div class="ac-combo">
-          <i class="lucide" data-lucide="search"></i>
-          <input id="acChannelSearch" class="ac-combo-input" type="text" autocomplete="off"
-                 role="combobox" aria-expanded="false" aria-controls="acChannelOptions"
-                 placeholder="Search channels to add…">
-        </div>
-        <div id="acChannelOptions" class="ac-combo-list" role="listbox" hidden></div>
-      `;
-
-      const chipsNode = document.getElementById('acChannelChips');
-      const input = document.getElementById('acChannelSearch');
-      const listNode = document.getElementById('acChannelOptions');
-      let activeIndex = -1;
-      let matches = [];
-      let visibleLimit = AC_CHANNEL_RESULT_LIMIT;
-      let lastQuery = '';
-
-      function renderChips() {
-        if (config.textChannels.length === 0) {
-          chipsNode.innerHTML = '<span class="ac-chips-empty">No channels yet — the announcer will only read voice channel chat.</span>';
-          return;
-        }
-        chipsNode.innerHTML = config.textChannels.map(name => `
-          <span class="ac-chip">
-            #${escapeHTML(name)}
-            <button type="button" class="ac-chip-remove" data-channel="${escapeHTML(name)}" aria-label="Remove #${escapeHTML(name)}">
-              <i class="lucide" data-lucide="x"></i>
-            </button>
-          </span>
-        `).join('');
-        chipsNode.querySelectorAll('.ac-chip-remove').forEach(btn => {
-          btn.addEventListener('click', () => {
-            config.textChannels = config.textChannels.filter(c => c !== btn.dataset.channel);
-            renderChips();
-            renderOptions();
-            refreshIcons();
-          });
-        });
-      }
-
-      function renderOptions() {
-        const query = input.value.trim().replace(/^#/, '').toLowerCase();
-        if (query !== lastQuery) {
-          visibleLimit = AC_CHANNEL_RESULT_LIMIT;
-          lastQuery = query;
-        }
-        matches = available
-          .filter(ch => !config.textChannels.includes(ch.name))
-          .filter(ch => !query || ch.name.toLowerCase().includes(query));
-
-        if (matches.length === 0) {
-          const alreadySelected = query && available.some(ch => config.textChannels.includes(ch.name) && ch.name.toLowerCase().includes(query));
-          listNode.innerHTML = `<div class="ac-combo-empty">${alreadySelected ? 'Already selected' : (query ? 'No channels match' : 'All channels added')}</div>`;
-          activeIndex = -1;
-          return;
-        }
-
-        const shown = matches.slice(0, visibleLimit);
-        if (activeIndex >= shown.length) activeIndex = shown.length - 1;
-
-        const remaining = matches.length - shown.length;
-        listNode.innerHTML = shown.map((ch, i) => `
-          <div class="ac-combo-option${i === activeIndex ? ' is-active' : ''}" role="option"
-               aria-selected="${i === activeIndex}" data-index="${i}">#${escapeHTML(ch.name)}</div>
-        `).join('') + (remaining > 0
-          ? `<button type="button" class="ac-combo-more-btn" data-ac-load-more>Show ${Math.min(AC_CHANNEL_RESULT_LIMIT, remaining)} more (${remaining} remaining)</button>`
-          : '');
-
-        listNode.querySelector('[data-ac-load-more]')?.addEventListener('mousedown', (event) => {
-          event.preventDefault();
-          visibleLimit += AC_CHANNEL_RESULT_LIMIT;
-          renderOptions();
-        });
-
-        listNode.querySelectorAll('.ac-combo-option').forEach(node => {
-          // mousedown fires before the input's blur, so the click isn't lost.
-          node.addEventListener('mousedown', (event) => {
-            event.preventDefault();
-            addChannel(shown[Number(node.dataset.index)]);
-          });
-          node.addEventListener('mouseenter', () => {
-            activeIndex = Number(node.dataset.index);
-            listNode.querySelectorAll('.ac-combo-option').forEach(o => o.classList.remove('is-active'));
-            node.classList.add('is-active');
-          });
-        });
-      }
-
-      function addChannel(channel) {
-        if (!channel || config.textChannels.includes(channel.name)) return;
-        config.textChannels.push(channel.name);
-        input.value = '';
-        activeIndex = -1;
-        renderChips();
-        renderOptions();
-        refreshIcons();
-        input.focus();
-      }
-
-      function openList() {
-        listNode.hidden = false;
-        input.setAttribute('aria-expanded', 'true');
-        renderOptions();
-      }
-
-      function closeList() {
-        listNode.hidden = true;
-        input.setAttribute('aria-expanded', 'false');
-        activeIndex = -1;
-      }
-
-      input.addEventListener('focus', openList);
-      input.addEventListener('input', () => { activeIndex = -1; openList(); });
-      input.addEventListener('blur', () => setTimeout(closeList, 120));
-
-      input.addEventListener('keydown', (event) => {
-        const shownCount = Math.min(matches.length, AC_CHANNEL_RESULT_LIMIT);
-        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-          event.preventDefault();
-          if (listNode.hidden) { openList(); return; }
-          if (shownCount === 0) return;
-          activeIndex = event.key === 'ArrowDown'
-            ? (activeIndex + 1) % shownCount
-            : (activeIndex <= 0 ? shownCount - 1 : activeIndex - 1);
-          renderOptions();
-          listNode.querySelector('.ac-combo-option.is-active')?.scrollIntoView({ block: 'nearest' });
-        } else if (event.key === 'Enter') {
-          event.preventDefault();
-          if (listNode.hidden || shownCount === 0) return;
-          addChannel(matches[activeIndex >= 0 ? activeIndex : 0]);
-        } else if (event.key === 'Escape') {
-          if (!listNode.hidden) { event.stopPropagation(); closeList(); }
-        } else if (event.key === 'Backspace' && input.value === '' && config.textChannels.length > 0) {
-          config.textChannels.pop();
-          renderChips();
-          renderOptions();
-          refreshIcons();
-        }
+        <select id="acTextChannels" multiple data-channel-picker aria-label="Text channels"
+                data-empty="No channels yet — the announcer will only read voice channel chat.">
+          ${names.map(name => `<option value="${escapeHTML(name)}" ${config.textChannels.includes(name) ? 'selected' : ''}>#${escapeHTML(name)}</option>`).join('')}
+        </select>`;
+      root.querySelector('select').addEventListener('change', event => {
+        const chosen = Array.from(event.target.selectedOptions, option => option.value);
+        // Keep the stored order for channels that stay; new ones go on the end.
+        config.textChannels = [...config.textChannels.filter(name => chosen.includes(name)), ...chosen.filter(name => !config.textChannels.includes(name))];
       });
-
-      renderChips();
     }
 
     // Type-ahead for channel and role selects. The
     // select stays in the DOM (hidden) as the source of truth, so the code that
     // reads .value / .selectedOptions or listens for "change" is unchanged;
-    // this only replaces how a channel is found. Same combobox as the
-    // Announcer's text-channel picker: never renders more than
-    // AC_CHANNEL_RESULT_LIMIT matches. A <select multiple> gets chips.
+    // this only replaces how a channel is found. A guild can have hundreds of
+    // channels, so it renders AC_CHANNEL_RESULT_LIMIT matches at a time, with
+    // Show more for the rest. A <select multiple> gets chips; its data-empty
+    // attribute words the empty chip row.
     function enhanceDiscordSelect(select) {
       if (select.dataset.pickerReady) return;
       select.dataset.pickerReady = 'true';
@@ -8791,20 +8658,29 @@
                  aria-label="${escapeHTML(select.getAttribute('aria-label') || (entity === 'role' ? 'Role' : 'Channel'))}"
                  aria-autocomplete="list" placeholder="Search ${entities}${multiple ? ' to add' : ''}…">
         </div>
-        <div id="${listID}" class="ac-combo-list" role="listbox" hidden></div>
+        <div class="ac-combo-list" hidden>
+          <div id="${listID}" role="listbox"></div>
+          <div class="ac-combo-more" hidden>
+            <span></span>
+            <button type="button" class="tertiary-action" tabindex="-1" data-ac-load-more></button>
+          </div>
+        </div>
       `;
       select.style.display = 'none';
       select.after(wrap);
 
       const chipsNode = wrap.querySelector('.ac-chips');
       const input = wrap.querySelector('input');
-      const listNode = wrap.querySelector('.ac-combo-list');
+      const popup = wrap.querySelector('.ac-combo-list');
+      const listNode = popup.querySelector('[role="listbox"]');
+      const moreNode = popup.querySelector('.ac-combo-more');
       const options = () => Array.from(select.options);
       const groupOf = (option) => option.parentElement?.tagName === 'OPTGROUP' ? option.parentElement.label : '';
       const labelOf = (option) => option.textContent.trim();
       const searchText = (option) => `${labelOf(option)} ${groupOf(option)}`.replace(/[#@]/g, '').toLowerCase();
       let activeIndex = -1;
       let matches = [];
+      let shown = [];
       let visibleLimit = AC_CHANNEL_RESULT_LIMIT;
       let lastQuery = '';
 
@@ -8824,7 +8700,7 @@
                 <i class="lucide" data-lucide="x"></i>
               </button>
             </span>`).join('')
-          : `<span class="ac-chips-empty">No ${entities} chosen yet.</span>`;
+          : `<span class="ac-chips-empty">${escapeHTML(select.dataset.empty || `No ${entities} chosen yet.`)}</span>`;
         chipsNode.querySelectorAll('.ac-chip-remove').forEach(btn => {
           btn.addEventListener('click', () => setSelected(select.options[Number(btn.dataset.index)], false));
         });
@@ -8833,20 +8709,32 @@
 
       function renderOptions() {
         const query = input.value.trim().replace(/^[#@]/, '').toLowerCase();
+        if (query !== lastQuery) {
+          visibleLimit = AC_CHANNEL_RESULT_LIMIT;
+          lastQuery = query;
+        }
         // A single picker shows every channel until the text differs from the
         // current choice, so focusing it doesn't filter down to one row.
         const filtering = query && !(!multiple && select.selectedOptions[0] && input.value === labelOf(select.selectedOptions[0]));
+        const found = o => !filtering || searchText(o).includes(query);
         matches = options()
           .filter(o => !o.disabled && !(multiple && o.selected))
-          .filter(o => !filtering || searchText(o).includes(query));
+          .filter(found);
+        shown = matches.slice(0, visibleLimit);
+        const remaining = matches.length - shown.length;
+        moreNode.hidden = remaining <= 0;
+        if (remaining > 0) {
+          moreNode.querySelector('span').textContent = `${remaining} more`;
+          moreNode.querySelector('button').textContent = `Show ${Math.min(AC_CHANNEL_RESULT_LIMIT, remaining)} more`;
+        }
 
         if (matches.length === 0) {
-          listNode.innerHTML = `<div class="ac-combo-empty">${filtering ? `No ${entities} match` : `All ${entities} added`}</div>`;
+          const alreadySelected = multiple && filtering && options().some(o => o.selected && found(o));
+          listNode.innerHTML = `<div class="ac-combo-empty">${alreadySelected ? 'Already selected' : (filtering ? `No ${entities} match` : `All ${entities} added`)}</div>`;
           activeIndex = -1;
           return;
         }
 
-        const shown = matches.slice(0, AC_CHANNEL_RESULT_LIMIT);
         if (activeIndex >= shown.length) activeIndex = shown.length - 1;
         let lastGroup = '';
         listNode.innerHTML = shown.map((o, i) => {
@@ -8856,9 +8744,7 @@
           const current = !multiple && o.selected;
           return `${head}<div class="ac-combo-option${i === activeIndex ? ' is-active' : ''}${current ? ' is-current' : ''}" role="option"
                aria-selected="${current || i === activeIndex}" data-index="${i}">${escapeHTML(labelOf(o))}</div>`;
-        }).join('') + (matches.length > shown.length
-          ? `<div class="ac-combo-more">${matches.length - shown.length} more — keep typing to narrow</div>`
-          : '');
+        }).join('');
 
         listNode.querySelectorAll('.ac-combo-option').forEach(node => {
           // mousedown fires before the input's blur, so the click isn't lost.
@@ -8872,6 +8758,11 @@
             node.classList.add('is-active');
           });
         });
+      }
+
+      function showMore() {
+        visibleLimit += AC_CHANNEL_RESULT_LIMIT;
+        renderOptions();
       }
 
       function setSelected(option, on) {
@@ -8900,17 +8791,19 @@
 
       function openList() {
         if (select.disabled) return;
-        listNode.hidden = false;
+        popup.hidden = false;
         input.setAttribute('aria-expanded', 'true');
         renderOptions();
       }
 
       function closeList() {
-        listNode.hidden = true;
+        popup.hidden = true;
         input.setAttribute('aria-expanded', 'false');
         activeIndex = -1;
       }
 
+      // The button never takes focus (mousedown is cancelled), so the input's blur doesn't close the list.
+      moreNode.querySelector('button').addEventListener('mousedown', (event) => { event.preventDefault(); showMore(); });
       input.addEventListener('focus', () => { if (!multiple) input.select(); openList(); });
       input.addEventListener('input', () => { activeIndex = -1; openList(); });
       input.addEventListener('blur', () => setTimeout(() => {
@@ -8919,22 +8812,27 @@
       select.addEventListener('change', () => { if (document.activeElement !== input) syncInput(); });
 
       input.addEventListener('keydown', (event) => {
-        const shownCount = Math.min(matches.length, AC_CHANNEL_RESULT_LIMIT);
         if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
           event.preventDefault();
-          if (listNode.hidden) { openList(); return; }
-          if (shownCount === 0) return;
-          activeIndex = event.key === 'ArrowDown'
-            ? (activeIndex + 1) % shownCount
-            : (activeIndex <= 0 ? shownCount - 1 : activeIndex - 1);
-          renderOptions();
+          if (popup.hidden) { openList(); return; }
+          if (shown.length === 0) return;
+          if (event.key === 'ArrowDown' && activeIndex === shown.length - 1 && matches.length > shown.length) {
+            // Arrowing past the last result reveals the next batch.
+            activeIndex += 1;
+            showMore();
+          } else {
+            activeIndex = event.key === 'ArrowDown'
+              ? (activeIndex + 1) % shown.length
+              : (activeIndex <= 0 ? shown.length - 1 : activeIndex - 1);
+            renderOptions();
+          }
           listNode.querySelector('.ac-combo-option.is-active')?.scrollIntoView({ block: 'nearest' });
         } else if (event.key === 'Enter') {
           event.preventDefault();
-          if (listNode.hidden || shownCount === 0) return;
-          pick(matches[activeIndex >= 0 ? activeIndex : 0]);
+          if (popup.hidden || shown.length === 0) return;
+          pick(shown[activeIndex >= 0 ? activeIndex : 0]);
         } else if (event.key === 'Escape') {
-          if (!listNode.hidden) { event.stopPropagation(); closeList(); syncInput(); }
+          if (!popup.hidden) { event.stopPropagation(); closeList(); syncInput(); }
         } else if (multiple && event.key === 'Backspace' && input.value === '') {
           const last = options().filter(o => o.selected).pop();
           if (last) { setSelected(last, false); renderOptions(); }
@@ -11482,7 +11380,7 @@
               ` : '<div class="placeholder">Select a recording from the library to play it.</div>'}
             </div>
             <aside class="media-suggestions" aria-label="Suggested recordings">
-              <div class="media-suggestions-head"><h2>More recordings</h2><button class="tertiary-action" type="button" data-media-view-all>View all <i class="lucide" data-lucide="arrow-right"></i></button></div>
+              <div class="media-suggestions-head"><h2>More recordings</h2><button class="tertiary-action" type="button" data-media-view-all>View all <i class="lucide" data-lucide="chevron-right" aria-hidden="true"></i></button></div>
               <label class="search-field media-watch-search"><i class="lucide" data-lucide="search"></i><input type="search" id="mediaSuggestionSearch" placeholder="Search recordings…" aria-label="Search recordings" value="${escapeHTML(mediaSuggestionSearch)}" maxlength="200"></label>
               <div class="media-suggestions-list"></div>
             </aside>
