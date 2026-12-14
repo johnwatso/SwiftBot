@@ -100,6 +100,28 @@ test('SwiftBotAPI rejects stale out-of-order responses, handles non-JSON errors,
     (err) => err.status === 404 && err.message === 'Passkeys unavailable'
   );
 
+  // A machine code is not display text: the caller's fallback is shown and the code kept on err.code.
+  ctx.fetch = async () => ({ ok: false, status: 404, text: async () => '{"error":"not_found"}' });
+  await assert.rejects(
+    api.getJSON('/api/settings', { fallbackError: 'Settings unavailable' }),
+    (err) => err.message === 'Settings unavailable' && err.code === 'not_found'
+  );
+  ctx.fetch = async () => ({ ok: false, status: 403, text: async () => '{"error":"forbidden","message":"You do not have permission to perform this action."}' });
+  await assert.rejects(
+    api.getJSON('/api/access', { fallbackError: 'Access settings unavailable' }),
+    (err) => err.message === 'You do not have permission to perform this action.' && err.code === 'forbidden'
+  );
+
+  // index.html's postJSON throws the response body; these read the server's explanation back out.
+  const errorBody = vm.runInContext('requestErrorBody', ctx);
+  const errorText = vm.runInContext('requestErrorText', ctx);
+  assert.equal(errorBody(new Error('{"error":"not_primary"}')).error, 'not_primary');
+  assert.equal(errorBody(new Error('Internal error')), null);
+  assert.equal(errorBody(new Error('null')), null);
+  assert.equal(errorText(new Error('{"message":"Saved elsewhere."}')), 'Saved elsewhere.');
+  assert.equal(errorText(new Error('{"error":"bad_code"}')), 'bad_code');
+  assert.equal(errorText(new Error('<html>'), 'Fallback'), 'Fallback');
+
   // 401 triggers unauthorized callback.
   ctx.fetch = async () => ({ ok: false, status: 401, text: async () => '{"error":"unauthorized"}' });
   await assert.rejects(api.postJSON('/api/config', { autoStart: true }));

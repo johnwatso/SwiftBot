@@ -121,15 +121,6 @@
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', watchModalBody);
     else watchModalBody();
 
-    // The server's explanation from a failed postJSON, or a fallback.
-    function requestErrorText(error, fallback = 'That didn’t work.') {
-      try {
-        const body = JSON.parse(error.message);
-        return body.message || body.error || fallback;
-      } catch {
-        return fallback;
-      }
-    }
 
     // A destructive confirmation dialog. `onConfirm` runs the action; a
     // thrown error keeps the dialog open with the server's explanation.

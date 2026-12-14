@@ -121,8 +121,7 @@
       return true;
     } catch (err) {
       if (inline) throw err;
-      let message = 'That didn’t work.';
-      try { message = JSON.parse(err.message).error || message; } catch {}
+      const message = requestErrorBody(err)?.error || 'That didn’t work.';
       if (typeof setMessage === 'function') setMessage(message, 'error');
       return false;
     }

@@ -684,8 +684,7 @@
           return true;
         } catch (e) {
           if (inline) throw e;
-          let message = 'That didn’t work.';
-          try { message = JSON.parse(e.message).error || message; } catch {}
+          const message = requestErrorBody(e)?.error || 'That didn’t work.';
           setMessage(message, 'error');
           return false;
         } finally {
@@ -713,8 +712,7 @@
             await postJSON('/api/swiftmesh/action', { action: 'ruruPair', pairingCode: input.value });
             hideModal();
           } catch (err) {
-            let message = 'That didn’t work.';
-            try { message = JSON.parse(err.message).error || message; } catch {}
+            const message = requestErrorBody(err)?.error || 'That didn’t work.';
             document.getElementById('meshRuruHint').textContent = message;
             e.currentTarget.disabled = false;
             return;

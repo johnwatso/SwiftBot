@@ -957,9 +957,7 @@
     let operatorsData = null;
 
     async function loadOperators() {
-      const response = await fetch('/api/operators');
-      if (!response.ok) throw new Error('Operators unavailable');
-      operatorsData = await response.json();
+      operatorsData = await SwiftBotAPI.getJSON('/api/operators', { fallbackError: 'Operators unavailable' });
       return operatorsData;
     }
 
@@ -979,7 +977,7 @@
 
     // Errors from host actions come back as JSON with a readable `message`.
     function hostErrorMessage(error, fallback) {
-      try { return JSON.parse(error.message).message || fallback; } catch { return fallback; }
+      return requestErrorBody(error)?.message || fallback;
     }
 
     // ---- Settings › Bot: run the bot and check its permissions ----
@@ -1317,8 +1315,7 @@
           await postJSON('/api/operators/test', {});
           hint.textContent = `Sent to ${operatorName(operatorsData.nodes.find(n => n.isThisNode)?.operatorID)}. Check Discord.`;
         } catch (error) {
-          let code = '';
-          try { code = JSON.parse(error.message).error; } catch {}
+          const code = requestErrorBody(error)?.error || '';
           hint.textContent = ({
             no_operator: 'Choose an operator first.',
             not_primary: 'Only the Primary sends alerts. Send the test from the Primary’s Web UI.',
@@ -3425,22 +3422,14 @@
     let analyticsSeries = 'voice';
 
     async function loadAnalytics() {
-      const response = await fetch(`/api/analytics?period=${encodeURIComponent(analyticsPeriod)}`);
-      if (!response.ok) {
-        throw new Error('Analytics unavailable');
-      }
-      dashboardAnalytics = await response.json();
+      dashboardAnalytics = await SwiftBotAPI.getJSON(`/api/analytics?period=${encodeURIComponent(analyticsPeriod)}`, { fallbackError: 'Analytics unavailable' });
       window.dashboardAnalytics = dashboardAnalytics;
       renderAnalyticsView();
       return dashboardAnalytics;
     }
 
     async function loadRewind() {
-      const response = await fetch('/api/rewind');
-      if (!response.ok) {
-        throw new Error('Rewind unavailable');
-      }
-      dashboardRewind = await response.json();
+      dashboardRewind = await SwiftBotAPI.getJSON('/api/rewind', { fallbackError: 'Rewind unavailable' });
       window.dashboardRewind = dashboardRewind;
       renderRewindView();
       return dashboardRewind;
@@ -4322,17 +4311,13 @@
     }
 
     async function loadSettings() {
-      const response = await fetch('/api/settings');
-      if (!response.ok) throw new Error('Settings unavailable');
-      const data = await response.json();
+      const data = await SwiftBotAPI.getJSON('/api/settings', { fallbackError: 'Settings unavailable' });
       dashboardSettings = data;
       return data;
     }
 
     async function loadConfig() {
-      const response = await fetch('/api/config');
-      if (!response.ok) throw new Error('Config unavailable');
-      const data = await response.json();
+      const data = await SwiftBotAPI.getJSON('/api/config', { fallbackError: 'Config unavailable' });
       dashboardConfig = data;
       return data;
     }
@@ -4371,9 +4356,7 @@
     }
 
     async function loadAIBots() {
-      const response = await fetch('/api/aibots');
-      if (!response.ok) throw new Error('AI Bots unavailable');
-      const data = await response.json();
+      const data = await SwiftBotAPI.getJSON('/api/aibots', { fallbackError: 'AI Bots unavailable' });
       aiBotsData = data;
       return data;
     }
@@ -4393,9 +4376,7 @@
     }
 
     async function loadAnnouncer() {
-      const response = await fetch('/api/announcer');
-      if (!response.ok) throw new Error('Announcer unavailable');
-      const data = await response.json();
+      const data = await SwiftBotAPI.getJSON('/api/announcer', { fallbackError: 'Announcer unavailable' });
       announcerData = data;
       return data;
     }
@@ -5102,9 +5083,7 @@
         hideModal();
         if (automationEditorState.isNew) offerAnnouncerFollowUps(rule, category).catch(() => {});
       } catch (error) {
-        let message = error.message || 'Could not save the rule.';
-        try { const detail = JSON.parse(message); message = detail.message || detail.error || message; } catch {}
-        setMessage(message, 'error');
+        setMessage(requestErrorText(error, error.message || 'Could not save the rule.'), 'error');
       } finally { if (saveButton) saveButton.disabled = false; }
     }
 
@@ -6325,17 +6304,13 @@
     }
 
     async function loadMediaExportStatus() {
-      const response = await fetch('/api/media/export-status');
-      if (!response.ok) throw new Error('Export status unavailable');
-      const data = await response.json();
+      const data = await SwiftBotAPI.getJSON('/api/media/export-status', { fallbackError: 'Export status unavailable' });
       mediaExportStatus = data;
       return data;
     }
 
     async function loadMediaExportJobs() {
-      const response = await fetch('/api/media/exports');
-      if (!response.ok) throw new Error('Export jobs unavailable');
-      const data = await response.json();
+      const data = await SwiftBotAPI.getJSON('/api/media/exports', { fallbackError: 'Export jobs unavailable' });
       mediaExportJobs.splice(0, mediaExportJobs.length, ...(data.jobs || []));
       return data;
     }
@@ -6730,7 +6705,7 @@
 
     // The server answers errors as JSON with a readable `message`.
     function gtCredentialError(error) {
-      try { return JSON.parse(error.message); } catch { return { message: 'Something went wrong. Nothing was changed.' }; }
+      return requestErrorBody(error) || { message: 'Something went wrong. Nothing was changed.' };
     }
 
     async function postProviderCredential(body, hintEl) {
@@ -9417,8 +9392,7 @@
           const channel = document.getElementById('peChannel')?.selectedOptions?.[0]?.textContent?.trim();
           result = [channel ? `✓ Test post sent to ${channel.startsWith('#') ? channel : `#${channel}`}` : '✓ Test post sent', true];
         } catch (error) {
-          let message = error.message || 'Test failed.';
-          try { message = JSON.parse(message).message || message; } catch {}
+          const message = requestErrorBody(error)?.message || error.message || 'Test failed.';
           result = [`Test failed: ${message}`, false];
         }
         // Refreshing re-renders the dialog, so show the result after it.
@@ -10258,9 +10232,7 @@
     // Who can sign in to the WebUI. Loaded with the Settings page.
     let accessData = null;
     async function loadAccess() {
-      const response = await fetch('/api/access');
-      if (!response.ok) throw new Error('Access settings unavailable');
-      accessData = await response.json();
+      accessData = await SwiftBotAPI.getJSON('/api/access', { fallbackError: 'Access settings unavailable' });
       return accessData;
     }
 
@@ -10405,8 +10377,7 @@
           setMessage(removed ? `Saved. ${removed} ${removed === 1 ? 'person was' : 'people were'} signed out.` : 'Sign-in access saved.', 'success');
         } catch (error) {
           e.currentTarget.disabled = false;
-          let code = '';
-          try { code = JSON.parse(error.message).error || ''; } catch {}
+          const code = requestErrorBody(error)?.error || '';
           document.getElementById('accessHint').textContent = errors[code] || error.message || 'Could not save.';
         }
       });
