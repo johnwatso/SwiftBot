@@ -1505,7 +1505,7 @@
     }
 
     .event-item.ok .event-title { color: rgba(227, 240, 255, 0.96); }
-    .event-item.error .event-title { color: var(--error); }
+    .event-item.error .event-title { color: var(--status-failed); }
 
     .placeholder {
       color: var(--muted);
@@ -1541,7 +1541,7 @@
     .message:empty { display: none; }
 
     .message.success { border-color: color-mix(in srgb, var(--success) 55%, transparent); }
-    .message.error { border-color: color-mix(in srgb, var(--error) 65%, transparent); color: var(--error); }
+    .message.error { border-color: color-mix(in srgb, var(--error) 65%, transparent); color: var(--status-failed); }
 
     body.compact-density .diagnostics-panel {
       padding: 8px;
@@ -2973,7 +2973,8 @@
       gap: 8px;
       font-size: 13px;
       font-weight: 600;
-      color: var(--ops-color, var(--muted));
+      /* --ops-color is the bright fill (dots, pulse, tints); --ops-ink is its readable text colour. */
+      color: var(--ops-ink, var(--ops-color, var(--muted)));
     }
     .ops-pulse {
       width: 8px;
@@ -2987,9 +2988,9 @@
       0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--ops-color, #888) 55%, transparent); }
       100% { box-shadow: 0 0 0 8px transparent; }
     }
-    :is(.ops-overall, .ops-tile, .ops-activity, .ops-attention, .ops-dot)[data-state="healthy"] { --ops-color: var(--success); }
-    :is(.ops-overall, .ops-tile, .ops-activity, .ops-attention, .ops-dot)[data-state="warning"] { --ops-color: #ff9f0a; }
-    :is(.ops-overall, .ops-tile, .ops-activity, .ops-attention, .ops-dot)[data-state="critical"] { --ops-color: var(--error); }
+    :is(.ops-overall, .ops-tile, .ops-activity, .ops-attention, .ops-dot)[data-state="healthy"] { --ops-color: var(--success); --ops-ink: var(--status-healthy); }
+    :is(.ops-overall, .ops-tile, .ops-activity, .ops-attention, .ops-dot)[data-state="warning"] { --ops-color: #ff9f0a; --ops-ink: var(--status-degraded); }
+    :is(.ops-overall, .ops-tile, .ops-activity, .ops-attention, .ops-dot)[data-state="critical"] { --ops-color: var(--error); --ops-ink: var(--status-failed); }
     :is(.ops-overall, .ops-tile, .ops-activity, .ops-attention, .ops-dot)[data-state="info"] { --ops-color: #0a84ff; }
     :is(.ops-overall, .ops-tile, .ops-activity, .ops-attention, .ops-dot)[data-state="neutral"] { --ops-color: var(--muted); }
     .ops-tiles {
@@ -3065,7 +3066,7 @@
       background: color-mix(in srgb, var(--ops-color) 8%, transparent);
       border: 1px solid color-mix(in srgb, var(--ops-color) 18%, transparent);
     }
-    .ops-attention > svg { width: 16px; height: 16px; flex: 0 0 auto; margin-top: 2px; color: var(--ops-color); }
+    .ops-attention > svg { width: 16px; height: 16px; flex: 0 0 auto; margin-top: 2px; color: var(--ops-ink, var(--ops-color)); }
     .ops-attention-title { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; color: var(--text); }
     .ops-attention-detail { margin-top: 2px; font-size: 12px; color: var(--muted); }
     .ops-empty {
@@ -3077,7 +3078,7 @@
       font-size: 12px;
       color: var(--muted);
     }
-    .ops-empty svg { width: 22px; height: 22px; color: var(--success); }
+    .ops-empty svg { width: 22px; height: 22px; color: var(--status-healthy); }
     .ops-empty strong { font-size: 13px; color: var(--text); }
     @media (max-width: 1100px) {
       .ops-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }

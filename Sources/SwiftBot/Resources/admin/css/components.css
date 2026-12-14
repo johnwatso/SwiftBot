@@ -171,7 +171,7 @@
     .wiki-try .secondary-action { flex: none; }
     .wiki-preview { margin-top: 12px; }
     .wiki-preview .dc-chat { border-radius: 12px; }
-    .wiki-preview-error { display: flex; align-items: flex-start; gap: 8px; font-size: 13px; color: var(--error); }
+    .wiki-preview-error { display: flex; align-items: flex-start; gap: 8px; font-size: 13px; color: var(--status-failed); }
     .wiki-preview-error svg { width: 16px; height: 16px; flex: none; margin-top: 1px; }
     .wiki-field-chips { display: flex; flex-wrap: wrap; gap: 6px; }
     .wiki-field-chip {
