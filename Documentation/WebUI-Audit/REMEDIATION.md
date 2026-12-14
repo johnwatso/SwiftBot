@@ -1,6 +1,6 @@
 # WebUI audit remediation checklist
 
-**14 December 2026** · Batch 1 committed to `main` as `4909bae` (from [7d99c0e](https://github.com/johnwatso/SwiftBot/tree/7d99c0e)); batch 2 follows it · Plan: [audit](README.md) · Rules: [WEBUI_DESIGN.md](../WEBUI_DESIGN.md) §8–11
+**14–15 December 2026** · Batch 1 committed to `main` as `4909bae` (from [7d99c0e](https://github.com/johnwatso/SwiftBot/tree/7d99c0e)); batch 2 follows it · Plan: [audit](README.md) · Rules: [WEBUI_DESIGN.md](../WEBUI_DESIGN.md) §8–11
 
 Status meanings: **Verified** means the rendered interface or interaction was checked in a browser and a regression test now covers it. **Partial** means the main defect is fixed and verified but part of the audit's treatment is still open (see Limitations). **Open** means not started. No issue is marked Verified on a source change alone.
 
@@ -68,7 +68,7 @@ Batch 2 compares `4909bae` (left) with the final state (right), for the pages it
 | **M4** Confirmation | **Verified** | Memory's armed second click, SwiftMesh's blue Forget dialog and the custom `confirmThen` now use `confirmDialog`/`confirmDestructive`. | `index.html`, `js/views/swiftmesh.js`, `js/components/dialogs.js` | `safety.test.cjs`; `gallery.test.cjs` (nested and standalone confirmation, refused write keeps error); `webui_unit_tests.mjs` bans armed buttons | |
 | **M5** Rhythm | **Verified** | Activity's 22px JS gap moved to `--page-section-gap`; the hub header reserves its first row so all five tabs share one height. Batch 2 measured every peer page: SwiftMesh had 26px after its summary (the shell's grid gap stacked on the summary margin), Commands used 22px between groups, and the hub used inline 24px margins (plus a 24px Events margin). All now use 16px (`--page-region-gap`) after a summary or filters and 20px (`--page-section-gap`) between sections, through the new `.page-section` primitive. | `css/design-system.css`, `css/components.css`, `css/base.css`, `js/views/activity.js`, `index.html` | `layout.test.cjs` M5 (hub header) and M5 rhythm (10 pages at 1440 and 390) | |
 | **M6** Gallery fidelity | **Verified** | The gallery uses the production ancestors, real `h1`, production dialogs, row menus, `switchRow`, `readNotice`, `.page-toolbar`, `.inline-result` and a refused standalone deletion. Light, Dark and System are explicit. | `../../../../Tools/AdminPreview/components.html` | `gallery.test.cjs` (21/19px title, menu bounds, axe ARIA rules, nested confirm keeps draft, refused confirm keeps error) | |
-| **M7** Tokens and literals | **Partial** | `--text-title` resolved to 21px and consumed; Game Tracker gap uses the token; dialog surfaces moved to theme scope, removing three `!important` blocks from `refinements.css`; literal validation colours replaced by `.inline-result`. Batch 2: status colours passed through `--brand`, `--notice` and `--ops-color` (log levels, run results, Game Tracker history, Sweep groups, Patchy failure) use `--status-*` tokens; feature and category tints are unchanged. `.ub-help` spacing and editor value columns became structural rules, and the Sweep bar width is a `--share` property. Inline `style=` fell from 270 to 227 across `index.html` and the JS views. | `css/*.css`, `index.html`, `js/views/*.js`, `js/components/dialogs.js` | `webui_unit_tests.mjs`; drift guard; editor value columns measured in five editors at both widths | Remaining literals are chart series, feature tints, wallpaper and preview values (which the audit keeps) plus historic px sizes and one-off inline styles. The guard stops growth; the rest is gradual debt. |
+| **M7** Tokens and literals | **Partial** | `--text-title` resolved to 21px and consumed; Game Tracker gap uses the token; dialog surfaces moved to theme scope, removing three `!important` blocks from `refinements.css`; literal validation colours replaced by `.inline-result`. Batch 2: status colours passed through `--brand`, `--notice` and `--ops-color` (log levels, run results, Game Tracker history, Sweep groups, Patchy failure) use `--status-*` tokens; feature and category tints are unchanged. `.ub-help` spacing and editor value columns became structural rules, and the Sweep bar width is a `--share` property. Inline `style=` fell from 270 to 227 across `index.html` and the JS views. Debt pass (2026-12-15): status text and glyphs (required mark, sign-in error, Patchy duplicate note, Activity levels, Analytics trends, Game Tracker warnings, Expressions glyphs) use `--status-*`; three hand-mixed one-offs removed; Welcome reuses `AUTO_TEMPLATE_TINTS`; 11 unused tokens removed; inline `style=` 188 → 174. | `css/*.css`, `index.html`, `js/views/*.js`, `js/components/dialogs.js` | `webui_unit_tests.mjs`; drift guard; editor value columns measured in five editors at both widths | Remaining literals are chart series, feature and category tints, wallpaper, artwork and preview values (kept by the audit), status *fills* (switches, dots, bars, live chip: bright in both themes by design; moving them to the tuned tokens would darken them in Light, a redesign), the legacy `--success`/`--error` pair that drives Overview's fills and text together, and `.badge.patchy-dup` (its colour is a control record, so the drift guard treats a change as a new variant). See the debt list below. |
 | **M8** Tab and choice semantics | **Verified** | Analytics period and series, Recordings and member layouts are `role="group"` with `aria-pressed` and roving keys (`bindChoiceKeys`). Expressions kind and scope tabs and Preferences radiogroups gained arrow, Home and End and names. Expressions now keeps its mounted tablists across renders, so the activated tab is the same node and keeps focus. | `index.html`, `js/utils.js`, `js/views/expressions.js`, `js/views/preferences.js` | `gallery.test.cjs` axe ARIA; `access.test.cjs` M8 (same node, focus, arrow keys, kind switch resets scope) | |
 | **M9** Label in name | **Verified** | Row edit buttons in Rules, Moderation, Welcome, Events, Announcer, Game Tracker, Patchy, Sweep and Lookup take their name from their visible title and summary instead of an `aria-label` that hid them. Voice members are named by their visible name and time, followed by a visually hidden ", actions". The launcher's visible label is "Jump to a section"; on phones it is visually hidden but still names the button, and ⌘K is exposed as `aria-keyshortcuts`. | `index.html`, `css/components.css`, `css/design-system.css` (`.visually-hidden`) | `access.test.cjs` M9 (axe `label-content-name-mismatch` on 19 views at 1440 and 390) and H5 (same rule in open editors) | VoiceOver and Voice Control not tested by hand. |
 | **M10** Target size | **Verified** | Expression checkboxes and Select all are 24×24 (the rule now outranks the 17px `#appShell` default, which had silently won). Overview's *View Activity* and *Explore Analytics*, *Reset to defaults*, and the template disclosure are at least 24px high. Switches measure 42×25. | `css/expressions.css`, `css/components.css`, `css/refinements.css` | `layout.test.cjs` M1 M10 (no control under 24px in any view at 1440 or 390; inline prose links excepted per WCAG 2.5.8) | |
@@ -76,7 +76,80 @@ Batch 2 compares `4909bae` (left) with the final state (right), for the pages it
 | **L1** Standby | **Verified** | Unchanged and read-only; checked in both appearances. | — | `gallery.test.cjs` L1 | Worker, offline and Primary-link variants not available in the fixture. |
 | **L2** Typography and glyphs | **Verified** | Game Tracker group heading uses the standard 13px `Title · Count` with no extra glyph. Every sidebar destination uses the same Lucide glyph as its page title. | `index.html`, `css/components.css` | `access.test.cjs` L2 L3; visual comparisons | |
 | **L3** Icons | **Verified** | Interface glyphs are Lucide: in-app ↗ and trailing → became a chevron, the phone menu ☰ became `menu`, step reorder ↑/↓ became `arrow-up`/`arrow-down`, and the condition remove × became `x`. The unused Tabler renderer is gone: `assets/tabler-icons.js`, its `AdminWebServer.swift` route, the fallback lookup and the dead `.tabler` rule. No HTML, JS, service worker, test or website loaded it. | `index.html`, `js/views/expressions.js`, `css/base.css`, `css/components.css`, `../../AdminWebServer.swift` | `access.test.cjs` L2 L3 (no text-glyph controls, no Tabler); icons checked rendered in the drawer, Overview and the rule editor; Xcode build and `AdminWebCopyTests` | |
-| **L4** Dead styles | **Verified** | Removed with no consumers in HTML, JS, Swift, the preview tools or website sources (including dynamic class construction): drawer header/footer, `.expr-item`, `.expr-actions`, `.expr-count`, `.expr-menu*`, `.gt-game-*`, `.media-filter*`, `.auto-icon-btn`, `.auto-toolbar`, `.cv-usage-*`, `.mesh-pair-*`, `.an-hours*`, `.mesh-ok`/`.mesh-bad`. | `css/base.css`, `css/components.css`, `css/expressions.css`, `css/refinements.css` | full browser suite and visual comparisons | The tracked duplicate `standby 2.html` was left untouched. It looks accidental; confirm before deleting it. |
+| **L4** Dead styles | **Verified** | Removed with no consumers in HTML, JS, Swift, the preview tools or website sources (including dynamic class construction): drawer header/footer, `.expr-item`, `.expr-actions`, `.expr-count`, `.expr-menu*`, `.gt-game-*`, `.media-filter*`, `.auto-icon-btn`, `.auto-toolbar`, `.cv-usage-*`, `.mesh-pair-*`, `.an-hours*`, `.mesh-ok`/`.mesh-bad`. | `css/base.css`, `css/components.css`, `css/expressions.css`, `css/refinements.css` | full browser suite and visual comparisons | `standby 2.html` was confirmed an older copy (no `design-system.css`, different surfaces) with no reference in Swift, packaging, tests or tools, and removed in the 2026-12-15 pass. |
+
+## Architecture and debt pass (2026-12-15)
+
+A focused second pass on top of the remediated baseline (`b76749a`). Not a redesign: the only intended visual change is M7's status text. Committed to `main` locally; **not pushed**.
+
+### Commits
+
+| Commit | Change | Visible change |
+|---|---|---|
+| `d833142` | `visual.cjs` captures every feature page, its editor and member home (120 captures) | — |
+| `e09a81c` | Removed `standby 2.html` (L4) | — |
+| `153af06` | Removed 30 unreferenced top-level JS declarations, 120 unconsumed CSS classes (196 selectors, 171 rules), 5 unused or shadowed keyframes, 11 unread tokens | none (120/120 identical) |
+| `f706e5b` | Captures wait for on-screen images, so identical revisions compare identical | — |
+| `aad4f5b` | Announcer text channels use the shared channel picker; the shared picker gains a `.tertiary-action` *Show more* outside the listbox, arrow-key loading, *Already selected*; Recordings *View all* is a plain `.tertiary-action` with a chevron (L3) | open picker footer; *View all* no longer accent |
+| `e3efaa9` | Ten GET loaders use `SwiftBotAPI.getJSON`; error codes stay on `err.code`; one `requestErrorBody` replaces nine copies of `JSON.parse(error.message)` | none |
+| `08f0d1e` | The page's `postJSON` delegates to `SwiftBotAPI.postJSON` | refused writes show the caller's message instead of raw JSON |
+| `2e3bf93` | M7 status text and glyphs on `--status-*` | 11 captures: Activity and Analytics (both themes), Expressions (Light) |
+| `26fbfb7` | Overview's three timers registered with `SwiftBotLifecycle` | none |
+| `c562669` | Channel/role picker moved to `js/components/discord-picker.js` | none |
+| `51ad3fb` | Sweep's eight layout `style=` became dialog-scoped rules (computed styles measured identical) | none |
+| `b3e5e49` | Picker test: pointer moved off the list before key checks (hover race) | — |
+| `ebdec4d` | Sweep moved verbatim to `js/views/sweep.js` | none |
+| `ab452c1` | Rule follow-up dialog no longer leaks a listener onto `#modalBody`; contract test forbids it and its negative checks read every module | none |
+
+### Source metrics
+
+Measured with an AST/PostCSS script over `Sources/SwiftBot/Resources/admin` before (`b76749a`) and after (`ab452c1`).
+
+| Measure | Before | After |
+|---|---|---|
+| Admin source lines (all files) | 25,904 | 24,355 |
+| `index.html` lines / inline script lines | 13,921 / 13,255 | 12,563 / 11,895 |
+| Inline-script top-level functions / bindings | 386 / 133 | 349 / 116 |
+| CSS rules / declarations | 2,303 / 8,345 | 2,125 / 7,673 |
+| CSS hex / rgb() literals | 408 / 441 | 376 / 361 |
+| CSS `!important` | 29 | 25 |
+| `base.css` lines | 4,326 | 3,363 |
+| Inline `style=` (all sources) | 188 | 174 |
+| Raw `fetch(` calls | 51 | 40 |
+| `SwiftBotAPI` calls | 10 | 21 |
+| Page-wide `setInterval` | 7 | 4 |
+| `SwiftBotLifecycle` registrations | 7 | 12 |
+| Selectors defined in more than one stylesheet | 64 | 62 |
+| Functions over 100 lines | 36 | 35 |
+| JS modules | 13 | 15 (`components/discord-picker.js`, `views/sweep.js`) |
+
+### How removals were verified
+
+Every removed declaration, class, keyframe and token was searched for in every HTML, JS, CSS and Swift file, the preview tools, the gallery and the tests, including dynamic class building (`'prefix-' + x`, template literals) and string lookups; the page has no `window[name]` or `eval`. Selectors were removed only where every member of the list was dead; see the debt list for the exceptions. Moves were checked line for line (removed lines equal the module body).
+
+### Validation
+
+- `node --test Tools/AdminPreview/webui_unit_tests.mjs`: 9 tests, 0 failures (contract tests and drift guard)
+- `npm test` in `Tools/AdminPreview/regression`, Chrome and WebKit: 28 tests, 0 failures (new: `pickers.test.cjs`, `lifecycle.test.cjs`)
+- `node drift.cjs b76749a`: no new drift across the pass
+- `xcodebuild … -only-testing:SwiftBotTests/AdminWebCopyTests -only-testing:SwiftBotTests/ExpressionUsageStoreTests -only-testing:SwiftBotTests/SidebarLayoutTests`: 21 tests, 0 failures
+- `visual.cjs`, 120 captures (every page, editor, member home, Light and Dark, 1440 and 390) against `b76749a`: 109 identical; the 11 that differ are the reviewed M7 changes
+- No authentication, permission, role or backend code changed. Every fixture write was intercepted locally.
+
+### Remaining debt
+
+| Item | Why it remains | Further work justified? |
+|---|---|---|
+| `index.html` still holds about 11,900 lines of controllers (Recordings, Game Tracker, Automations editor, Patchy, Lookup, Announcer, Welcome, Analytics/Rewind, Settings, member home, shell) | Each move needs its layout `style=` converted first (Game Tracker 8, Automations editor 13, Lookup 7, Announcer 5, Patchy 3, Welcome 2) and its source assertions repointed. Sweep and the picker show the method (`WEBUI_DESIGN.md` §10). | Yes, one view per change when that view is next edited; Patchy and Welcome are cheapest. |
+| Oversized functions: `renderRecordingsView` (432 lines), `selectView` (319), `renderGameTrackerView` (292), `renderWikiSourceEditor` (207), `attachRecordingPlayer` (206), `renderAnnouncerEditor` (206) | Splitting them without a behaviour test per branch risks regressions for little gain; they are long rather than tangled. | Only alongside feature work in those views. |
+| Five CSS selector lists still name a dead class (`.event-title strong, .event-user`; `.event-title code, .event-command`; the `.label`/`.stat-card h3` list; two `.analytics-pulse.glass` lists) and one `:is()` list naming `.settings-panel`/`.analytics-panel` | Narrowing a list changes the drift guard's record key, so the guard reports the narrower list as a new control or colour record. Removing them needs an `exceptions.json` entry or a guard that treats pure removals of list members as safe. | Yes, small: decide whether the guard should ignore narrowed lists (it currently errs on the safe side). |
+| Sweep digest line breaks collapse | The digest asked for `white-space: pre-wrap`, but `.sweep-wrap { white-space: normal !important }` always won. Kept as rendered. | Needs a product decision: show the digest's line breaks? |
+| `--success` / `--error` legacy tokens (`#34c759`, `#ff3b30`, no Light values) | They colour Overview's status fills and some text together; aliasing them to `--status-*` would darken Overview's dots and tiles in Light. | Yes, with a design review of Overview in Light. |
+| Status fills (switch on, dots, expression bars, live chip, sign-in online dot) use bright literals | Intentional brightness in both themes; tokens are tuned for text. | Only if a fill token is designed. |
+| `.badge.patchy-dup` colour literal | A colour change on a `.badge` selector is a control record to the drift guard. | Low value. |
+| Recordings comments use their own fetch with status-specific wording | Deliberate 401/403 messages; `SwiftBotAPI` errors carry `status`, so it could move later. | Low value. |
+| `SwiftBotAPI.setUnauthorizedHandler` is never called | 401s are handled by the page's `window.fetch` wrapper; the hook is unit-tested and harmless. | No. |
+| Dialog CSS overrides: 41 selectors shared by `base.css` and `components.css`, 10 by `refinements.css` and an owner sheet | Moving a rule between files creates new drift records; consolidation is safe only by deletion, after a per-selector visual check. | Gradual, when a component is next changed. |
 
 ## Enforcement (audit §Enforcement 1–6)
 

@@ -237,22 +237,28 @@ Sources/SwiftBot/Resources/admin/
 │   └── expressions.css          # Expressions hub layout, table, waveform and Swap dialog
 ├── js/
 │   ├── state.js                 # Controlled application state store (SwiftBotStore) & stale-response sequence tokens
-│   ├── api.js                   # Shared API layer (SwiftBotAPI): safe JSON parsing, 401 hook, no mutation retries
+│   ├── api.js                   # Shared API layer (SwiftBotAPI getJSON/postJSON, requestErrorBody/Text): safe JSON parsing,
+│   │                            #   human-readable errors (codes on err.code), no mutation retries
 │   ├── lifecycle.js             # Feature view lifecycle manager (SwiftBotLifecycle): activate/deactivate & timer cleanup
 │   ├── utils.js                 # Formatting, media URLs, save status, readNotice(), readWithNotice(), switchRow(), bindChoiceKeys()
 │   ├── status.js                # Six-state operational status taxonomy & Overview health labels
 │   ├── components/
 │   │   ├── dialogs.js           # showModal, confirmDialog, confirmDestructive, trapFocus, bindActionPopover
 │   │   ├── feature-icons.js     # Feature glyphs and gradients shared by sidebar, headers and palette
-│   │   └── palette.js           # Command Palette (⌘K / Ctrl+K): contained focus, Escape, focus return
+│   │   ├── palette.js           # Command Palette (⌘K / Ctrl+K): contained focus, Escape, focus return
+│   │   └── discord-picker.js    # Type-ahead for every <select data-channel-picker|data-role-picker>: chips, Show more
 │   └── views/
 │       ├── automations-hub.js   # Consolidated Automations hub (All | Rules | Moderation | Welcome Flow | Events)
 │       ├── activity.js          # Unified Activity feed, filters, search, export, and lifecycle-managed refresh
 │       ├── expressions.js       # Emojis & Soundboard: server, Vault, Collections, bulk actions, Swap
 │       ├── swiftmesh.js         # SwiftMesh cluster map, nodes, Ruru ownership, handover test, lifecycle polling
-│       └── preferences.js       # User Preferences (theme, wallpaper, accent, density, motion, passkeys)
+│       ├── preferences.js       # User Preferences (theme, wallpaper, accent, density, motion, passkeys)
+│       └── sweep.js             # Sweep rules, suggestions, rule editor and run reports
 └── assets/                      # Static icons, Lucide, HLS.js, node-role.js
 ```
+
+### Moving code out of `index.html`
+Feature controllers move from the inline script into classic scripts under `js/views/` or `js/components/`, loaded before the inline script. Top-level declarations stay global, so callers are unchanged; a module may use index.html helpers (`escapeHTML`, `showModal`, `postJSON`, the feature's data) only inside functions, never while it loads. Move code verbatim in its own commit (removed and added lines should match), after converting any layout `style=` in it to feature rules in its stylesheet, since the drift guard counts inline styles per file. Add the module to `AdminWebCopyTests`' bundled list and point source assertions at the module. Sweep (`js/views/sweep.js`) and the channel picker (`js/components/discord-picker.js`) were moved this way.
 
 ### Resource Serving & Security
 - `AdminWebServer.swift` serves `/css/<name>.css`, `/js/<name>.js`, `/js/components/<name>.js`, and `/js/views/<name>.js` via strict filename allowlist regexes (`^[a-z0-9-]+\\.(css|js)$`), rejecting path traversal (`..`, `/`), with explicit UTF-8 MIME types and `Cache-Control: no-cache` so app updates never serve stale assets.
@@ -261,8 +267,8 @@ Sources/SwiftBot/Resources/admin/
 
 ### Worked Example: Adding or Modifying a Feature View
 1. **Locate the module:** Edit an existing view in `Resources/admin/js/views/<feature>.js` (or create a new `js/views/<feature>.js` and register `<script src="/js/views/<feature>.js"></script>` in `index.html`).
-2. **State & API:** Keep feature-specific state private inside the module. Use `SwiftBotAPI.getJSON(url, { channel: '<feature>' })` to prevent stale out-of-order responses, and `SwiftBotAPI.postJSON(...)` for mutations (never auto-retry mutations). Show save confirmation via `showSaveStatus('saved', 'Saved')` only after backend confirmation.
-3. **Lifecycle:** Register cleanup hooks with `SwiftBotLifecycle.registerView('<feature>', { deactivate() { ... } })` and use `SwiftBotLifecycle.setViewInterval` / `setViewTimeout` so timers stop automatically when navigating away.
+2. **State & API:** Keep feature-specific state private inside the module. Read with `SwiftBotAPI.getJSON(url, { channel: '<feature>', fallbackError: '<Feature> unavailable' })`; the channel discards stale out-of-order responses (a stale result rejects with `err.stale`, which callers ignore). Write with the page's `postJSON(path, body)`, which delegates to `SwiftBotAPI.postJSON` with the session's CSRF token and never retries. A failed request's `message` is the server's human message or empty, so write `error.message || 'Could not save X.'`; read machine codes with `requestErrorBody(error)?.error` and prefer `requestErrorText(error, fallback)` for display. Show save confirmation via `showSaveStatus('saved', 'Saved')` only after backend confirmation.
+3. **Lifecycle:** Register cleanup hooks with `SwiftBotLifecycle.registerView('<feature>', { activate() { ... }, deactivate() { ... } })` and use `SwiftBotLifecycle.setViewInterval` / `setViewTimeout` so timers stop automatically when navigating away. `activate` runs again when the same view is chosen again, so call `clearViewTimers('<feature>')` first (Overview and Activity do). Never add listeners to persistent nodes such as `#modalBody` from code that runs on every open; listen on the content you render.
 4. **UI & Status:** Reuse `operationalStatusBadge(...)`, `showModal(...)`, `confirmDestructive(...)`, `switchRow(...)`, `readNotice(...)`, `bindActionPopover(...)` and `.scope-pill`. Put feature layout in the feature's existing stylesheet (`components.css` or `expressions.css`), shared values and primitives only in `design-system.css`. Never add inline `<style>` blocks, a new stylesheet, or `!important` (see §11).
 5. **Verify:** Run `node --test Tools/AdminPreview/webui_unit_tests.mjs` (includes the drift guard), the browser suite in `Tools/AdminPreview/regression` (`npm test`), `xcodebuild test -only-testing:SwiftBotTests/AdminWebCopyTests` (asserts `Bundle.main` resource packaging), and inspect desktop + mobile + Standby via `node Tools/AdminPreview/server.js`. For shared changes, capture before and after screenshots (§11).
 
