@@ -170,7 +170,7 @@
   <section class="ub-group-card glass">
     <div class="gallery-section-head" style="padding-top:14px">
       <h2>6. Grouped List Rows &amp; Data Table</h2>
-      <span>Active row · WCAG-AA disabled row · Data table</span>
+      <span>Active row · WCAG-AA disabled row · Failed row · Data table</span>
     </div>
     <div class="ub-list glass" id="sampleRows">
     <div class="ub-item">
@@ -193,6 +193,16 @@
         </span>
       </button>
       <label class="switch"><input type="checkbox" aria-label="Enable sleepy react"><span class="switch-track"><span class="switch-knob"></span></span></label>
+    </div>
+    </div>
+    <div class="ub-list glass" id="sampleFailedRow">
+    <div class="ub-item is-failed">
+      <span class="ub-item-icon" style="--brand:#8e8e93"><i data-lucide="terminal"></i></span>
+      <span class="ub-item-text">
+        <span class="ub-item-title">/image a cat in a spacesuit</span>
+        <span class="ub-item-sub">Failed row: the title turns red and a text label still says what happened</span>
+      </span>
+      <span class="ub-item-status-text">Failed</span>
     </div>
     </div>
     <div id="sampleFailure"></div>

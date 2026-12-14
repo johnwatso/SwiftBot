@@ -1505,7 +1505,6 @@
     }
 
     .event-item.ok .event-title { color: rgba(227, 240, 255, 0.96); }
-    .event-item.error .event-title { color: var(--status-failed); }
 
     .placeholder {
       color: var(--muted);
@@ -2193,6 +2192,7 @@
       color: var(--cv-text-body);
       line-height: 1.35;
     }
+    #appShell .event-list .event-item.error .event-title { color: var(--status-failed); }
     #appShell .event-list .event-title strong {
       color: rgb(96, 165, 250);
       font-weight: 700;

@@ -123,7 +123,7 @@
         const [icon, color] = ACTIVITY_CATEGORIES[e.category] || ACTIVITY_CATEGORIES.system;
         const clock = new Date(e.time).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' });
         return `
-          <div class="ub-item activity-row is-${e.level}">
+          <div class="ub-item activity-row is-${e.level}${e.kind === 'command' && e.level === 'error' ? ' is-failed' : ''}">
             <span class="ub-item-icon" style="--brand:${color};"><i class="lucide" data-lucide="${icon}"></i></span>
             <span class="ub-item-text">
               <span class="ub-item-title">${(() => {

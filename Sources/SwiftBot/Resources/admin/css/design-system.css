@@ -960,6 +960,11 @@ select:not([multiple], [size]) {
   color: var(--off-sub);
 }
 
+/* Failed row: the title reads in the readable failed colour. Keep a text label (Error, Failed) beside it. */
+.ub-item.is-failed .ub-item-title {
+  color: var(--status-failed);
+}
+
 /* Empty state with optional icon, actions, or suggestions */
 .ub-empty,
 #appShell .ub-empty {

@@ -73,3 +73,27 @@ test('H8 accent text is readable with every accent in light and dark', async t =
     }
   }
 });
+
+// A failed command reads red in Activity; other errors and successful commands don't.
+test('Failed commands read red in Activity in light and dark', async t => {
+  const { open } = await fixture(t);
+  for (const theme of ['light', 'dark']) {
+    const p = await open(1440, theme);
+    await p.goto('/#activity');
+    await p.locator('.activity-row').first().waitFor();
+    const rows = await p.evaluate(() => {
+      const failed = getComputedStyle(document.body).getPropertyValue('--status-failed').trim();
+      const ctx = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d');
+      const rgb = c => { ctx.fillStyle = c; return ctx.fillStyle; };
+      return [...document.querySelectorAll('.activity-row')].map(r => ({
+        failed: r.classList.contains('is-failed'),
+        error: r.classList.contains('is-error'),
+        red: rgb(getComputedStyle(r.querySelector('.ub-item-title')).color) === rgb(failed)
+      }));
+    });
+    assert.ok(rows.some(r => r.failed), `${theme}: fixture has a failed command`);
+    assert.ok(rows.some(r => r.error && !r.failed), `${theme}: fixture has an error that is not a command`);
+    for (const r of rows) assert.equal(r.red, r.failed, `${theme} ${JSON.stringify(r)}`);
+    await p.close();
+  }
+});
