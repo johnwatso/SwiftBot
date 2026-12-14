@@ -50,10 +50,6 @@ function syncAutomationsHubShell(activeTab) {
   }
 }
 
-function setAutomationsHubMode(mode) {
-  syncAutomationsHubShell(mode === 'all' ? 'all' : 'rules');
-}
-
 async function renderAutomationsAllTab() {
   const panel = document.getElementById('automationsAllPanel');
   if (!panel) return;

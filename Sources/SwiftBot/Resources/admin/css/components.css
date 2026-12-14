@@ -1,15 +1,6 @@
     #appShell input[type="checkbox"]:not(.switch input) { width: 17px; height: 17px; }
 
     /* Command catalog: one card, hairline-divided rows. */
-    #appShell .commands-catalog { padding: 6px 20px; }
-    #appShell .commands-catalog .command-row {
-      background: transparent;
-      border: 0;
-      border-radius: 0;
-      margin: 0;
-      padding: 14px 0;
-    }
-    #appShell .commands-catalog .command-row + .command-row { border-top: 1px solid var(--ub-divider); }
     #appShell .command-name { font-size: 15px; font-weight: 650; }
     #appShell .command-usage {
       display: inline-block;
@@ -291,10 +282,8 @@
     .ub-row-icon svg { width: 16px; height: 16px; }
     .ub-row-chevron { width: 16px; height: 16px; color: var(--muted); flex: 0 0 auto; }
     .tz-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; }
-    #appShell .analytics-single { grid-template-columns: minmax(0, 1fr) !important; }
 
     .ub-row-actions { justify-content: flex-end; }
-    .mesh-join-actions { display: flex; gap: 8px; flex: 0 0 auto; }
     #appShell #swiftmeshPanels { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--page-section-gap); }
     .mesh-notice {
       display: flex; align-items: center; gap: 14px; padding: 14px 18px; border-radius: 16px;
@@ -357,7 +346,6 @@
 
 
     /* ---- Expressions Hub (Emojis & Soundboard) ---- */
-    #appShell #expressionsBody { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
     .expr-guild-select { width: auto; min-width: 150px; }
     .expr-thumb {
       width: 36px; height: 36px; border-radius: 10px; flex: 0 0 auto;
@@ -462,7 +450,6 @@
       .ub-row:has(.prefs-seg) .ub-row-text, .ub-row:has(.prefs-accents) .ub-row-text { flex-basis: 100%; }
       .prefs-wallpapers { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
     }
-    .prefs-avatar { width: 40px; height: 40px; border-radius: 12px; object-fit: cover; flex: 0 0 auto; }
     .prefs-control { width: 160px; flex: 0 0 auto; }
     input[type="range"].prefs-control { accent-color: #2f7cf6; }
 
@@ -828,12 +815,6 @@
     }
     @media (prefers-reduced-motion: reduce) { .rs-card, .rs-content, .rs-overlay { animation: none; } .rs-progress span.is-now::after { animation: none; transform: scaleX(1); } }
     /* Welcome Flow */
-    .wf-step-icon { position: relative; }
-    .wf-step-number {
-      position: absolute; right: -5px; bottom: -5px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 999px;
-      font-size: 10px; font-weight: 700; line-height: 16px; text-align: center; color: #fff; background: var(--brand);
-      box-shadow: 0 0 0 2px var(--panel, #fff);
-    }
     .wf-tokens { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 8px 0 4px; font-size: 12px; color: var(--muted); }
     .wf-token { cursor: pointer; }
     .wf-token:hover { color: var(--text); border-color: var(--accent, #0a84ff); }
@@ -909,7 +890,6 @@
     .sweep-fact svg { width: 13px; height: 13px; }
     .sweep-fact.is-impact { color: var(--text); font-weight: 600; }
     .sweep-suggestion-actions { display: flex; align-items: center; gap: 8px; justify-content: flex-end; }
-    .sweep-suggestion-actions .sweep-dismiss { margin-right: auto; margin-left: 38px; }
     .sweep-wrap { white-space: normal !important; }
     .sweep-task { padding: 12px; border-radius: 12px; background: var(--ub-fill); margin-bottom: 10px; }
     .sweep-task-head { display: flex; align-items: center; gap: 10px; }
@@ -921,11 +901,8 @@
     .sweep-segment-option input { position: absolute; opacity: 0; pointer-events: none; }
     .sweep-segment-option input:focus-visible + span { outline: 2px solid var(--ub-focus); }
     .sweep-inline { display: flex; gap: 8px; }
-    .sweep-report-stats { grid-template-columns: repeat(4, minmax(0, 1fr)) !important; }
     @media (max-width: 640px) {
       .sweep-suggestion-facts { padding-left: 0; }
-      .sweep-suggestion-actions .sweep-dismiss { margin-left: 0; }
-      .sweep-report-stats { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
     }
 
     /* Empty and placeholder states read as quiet, centered notes. */
@@ -1275,16 +1252,12 @@
       .media-watch-main .clip-game-name { font-size: 19px; }
     }
     .media-tools { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
-    .media-tools .settings-panel { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
     .media-tools .panel-title { margin-bottom: 2px; }
     .media-field { display: flex; flex-direction: column; gap: 6px; }
     .media-field-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
     .media-field-row .segmented { display: flex; }
     .media-field-row .segmented button { flex: 1; }
     .media-tool-actions { display: flex; justify-content: flex-end; margin-top: 2px; }
-    #mediaPanels .timeline-card { background: var(--ub-fill); border-color: var(--ub-stroke); }
-    #mediaPanels .timeline-track { background: var(--ub-fill); }
-    #mediaPanels .timeline-actions { justify-content: flex-start; }
     .media-job { gap: 12px; padding: 12px 0; }
     .media-job .ops-dot { width: 8px; height: 8px; flex: none; }
     @media (max-width: 880px) {
@@ -1412,11 +1385,9 @@
 
     #appShell .glass,
     #appShell .stat-card,
-    #appShell .settings-panel,
     #appShell .diagnostics-panel,
     #appShell .overview-panel,
-    #appShell .detail-card,
-    #appShell .analytics-panel {
+    #appShell .detail-card {
       border-radius: var(--panel-radius);
       backdrop-filter: blur(16px) saturate(125%);
       -webkit-backdrop-filter: blur(16px) saturate(125%);
@@ -1425,7 +1396,6 @@
     #appShell .stat-card:hover,
     #appShell .diagnostics-panel:hover,
     #appShell .overview-panel:hover { transform: none; }
-    #appShell .settings-panel,
     #appShell .detail-card { padding: 14px 16px; }
     #appShell .diagnostics-panel { padding: 14px 16px; }
     #appShell .panel-title {
@@ -1596,9 +1566,7 @@
       --dlg-card-border: rgba(255, 255, 255, 0.08);
       --dlg-card-shadow: none;
       --dlg-control-bg: rgba(255, 255, 255, 0.06);
-      --dlg-control-bg-hover: rgba(255, 255, 255, 0.08);
       --dlg-control-border: rgba(255, 255, 255, 0.10);
-      --dlg-control-border-hover: rgba(255, 255, 255, 0.20);
       --dlg-popover-bg: #2a2b31;
       --dlg-btn-bg: rgba(255, 255, 255, 0.08);
       --dlg-btn-bg-hover: rgba(255, 255, 255, 0.13);
@@ -1635,9 +1603,7 @@
       --dlg-card-border: rgba(0, 0, 0, 0.08);
       --dlg-card-shadow: 0 1px 2px rgba(20, 24, 40, 0.05);
       --dlg-control-bg: #ffffff;
-      --dlg-control-bg-hover: #ffffff;
       --dlg-control-border: rgba(0, 0, 0, 0.11);
-      --dlg-control-border-hover: rgba(0, 0, 0, 0.22);
       --dlg-popover-bg: #ffffff;
       --dlg-btn-bg: rgba(0, 0, 0, 0.05);
       --dlg-btn-bg-hover: rgba(0, 0, 0, 0.085);
@@ -1662,9 +1628,7 @@
         --dlg-card-border: rgba(0, 0, 0, 0.08);
         --dlg-card-shadow: 0 1px 2px rgba(20, 24, 40, 0.05);
         --dlg-control-bg: #ffffff;
-        --dlg-control-bg-hover: #ffffff;
         --dlg-control-border: rgba(0, 0, 0, 0.11);
-        --dlg-control-border-hover: rgba(0, 0, 0, 0.22);
         --dlg-popover-bg: #ffffff;
         --dlg-btn-bg: rgba(0, 0, 0, 0.05);
         --dlg-btn-bg-hover: rgba(0, 0, 0, 0.085);

@@ -210,15 +210,6 @@
       }
     }
 
-    function meshRuntimeTone(mode, nodes) {
-      if (String(mode || '').toLowerCase() === 'standalone') return 'var(--muted)';
-      const statuses = (nodes || []).map(node => String(node.status || '').toLowerCase());
-      if (!statuses.length) return 'var(--error)';
-      if (statuses.some(status => status === 'disconnected')) return 'var(--error)';
-      if (statuses.some(status => status === 'degraded')) return '#ff9500';
-      return 'var(--success)';
-    }
-
     function meshAverageLatency(nodes) {
       const samples = (nodes || [])
         .map(node => node.latencyMs)
@@ -228,13 +219,6 @@
       const min = Math.round(Math.min(...samples));
       const max = Math.round(Math.max(...samples));
       return { value: `${avg} ms`, subtitle: `min ${min} · max ${max} ms` };
-    }
-
-    function meshHealthySummary(nodes) {
-      const total = (nodes || []).length;
-      if (!total) return 'No nodes';
-      const healthy = nodes.filter(node => String(node.status || '').toLowerCase() === 'healthy').length;
-      return `${healthy}/${total} healthy`;
     }
 
     function meshNodeRoleLabel(role) {
@@ -301,12 +285,6 @@
       const gb = Number(bytes || 0) / 1073741824;
       return gb >= 1 ? `${Math.round(gb)} GB` : '';
     }
-
-    const MESH_MODES = {
-      Standalone: { title: 'Standalone', icon: 'circle', desc: 'This Mac runs SwiftBot on its own.' },
-      Leader: { title: 'Primary', icon: 'crown', desc: 'Runs the bot. Other Macs can stand by as a Fail Over or take shared work.' },
-      Standby: { title: 'Fail Over', icon: 'shield', desc: 'Stays in sync with a Primary and takes over if it goes quiet.' }
-    };
 
     function startSwiftMeshPolling() {
       clearInterval(swiftMeshPollTimer);

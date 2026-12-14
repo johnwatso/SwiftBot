@@ -951,7 +951,6 @@
     let dashboardSettings = null;
     let dashboardConfig = null;
     let commandsCatalog = null;
-    let actionsData = null;
     let patchyData = null;
     let wikiBridgeData = null;
     let aiBotsData = null;
@@ -1336,7 +1335,6 @@
     let announcerData = null;
     let mediaExportStatus = null;
     let mediaExportJobs = [];
-    let selectedActionRuleID = null;
     let selectedMediaItemID = null;
     let mediaViewMode = 'library';
     // 'recent' (clips by day) or 'games' (poster wall, then one game's clips).
@@ -1345,24 +1343,6 @@
     })();
     const activeMediaPlayback = { sessionID: '', itemID: '', started: false, completed: false, lastSentSeconds: 0 };
     let mediaFilterState = { source: '', dateRange: 'all', game: '', person: '', page: 1, pageSize: 24 };
-    let mediaExportState = {
-      secondaryID: '',
-      clipStart: '',
-      clipEnd: '',
-      clipStartSeconds: null,
-      clipEndSeconds: null,
-      clipName: '',
-      multiStart: '',
-      multiEnd: '',
-      multiStartSeconds: null,
-      multiEndSeconds: null,
-      multiName: '',
-      layout: 'stacked',
-      audio: 'primary',
-      playbackQuality: 'auto'
-    };
-    let actionSaveTimer = null;
-    let actionsStaticBound = false;
     let isOverviewEditing = false;
     let draggingOverviewPanelID = null;
     let overviewLayout = {
@@ -1370,21 +1350,6 @@
       cardsHidden: [],
       panelsOrder: ['voice', 'commands'],
       panelsHidden: []
-    };
-    // Server-driven metadata from /api/actions - provides all block types, fields, and variables
-    let builderMetadata = null;
-
-    // Legacy metadata fallbacks (deprecated - use builderMetadata instead)
-    const actionConditionMeta = {
-      'Server Is': { icon: 'server', desc: 'Match events from one specific server.' },
-      'Voice Channel Is': { icon: 'mic', desc: 'Run only when users join a selected channel.' },
-      'Username Contains': { icon: 'search', desc: 'Filter by usernames containing text.' },
-      'Duration In Channel': { icon: 'clock', desc: 'Require a minimum voice duration.' }
-    };
-    const actionTypeMeta = {
-      'Send Message': { icon: 'send', desc: 'Post a message to a channel in Discord.' },
-      'Add Log Entry': { icon: 'clipboard-list', desc: 'Write a custom line to the command log.' },
-      'Set Bot Status': { icon: 'zap', desc: 'Change the bot presence status text.' }
     };
 
     // Get Lucide icon for SF Symbol name (best-effort mapping)
@@ -2932,10 +2897,6 @@
       });
     }
 
-    function commandBadge(label, extraClass = '') {
-      return `<span class="badge ${extraClass}">${label}</span>`;
-    }
-
     // Web icons per command; categories come from SlashCommandGroup in Swift.
     const COMMAND_ICONS = {
       help: 'circle-help', ping: 'radio', roll: 'dices', '8ball': 'circle-dot', poll: 'chart-bar', userinfo: 'circle-user',
@@ -3145,28 +3106,6 @@
       };
     }
 
-    function analyticsToneClass(tone) {
-      const allowed = new Set(['healthy', 'warning', 'danger', 'automation', 'usage']);
-      return allowed.has(tone) ? `tone-${tone}` : 'tone-usage';
-    }
-
-    function analyticsIcon(category) {
-      // Map analytics categories to lucide icons. Previously this returned
-      // bare Material Symbols names (e.g. "graphic_eq") which rendered as
-      // plain text since Material Symbols isn't loaded.
-      const lucideName = (() => {
-        switch ((category || '').toLowerCase()) {
-          case 'voice': return 'audio-waveform';
-          case 'command': return 'terminal';
-          case 'gateway': return 'wifi';
-          case 'automation': return 'sparkles';
-          case 'health': return 'heart-pulse';
-          default: return 'circle-dot';
-        }
-      })();
-      return `<i class="lucide" data-lucide="${lucideName}"></i>`;
-    }
-
     // The one "time ago" format used across the WebUI. Empty for missing or
     // invalid values so callers can supply their own "Never".
     function relativeTime(value) {
@@ -3189,64 +3128,6 @@
     function timeAgoHTML(value, fallback = 'Never') {
       const text = relativeTime(value);
       return text ? `<span title="${escapeHTML(formatTime(value))}">${escapeHTML(text)}</span>` : escapeHTML(fallback);
-    }
-
-    function smoothLinePath(points) {
-      if (!points.length) return '';
-      if (points.length === 1) return `M ${points[0].x} ${points[0].y}`;
-      let path = `M ${points[0].x} ${points[0].y}`;
-      for (let index = 0; index < points.length - 1; index += 1) {
-        const current = points[index];
-        const next = points[index + 1];
-        const controlX = current.x + ((next.x - current.x) * 0.5);
-        path += ` C ${controlX} ${current.y}, ${controlX} ${next.y}, ${next.x} ${next.y}`;
-      }
-      return path;
-    }
-
-    function renderAnalyticsLineChart(days) {
-      if (!days.length) {
-        return `<div class="placeholder">No voice sessions recorded yet.</div>`;
-      }
-
-      const width = 700;
-      const height = 180;
-      const inset = { top: 16, right: 22, bottom: 30, left: 24 };
-      const plotWidth = width - inset.left - inset.right;
-      const plotHeight = height - inset.top - inset.bottom;
-      const maxCount = Math.max(1, ...days.map(item => item.count || 0));
-      const denominator = Math.max(1, days.length - 1);
-      const points = days.map((item, index) => {
-        const x = inset.left + (plotWidth * (index / denominator));
-        const y = inset.top + plotHeight - (((item.count || 0) / maxCount) * plotHeight);
-        return { x: Number(x.toFixed(2)), y: Number(y.toFixed(2)), count: item.count || 0 };
-      });
-      const linePath = smoothLinePath(points);
-      const areaPath = `${linePath} L ${points[points.length - 1].x} ${height - inset.bottom} L ${points[0].x} ${height - inset.bottom} Z`;
-      const gridLines = [0.25, 0.5, 0.75].map(ratio => {
-        const y = inset.top + plotHeight * ratio;
-        return `<line x1="${inset.left}" y1="${y}" x2="${width - inset.right}" y2="${y}" stroke="rgba(255,255,255,0.08)" stroke-width="1" />`;
-      }).join('');
-      const markers = points.map(point => `
-        <circle cx="${point.x}" cy="${point.y}" r="${point.count === maxCount ? 4 : 3}" fill="rgba(113, 203, 255, 0.96)" stroke="rgba(255,255,255,0.72)" stroke-width="1" />
-      `).join('');
-      const labels = days.map(item => `<span class="analytics-axis-label">${item.label}</span>`).join('');
-
-      return `
-        <svg class="analytics-line-svg" viewBox="0 0 ${width} ${height}" preserveAspectRatio="none" role="img" aria-label="Voice sessions over the last seven days">
-          <defs>
-            <linearGradient id="analyticsLineFill" x1="0" x2="0" y1="0" y2="1">
-              <stop offset="0%" stop-color="rgba(93, 186, 255, 0.28)" />
-              <stop offset="100%" stop-color="rgba(93, 186, 255, 0.02)" />
-            </linearGradient>
-          </defs>
-          ${gridLines}
-          <path d="${areaPath}" fill="url(#analyticsLineFill)" />
-          <path d="${linePath}" fill="none" stroke="rgba(111, 204, 255, 0.95)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
-          ${markers}
-        </svg>
-        <div class="analytics-axis-labels">${labels}</div>
-      `;
     }
 
     // Round axis maximum and step: 0, 10, 20, 30 rather than 0, 9.5, 19…
@@ -5552,45 +5433,6 @@
       return '';
     }
 
-    function bindAutomationFilterFieldEvents(ctx) {
-      const body = document.getElementById('autoFiltersBody');
-      if (!body) return;
-      const { rule } = automationEditorState;
-      body.querySelectorAll('.auto-filter-text').forEach(el => {
-        el.addEventListener('input', (e) => {
-          const i = parseInt(e.target.dataset.filterIndex, 10);
-          rule.filters[i].text = e.target.value;
-        });
-      });
-      body.querySelectorAll('.auto-filter-bool').forEach(el => {
-        el.addEventListener('change', (e) => {
-          const i = parseInt(e.target.dataset.filterIndex, 10);
-          rule.filters[i].boolValue = e.target.value === 'true';
-        });
-      });
-      body.querySelectorAll('.auto-filter-int').forEach(el => {
-        el.addEventListener('input', (e) => {
-          const i = parseInt(e.target.dataset.filterIndex, 10);
-          const v = parseInt(e.target.value, 10);
-          rule.filters[i].intValue = Number.isFinite(v) && v > 0 ? v : null;
-        });
-      });
-      body.querySelectorAll('.auto-filter-multi').forEach(el => {
-        el.addEventListener('change', (e) => {
-          const i = parseInt(e.target.dataset.filterIndex, 10);
-          const key = e.target.dataset.field;
-          rule.filters[i][key] = Array.from(e.target.selectedOptions).map(o => o.value);
-        });
-      });
-      body.querySelectorAll('.auto-filter-csv').forEach(el => {
-        el.addEventListener('input', (e) => {
-          const i = parseInt(e.target.dataset.filterIndex, 10);
-          const key = e.target.dataset.field;
-          rule.filters[i][key] = e.target.value.split(',').map(s => s.trim()).filter(Boolean);
-        });
-      });
-    }
-
     function renderAutomationSteps(ctx) {
       const body = document.getElementById('autoStepsBody');
       if (!body) return;
@@ -6366,10 +6208,6 @@
       refreshIcons();
     }
 
-    function titleCaseWelcome(kind) {
-      return WELCOME_TEMPLATES.find(t => t.id === kind)?.title || 'Welcome Flow';
-    }
-
     function bindWelcomeEditor(kind) {
       const s = welcomeSettings();
       const byID = id => document.getElementById(id);
@@ -6746,22 +6584,6 @@
       return date.toLocaleString();
     }
 
-    function formatMediaTime(value) {
-      if (!value) return 'Unknown';
-      const raw = typeof value === 'number' ? value : value;
-      const date = typeof raw === 'number'
-        ? new Date(raw < 1e12 ? raw * 1000 : raw)
-        : new Date(raw);
-      if (Number.isNaN(date.getTime())) return 'Unknown';
-      return date.toLocaleString(undefined, {
-        year: 'numeric',
-        month: 'short',
-        day: 'numeric',
-        hour: 'numeric',
-        minute: '2-digit'
-      });
-    }
-
     // Linked players go by their Discord name; unlinked ones by their game name.
     function gameTrackerPlayerName(player) {
       return (player.discordUserID && player.discordName) || player.displayName || '';
@@ -6787,24 +6609,6 @@
       return `hsl(${hue}, 62%, 52%)`;
     }
 
-    const gameLogoMap = {
-      'THE FINALS': '/assets/games/the-finals.png',
-      'Minecraft': '/assets/games/minecraft.png',
-      'Call of Duty': '/assets/games/call-of-duty.png',
-      'Unknown': '/assets/games/unknown.png'
-    };
-
-    function gamePillHTML(name) {
-      const gameName = String(name || 'Unknown');
-      const safeName = escapeHTML(gameName);
-      const safeInitials = escapeHTML(gameInitials(gameName));
-      const logoURL = gameLogoMap[gameName] || '';
-      const iconHTML = logoURL
-        ? `<img src="${logoURL}" alt="${safeName}" style="width:22px;height:22px;border-radius:999px;object-fit:cover;">`
-        : `<span style="width:22px;height:22px;border-radius:999px;background:${gameColor(gameName)};display:inline-flex;align-items:center;justify-content:center;color:#0b0d12;font-weight:800;font-size:10px;">${safeInitials}</span>`;
-      return `<span class="chip" style="display:inline-flex;align-items:center;gap:6px;">${iconHTML}<span>${safeName}</span></span>`;
-    }
-
     function mediaTokenFromURL(url) {
       try {
         const token = new URL(url, window.location.origin).searchParams.get('id');
@@ -6814,126 +6618,8 @@
       }
     }
 
-    function parseTimeInput(value) {
-      const raw = String(value || '').trim();
-      if (!raw) return null;
-      if (/^\d+(\.\d+)?$/.test(raw)) return Number(raw);
-      const parts = raw.split(':').map(part => part.trim()).filter(Boolean);
-      if (!parts.length) return null;
-      const numbers = parts.map(p => Number(p));
-      if (numbers.some(n => Number.isNaN(n))) return null;
-      let seconds = 0;
-      if (numbers.length === 3) {
-        seconds = numbers[0] * 3600 + numbers[1] * 60 + numbers[2];
-      } else if (numbers.length === 2) {
-        seconds = numbers[0] * 60 + numbers[1];
-      } else {
-        seconds = numbers[0];
-      }
-      return seconds;
-    }
-
     function clamp(value, min, max) {
       return Math.max(min, Math.min(max, value));
-    }
-
-    function frameURLForToken(token, seconds) {
-      if (!token) return '';
-      return `/api/media/frame?id=${encodeURIComponent(token)}&t=${encodeURIComponent(seconds)}${mediaAccessQuery()}`;
-    }
-
-    function scheduleFramePreview(windowEl, token, seconds) {
-      if (!windowEl || !token) return;
-      const rounded = Math.max(0, Number(seconds || 0));
-      const now = Date.now();
-      const last = Number(windowEl.dataset.previewTime || 0);
-      if (Math.abs(last - rounded) < 0.35) return;
-      windowEl.dataset.previewTime = rounded;
-      if (windowEl._previewTimer) {
-        clearTimeout(windowEl._previewTimer);
-      }
-      windowEl._previewTimer = setTimeout(() => {
-        windowEl.style.backgroundImage = `url('${frameURLForToken(token, rounded.toFixed(2))}')`;
-      }, 120);
-    }
-
-    function initTimelineState(duration, maxLenSeconds) {
-      const safeDuration = Math.max(1, Number(duration || 0));
-      const maxLen = Math.min(maxLenSeconds, safeDuration);
-      const length = Math.min(maxLen, Math.min(30, safeDuration));
-      return { start: 0, end: length, duration: safeDuration, maxLen };
-    }
-
-    function updateTimelineWindow(track, windowEl, state) {
-      const width = track.clientWidth || 1;
-      const startRatio = state.start / state.duration;
-      const endRatio = state.end / state.duration;
-      const left = Math.max(0, Math.round(startRatio * width));
-      const right = Math.min(width, Math.round(endRatio * width));
-      windowEl.style.left = `${left}px`;
-      windowEl.style.width = `${Math.max(16, right - left)}px`;
-    }
-
-    function attachTimeline(trackId, state, onChange) {
-      const track = document.querySelector(`[data-track="${trackId}"]`);
-      const windowEl = track?.querySelector(`[data-window="${trackId}"]`);
-      if (!track || !windowEl) return;
-      updateTimelineWindow(track, windowEl, state);
-
-      let dragMode = null;
-      let startX = 0;
-      let startState = { ...state };
-
-      const handlePointerMove = (event) => {
-        if (!dragMode) return;
-        const rect = track.getBoundingClientRect();
-        const delta = event.clientX - startX;
-        const deltaSeconds = (delta / rect.width) * state.duration;
-        if (dragMode === 'move') {
-          const length = startState.end - startState.start;
-          let nextStart = clamp(startState.start + deltaSeconds, 0, state.duration - length);
-          state.start = nextStart;
-          state.end = nextStart + length;
-        } else if (dragMode === 'left') {
-          const maxStart = startState.end - 1;
-          state.start = clamp(startState.start + deltaSeconds, 0, maxStart);
-        } else if (dragMode === 'right') {
-          const minEnd = startState.start + 1;
-          state.end = clamp(startState.end + deltaSeconds, minEnd, state.duration);
-        }
-        const maxLen = state.maxLen ?? 900;
-        if (state.end - state.start > maxLen) {
-          if (dragMode === 'left') {
-            state.start = state.end - maxLen;
-          } else {
-            state.end = state.start + maxLen;
-          }
-        }
-        updateTimelineWindow(track, windowEl, state);
-        onChange(state, windowEl, track);
-      };
-
-      const stopDrag = () => {
-        dragMode = null;
-        windowEl.style.cursor = 'grab';
-        window.removeEventListener('pointermove', handlePointerMove);
-        window.removeEventListener('pointerup', stopDrag);
-      };
-
-        windowEl.addEventListener('pointerdown', (event) => {
-        const isHandle = event.target.classList.contains('timeline-handle');
-        if (isHandle) {
-          dragMode = event.target.classList.contains('left') ? 'left' : 'right';
-        } else {
-          dragMode = 'move';
-        }
-        startX = event.clientX;
-        startState = { ...state };
-        windowEl.setPointerCapture(event.pointerId);
-        windowEl.style.cursor = 'grabbing';
-        window.addEventListener('pointermove', handlePointerMove);
-        window.addEventListener('pointerup', stopDrag, { once: true });
-      });
     }
 
     function formatFileSize(value) {
@@ -6950,23 +6636,10 @@
       return `${current.toFixed(precision)} ${units[unitIndex]}`;
     }
 
-    function formatSeconds(value) {
-      const total = Math.max(0, Math.round(Number(value || 0)));
-      const minutes = Math.floor(total / 60);
-      const seconds = total % 60;
-      return `${minutes}:${seconds.toString().padStart(2, '0')}`;
-    }
-
     function asRoleNames(serverID, roleIDs) {
       const roles = patchyData?.rolesByServer?.[serverID] || [];
       const names = (roleIDs || []).map(roleID => roles.find(role => role.id === roleID)?.name || roleID);
       return names.length ? names.join(', ') : 'None';
-    }
-
-    function roleOptionsForServer(serverID, selectedIDs) {
-      const roles = patchyData?.rolesByServer?.[serverID] || [];
-      const ids = new Set(selectedIDs || []);
-      return roles.map(role => `<option value="${role.id}" ${ids.has(role.id) ? 'selected' : ''}>${role.name}</option>`).join('');
     }
 
     function textChannelsForServer(serverID) {
