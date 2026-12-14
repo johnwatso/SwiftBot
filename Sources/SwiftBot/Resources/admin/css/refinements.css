@@ -1,13 +1,4 @@
     /* ---- WebUI Design System Refinements (Documentation/WEBUI_DESIGN.md) ---- */
-    .bg-stream { display: none !important; }
-    #appShell .sidebar-brand {
-      container-type: normal !important;
-      animation: none !important;
-    }
-    #appShell .sidebar-scroll,
-    #appShell .sidebar-user {
-      animation: none !important;
-    }
     #appShell .sidebar-brand > div:nth-child(2) {
       min-width: 0;
       flex: 1 1 auto;
@@ -43,8 +34,7 @@
       grid-template-columns: 1fr auto 1fr;
       align-items: center;
       gap: 12px;
-      height: var(--page-header-height) !important;
-      min-height: var(--page-header-height) !important;
+      height: var(--page-header-height);
     }
     #appShell #automationsView .auto-sticky-header .section-mini-title { justify-self: start; }
     #appShell #automationsView .auto-sticky-header .auto-hub-tabs {
@@ -56,8 +46,7 @@
       #appShell #automationsView .auto-sticky-header {
         grid-template-columns: minmax(0, 1fr) auto;
         grid-template-rows: minmax(var(--control-height), auto) auto;
-        height: auto !important;
-        min-height: var(--page-header-height) !important;
+        height: auto;
         row-gap: 10px;
       }
       #appShell #automationsView .auto-sticky-header .auto-hub-tabs {
@@ -85,7 +74,6 @@
     .auto-template-disclosure summary::-webkit-details-marker { display: none; }
     .auto-template-disclosure summary:hover { color: var(--text); }
     .auto-template-disclosure summary .lucide { width: 15px; height: 15px; color: var(--accent, #0a84ff); }
-    .auto-tab-panel.hidden { display: none !important; }
     .auto-inline-action {
       margin-right: var(--space-1); flex-shrink: 0;
     }
@@ -97,12 +85,6 @@
 
     /* Disabled automation/service row styling lives in css/design-system.css */
 
-    /* Balanced grids (prevent 4+1 / 2x2 orphans) & chart tooltips */
-    .an-stats { grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)) !important; }
-    #logsTop { grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)) !important; }
-    .an-cols-axis { overflow: visible; padding-right: 4px; }
-    .an-cols-axis span { min-width: 0; white-space: nowrap; }
-    .an-cols-axis span:last-child { justify-self: end; text-align: right; }
 
     /* Safari-safe sticky sidebar & compact scroll polish */
     @media (min-width: 881px) {

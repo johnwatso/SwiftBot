@@ -12,9 +12,6 @@
       --sidebar-width: 292px;
       --radius-xl: 20px;
       --radius-md: 14px;
-      --bg-symbol-color: rgba(255, 255, 255, 0.05);
-      --bg-stream-opacity: 0.12;
-      --bg-user-opacity: 0.62;
       --icon-color: rgba(255, 255, 255, 0.88);
       --nav-icon-bg: rgba(255, 255, 255, 0.05);
       --section-title-color: rgba(255, 255, 255, 0.82);
@@ -28,35 +25,6 @@
       12% { opacity: 0.78; }
       84% { opacity: 0.78; }
       100% { transform: translate3d(0, -126vh, 0) rotate(360deg); opacity: 0; }
-    }
-
-    .bg-stream {
-      position: fixed;
-      inset: -500px;
-      z-index: 0;
-      pointer-events: none;
-      opacity: var(--bg-stream-opacity);
-      transform: rotate(-15deg);
-      display: flex;
-      flex-direction: column;
-      gap: 16px;
-      overflow: hidden;
-      filter: blur(1px);
-    }
-    .bg-row {
-      display: flex;
-      gap: 16px;
-      white-space: nowrap;
-      animation: driftDiagForward 60s linear infinite;
-    }
-    .bg-row.alt {
-      animation-name: driftDiagReverse;
-    }
-    .bg-icon {
-      font-size: 72px;
-      width: 72px;
-      height: 72px;
-      color: var(--bg-symbol-color);
     }
 
     .bg-symbols {
@@ -95,8 +63,6 @@
         --glass-bottom: rgba(255, 255, 255, 0.72);
         --glass-stroke: rgba(0, 0, 0, 0.08);
         --shadow: 0 12px 32px rgba(0, 0, 0, 0.08);
-        --bg-symbol-color: rgba(0, 0, 0, 0.04);
-        --bg-stream-opacity: 0.16;
         --icon-color: #1d1d1f;
         --nav-icon-bg: rgba(0, 0, 0, 0.04);
         --section-title-color: #1d1d1f;
@@ -125,8 +91,6 @@
       --glass-bottom: rgba(255, 255, 255, 0.72);
       --glass-stroke: rgba(0, 0, 0, 0.08);
       --shadow: 0 12px 32px rgba(0, 0, 0, 0.08);
-      --bg-symbol-color: rgba(0, 0, 0, 0.04);
-      --bg-stream-opacity: 0.16;
       --icon-color: #1d1d1f;
       --nav-icon-bg: rgba(0, 0, 0, 0.04);
       --section-title-color: #1d1d1f;
@@ -145,8 +109,6 @@
       --glass-bottom: rgba(255, 255, 255, 0.03);
       --glass-stroke: rgba(255, 255, 255, 0.10);
       --shadow: 0 16px 40px rgba(0, 0, 0, 0.28);
-      --bg-symbol-color: rgba(255, 255, 255, 0.05);
-      --bg-stream-opacity: 0.12;
       --icon-color: rgba(255, 255, 255, 0.88);
       --nav-icon-bg: rgba(255, 255, 255, 0.05);
       --section-title-color: rgba(255, 255, 255, 0.82);
@@ -187,6 +149,7 @@
       position: fixed;
       border-radius: 999px;
       pointer-events: none;
+      user-select: none;
       filter: blur(80px);
       z-index: 0;
       opacity: 0.4;
@@ -207,60 +170,6 @@
 
     body:has(#authScreen:not(.hidden))::before {
       display: none;
-    }
-
-    .bg-stream {
-      position: fixed;
-      inset: 0;
-      z-index: 0;
-      overflow: hidden;
-      pointer-events: none;
-      opacity: calc(var(--bg-stream-opacity) * var(--bg-user-opacity));
-    }
-
-    .bg-row {
-      position: absolute;
-      left: -120%;
-      width: 420%;
-      display: flex;
-      gap: 64px;
-      white-space: nowrap;
-      will-change: transform;
-      transform: rotate(-45deg) translate3d(0, 0, 0);
-      backface-visibility: hidden;
-      animation-timing-function: linear;
-      animation-iteration-count: infinite;
-    }
-
-    .bg-row.alt {
-      opacity: 0.92;
-    }
-
-    .bg-icon {
-      width: 64px;
-      height: 64px;
-      color: var(--bg-symbol-color);
-      flex: 0 0 auto;
-      opacity: 0.95;
-      user-select: none;
-      stroke-width: 1.5px;
-    }
-
-    @keyframes driftDiagForward {
-      from { transform: rotate(-45deg) translate3d(-18%, 0, 0); }
-      to { transform: rotate(-45deg) translate3d(18%, 0, 0); }
-    }
-
-    @keyframes driftDiagReverse {
-      from { transform: rotate(-45deg) translate3d(18%, 0, 0); }
-      to { transform: rotate(-45deg) translate3d(-18%, 0, 0); }
-    }
-
-    .bg-stream,
-    body::before,
-    body::after {
-      pointer-events: none !important;
-      user-select: none;
     }
 
     .glass {
@@ -284,10 +193,6 @@
     }
 
     html[data-static-auth="true"] #appShell {
-      display: none !important;
-    }
-
-    html[data-static-auth="true"] #bgStream {
       display: none !important;
     }
 
@@ -442,7 +347,6 @@
     .clip-when { grid-column: 1; display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 13px; color: var(--muted); }
     .clip-when span { display: inline-flex; align-items: center; gap: 5px; }
     .clip-when svg { width: 14px; height: 14px; }
-    .clip-length.hidden { display: none !important; }
     .media-game-actions { display: flex; flex-wrap: wrap; gap: 8px; }
     .clip-match { grid-column: 1; display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; font-size: 13px; color: var(--muted); }
     .fix-match-results { max-height: 340px; overflow-y: auto; margin-top: 12px; padding: 0 2px; }
@@ -1737,7 +1641,6 @@
       gap: 10px;
       padding: 0 14px 22px;
       min-width: 0;
-      container-type: inline-size;
     }
     #appShell .sidebar-brand .app-icon {
       width: 44px;
@@ -2026,9 +1929,6 @@
     #appShell .cv-overview-top > *:nth-child(1) { animation-delay: 0.35s; }
     #appShell .cv-overview-top > *:nth-child(2) { animation-delay: 0.40s; }
 
-    #appShell .sidebar-brand { animation: cv-fade-in-up 0.7s cubic-bezier(0.2, 0.8, 0.2, 1) 0.05s both; }
-    #appShell .sidebar-scroll { animation: cv-fade-in-up 0.7s cubic-bezier(0.2, 0.8, 0.2, 1) 0.15s both; }
-    #appShell .sidebar-user   { animation: cv-fade-in-up 0.7s cubic-bezier(0.2, 0.8, 0.2, 1) 0.25s both; }
 
     /* Replay animations whenever a view becomes visible */
     #appShell .view:not(.hidden) .stats-grid > *,
@@ -2518,10 +2418,6 @@
       border-bottom: 0;
       backdrop-filter: none;
       -webkit-backdrop-filter: none;
-    }
-    #appShell .section-sticky-row {
-      min-height: 30px;
-      align-items: center;
     }
     #appShell .section-mini-title {
       font-size: 15px;
@@ -3044,7 +2940,6 @@
       margin: 0 0 20px;
       padding: 0;
     }
-    #appShell .section-sticky-row { min-height: 44px; gap: 10px; flex-wrap: wrap; }
     /* Subsection headings inside a page. */
     #appShell .section-mini-title {
       display: flex;

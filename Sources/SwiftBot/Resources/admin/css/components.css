@@ -6,14 +6,6 @@
     #announcerView .ac-state-row { min-width: 0; }
     #announcerView .ac-state-value { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 
-    /* Rule cards (Announcer, Welcome, Automations): on phones the actions
-       drop to their own right-aligned line instead of overflowing. */
-    /* Game Tracker and Sweep hard-code a two-column grid inline; stack it
-       on narrow screens so the side column doesn't push the page wide. */
-    @media (max-width: 880px) {
-      #appShell .diagnostics-panels[style*="grid-template-columns"] { grid-template-columns: minmax(0, 1fr) !important; }
-    }
-
     /* ---- Shared list page: status bar, grouped rows, editor status (Patchy, Lookup) ---- */
     #appShell .ub-status {
       display: flex;
@@ -605,7 +597,7 @@
     .activity-level.is-error { color: var(--status-failed); background: color-mix(in srgb, var(--status-failed-fill) 12%, transparent); }
     .activity-level.is-warning { color: var(--status-degraded); background: color-mix(in srgb, var(--status-degraded-fill) 15%, transparent); }
     /* Analytics */
-    .an-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
+    .an-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 12px; }
     @media (max-width: 600px) { .an-stats { gap: 8px; } #appShell .an-stat { padding: 12px; } .an-stat-value { font-size: 21px; } }
     #appShell .an-stat { padding: 14px 16px; border-radius: 16px; min-width: 0; }
     .an-stat-label { font-size: 12px; font-weight: 600; color: var(--muted); }
@@ -639,8 +631,9 @@
       position: absolute; left: 50%; bottom: 100%; transform: translate(-50%, -3px); font-style: normal;
       font-size: 11px; font-weight: 600; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums;
     }
-    .an-cols-axis { display: grid; grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); gap: 4px; margin-left: 42px; padding-top: 6px; font-size: 11px; color: var(--muted); white-space: nowrap; }
-    .an-cols-axis span { text-align: center; overflow: visible; }
+    .an-cols-axis { padding-right: 4px; display: grid; grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); gap: 4px; margin-left: 42px; padding-top: 6px; font-size: 11px; color: var(--muted); white-space: nowrap; }
+    .an-cols-axis span { min-width: 0; text-align: center; }
+    .an-cols-axis span:last-child { justify-self: end; text-align: right; }
     .an-legend { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
     .an-legend > span { width: 9px; height: 9px; border-radius: 3px; background: var(--c); margin-left: 6px; }
     .an-highlights { display: grid; gap: 6px; margin-top: 4px; padding-top: 10px; border-top: 1px solid var(--ub-divider); }
@@ -1319,7 +1312,6 @@
        quieter and more compact: it should read as an administration console,
        not a collection of individually decorated landing-page sections.
     */
-    body:has(#appShell.active) #bgStream { display: none; }
     /* Keep the user's wallpaper visible through the signed-in workspace. */
     #appShell.active,
     #appShell.active .content { background: transparent; }

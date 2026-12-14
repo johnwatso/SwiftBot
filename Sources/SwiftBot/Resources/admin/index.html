@@ -28,7 +28,6 @@
   <script src="/assets/node-role.js" defer></script>
 </head>
 <body data-node-page="dashboard">
-  <div class="bg-stream" id="bgStream" aria-hidden="true"></div>
 
   <main class="page">
     <section id="authScreen" class="signin-shell hidden">
@@ -1649,8 +1648,6 @@
       } else {
         root.setAttribute('data-theme', userPrefs.theme);
       }
-      const bg = document.getElementById('bgStream');
-      if (bg) bg.style.display = 'none';
 
       const wallpaper = PREF_WALLPAPERS[userPrefs.wallpaper]?.isDefault ? null : wallpaperCSS(userPrefs.wallpaper, resolvedTheme());
       if (wallpaper) {
@@ -1698,8 +1695,9 @@
 
     function showDashboard() {
       document.getElementById('authScreen').classList.add('hidden');
+      document.getElementById('bgSymbols').replaceChildren();
       document.getElementById('appShell').classList.add('active');
-      applyUserPrefs(); // This will respect the backgroundAnimation toggle
+      applyUserPrefs();
       // The sidebar exists in the DOM during auth, but its lucide <i> tags
       // can fail to render if createIcons ran before the shell was visible.
       // Re-run once it's promoted to .active to be safe.
@@ -1712,9 +1710,7 @@
       applyUserPrefs();
       document.getElementById('appShell').classList.remove('active');
       document.getElementById('authScreen').classList.remove('hidden');
-      const bg = document.getElementById('bgStream');
-      if (bg) bg.style.display = 'none';
-      buildAnimatedBackground();
+      populateAuthSymbols();
       applyAuthOptions();
       loadAuthOptions();
       refreshIcons();
@@ -1724,11 +1720,8 @@
       loadUserPrefs();
       const appShell = document.getElementById('appShell');
       const authScreen = document.getElementById('authScreen');
-      const bg = document.getElementById('bgStream');
       appShell?.classList.remove('active');
       authScreen?.classList.remove('hidden');
-      if (bg) bg.style.display = 'none';
-      document.documentElement.style.setProperty('--bg-user-opacity', String(Math.max(0, Math.min(1, userPrefs.backgroundOpacity ?? 0.72))));
 
       const avatar = document.getElementById('authBotAvatar');
       if (avatar && window.location.protocol === 'file:') {
@@ -1760,6 +1753,7 @@
 
     async function showMemberHome() {
       document.getElementById('authScreen').classList.add('hidden');
+      document.getElementById('bgSymbols').replaceChildren();
       document.getElementById('appShell').classList.remove('active');
       document.getElementById('memberHome').classList.remove('hidden');
       const name = currentUser.globalName || currentUser.username || 'there';
@@ -10947,7 +10941,6 @@
     async function bootstrap() {
       loadUserPrefs();
       applyUserPrefs();
-      buildAnimatedBackground();
       
       const me = await loadMe();
       if (!me) {
@@ -11193,50 +11186,6 @@
       return svg;
     }
 
-    function buildAnimatedBackground() {
-      const stream = document.getElementById('bgStream');
-      const symbols = document.getElementById('bgSymbols');
-      
-      // Always populate symbols if they exist (for auth screen)
-      if (symbols) populateAuthSymbols();
-
-      if (!stream) return;
-      const icons = [
-        'book-open', 'wrench', 'terminal', 'activity', 'sparkles', 'network',
-        'server', 'users', 'settings', 'cpu', 'hammer', 'zap',
-        'bot', 'git-merge', 'refresh-cw', 'shield'
-      ];
-      const palette = getAppleIconPalette();
-      const rowStep = 88;
-      const verticalBuffer = 2000;
-      const rows = Math.max(18, Math.ceil((window.innerHeight + verticalBuffer) / rowStep));
-      stream.innerHTML = '';
-
-      for (let row = 0; row < rows; row++) {
-        const line = document.createElement('div');
-        line.className = `bg-row${row % 2 ? ' alt' : ''}`;
-        line.style.top = `${-(verticalBuffer / 2) + row * rowStep}px`;
-        line.style.animationName = row % 2 ? 'driftDiagReverse' : 'driftDiagForward';
-        line.style.animationDuration = `${54 + (row % 6) * 8}s`;
-
-        const stride = [3, 5, 7][row % 3];
-        const offset = (row * 5) % icons.length;
-        for (let i = 0; i < 40; i++) {
-          const iconID = icons[(i * stride + offset) % icons.length];
-          const icon = document.createElement('i');
-          icon.className = 'bg-icon lucide';
-          icon.dataset.lucide = iconID;
-          if (palette) {
-            icon.style.color = palette[(i * stride + offset + row) % palette.length];
-          }
-          line.appendChild(icon);
-        }
-
-        stream.appendChild(line);
-      }
-      refreshIcons();
-    }
-
     if (window.location.protocol === 'file:') {
       showStaticAuthScreen();
     } else {
@@ -11245,10 +11194,6 @@
         showAuthScreen();
       });
     }
-
-    window.addEventListener('resize', () => {
-      buildAnimatedBackground();
-    });
 
     // Weekly overview uses its own rolling seven-day snapshot.
     function overviewWeeklyHighlights(period) {
