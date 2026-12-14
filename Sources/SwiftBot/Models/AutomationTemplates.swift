@@ -3,9 +3,8 @@ import Foundation
 /// A ready-made `Automations.Rule` the user can clone and tweak. Replaces
 /// the legacy `RecipeTemplate` from the deleted block-builder.
 ///
-/// Templates carry a fully-populated `Rule` so they appear in the editor
-/// the same way as a hand-built one — the user just picks one, the rule
-/// opens in the editor sheet with `isNew: true`, and Save commits it.
+/// Templates open as new rule drafts. Server-specific values such as a
+/// moderator alert's destination must be chosen in the editor before saving.
 struct AutomationTemplate: Identifiable, Hashable {
     let id: String
     let title: String
