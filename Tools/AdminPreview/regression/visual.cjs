@@ -26,7 +26,13 @@ test('visual review', async t => {
   for (const width of [1440, 390]) for (const theme of ['light','dark']) {
     const page = await open(width, theme);
     async function capture(name) {
-      await page.evaluate(async () => { await document.fonts.ready; await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))); });
+      await page.evaluate(async () => {
+        await document.fonts.ready;
+        // Images on screen decode at different speeds; wait (at most 3s) so captures compare like with like.
+        const visible = [...document.images].filter(img => { const r = img.getBoundingClientRect(); return r.width && r.bottom > 0 && r.top < innerHeight; });
+        await Promise.race([Promise.all(visible.map(img => img.decode().catch(() => {}))), new Promise(resolve => setTimeout(resolve, 3000))]);
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      });
       await page.screenshot({ path: path.join(out, name + '-' + width + '-' + theme + '.png'), animations: 'disabled', timeout: 15000 });
     }
     for (const [view, ready] of Object.entries(views)) {
