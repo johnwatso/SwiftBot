@@ -61,15 +61,6 @@
       color: var(--bg-symbol-color);
     }
 
-    .bg-grid {
-      position: absolute;
-      inset: 0;
-      opacity: 0.02;
-      background-image: radial-gradient(circle at center, var(--bg-grid-dot, #ffffff) 1px, transparent 1px);
-      background-size: 32px 32px;
-      pointer-events: none;
-    }
-
     .bg-symbols {
       position: absolute;
       inset: 0;
@@ -96,14 +87,6 @@
       filter: drop-shadow(0 10px 22px rgba(32, 140, 255, 0.14));
     }
 
-    .bg-orb {
-      position: absolute;
-      border-radius: 999px;
-      mix-blend-mode: screen;
-      filter: blur(100px);
-      pointer-events: none;
-    }
-
     @media (prefers-color-scheme: light) {
       :root:not([data-theme]) {
         --bg-a: #f5f5f7;
@@ -122,7 +105,6 @@
         --mesh-node-bg: rgba(255, 255, 255, 0.94);
         --mesh-node-solid: #ffffff;
         --mesh-node-stroke: rgba(0, 0, 0, 0.08);
-        --bg-grid-dot: #000000;
         --bg-symbols-color: rgba(0, 0, 0, 0.55);
       }
 
@@ -153,7 +135,6 @@
       --mesh-node-bg: rgba(255, 255, 255, 0.94);
       --mesh-node-solid: #ffffff;
       --mesh-node-stroke: rgba(0, 0, 0, 0.08);
-      --bg-grid-dot: #000000;
       --bg-symbols-color: rgba(0, 0, 0, 0.55);
     }
 
@@ -377,54 +358,6 @@
       line-height: 1.5;
       color: var(--muted);
       font-weight: 400;
-    }
-
-    .auth-card {
-      width: min(380px, 100%);
-      padding: 32px;
-      border-radius: 28px;
-      margin-top: 24px;
-    }
-
-    .auth-card p {
-      margin: 0 0 20px;
-      font-size: 13px;
-      line-height: 1.4;
-      color: var(--muted);
-      text-align: center;
-    }
-
-    .auth-stack {
-      display: flex;
-      flex-direction: column;
-      gap: 16px;
-    }
-
-    .auth-divider {
-      display: flex;
-      align-items: center;
-      gap: 16px;
-      color: var(--muted);
-      font-size: 10px;
-      text-transform: uppercase;
-      letter-spacing: 0.12em;
-      font-weight: 700;
-      margin: 12px 0;
-      opacity: 0.8;
-    }
-
-    .auth-divider::before,
-    .auth-divider::after {
-      content: '';
-      flex: 1;
-      height: 1px;
-      background: var(--glass-stroke);
-    }
-
-    .auth-form {
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
     }
 
     /* ---- Member home ---- */
@@ -807,20 +740,6 @@
       color: currentColor;
     }
 
-    .command-name .lucide {
-      width: 16px;
-      height: 16px;
-      margin-right: 6px;
-    }
-
-    .command-name .patchy-brand-icon {
-      width: 16px;
-      height: 16px;
-      margin-right: 6px;
-      fill: currentColor;
-      flex-shrink: 0;
-    }
-
     .nav-text {
       font-size: 14px;
       font-weight: 600;
@@ -1177,31 +1096,6 @@
 
     .switch input:checked + .switch-track .switch-knob {
       transform: translateX(18px);
-    }
-
-    .command-row {
-      display: grid;
-      grid-template-columns: minmax(0, 1fr) auto;
-      align-items: center;
-      gap: 12px;
-      border-radius: var(--radius-md);
-      padding: 10px 14px;
-      background: var(--glass-bottom);
-      border: 1px solid var(--glass-stroke);
-      margin-bottom: 8px;
-    }
-
-    .command-name {
-      font-size: 14px;
-      font-weight: 700;
-    }
-
-    .command-usage {
-      margin-top: 4px;
-      font-size: 11px;
-      font-family: "SF Mono", SFMono-Regular, ui-monospace, monospace;
-      color: var(--muted);
-      opacity: 0.85;
     }
 
     .command-desc {
@@ -1651,10 +1545,6 @@
 
     body.compact-density .diagnostics-panel {
       padding: 8px;
-    }
-
-    body.compact-density .command-row {
-      padding: 8px 10px;
     }
 
     @media (max-width: 1024px) {
@@ -2303,13 +2193,11 @@
       color: var(--cv-text-body);
       line-height: 1.35;
     }
-    #appShell .event-list .event-title strong,
-    #appShell .event-list .event-title .event-user {
+    #appShell .event-list .event-title strong {
       color: rgb(96, 165, 250);
       font-weight: 700;
     }
-    #appShell .event-list .event-title code,
-    #appShell .event-list .event-title .event-command {
+    #appShell .event-list .event-title code {
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
       font-size: 12px;
       color: rgb(192, 132, 252);
@@ -3282,7 +3170,6 @@
     #appShell .stat-card h3,
     #appShell .detail-card h2,
     #appShell .section-label,
-    #appShell .library-section-label,
     #appShell .control-label,
     #appShell .field-label {
       text-transform: none;
@@ -3326,8 +3213,7 @@
     #appShell .commands-toggle-card .value { font-size: 17px; font-weight: 700; letter-spacing: -0.01em; }
 
     /* A strip of summary tiles stands on its own — no frosted box around it. */
-    #appShell .glass:has(> .commands-toggle-card),
-    #appShell .analytics-pulse.glass {
+    #appShell .glass:has(> .commands-toggle-card) {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(min(160px, 100%), 1fr));
       gap: 12px;
@@ -3338,8 +3224,7 @@
       -webkit-backdrop-filter: none;
       padding: 0;
     }
-    #appShell .glass:has(> .commands-toggle-card) > .commands-toggle-card,
-    #appShell .analytics-pulse.glass > .analytics-card {
+    #appShell .glass:has(> .commands-toggle-card) > .commands-toggle-card {
       background: var(--home-tile-bg);
       border: 1px solid var(--home-tile-stroke);
       backdrop-filter: blur(28px) saturate(170%);
