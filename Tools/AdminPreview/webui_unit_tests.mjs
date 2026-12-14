@@ -314,3 +314,18 @@ test('Design drift guard: no new control variants, literal colours, field overri
     assert.fail('New design drift. Reuse the shared primitive, or add a justified entry to regression/exceptions.json:\n' + error.stderr);
   }
 });
+
+test('The shell loads each shipped feature script exactly once and leaves its functions in the feature', () => {
+  const html = readFileSync(path.join(ADMIN_DIR, 'index.html'), 'utf8');
+  const directory = path.join(ADMIN_DIR, 'js/views');
+  const shipped = readdirSync(directory).filter(name => name.endsWith('.js')).sort();
+  const loaded = Array.from(html.matchAll(/<script\b[^>]*\bsrc="\/js\/views\/([^"]+)"/g), match => match[1]);
+  assert.deepEqual(loaded.sort(), shipped);
+  const shell = new Set(Array.from(html.matchAll(/^    (?:async )?function (\w+)\(/gm), match => match[1]));
+  for (const name of shipped) {
+    const source = readFileSync(path.join(directory, name), 'utf8');
+    for (const [, fn] of source.matchAll(/^    (?:async )?function (\w+)\(/gm)) {
+      assert.ok(!shell.has(fn), name + ' and the shell both declare ' + fn);
+    }
+  }
+});

@@ -76,7 +76,10 @@ final class AdminWebCopyTests: XCTestCase {
         let adminHTML = try XCTUnwrap(
             Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: "admin")
         )
-        let html = try String(contentsOf: adminHTML, encoding: .utf8)
+        let announcerJS = try XCTUnwrap(
+            Bundle.main.url(forResource: "announcer", withExtension: "js", subdirectory: "admin/js/views")
+        )
+        let html = try String(contentsOf: adminHTML, encoding: .utf8) + String(contentsOf: announcerJS, encoding: .utf8)
 
         // Section parity with AnnouncerConfigSheet.
         for section in ["Voice Channel", "Connection", "Reads From", "Behaviour"] {
@@ -138,7 +141,10 @@ final class AdminWebCopyTests: XCTestCase {
         let adminHTML = try XCTUnwrap(
             Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: "admin")
         )
-        let html = try String(contentsOf: adminHTML, encoding: .utf8)
+        let announcerJS = try XCTUnwrap(
+            Bundle.main.url(forResource: "announcer", withExtension: "js", subdirectory: "admin/js/views")
+        )
+        let html = try String(contentsOf: adminHTML, encoding: .utf8) + String(contentsOf: announcerJS, encoding: .utf8)
 
         // Row parity with the native "Current State" panel.
         for label in ["Listening", "Monitored feeds", "Next announcement", "Manual hold", "Recovery"] {
@@ -287,7 +293,11 @@ final class AdminWebCopyTests: XCTestCase {
             ("expressions", "admin/js/views", "/js/views/expressions.js"),
             ("swiftmesh", "admin/js/views", "/js/views/swiftmesh.js"),
             ("preferences", "admin/js/views", "/js/views/preferences.js"),
-            ("sweep", "admin/js/views", "/js/views/sweep.js")
+            ("sweep", "admin/js/views", "/js/views/sweep.js"),
+            ("announcer", "admin/js/views", "/js/views/announcer.js"),
+            ("patchy", "admin/js/views", "/js/views/patchy.js"),
+            ("wikibridge", "admin/js/views", "/js/views/wikibridge.js"),
+            ("welcome", "admin/js/views", "/js/views/welcome.js")
         ]
         for (name, subdir, ref) in expectedJS {
             XCTAssertTrue(html.contains(#"src="\#(ref)""#), "index.html must load \(ref)")
