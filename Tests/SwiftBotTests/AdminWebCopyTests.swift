@@ -7,10 +7,12 @@ final class AdminWebCopyTests: XCTestCase {
             Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: "admin")
         )
         let html = try String(contentsOf: adminHTML, encoding: .utf8)
+        let sweepJS = try String(contentsOf: XCTUnwrap(Bundle.main.url(forResource: "sweep", withExtension: "js", subdirectory: "admin/js/views")), encoding: .utf8)
 
-        XCTAssertTrue(html.contains("showModal('New Sweep Rule'"))
-        XCTAssertTrue(html.contains("showModal('Edit Sweep Rule'"))
+        XCTAssertTrue(sweepJS.contains("showModal('New Sweep Rule'"))
+        XCTAssertTrue(sweepJS.contains("showModal('Edit Sweep Rule'"))
         XCTAssertFalse(html.contains("Web parity will follow"))
+        XCTAssertFalse(sweepJS.contains("Web parity will follow"))
     }
 
     func testNativeSidebarViewsAreWiredIntoAdminWebUI() throws {
@@ -282,7 +284,8 @@ final class AdminWebCopyTests: XCTestCase {
             ("activity", "admin/js/views", "/js/views/activity.js"),
             ("expressions", "admin/js/views", "/js/views/expressions.js"),
             ("swiftmesh", "admin/js/views", "/js/views/swiftmesh.js"),
-            ("preferences", "admin/js/views", "/js/views/preferences.js")
+            ("preferences", "admin/js/views", "/js/views/preferences.js"),
+            ("sweep", "admin/js/views", "/js/views/sweep.js")
         ]
         for (name, subdir, ref) in expectedJS {
             XCTAssertTrue(html.contains(#"src="\#(ref)""#), "index.html must load \(ref)")
