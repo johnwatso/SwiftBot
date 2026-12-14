@@ -23,6 +23,7 @@
       status.innerHTML = options?.status?.label
         ? `<span class="dlg-pill" data-tone="${escapeHTML(options.status.tone || '')}">${escapeHTML(options.status.label)}</span>`
         : '';
+      document.getElementById('modalBody').inert = false;
       document.getElementById('modalBody').innerHTML = content;
       document.getElementById('modalFooter').innerHTML = footer || '';
       overlay.classList.toggle('automation-editor-modal', !!options?.wide);
@@ -38,7 +39,7 @@
       // Focus the first field (not a button: Enter shouldn't fire an action),
       // else the dialog itself so Tab starts inside it.
       requestAnimationFrame(() => {
-        if (!overlay.classList.contains('active')) return;
+        if (!overlay.classList.contains('active') || confirmDialogFinish) return;
         const dialog = overlay.querySelector('.modal');
         if (dialog.contains(document.activeElement) && document.activeElement !== dialog) return;
         const field = overlay.querySelector('#modalBody :is(input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]):not([type="color"]), textarea, select):not(:disabled)');
@@ -50,6 +51,7 @@
     function hideModal() {
       const overlay = document.getElementById('modalOverlay');
       overlay.classList.remove('active');
+      document.getElementById('modalBody').inert = false;
       overlay.setAttribute('aria-hidden', 'true');
       overlay.classList.remove('automation-editor-modal', 'modal-sm', 'is-scrolled', 'has-more');
       if (overlay.dataset.extraClass) overlay.classList.remove(overlay.dataset.extraClass);
@@ -122,6 +124,82 @@
     else watchModalBody();
 
 
+    function editorValidity(save, hint, message) {
+      if (!save) return;
+      save.disabled = !!message || document.getElementById('modalBody').inert;
+      if (!hint) return;
+      hint.setAttribute('role', 'status');
+      hint.textContent = message;
+      hint.classList.remove('is-ok', 'is-error');
+    }
+
+    function editorFeedback(message, field) {
+      const body = document.getElementById('modalBody');
+      const error = document.createElement('div');
+      error.id = 'editorError';
+      error.className = 'inline-result is-error';
+      error.setAttribute('role', 'alert');
+      document.getElementById(error.id)?.remove();
+      body.prepend(error);
+      error.textContent = message;
+      body.scrollTop = 0;
+      if (field) {
+        field.setAttribute('aria-invalid', 'true');
+        field.setAttribute('aria-errormessage', error.id);
+        field.focus();
+        field.addEventListener('input', () => {
+          field.removeAttribute('aria-invalid');
+          field.removeAttribute('aria-errormessage');
+          error.remove();
+        }, { once: true });
+      }
+    }
+
+    // A successful mutation is final. Only the read owner may offer Retry.
+    async function commitEditor(button, write, refresh) {
+      const ownsDialog = () => button?.isConnected && button.closest('#modalOverlay.active');
+      if (!ownsDialog() || button.disabled || document.getElementById('modalBody').inert) return false;
+      const body = document.getElementById('modalBody');
+      const actions = document.querySelectorAll('#modalFooter button:enabled:not([data-action="hideModal"])');
+      document.getElementById('editorError')?.remove();
+      actions.forEach(action => action.disabled = true);
+      body.inert = true;
+      button.setAttribute('aria-busy', 'true');
+      try {
+        await write();
+      } catch (error) {
+        if (ownsDialog()) {
+          body.inert = false;
+          button.removeAttribute('aria-busy');
+          actions.forEach(action => action.disabled = false);
+          editorFeedback(requestErrorText(error, error.message || 'Could not save this change. Try again.'));
+          button.focus({ preventScroll: true });
+        }
+        return false;
+      }
+      const current = !!ownsDialog();
+      if (current) {
+        modalDismissHandler = null;
+        hideModal();
+      }
+      try {
+        const result = await refresh();
+        return current && result !== false && button.isConnected && !document.querySelector('#modalOverlay.active');
+      } catch (error) {
+        if (!error.stale && current && button.isConnected) setMessage('Change accepted. Could not refresh the view.', 'error');
+        return false;
+      }
+    }
+
+    function bindEditorDelete(id, options, write, refresh) {
+      const button = document.getElementById(id);
+      button?.addEventListener('click', async () => {
+        if (await confirmDialog({ confirmLabel: 'Delete', ...options, destructive: true })) {
+          await commitEditor(button, write, refresh);
+        }
+      });
+    }
+
     // A destructive confirmation dialog. `onConfirm` runs the action; a
     // thrown error keeps the dialog open with the server's explanation.
     function confirmDestructive(title, bodyHTML, label, onConfirm) {
@@ -149,7 +227,18 @@
     // Cancel or Escape. It has its own overlay above #modalOverlay, so an
     // open editor stays put underneath while it asks.
     let confirmDialogFinish = null;
+    // A route change has the same draft policy as Cancel. Disconnect the old
+    // controls so an async completion cannot act on a replacement editor.
+    function dismissRouteDialogs() {
+      confirmDialogFinish?.(false);
+      if (document.querySelector('#modalOverlay.active')) hideModal();
+      document.getElementById('modalBody').replaceChildren();
+      document.getElementById('modalFooter').replaceChildren();
+      document.querySelectorAll('.action-popover:popover-open').forEach(menu => menu.hidePopover());
+    }
+
     function confirmDialog({ title, message = '', confirmLabel = 'OK', destructive = false }) {
+      if (!title?.trim()) throw new TypeError('confirmDialog requires a title');
       confirmDialogFinish?.(false);
       const overlay = document.getElementById('confirmOverlay');
       const ok = document.getElementById('confirmOK');
@@ -189,7 +278,7 @@
         cancel.onclick = () => finish(false);
         document.addEventListener('keydown', onKey, true);
         // Destructive questions default to Cancel, like macOS alerts.
-        requestAnimationFrame(() => (destructive ? cancel : ok).focus());
+        (destructive ? cancel : ok).focus();
       });
     }
 

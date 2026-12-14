@@ -363,12 +363,26 @@
     switchRow('sampleSwitchOff', 'Read-only switch', 'Disabled while another Mac is Primary.', false, 'disabled');
 
   // Production modal & destructive confirmation dialogs
-  document.querySelector('#openEditor').onclick = () => showModal(
-    'Edit command',
-    '<div class="automation-editor-row"><label for="sampleName">Command name</label><input id="sampleName" class="field-input" value="Welcome"></div>' +
-    '<div class="automation-editor-row"><label for="sampleTarget">Target server</label><select id="sampleTarget" class="field-select"><option>Preview server</option><option>Studio</option></select></div>',
-    '<button class="mini-btn is-destructive" id="sampleDelete">Delete</button><button class="secondary-action" data-action="hideModal">Cancel</button><button class="primary-action" data-action="hideModal">Save changes</button>'
-  );
+  document.querySelector('#openEditor').onclick = () => {
+    showModal(
+      'Edit command',
+      '<div class="automation-editor-row"><label for="sampleName">Command name</label><input id="sampleName" class="field-input" value="Welcome"></div>' +
+      '<div class="automation-editor-row"><label for="sampleTarget">Target server</label><select id="sampleTarget" class="field-select"><option>Preview server</option><option>Studio</option></select></div>',
+      '<button class="mini-btn is-destructive" id="sampleDelete">Delete</button><button class="secondary-action" data-action="hideModal">Cancel</button><button class="primary-action" id="sampleSave">Save changes</button>'
+    );
+    let first = true;
+    document.querySelector('#sampleSave').onclick = event => {
+      const name = document.querySelector('#sampleName');
+      if (!name.value.trim()) return editorFeedback('Give the command a name.', name);
+      commitEditor(event.currentTarget, async () => {
+        await new Promise(resolve => setTimeout(resolve, 400));
+        if (first) {
+          first = false;
+          throw new Error('Preview save refused. Try again to complete the example.');
+        }
+      }, () => {});
+    };
+  };
   document.querySelector('#openConfirm').onclick = () => confirmDialog({
     title: 'Remove command?',
     message: 'This command will be permanently removed from the server list.',

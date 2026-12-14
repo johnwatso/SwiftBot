@@ -626,6 +626,8 @@
   <script src="/js/components/palette.js"></script>
   <script src="/js/components/discord-picker.js"></script>
   <script src="/js/views/automations-hub.js"></script>
+  <script src="/js/views/analytics.js"></script>
+  <script src="/js/views/rewind.js"></script>
   <script src="/js/views/activity.js"></script>
   <script src="/js/views/swiftmesh.js"></script>
   <script src="/js/views/expressions.js"></script>
@@ -948,8 +950,6 @@
     let currentView = 'overview';
     let dashboardStatus = null;
     let dashboardOverview = null;
-    let dashboardAnalytics = null;
-    let dashboardRewind = null;
     let dashboardSettings = null;
     let dashboardConfig = null;
     let commandsCatalog = null;
@@ -3129,251 +3129,6 @@
       return text ? `<span title="${escapeHTML(formatTime(value))}">${escapeHTML(text)}</span>` : escapeHTML(fallback);
     }
 
-    // Round axis maximum and step: 0, 10, 20, 30 rather than 0, 9.5, 19…
-    function anNiceScale(max, tickCount = 4) {
-      if (max <= 0) return { max: 4, step: 1 };
-      const rough = max / tickCount;
-      const magnitude = Math.pow(10, Math.floor(Math.log10(rough)));
-      const step = [1, 2, 2.5, 5, 10].map(m => m * magnitude).find(s => s >= rough) || 10 * magnitude;
-      return { max: Math.ceil(max / step) * step, step };
-    }
-
-    function anCompact(n) {
-      return Math.abs(n) >= 10000 ? `${Math.round(n / 1000)}k` : Math.abs(n) >= 1000 ? `${(n / 1000).toFixed(1).replace(/\.0$/, '')}k` : `${n}`;
-    }
-
-    // Column chart for one or two series, with a y-axis and gridlines.
-    // Bars keep a sensible width instead of filling their slot; values show
-    // above the bars when there are few of them, and on hover otherwise.
-    function anColumnChart(buckets, series, { height = 160, highlight = -1, labelEvery } = {}) {
-      const values = buckets.flatMap(b => series.map(sr => sr.value(b)));
-      const scale = anNiceScale(Math.max(0, ...values));
-      const ticks = [];
-      for (let v = 0; v <= scale.max + 1e-9; v += scale.step) ticks.push(v);
-      const showValues = buckets.length <= 12;
-      const narrow = typeof window !== 'undefined' && window.innerWidth <= 520;
-      const every = labelEvery || (buckets.length > 14 ? Math.ceil(buckets.length / (narrow ? 4 : 7)) : 1);
-      const pct = (v) => (v / scale.max) * 100;
-      return `
-        <div class="an-chart" style="--chart-h:${height}px;">
-          <div class="an-yaxis">${ticks.map(t => `<span style="bottom:${pct(t)}%;">${anCompact(t)}</span>`).join('')}</div>
-          <div class="an-plot">
-            ${ticks.map(t => `<span class="an-gridline${t === 0 ? ' is-base' : ''}" style="bottom:${pct(t)}%;"></span>`).join('')}
-            <div class="an-cols" style="--cols:${buckets.length};">
-              ${buckets.map((b, i) => `
-                <div tabindex="0" class="an-col${i === highlight ? ' is-highlight' : ''}" data-tooltip="${escapeHTML(b.label)} · ${series.map(sr => `${sr.value(b).toLocaleString()} ${sr.name}`).join(' · ')}">
-                  ${series.map(sr => {
-                    const v = sr.value(b);
-                    return `<span class="an-col-bar${series.length > 1 ? ' is-paired' : ''}" style="--h:${pct(v)}%;--c:${sr.color};">${showValues && v ? `<em>${anCompact(v)}</em>` : ''}</span>`;
-                  }).join('')}
-                </div>`).join('')}
-            </div>
-          </div>
-        </div>
-        <div class="an-cols-axis${buckets.length > 14 ? ' is-dense' : ''}" style="--cols:${buckets.length};">
-          ${buckets.map((b, i) => {
-            const last = buckets.length - 1;
-            // Always label the last column; skip a regular label that would crowd it.
-            const show = i === last || (i % every === 0 && last - i >= (narrow ? every : Math.ceil(every / 2)));
-            return `<span>${show ? escapeHTML(b.label) : ''}</span>`;
-          }).join('')}
-        </div>`;
-    }
-
-    // anDuration / anTrend are provided by /js/utils.js.
-
-    // A small line per tracked player, from Game Tracker's rank readings.
-    function anSparkline(points) {
-      if (points.length < 2) return '';
-      const w = 160, h = 36, pad = 3;
-      const scores = points.map(p => p.score);
-      const min = Math.min(...scores), max = Math.max(...scores), span = Math.max(1, max - min);
-      const t0 = new Date(points[0].date).getTime(), t1 = new Date(points[points.length - 1].date).getTime();
-      const xs = points.map(p => pad + (w - 2 * pad) * ((new Date(p.date).getTime() - t0) / Math.max(1, t1 - t0)));
-      const ys = points.map(p => h - pad - (h - 2 * pad) * ((p.score - min) / span));
-      const d = xs.map((x, i) => `${i ? 'L' : 'M'}${x.toFixed(1)} ${ys[i].toFixed(1)}`).join(' ');
-      const up = scores[scores.length - 1] >= scores[0];
-      return `<svg class="an-spark" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-hidden="true"><path d="${d}" fill="none" stroke="${up ? '#30d158' : '#ff453a'}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
-    }
-
-    // Community analytics over the chosen period: who's around, when, and
-    // what they use. Bot health lives on the Overview and the event feed on
-    // Activity, so neither is here.
-    function renderAnalyticsView() {
-      if (!dashboardAnalytics) return;
-      const data = dashboardAnalytics;
-      const community = data.community || {};
-      const p = data.period;
-      const updated = document.getElementById('analyticsUpdated');
-      if (updated) updated.textContent = `Updated ${relativeTime(data.generatedAt) || 'just now'}`;
-      document.querySelectorAll('#analyticsPeriod [data-period]').forEach(btn => {
-        btn.classList.toggle('active', btn.dataset.period === analyticsPeriod);
-        btn.setAttribute('aria-pressed', String(btn.dataset.period === analyticsPeriod));
-        if (!btn.dataset.bound) {
-          btn.dataset.bound = 'true';
-          btn.addEventListener('click', async () => {
-            if (analyticsPeriod === btn.dataset.period) return;
-            const scroller = document.querySelector('#appShell .content');
-            const prevScroll = scroller ? scroller.scrollTop : window.scrollY;
-            analyticsPeriod = btn.dataset.period;
-            try { localStorage.setItem('swiftbot.analytics.period', analyticsPeriod); } catch {}
-            document.getElementById('analyticsBody')?.classList.add('is-loading');
-            try { await loadAnalytics(); } catch {}
-            document.getElementById('analyticsBody')?.classList.remove('is-loading');
-            if (scroller) scroller.scrollTop = prevScroll;
-            else window.scrollTo(0, prevScroll);
-          });
-        }
-      });
-      bindChoiceKeys(document.getElementById('analyticsPeriod'));
-      const body = document.getElementById('analyticsBody');
-      const pulse = document.getElementById('analyticsPulse');
-      if (!body || !pulse) return;
-      if (!p) {
-        pulse.innerHTML = '';
-        body.innerHTML = '<div class="placeholder">Analytics are waiting for activity.</div>';
-        return;
-      }
-      const t = p.totals;
-      const net = t.joins - t.leaves;
-
-      const stat = (label, value, detail) => `
-        <article class="an-stat glass">
-          <div class="an-stat-label">${label}</div>
-          <div class="an-stat-value" title="${escapeHTML(String(value))}">${value}</div>
-          <div class="an-stat-detail">${detail}</div>
-        </article>`;
-      pulse.innerHTML = [
-        stat('Voice time', anDuration(t.voiceSeconds), `${p.label} ${anTrend(t.voiceSeconds, t.previousVoiceSeconds)}`),
-        stat('Voice sessions', t.voiceSessions.toLocaleString(), `avg ${anDuration(t.averageSessionSeconds)} ${anTrend(t.voiceSessions, t.previousVoiceSessions)}`),
-        p.messagesAvailable ? stat('Messages', t.messages.toLocaleString(), `${p.label} ${anTrend(t.messages, t.previousMessages)}`) : '',
-        stat('Commands', t.commands.toLocaleString(), t.failedCommands ? `${t.failedCommands} failed` : 'none failed'),
-        stat('New members', `${net >= 0 ? '+' : ''}${net}`, `${t.joins} joined · ${t.leaves} left`)
-      ].join('');
-
-      const group = (title, inner, action = '') => `
-        <section class="ub-group">
-          <div class="ub-group-head"><h2>${title}</h2>${action}</div>
-          ${inner}
-        </section>`;
-      const emptyCard = (text) => `<div class="ub-group-card glass"><div class="ub-row"><div class="ub-row-text"><div class="ub-row-desc">${text}</div></div></div></div>`;
-      const rankedList = (items, unit, emptyText, fmt = (n) => n.toLocaleString()) => {
-        if (!items?.length) return emptyCard(emptyText);
-        const max = Math.max(...items.map(i => i.count), 1);
-        return `<div class="ub-list glass">${items.map((item, i) => `
-          <div class="ub-item an-rank">
-            <span class="an-rank-n">${i + 1}</span>
-            <span class="ub-item-text">
-              <span class="ub-item-title">${escapeHTML(item.title)}${item.badge || ''}</span>
-              <span class="an-bar"><span style="width:${Math.max(4, Math.round(item.count / max * 100))}%;"></span></span>
-            </span>
-            <span class="an-rank-count">${fmt(item.count)}${unit ? ` ${unit(item.count)}` : ''}</span>
-          </div>`).join('')}</div>`;
-      };
-
-      // Activity chart with a series switch.
-      const seriesDefs = {
-        voice: { name: 'voice sessions', color: 'var(--accent, #0a84ff)', value: b => b.voiceSessions },
-        messages: { name: 'messages', color: '#30d158', value: b => b.messages },
-        commands: { name: 'commands', color: '#bf5af2', value: b => b.commands }
-      };
-      if (!p.messagesAvailable && analyticsSeries === 'messages') analyticsSeries = 'voice';
-      const seriesTabs = Object.entries(seriesDefs)
-        .filter(([id]) => id !== 'messages' || p.messagesAvailable)
-        .map(([id, def]) => `<button type="button" data-series="${id}" aria-pressed="${analyticsSeries === id}" class="${analyticsSeries === id ? 'active' : ''}">${def.name.replace(/^./, c => c.toUpperCase())}</button>`).join('');
-      const hours = analyticsSeries === 'messages' ? p.hourlyMessages : p.hourlyVoice;
-      const maxHour = Math.max(...hours, 0);
-      const peakIndex = hours.indexOf(maxHour);
-      const hourLabel = (h) => `${h % 12 || 12}${h < 12 ? 'am' : 'pm'}`;
-      const busiest = p.buckets.reduce((best, b) => seriesDefs[analyticsSeries].value(b) > seriesDefs[analyticsSeries].value(best) ? b : best, p.buckets[0]);
-
-      const inVoice = community.inVoice || [];
-      const since = (d) => anDuration((Date.now() - new Date(d).getTime()) / 1000);
-
-      const highlights = [
-        p.streak ? `<div class="an-highlight"><i class="lucide" data-lucide="flame"></i><span><strong>${escapeHTML(p.streak.name)}</strong> has been in voice ${p.streak.days} days in a row</span></div>` : '',
-        busiest && seriesDefs[analyticsSeries].value(busiest) ? `<div class="an-highlight"><i class="lucide" data-lucide="calendar-check"></i><span>Busiest ${p.period === '365d' ? 'month' : 'day'}: <strong>${escapeHTML(busiest.label)}</strong> · ${seriesDefs[analyticsSeries].value(busiest).toLocaleString()} ${seriesDefs[analyticsSeries].name}</span></div>` : '',
-        maxHour ? `<div class="an-highlight"><i class="lucide" data-lucide="clock"></i><span>Most active around <strong>${hourLabel(peakIndex)}</strong></span></div>` : ''
-      ].filter(Boolean).join('');
-
-      const voiceUsers = (p.topVoiceUsers || []).map(u => ({ title: u.name, count: u.seconds, badge: u.inVoiceNow ? ' <span class="badge an-live">In voice</span>' : '' }));
-      const textChannels = p.messagesAvailable && p.messageChannels?.length ? p.messageChannels : (community.topChannels || []);
-      const words = p.topWords?.length ? `<div class="an-cloud">${p.topWords.map(w => `<span class="an-word" title="${w.count.toLocaleString()} times">${escapeHTML(w.title)}<em>${w.count.toLocaleString()}</em></span>`).join('')}</div>` : '';
-      const emoji = p.topEmoji?.length ? `<div class="an-cloud is-emoji">${p.topEmoji.map(e => `<span class="an-word" title="${e.count.toLocaleString()} times">${escapeHTML(e.title)}<em>${e.count.toLocaleString()}</em></span>`).join('')}</div>` : '';
-
-      body.innerHTML = `
-        ${group(`Activity · ${escapeHTML(p.label)}`, `
-          <div class="ub-group-card glass an-chart-card">
-            <div class="an-chart-head"><div class="segmented an-series" role="group" aria-label="Chart series">${seriesTabs}</div></div>
-            ${anColumnChart(p.buckets, [seriesDefs[analyticsSeries]], { height: 170 })}
-            <div class="an-chart-head is-followup"><span class="ub-row-title">By hour of day</span>${maxHour ? `<span class="ub-row-desc">Peak around ${hourLabel(peakIndex)}</span>` : ''}</div>
-            ${maxHour ? anColumnChart(
-                hours.map((count, h) => ({ label: hourLabel(h), count })),
-                [{ name: analyticsSeries === 'messages' ? 'messages' : 'voice sessions', color: seriesDefs[analyticsSeries].color, value: b => b.count }],
-                { height: 110, highlight: peakIndex, labelEvery: 6 }
-              )
-              : '<div class="ub-row-desc">Nothing yet for this period.</div>'}
-            ${highlights ? `<div class="an-highlights">${highlights}</div>` : ''}
-          </div>`)}
-        ${!p.messagesAvailable ? `
-          <div class="ub-notice glass" style="--notice:#0a84ff;"><i class="lucide" data-lucide="message-square"></i>
-            <span><strong>${p.rewindEnabled ? 'Message stats appear as Rewind archives messages.' : 'Turn on Rewind to see message stats.'}</strong><br>Rewind keeps daily message counts, so Analytics can show messages, top posters and busiest channels. <button type="button" class="cmd-row-link" data-open-view="rewind">Open Rewind</button></span>
-          </div>` : ''}
-        ${group(`In voice right now${inVoice.length ? ` · ${inVoice.length}` : ''}`, inVoice.length ? `
-          <div class="ub-list glass">${inVoice.map(v => `
-            <div class="ub-item an-voice">
-              <span class="gt-avatar" aria-hidden="true">${escapeHTML((v.username || '?').charAt(0).toUpperCase())}</span>
-              <span class="ub-item-text"><span class="ub-item-title">${escapeHTML(v.username)}</span><span class="ub-item-sub">🔊 ${escapeHTML(v.channelName)}</span></span>
-              <span class="an-rank-count">for ${since(v.since)}</span>
-            </div>`).join('')}</div>` : emptyCard('Nobody’s in voice right now.'))}
-        <div class="an-grid">
-          ${group('Top voice users', rankedList(voiceUsers, null, 'No voice sessions in this period.', anDuration))}
-          ${group('Voice channels', rankedList(p.voiceChannels, null, 'No voice sessions in this period.', (m) => anDuration(m * 60)))}
-          ${p.messagesAvailable ? group('Top posters', rankedList(p.topPosters, n => n === 1 ? 'message' : 'messages', 'No messages in this period.')) : ''}
-          ${group('Busiest text channels', rankedList(textChannels, n => p.messagesAvailable ? (n === 1 ? 'message' : 'messages') : (n === 1 ? 'command' : 'commands'), 'No channel activity yet.'))}
-          ${group('Top commands', rankedList(p.topCommands, n => n === 1 ? 'use' : 'uses', 'No commands in this period.'))}
-          ${group('Most active with commands', rankedList(p.topCommandUsers, n => n === 1 ? 'command' : 'commands', 'Nobody ran a command in this period.'))}
-        </div>
-        ${words || emoji ? group('What people are saying', `<div class="ub-group-card glass an-chart-card">${words ? `<div class="ub-row-title">Most used words</div>${words}` : ''}${emoji ? `<div class="ub-row-title">Most used emoji</div>${emoji}` : ''}</div>`) : ''}
-        ${group('Member growth', `
-          <div class="ub-group-card glass an-chart-card">
-            <div class="an-chart-head">
-              <span class="ub-row-title">${net >= 0 ? '+' : ''}${net} members</span>
-              <span class="an-legend"><span style="--c:#30d158;"></span>Joined ${t.joins}<span style="--c:#ff453a;"></span>Left ${t.leaves}</span>
-            </div>
-            ${t.joins || t.leaves ? anColumnChart(p.buckets, [
-              { name: 'joined', color: '#30d158', value: b => b.joins },
-              { name: 'left', color: '#ff453a', value: b => b.leaves }
-            ], { height: 110 }) : '<div class="ub-row-desc">No joins or leaves recorded in this period. Counting started with this version of SwiftBot.</div>'}
-          </div>`)}
-        <div class="an-grid">
-          ${(p.rankSeries || []).length ? group('Ranked progress', `<div class="ub-list glass">${p.rankSeries.map(series => {
-            const first = series.points[0], last = series.points[series.points.length - 1];
-            const change = last.score - first.score;
-            return `
-              <div class="ub-item an-rank">
-                <span class="ub-item-text">
-                  <span class="ub-item-title">${escapeHTML(series.name)}</span>
-                  <span class="ub-item-sub">${escapeHTML(series.game)}${last.rankName ? ` · ${escapeHTML(last.rankName)}` : ''}</span>
-                </span>
-                ${anSparkline(series.points)}
-                <span class="an-rank-count"><strong>${last.score.toLocaleString()}</strong><br>${change ? `<span class="${change > 0 ? 'an-up' : 'an-down'}">${change > 0 ? '+' : ''}${change.toLocaleString()}</span>` : 'no change'}</span>
-              </div>`;
-          }).join('')}</div>`) : ''}
-          ${(p.clipsByGame || []).length ? group('Clips recorded', rankedList([...p.clipsByGame].sort((a, b) => (b.count || 0) - (a.count || 0)), n => n === 1 ? 'clip' : 'clips', '')) : ''}
-        </div>
-        ${(data.insights || []).length ? group('Insights', `<div class="ub-list glass">${data.insights.map(item => `
-          <div class="ub-item an-insight">
-            <span class="ub-item-icon" style="--brand:#a855f7;"><i class="lucide" data-lucide="sparkles"></i></span>
-            <span class="ub-item-text"><span class="ub-item-title">${escapeHTML(item.title)}</span><span class="ub-item-sub">${escapeHTML(item.body)}</span></span>
-          </div>`).join('')}</div>`) : ''}
-      `;
-      if (body.querySelector('.an-series')) bindChoiceKeys(body.querySelector('.an-series'));
-      body.querySelectorAll('[data-series]').forEach(btn => btn.addEventListener('click', () => { analyticsSeries = btn.dataset.series; renderAnalyticsView(); body.querySelector('[data-series].active')?.focus({ preventScroll: true }); }));
-      body.querySelectorAll('[data-open-view]').forEach(btn => btn.addEventListener('click', () => selectView(btn.dataset.openView)));
-      refreshIcons();
-    }
-
     // Cache the bot's display name so the UI shows "<BotName> Info" even
     // before /api/status responds on a fresh page load. The cache is updated
     // whenever the bot reports a non-empty username via /api/status.
@@ -3416,601 +3171,6 @@
         brandSubtitle.textContent = (data.botStatus === 'running') ? 'Online' : 'Stopped';
       }
       return data;
-    }
-
-    let analyticsPeriod = (() => {
-      try { const v = localStorage.getItem('swiftbot.analytics.period'); return ['7d', '30d', '365d'].includes(v) ? v : '7d'; } catch { return '7d'; }
-    })();
-    let analyticsSeries = 'voice';
-
-    async function loadAnalytics() {
-      dashboardAnalytics = await SwiftBotAPI.getJSON(`/api/analytics?period=${encodeURIComponent(analyticsPeriod)}`, { fallbackError: 'Analytics unavailable' });
-      window.dashboardAnalytics = dashboardAnalytics;
-      renderAnalyticsView();
-      return dashboardAnalytics;
-    }
-
-    async function loadRewind() {
-      dashboardRewind = await SwiftBotAPI.getJSON('/api/rewind', { fallbackError: 'Rewind unavailable' });
-      window.dashboardRewind = dashboardRewind;
-      renderRewindView();
-      return dashboardRewind;
-    }
-
-    function rewindBytes(bytes) {
-      const value = Number(bytes) || 0;
-      if (value < 1024) return `${value} B`;
-      const units = ['KB', 'MB', 'GB', 'TB'];
-      let scaled = value / 1024;
-      let unit = 0;
-      while (scaled >= 1024 && unit < units.length - 1) {
-        scaled /= 1024;
-        unit += 1;
-      }
-      return `${scaled.toFixed(1)} ${units[unit]}`;
-    }
-
-    // Replay durations use the two largest units ("21d 7h", "6mo 26d") so a
-    // year of voice doesn't read as "5110h". Same rule as
-    // AppModel.replayDuration, which formats the Discord recaps.
-    function rwDuration(seconds) {
-      const minutes = Math.floor(Math.max(0, seconds || 0) / 60);
-      const hours = Math.floor(minutes / 60), days = Math.floor(hours / 24);
-      const pair = (major, mu, minor, nu) => minor > 0 ? `${major}${mu} ${minor}${nu}` : `${major}${mu}`;
-      if (days >= 365) return pair(Math.floor(days / 365), 'y', Math.floor((days % 365) / 30), 'mo');
-      if (days >= 30) return pair(Math.floor(days / 30), 'mo', days % 30, 'd');
-      if (days >= 1) return pair(days, 'd', hours % 24, 'h');
-      if (hours >= 1) return pair(hours, 'h', minutes % 60, 'm');
-      return `${Math.max(minutes, seconds > 0 ? 1 : 0)}m`;
-    }
-
-    // ---- Rewind & Replay -------------------------------------------------
-    // dashboardRewind (/api/rewind) carries archive status; the Replay for the
-    // chosen server and period comes from /api/rewind/replay.
-    const rewindState = { guildID: '', period: '', replay: null, recaps: null, phrase: null, loading: false };
-
-    async function loadRewindReplay() {
-      if (!rewindState.recaps) {
-        const r = await fetch('/api/rewind/recaps');
-        if (r.ok) rewindState.recaps = await r.json();
-      }
-      const guilds = rewindState.recaps?.guilds || [];
-      if (!rewindState.guildID || !guilds.some(g => g.id === rewindState.guildID)) {
-        rewindState.guildID = (dashboardRewind?.guilds || [])[0]?.id || guilds[0]?.id || '';
-      }
-      if (!rewindState.period) rewindState.period = String(new Date().getFullYear());
-      if (!rewindState.guildID) { rewindState.replay = null; return; }
-      rewindState.loading = true;
-      const r = await fetch(`/api/rewind/replay?guild=${encodeURIComponent(rewindState.guildID)}&period=${encodeURIComponent(rewindState.period)}`);
-      rewindState.replay = r.ok ? await r.json() : null;
-      rewindState.loading = false;
-    }
-
-    function rwPeriodLabel(key) {
-      if (/^\d{4}$/.test(key)) return key;
-      const [y, m] = key.split('-').map(Number);
-      return new Date(y, m - 1, 1).toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
-    }
-    function rwDay(key) {
-      if (!key) return '';
-      const [y, m, d] = key.split('-').map(Number);
-      return new Date(y, m - 1, d).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' });
-    }
-    // A day with its year, for spans that can cover several years.
-    function rwDate(key) {
-      if (!key) return '';
-      const [y, m, d] = key.split('-').map(Number);
-      return new Date(y, m - 1, d).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
-    }
-    const rwHour = (h) => `${h % 12 || 12}${h < 12 ? 'am' : 'pm'}`;
-
-    function renderRewindView() {
-      const body = document.getElementById('rewindBody');
-      if (!body) return;
-      const data = dashboardRewind;
-      if (!data) { body.innerHTML = '<div class="placeholder">Loading Rewind…</div>'; return; }
-      if (!rewindState.replay && !rewindState.loading && data.isEnabled) {
-        loadRewindReplay().then(renderRewindView).catch(() => {});
-      }
-      const recaps = rewindState.recaps;
-      const guilds = recaps?.guilds || [];
-
-      // Pickers
-      const guildSelect = document.getElementById('rewindGuild');
-      const periodSelect = document.getElementById('rewindPeriod');
-      if (guildSelect) {
-        guildSelect.classList.toggle('hidden', guilds.length < 2);
-        guildSelect.innerHTML = guilds.map(g => `<option value="${escapeHTML(g.id)}" ${g.id === rewindState.guildID ? 'selected' : ''}>${escapeHTML(g.name)}</option>`).join('');
-        guildSelect.onchange = async () => { rewindState.guildID = guildSelect.value; rewindState.replay = null; rewindState.phrase = null; await loadRewindReplay(); renderRewindView(); };
-      }
-      if (periodSelect) {
-        const months = recaps?.months || [];
-        const thisYear = String(new Date().getFullYear());
-        const years = [...new Set([thisYear, ...months.map(m => m.slice(0, 4))])].sort().reverse();
-        periodSelect.innerHTML = years.map(y => `
-          <optgroup label="${y}">
-            <option value="${y}" ${rewindState.period === y ? 'selected' : ''}>${y} · whole year</option>
-            ${months.filter(m => m.startsWith(y)).map(m => `<option value="${m}" ${rewindState.period === m ? 'selected' : ''}>${rwPeriodLabel(m)}</option>`).join('')}
-          </optgroup>`).join('');
-        periodSelect.onchange = async () => { rewindState.period = periodSelect.value; rewindState.replay = null; await loadRewindReplay(); renderRewindView(); };
-      }
-
-      const archiveCard = `
-        <section class="ub-group">
-          <div class="ub-group-head"><h2>Archive</h2></div>
-          <div class="ub-group-card glass">
-            <div class="ub-row"><div class="ub-row-text"><div class="ub-row-title">Collecting</div><div class="ub-row-desc">${data.isEnabled ? (data.retainsContent ? 'Counting messages and keeping their text for phrase search' : 'Counting messages only (text isn’t kept)') : 'Off'}</div></div><span class="ub-row-value"><span class="ops-dot" data-state="${data.isEnabled ? 'healthy' : 'neutral'}"></span> ${data.isEnabled ? 'On' : 'Off'}</span></div>
-            <div class="ub-row"><div class="ub-row-text"><div class="ub-row-title">Messages archived</div><div class="ub-row-desc">${data.earliestDay ? `${escapeHTML(rwDate(data.earliestDay))} → ${escapeHTML(rwDate(data.latestDay))}` : 'Nothing yet'}</div></div><span class="ub-row-value">${Number(data.messageCount || 0).toLocaleString()}</span></div>
-            <div class="ub-row"><div class="ub-row-text"><div class="ub-row-title">On disk</div><div class="ub-row-desc">Message text kept ${data.retentionDays ? `for ${data.retentionDays} days` : 'forever'}</div></div><span class="ub-row-value">${rewindBytes(data.diskBytes)}</span></div>
-          </div>
-          <p class="ub-help settings-host-note"><i class="lucide" data-lucide="laptop"></i> Turning Rewind on, what it keeps and ignored channels are set in the SwiftBot app on the Mac, on purpose: a message archive shouldn’t be switched on remotely.</p>
-        </section>`;
-
-      if (!data.isEnabled) {
-        body.innerHTML = `
-          <div class="rw-hero is-off">
-            <div class="rw-hero-kicker">Replay</div>
-            <div class="rw-hero-title">Your server’s year, wrapped</div>
-            <p>Turn on Rewind in the SwiftBot app to start collecting. Replay then recaps each month and year: who talked most, the busiest day, words of the year, voice time and more. Members get their own with <code>/replay</code>.</p>
-          </div>
-          ${archiveCard}`;
-        refreshIcons();
-        return;
-      }
-
-      const r = rewindState.replay;
-      if (!r) { body.innerHTML = `<div class="placeholder">${rewindState.loading ? 'Building your Replay…' : 'No Replay available yet.'}</div>${archiveCard}`; refreshIcons(); return; }
-      const guildRecap = guilds.find(g => g.id === rewindState.guildID);
-      const group = (title, inner, action = '') => `<section class="ub-group"><div class="ub-group-head"><h2>${title}</h2>${action}</div>${inner}</section>`;
-      const emptyCard = (text) => `<div class="ub-group-card glass"><div class="ub-row"><div class="ub-row-text"><div class="ub-row-desc">${text}</div></div></div></div>`;
-      const ranked = (items, fmt, { clickable = false } = {}) => {
-        if (!items?.length) return emptyCard('Nothing yet for this period.');
-        const max = Math.max(...items.map(i => i.count), 1);
-        return `<div class="ub-list glass">${items.map((item, i) => `
-          <div class="ub-item an-rank${clickable && item.id ? ' rw-clickable' : ''}" ${clickable && item.id ? `data-member="${escapeHTML(item.id)}" role="button" tabindex="0"` : ''}>
-            <span class="an-rank-n">${i < 3 ? ['🥇', '🥈', '🥉'][i] : i + 1}</span>
-            <span class="ub-item-text"><span class="ub-item-title">${escapeHTML(item.title)}${item.signature ? `<span class="rw-sig" title="Says this far more than anyone else">“${escapeHTML(item.signature)}”</span>` : ''}</span><span class="an-bar"><span style="width:${Math.max(4, Math.round(item.count / max * 100))}%;"></span></span></span>
-            <span class="an-rank-count">${fmt(item.count)}</span>
-            ${clickable && item.id ? '<i class="lucide ub-item-chevron" data-lucide="chevron-right"></i>' : ''}
-          </div>`).join('')}</div>`;
-      };
-      const unit = r.isYear ? 'month' : 'day';
-      const cloud = (items, cls = '') => items?.length ? `<div class="an-cloud ${cls}">${items.map(w => `<span class="an-word" title="${w.count.toLocaleString()} times${w.note ? ` · ${escapeHTML(w.note)}` : ''}">${escapeHTML(w.title)}<em>${w.note ? escapeHTML(w.note) : w.count.toLocaleString()}</em></span>`).join('')}</div>` : '';
-      const periodWord = r.isYear ? 'year' : 'month';
-      const highlights = [
-        r.busiestDay ? ['calendar-heart', 'Busiest day', rwDay(r.busiestDay), `${r.busiestDayMessages.toLocaleString()} messages`] : null,
-        r.peakHour != null ? ['clock', 'Most active', `around ${rwHour(r.peakHour)}`, 'when chat peaks'] : null,
-        r.topChannels?.[0] ? ['hash', 'Busiest channel', r.topChannels[0].title, `${r.topChannels[0].count.toLocaleString()} messages`] : null,
-        r.topVoiceChannels?.[0] ? ['volume-2', 'Favourite voice', r.topVoiceChannels[0].title, rwDuration(r.topVoiceChannels[0].count)] : null,
-        r.topWords?.[0] ? ['quote', `Word of the ${periodWord}`, `“${r.topWords[0].title}”`, `${r.topWords[0].count.toLocaleString()} times${r.topWords[0].note ? ` · ${r.topWords[0].note}` : ''}`] : null,
-        r.joins ? ['user-plus', 'New members', `+${r.joins}`, `${r.leaves || 0} left`] : null
-      ].filter(Boolean);
-
-      body.innerHTML = `
-        <div class="rw-hero">
-          <div class="rw-hero-kicker">${escapeHTML(r.guildName)} · Replay</div>
-          <div class="rw-hero-title">${escapeHTML(r.periodTitle)}${r.isComplete ? '' : ' <span class="rw-so-far">so far</span>'}</div>
-          <div class="rw-hero-stats">
-            <div><strong>${r.messages.toLocaleString()}</strong><span>messages</span></div>
-            <div><strong>${rwDuration(r.voiceSeconds)}</strong><span>in voice</span></div>
-            <div><strong>${r.chattingMembers.toLocaleString()}</strong><span>people chatting</span></div>
-            <div><strong>${r.activeDays}</strong><span>active days</span></div>
-          </div>
-          <div class="rw-hero-actions">
-            <button id="rwPlay" class="rw-play" type="button" ${r.messages || r.voiceSeconds ? '' : 'disabled'}><i class="lucide" data-lucide="play"></i> Play Replay</button>
-            <button id="rwPost" class="secondary-action rw-hero-secondary" type="button"><i class="lucide" data-lucide="send"></i> ${guildRecap?.channelID ? 'Post to Discord' : 'Set up recap drops'}</button>
-          </div>
-        </div>
-        ${highlights.length ? `<div class="rw-highlights">${highlights.map(([icon, label, value, sub]) => `
-          <div class="rw-highlight glass"><i class="lucide" data-lucide="${icon}"></i><span class="rw-hl-label">${label}</span><span class="rw-hl-value">${escapeHTML(value)}</span><span class="rw-hl-sub">${escapeHTML(sub)}</span></div>`).join('')}</div>` : ''}
-        ${group(`By ${unit}`, `<div class="ub-group-card glass an-chart-card">${anColumnChart(r.timeline.map(b => ({ label: b.label, messages: b.messages, voice: b.voiceMinutes })), [
-            { name: 'messages', color: '#bf5af2', value: b => b.messages }
-          ], { height: 150 })}</div>`)}
-        <div class="an-grid">
-          ${group('Most talkative', ranked(r.topMembers, n => `${n.toLocaleString()} msgs`, { clickable: true }), `<span class="rw-hint">${r.topMembers?.some(m => m.signature) ? 'With the word that’s most them · ' : ''}Click someone for their Replay</span>`)}
-          ${group('Most time in voice', ranked(r.topVoiceMembers, rwDuration, { clickable: true }))}
-        </div>
-        ${r.topWords?.length || r.topEmoji?.length ? group('What people said', `<div class="ub-group-card glass an-chart-card">
-          ${r.wordsAreDistinctive ? `<div class="ub-row-desc">What this ${periodWord} talked about more than usual, compared with everything else Rewind has archived. Everyday words score low however often they’re said.</div>` : ''}
-          ${r.topWords?.length ? `<div class="ub-row-title">${r.wordsAreDistinctive ? 'Words' : 'Top words'}</div>${cloud(r.topWords)}` : ''}
-          ${r.topPhrases?.length ? `<div class="ub-row-title">${r.wordsAreDistinctive ? 'Phrases' : 'Top phrases'}</div>${cloud(r.topPhrases)}` : ''}
-          ${r.topEmoji?.length ? `<div class="ub-row-title">Top emoji</div>${cloud(r.topEmoji, 'is-emoji')}` : ''}
-        </div>`) : ''}
-        ${group('Phrase explorer', `<div class="ub-group-card glass an-chart-card">
-          ${data.retainsContent ? `
-            <form id="rwPhraseForm" class="rw-phrase-form">
-              <label class="search-field rw-phrase-search"><i class="lucide" data-lucide="search"></i><input id="rwPhrase" type="search" placeholder="How often has someone said… e.g. gg guys" value="${escapeHTML(rewindState.phrase?.phrase || '')}" autocomplete="off"></label>
-              <button class="primary-action" type="submit">Count</button>
-            </form>
-            <div id="rwPhraseResult">${rwPhraseHTML(rewindState.phrase)}</div>`
-          : '<div class="ub-row-desc">Phrase search needs Rewind to keep message text. Switch on “Keep message text” in the SwiftBot app.</div>'}
-        </div>`)}
-        ${rwRecapDropsHTML(guildRecap)}
-        ${archiveCard}
-      `;
-
-      body.querySelector('#rwPlay')?.addEventListener('click', () => openReplayStory(r));
-      body.querySelector('#rwPost')?.addEventListener('click', () => guildRecap?.channelID ? confirmPostReplay(r, guildRecap) : body.querySelector('#rwDrops')?.scrollIntoView({ behavior: prefersReducedMotion() ? 'instant' : 'smooth', block: 'center' }));
-      body.querySelectorAll('[data-member]').forEach(row => {
-        const open = () => openPersonalReplay(row.dataset.member);
-        row.addEventListener('click', open);
-        row.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } });
-      });
-      body.querySelector('#rwPhraseForm')?.addEventListener('submit', async (e) => {
-        e.preventDefault();
-        const q = body.querySelector('#rwPhrase').value.trim();
-        if (!q) return;
-        const out = body.querySelector('#rwPhraseResult');
-        out.innerHTML = '<div class="ub-row-desc">Searching the archive…</div>';
-        try {
-          const res = await fetch(`/api/rewind/phrase?guild=${encodeURIComponent(rewindState.guildID)}&q=${encodeURIComponent(q)}`);
-          rewindState.phrase = res.ok ? await res.json() : null;
-          out.innerHTML = rwPhraseHTML(rewindState.phrase) || '<div class="ub-row-desc">Couldn’t search right now.</div>';
-          refreshIcons();
-        } catch { out.innerHTML = '<div class="ub-row-desc">Couldn’t search right now.</div>'; }
-      });
-      bindRecapDrops(guildRecap);
-      refreshIcons();
-    }
-
-    function rwPhraseHTML(p) {
-      if (!p) return '';
-      if (!p.total) return `<div class="rw-phrase-empty">“${escapeHTML(p.phrase)}” has never been said here. Searched ${p.scanned.toLocaleString()} messages.</div>`;
-      const fmtDate = (d) => d ? new Date(d).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : '—';
-      const max = Math.max(...p.byUser.map(u => u.count), 1);
-      return `
-        <div class="rw-phrase-head">
-          <div><span class="rw-phrase-big">${p.total.toLocaleString()}</span> ${p.total === 1 ? 'time' : 'times'} <span class="ub-row-desc">${p.messages !== p.total ? `in ${p.messages.toLocaleString()} messages, ` : ''}out of ${p.scanned.toLocaleString()} messages searched</span></div>
-          <div class="ub-row-desc">First ${fmtDate(p.firstSeen)} · latest ${fmtDate(p.lastSeen)}${p.topChannel ? ` · mostly in ${escapeHTML(p.topChannel)}` : ''}</div>
-        </div>
-        ${rwPhraseChart(p.byMonth)}
-        <div class="ub-row-title is-followup">Who says it most</div>
-        <div class="rw-phrase-users">${p.byUser.map(u => `<div class="rw-phrase-user"><span>${escapeHTML(u.title)}</span><span class="an-bar"><span style="width:${Math.round(u.count / max * 100)}%;"></span></span><em>${u.count.toLocaleString()}</em></div>`).join('')}</div>`;
-    }
-
-    // Months while the phrase spans a year or two; whole years beyond that,
-    // so a 2021–2026 archive isn't 60 bars of repeating month names.
-    // The archive only lists months the phrase was said in, so gaps are
-    // filled with zeros to keep the time axis honest.
-    function rwPhraseChart(byMonth) {
-      if (!byMonth?.length) return '';
-      const counts = Object.fromEntries(byMonth.map(m => [m.title, m.count]));
-      const [firstY, firstM] = byMonth[0].title.split('-').map(Number);
-      const [lastY, lastM] = byMonth[byMonth.length - 1].title.split('-').map(Number);
-      const points = [];
-      if (lastY - firstY > 1) {
-        for (let y = firstY; y <= lastY; y++) {
-          points.push({ label: String(y), count: byMonth.filter(m => m.title.startsWith(`${y}-`)).reduce((sum, m) => sum + m.count, 0) });
-        }
-      } else {
-        for (let y = firstY, mo = firstM; y < lastY || (y === lastY && mo <= lastM); mo === 12 ? (y++, mo = 1) : mo++) {
-          const key = `${y}-${String(mo).padStart(2, '0')}`;
-          const label = new Date(y, mo - 1, 1).toLocaleDateString(undefined, firstY !== lastY ? { month: 'short', year: '2-digit' } : { month: 'short' });
-          points.push({ label, count: counts[key] || 0 });
-        }
-      }
-      if (points.length < 2) return '';
-      return anColumnChart(points, [{ name: 'times', color: '#bf5af2', value: b => b.count }], { height: 100 });
-    }
-
-    function rwRecapDropsHTML(g) {
-      if (!g) return '';
-      const recaps = rewindState.recaps || {};
-      const sw = (id, label, on, disabled) => `<label class="switch"><input id="${id}" aria-label="${label}" type="checkbox" ${on ? 'checked' : ''} ${disabled ? 'disabled' : ''}><span class="switch-track"><span class="switch-knob"></span></span></label>`;
-      const now = new Date();
-      const nextMonthly = new Date(now.getFullYear(), now.getMonth() + 1, 1).toLocaleDateString(undefined, { day: 'numeric', month: 'long' });
-      const scheduled = g.monthly || g.yearly;
-      const progress = recaps.dmProgress && recaps.dmProgress.guildID === g.id ? recaps.dmProgress : null;
-      const sending = progress && !progress.finishedAt;
-      const deliveries = [g.channelID ? `posted in #${escapeHTML(g.channels.find(c => c.id === g.channelID)?.name || 'channel')}` : '', g.personalDMs ? (g.onlyDMActiveMembers !== false ? 'DMed to active members' : 'DMed to members who participated') : ''].filter(Boolean).join(' and ');
-      return `
-        <section class="ub-group" id="rwDrops">
-          <div class="ub-group-head"><h2>Recap drops</h2></div>
-          <div class="ub-group-card glass">
-            <div class="ub-row">
-              <div class="ub-row-text"><div class="ub-row-title">Monthly Replay</div><div class="ub-row-desc">Last month’s recap on the 1st at 9am${g.monthly ? ` · next on ${nextMonthly}` : ''}.</div></div>
-              ${sw('rwDropMonthly', 'Monthly Replay', g.monthly)}
-            </div>
-            <div class="ub-row">
-              <div class="ub-row-text"><div class="ub-row-title">Year Replay</div><div class="ub-row-desc">The whole year’s recap on 1 January at 9am.</div></div>
-              ${sw('rwDropYearly', 'Year Replay', g.yearly)}
-            </div>
-            <div class="ub-row${scheduled ? '' : ' is-dimmed'}">
-              <div class="ub-row-text"><div class="ub-row-title">Post the server Replay in</div><div class="ub-row-desc">The server-wide recap everyone sees.</div></div>
-              <select id="rwDropChannel" class="field-select rw-picker" data-channel-picker aria-label="Channel for Replay posts"><option value="">Don’t post</option>${g.channels.map(c => `<option value="${escapeHTML(c.id)}" ${c.id === g.channelID ? 'selected' : ''}>#${escapeHTML(c.name)}</option>`).join('')}</select>
-            </div>
-            <div class="ub-row${scheduled ? '' : ' is-dimmed'}">
-              <div class="ub-row-text">
-                <div class="ub-row-title">DM members their own Replay</div>
-                <div class="ub-row-desc">Eligible members get a personal recap: their messages, voice time, rank and how they compare with the period before. Each DM has a “Stop sending me Replays” button${recaps.dmOptOutCount ? ` · ${recaps.dmOptOutCount} ${recaps.dmOptOutCount === 1 ? 'member has' : 'members have'} turned them off` : ''}.</div>
-              </div>
-              ${sw('rwDropDMs', 'DM members their own Replay', g.personalDMs)}
-            </div>
-            <div class="ub-row">
-              <div class="ub-row-text">
-                <div class="ub-row-title">Only DM active members</div>
-                <div class="ub-row-desc">Require at least 10 messages across 3 days in the last 30 days in this server, plus participation in the recap period. Voice alone doesn’t qualify. Applies to scheduled and manual sends. When off, anyone who posted or spent at least a minute in voice during the recap period can receive a DM.</div>
-              </div>
-              ${sw('rwDropActiveOnly', 'Only DM active members', g.onlyDMActiveMembers !== false)}
-            </div>
-            ${scheduled && !deliveries ? '<div class="ub-row"><div class="ub-row-text"><div class="ub-row-desc rw-warn">Choose a channel or turn on DMs, or nothing will be sent.</div></div></div>' : ''}
-            <div class="ub-row">
-              <div class="ub-row-text">
-                <div class="ub-row-title">Send ${escapeHTML(rwPeriodLabel(rewindState.period))} DMs now</div>
-                <div class="ub-row-desc">${sending ? `Sending… ${progress.processed ?? progress.sent} of ${progress.total}${progress.failed ? ` · ${progress.failed} with DMs closed` : ''}` : progress ? `Last run: ${progress.sent} sent${progress.failed ? `, ${progress.failed} had DMs closed` : ''}, ${escapeHTML(relativeTime(progress.finishedAt))}` : 'Send this period’s personal Replays right away, without waiting for the schedule.'}</div>
-                ${sending ? `<span class="an-bar rw-progress"><span style="width:${Math.round((progress.processed ?? progress.sent) / Math.max(1, progress.total) * 100)}%;"></span></span>` : ''}
-              </div>
-              <button id="rwSendDMs" class="secondary-action" type="button" ${sending ? 'disabled' : ''}><i class="lucide" data-lucide="mail"></i> Send DMs</button>
-            </div>
-          </div>
-          <p class="ub-help settings-host-note"><i class="lucide" data-lucide="refresh-cw"></i> ${recaps.catchUpAvailable
-            ? `Rewind records messages as they’re posted, and catches up nightly at 4am on anything missed while SwiftBot was offline${recaps.lastCatchUpAt ? ` · last catch-up ${escapeHTML(relativeTime(recaps.lastCatchUpAt))}` : ''}.`
-            : 'Nightly catch-up needs “Keep message text” switched on in the SwiftBot app; without it, messages posted while SwiftBot is offline aren’t counted.'}</p>
-        </section>`;
-    }
-
-    function bindRecapDrops(g) {
-      if (!g) return;
-      const save = async (patch) => {
-        const body = { guildID: g.id, channelID: g.channelID, monthly: g.monthly, yearly: g.yearly, personalDMs: g.personalDMs, onlyDMActiveMembers: g.onlyDMActiveMembers !== false, ...patch };
-        try {
-          await postJSON('/api/rewind/recaps/update', body);
-          rewindState.recaps = null;
-          await loadRewindReplay();
-          renderRewindView();
-        } catch (error) {
-          setMessage('Couldn’t save recap drops.', 'error');
-          renderRewindView();
-        }
-      };
-      document.getElementById('rwDropChannel')?.addEventListener('change', e => save({ channelID: e.target.value }));
-      document.getElementById('rwDropMonthly')?.addEventListener('change', e => save({ monthly: e.target.checked }));
-      document.getElementById('rwDropYearly')?.addEventListener('change', e => save({ yearly: e.target.checked }));
-      document.getElementById('rwDropDMs')?.addEventListener('change', e => save({ personalDMs: e.target.checked }));
-      document.getElementById('rwDropActiveOnly')?.addEventListener('change', e => save({ onlyDMActiveMembers: e.target.checked }));
-      document.getElementById('rwSendDMs')?.addEventListener('click', () => confirmSendReplayDMs(g));
-      // While DMs are going out, refresh progress every few seconds.
-      const progress = rewindState.recaps?.dmProgress;
-      clearTimeout(window.__rwProgressTimer);
-      if (progress && !progress.finishedAt) {
-        window.__rwProgressTimer = setTimeout(async () => {
-          if (currentView !== 'rewind') return;
-          const r = await fetch('/api/rewind/recaps');
-          if (r.ok) { rewindState.recaps = await r.json(); renderRewindView(); }
-        }, 3000);
-      }
-    }
-
-    async function confirmSendReplayDMs(g) {
-      const label = rwPeriodLabel(rewindState.period);
-      showModal('Send personal Replays?', '<div class="placeholder">Counting who’d get one…</div>', `
-        <span id="rwDMHint" class="modal-hint"></span>
-        <button class="secondary-action" type="button" data-action="hideModal">Cancel</button>
-        <button id="rwDMConfirm" class="primary-action" type="button" disabled><i class="lucide" data-lucide="mail"></i> Send</button>
-      `);
-      refreshIcons();
-      let count = 0;
-      try {
-        const r = await fetch(`/api/rewind/recipients?guild=${encodeURIComponent(g.id)}&period=${encodeURIComponent(rewindState.period)}`);
-        count = (await r.json()).count || 0;
-      } catch {}
-      document.getElementById('modalBody').innerHTML = count
-        ? `<p class="ub-help">SwiftBot will DM <strong>${count} ${count === 1 ? 'member' : 'members'}</strong> of ${escapeHTML(g.name)} their own <strong>${escapeHTML(label)}</strong> Replay. It sends one at a time, so a big server takes a few minutes. ${g.onlyDMActiveMembers !== false ? 'Only members with at least 10 messages across 3 days in the last 30 days qualify. ' : ''}Members who left the server or turned off Replay DMs are skipped, and each DM has a button to stop future ones.</p>`
-        : `<p class="ub-help">No eligible members${g.onlyDMActiveMembers !== false ? ' meet the recent chat activity requirement' : ' participated'} for ${escapeHTML(label)}, so there’s nothing to send.</p>`;
-      const confirm = document.getElementById('rwDMConfirm');
-      confirm.disabled = !count;
-      confirm.addEventListener('click', async () => {
-        confirm.disabled = true;
-        try {
-          await postJSON('/api/rewind/recaps/dm', { guildID: g.id, period: rewindState.period });
-          hideModal();
-          setMessage(`Sending ${label} Replays to ${count} members…`, 'success');
-          rewindState.recaps = null;
-          await loadRewindReplay();
-          renderRewindView();
-        } catch {
-          confirm.disabled = false;
-          document.getElementById('rwDMHint').textContent = 'A DM run is already in progress.';
-        }
-      });
-    }
-
-    function confirmPostReplay(r, g) {
-      const channel = g.channels.find(c => c.id === g.channelID)?.name || 'the recap channel';
-      showModal('Post this Replay?', `
-        <p class="ub-help">SwiftBot will post the <strong>${escapeHTML(r.periodTitle)}</strong> Replay for ${escapeHTML(r.guildName)} to <strong>#${escapeHTML(channel)}</strong>${r.isComplete ? '' : `. ${escapeHTML(r.periodTitle)} isn’t over yet, so it’s a recap so far`}. Everyone in that channel will see it.</p>
-        <div class="rw-post-preview">
-          <div class="wf-preview"><div class="wf-preview-where">#${escapeHTML(channel)}</div>
-            <div class="wf-message"><span class="wf-avatar is-bot"><i class="lucide" data-lucide="bot"></i></span>
-              <div class="wf-message-main"><div class="wf-author">SwiftBot <span class="wf-bot-tag">APP</span></div>
-                <div class="wf-embed" style="--embed:#bf5af2;"><div class="wf-embed-main">
-                  <div class="wf-embed-title">📼 ${escapeHTML(r.guildName)} · ${escapeHTML(r.periodTitle)} Replay</div>
-                  <div class="wf-embed-text">💬 <strong>${r.messages.toLocaleString()}</strong> messages from <strong>${r.chattingMembers}</strong> people<br>🔊 <strong>${rwDuration(r.voiceSeconds)}</strong> in voice${r.busiestDay ? `<br>📅 Busiest day: <strong>${escapeHTML(rwDay(r.busiestDay))}</strong>` : ''}</div>
-                  <div class="wf-embed-footer">+ top members, channels, words and games</div>
-                </div></div>
-              </div>
-            </div>
-          </div>
-        </div>
-      `, `
-        <span id="rwPostHint" class="modal-hint"></span>
-        <button class="secondary-action" type="button" data-action="hideModal">Cancel</button>
-        <button id="rwPostConfirm" class="primary-action" type="button"><i class="lucide" data-lucide="send"></i> Post</button>
-      `);
-      refreshIcons();
-      document.getElementById('rwPostConfirm').addEventListener('click', async (e) => {
-        e.currentTarget.disabled = true;
-        try {
-          await postJSON('/api/rewind/recaps/post', { guildID: g.id, period: r.periodKey });
-          hideModal();
-          setMessage(`Posted the ${r.periodTitle} Replay to #${channel}.`, 'success');
-        } catch {
-          e.currentTarget.disabled = false;
-          document.getElementById('rwPostHint').textContent = 'Discord didn’t accept the post. Check SwiftBot can send messages in that channel.';
-        }
-      });
-    }
-
-    // One person's Replay as tiles and facts; used by the admin Rewind page
-    // and by the member home.
-    function personalReplayHTML(p, { note = '' } = {}) {
-      // Same rule as PersonalReplay.topPercent (computed, so not in the JSON).
-      const topPercent = p.rank && p.rankedMembers >= 10 ? Math.max(1, Math.ceil(p.rank / p.rankedMembers * 100)) : null;
-      const tile = (icon, value, label) => `<div class="rw-me-tile"><i class="lucide" data-lucide="${icon}"></i><strong>${value}</strong><span>${label}</span></div>`;
-      const change = (now, before) => before > 0 ? Math.round((now - before) / before * 100) : null;
-      const msgChange = change(p.messages, p.previousMessages);
-      const voiceChange = change(p.voiceSeconds, p.previousVoiceSeconds);
-      const trend = (value, what) => value == null ? '' : `<div><i class="lucide" data-lucide="${value >= 0 ? 'trending-up' : 'trending-down'}"></i> ${Math.abs(value)}% ${value >= 0 ? 'more' : 'less'} ${what} than ${escapeHTML(p.previousPeriodTitle || 'before')}</div>`;
-      return `
-        <div class="rw-me">
-          <div class="rw-me-head">
-            <span class="rw-me-avatar">${escapeHTML((p.name || '?').charAt(0).toUpperCase())}</span>
-            <div><div class="rw-hero-kicker">${escapeHTML(p.guildName)} · ${escapeHTML(p.periodTitle)}</div><div class="rw-me-name">${escapeHTML(p.name)}</div>
-            ${p.rank ? `<div class="rw-me-rank">#${p.rank} of ${p.rankedMembers} most talkative${topPercent && topPercent <= 25 ? ` · top ${topPercent}%` : ''}</div>` : ''}</div>
-          </div>
-          <div class="rw-me-grid">
-            ${tile('message-square', p.messages.toLocaleString(), 'messages')}
-            ${tile('text', p.words.toLocaleString(), 'words')}
-            ${tile('calendar-days', p.activeDays, 'active days')}
-            ${tile('volume-2', rwDuration(p.voiceSeconds), `in voice${p.voiceRank ? ` · #${p.voiceRank}` : ''}`)}
-            ${p.voiceSessions ? tile('timer', rwDuration(p.longestSessionSeconds), 'longest session') : ''}
-            ${p.commands != null ? tile('terminal', p.commands, 'commands') : ''}
-          </div>
-          <div class="rw-me-facts">
-            ${p.busiestDay ? `<div><i class="lucide" data-lucide="flame"></i> Biggest day: <strong>${escapeHTML(rwDay(p.busiestDay))}</strong> · ${p.busiestDayMessages} messages</div>` : ''}
-            ${p.favouriteVoiceChannel ? `<div><i class="lucide" data-lucide="house"></i> Favourite spot: <strong>${escapeHTML(p.favouriteVoiceChannel)}</strong></div>` : ''}
-            ${p.messages ? `<div><i class="lucide" data-lucide="type"></i> About ${Math.round(p.words / Math.max(1, p.messages))} words a message</div>` : ''}
-            ${trend(msgChange, 'messages')}
-            ${trend(voiceChange, 'time in voice')}
-          </div>
-          ${p.signatureWords?.length ? `<div class="rw-me-words">
-            <div class="ub-row-title">${p.signatureWords.length > 1 ? 'Words' : 'A word'} that’s very ${escapeHTML((p.name || '').split(' ')[0] || 'them')}</div>
-            <div class="ub-row-desc">Said far more than anyone else in ${escapeHTML(p.guildName)} this ${p.periodKey.length === 4 ? 'year' : 'month'}.</div>
-            <div class="an-cloud">${[...p.signatureWords, ...(p.signaturePhrases || [])].map(w => `<span class="an-word" title="${w.count.toLocaleString()} times${w.note ? ` · ${escapeHTML(w.note)}` : ''}">${escapeHTML(w.title)}<em>${escapeHTML(w.note || w.count.toLocaleString())}</em></span>`).join('')}</div>
-          </div>` : ''}
-          ${note ? `<p class="ub-help">${note}</p>` : ''}
-        </div>`;
-    }
-
-    async function openPersonalReplay(userID) {
-      showModal('Replay', '<div class="placeholder">Loading…</div>', '<button class="secondary-action" type="button" data-action="hideModal">Close</button>', { wide: true });
-      try {
-        const res = await fetch(`/api/rewind/member?guild=${encodeURIComponent(rewindState.guildID)}&user=${encodeURIComponent(userID)}&period=${encodeURIComponent(rewindState.period)}`);
-        const p = await res.json();
-        document.getElementById('modalTitle') && (document.getElementById('modalTitle').textContent = `${p.name}’s Replay`);
-        document.getElementById('modalBody').innerHTML = personalReplayHTML(p, {
-          note: `This is what ${escapeHTML(p.name)} gets by DM when personal Replays go out. Members can also see theirs any time with <code>/replay</code>, or by signing in here when member sign-in is on.`
-        });
-        refreshIcons();
-      } catch {
-        document.getElementById('modalBody').innerHTML = '<div class="placeholder">Couldn’t load this Replay.</div>';
-      }
-    }
-
-    // Full-screen, swipe-through Replay story.
-    function openReplayStory(r) {
-      const cards = [];
-      const big = (n) => `<div class="rs-big">${n}</div>`;
-      cards.push({ tone: 'violet', html: `<div class="rs-kicker">${escapeHTML(r.guildName)}</div><div class="rs-title">${escapeHTML(r.periodTitle)}<br>Replay</div><div class="rs-sub">${r.isComplete ? 'Let’s look back.' : 'So far, anyway.'}</div>` });
-      if (r.messages) cards.push({ tone: 'blue', html: `<div class="rs-kicker">You all sent</div>${big(r.messages.toLocaleString())}<div class="rs-sub">messages, from ${r.chattingMembers} people, across ${r.activeDays} days.</div>` });
-      if (r.busiestDay) cards.push({ tone: 'orange', html: `<div class="rs-kicker">The busiest day was</div><div class="rs-title">${escapeHTML(rwDay(r.busiestDay))}</div><div class="rs-sub">${r.busiestDayMessages.toLocaleString()} messages${r.peakHour != null ? `, and chat usually peaks around ${rwHour(r.peakHour)}` : ''}.</div>` });
-      if (r.topMembers?.length) cards.push({ tone: 'pink', html: `<div class="rs-kicker">Most talkative</div><div class="rs-title">${escapeHTML(r.topMembers[0].title)}</div><div class="rs-sub">${r.topMembers[0].count.toLocaleString()} messages</div><ol class="rs-list" data-after-winner>${r.topMembers.slice(1, 5).map(m => `<li><span>${escapeHTML(m.title)}</span><em>${m.count.toLocaleString()}</em></li>`).join('')}</ol>` });
-      if (r.voiceSeconds) cards.push({ tone: 'green', html: `<div class="rs-kicker">Time in voice</div>${big(rwDuration(r.voiceSeconds))}<div class="rs-sub">over ${r.voiceSessions.toLocaleString()} sessions${r.topVoiceMembers?.[0] ? `. <strong>${escapeHTML(r.topVoiceMembers[0].title)}</strong> was there the most, at ${rwDuration(r.topVoiceMembers[0].count)}` : ''}.</div>` });
-      if (r.topChannels?.length) cards.push({ tone: 'teal', html: `<div class="rs-kicker">Where it happened</div><div class="rs-title">${escapeHTML(r.topChannels[0].title)}</div><ol class="rs-list" data-after-winner>${r.topChannels.slice(1, 4).map(c => `<li><span>${escapeHTML(c.title)}</span><em>${c.count.toLocaleString()}</em></li>`).join('')}</ol>` });
-      if (r.topWords?.length) cards.push({ tone: 'indigo', html: `<div class="rs-kicker">Word of the ${r.isYear ? 'year' : 'month'}</div><div class="rs-title">“${escapeHTML(r.topWords[0].title)}”</div><div class="rs-sub">said ${r.topWords[0].count.toLocaleString()} times${r.topWords[0].note === 'new' ? ', and never before' : r.topWords[0].note ? `, ${escapeHTML(r.topWords[0].note.replace(' usual', ''))} as often as usual` : ''}</div>${r.topEmoji?.length ? `<div class="rs-emoji">${r.topEmoji.slice(0, 5).map(e => `<span>${escapeHTML(e.title)}</span>`).join('')}</div>` : ''}` });
-      if (r.clipsByGame?.length || r.rankChanges?.length) cards.push({ tone: 'red', html: `<div class="rs-kicker">Games</div>${r.clipsByGame?.length ? `<div class="rs-title">${escapeHTML(r.clipsByGame[0].title)}</div><div class="rs-sub">${r.clipsByGame[0].count} clips recorded</div>` : ''}${r.rankChanges?.length ? `<ol class="rs-list">${r.rankChanges.slice(0, 3).map(c => `<li><span>${escapeHTML(c.name)}</span><em>${c.to - c.from >= 0 ? '+' : ''}${(c.to - c.from).toLocaleString()} SR</em></li>`).join('')}</ol>` : ''}` });
-      if (r.joins) cards.push({ tone: 'blue', html: `<div class="rs-kicker">New faces</div>${big(`+${r.joins}`)}<div class="rs-sub">people joined the server.</div>` });
-      cards.push({ tone: 'violet', html: `<div class="rs-kicker">That was</div><div class="rs-title">${escapeHTML(r.periodTitle)}</div><div class="rs-sub">Members can see their own Replay with <strong>/replay</strong>.</div>` });
-
-      playReplayStory(cards, `${r.periodTitle} Replay`);
-    }
-
-    // A member's own Replay as a story.
-    function openPersonalStory(p) {
-      const big = (n) => `<div class="rs-big">${n}</div>`;
-      const first = (p.name || '').split(' ')[0] || 'you';
-      const cards = [{ tone: 'violet', html: `<div class="rs-kicker">${escapeHTML(p.guildName)}</div><div class="rs-title">${escapeHTML(first)}’s<br>${escapeHTML(p.periodTitle)}</div><div class="rs-sub">Here’s how you showed up.</div>` }];
-      if (p.messages) cards.push({ tone: 'blue', html: `<div class="rs-kicker">You sent</div>${big(p.messages.toLocaleString())}<div class="rs-sub">messages, about ${p.words.toLocaleString()} words, across ${p.activeDays} days.</div>` });
-      if (p.rank) cards.push({ tone: 'pink', html: `<div class="rs-kicker">Most talkative</div>${big(`#${p.rank}`)}<div class="rs-sub">out of ${p.rankedMembers} people chatting.</div>` });
-      if (p.signatureWords?.length) {
-        const w = p.signatureWords[0];
-        cards.push({ tone: 'indigo', html: `<div class="rs-kicker">Your word</div><div class="rs-title">“${escapeHTML(w.title)}”</div><div class="rs-sub">${w.count.toLocaleString()} times${w.note === 'only you' ? ', and nobody else said it once' : w.note ? `, ${escapeHTML(w.note.replace(' everyone else', ''))} as often as everyone else` : ''}.</div>${p.signatureWords.length > 1 ? `<ol class="rs-list" data-after-winner>${p.signatureWords.slice(1, 4).map(x => `<li><span>${escapeHTML(x.title)}</span><em>${x.count.toLocaleString()}</em></li>`).join('')}</ol>` : ''}` });
-      }
-      if (p.busiestDay) cards.push({ tone: 'orange', html: `<div class="rs-kicker">Your biggest day</div><div class="rs-title">${escapeHTML(rwDay(p.busiestDay))}</div><div class="rs-sub">${p.busiestDayMessages.toLocaleString()} messages in one day.</div>` });
-      if (p.voiceSeconds) cards.push({ tone: 'green', html: `<div class="rs-kicker">You spent</div>${big(rwDuration(p.voiceSeconds))}<div class="rs-sub">in voice${p.favouriteVoiceChannel ? `, mostly in <strong>${escapeHTML(p.favouriteVoiceChannel)}</strong>` : ''}. Your longest session was ${rwDuration(p.longestSessionSeconds)}.</div>` });
-      if (p.previousMessages > 0 && p.previousPeriodTitle) {
-        const pct = Math.round((p.messages - p.previousMessages) / p.previousMessages * 100);
-        cards.push({ tone: 'teal', html: `<div class="rs-kicker">Compared with ${escapeHTML(p.previousPeriodTitle)}</div>${big(`${pct >= 0 ? '+' : '−'}${Math.abs(pct)}%`)}<div class="rs-sub">${pct >= 0 ? 'more' : 'fewer'} messages.</div>` });
-      }
-      cards.push({ tone: 'violet', html: `<div class="rs-kicker">That was your</div><div class="rs-title">${escapeHTML(p.periodTitle)}</div><div class="rs-sub">See you in the next one.</div>` });
-      playReplayStory(cards, `${first}’s ${p.periodTitle} Replay`);
-    }
-
-    function playReplayStory(cards, label) {
-      let index = 0, timer = null;
-      // Reduced motion: no timed advance; the reader steps through (audit M11).
-      const autoAdvance = !prefersReducedMotion();
-      const schedule = () => { clearTimeout(timer); if (autoAdvance) timer = setTimeout(() => go(1), 7000); };
-      const opener = document.activeElement;
-      const overlay = document.createElement('div');
-      overlay.className = 'rs-overlay';
-      overlay.setAttribute('role', 'dialog');
-      overlay.setAttribute('aria-modal', 'true');
-      overlay.setAttribute('aria-label', label);
-      const render = () => {
-        const focused = overlay.contains(document.activeElement) ? document.activeElement.className.split(' ').find(c => /^rs-(prev|next|close)$/.test(c)) : null;
-        const card = cards[index];
-        overlay.innerHTML = `
-          <div class="rs-card rs-${card.tone}">
-            <div class="rs-progress">${cards.map((_, i) => `<span class="${i < index ? 'is-done' : i === index ? 'is-now' : ''}"></span>`).join('')}</div>
-            <button class="rs-close" type="button" aria-label="Close"><i class="lucide" data-lucide="x"></i></button>
-            <div class="rs-content">${card.html}</div>
-            <button class="rs-nav rs-prev" type="button" aria-label="Previous" ${index ? '' : 'disabled'}><i class="lucide" data-lucide="chevron-left"></i></button>
-            <button class="rs-nav rs-next" type="button" aria-label="Next"><i class="lucide" data-lucide="${index === cards.length - 1 ? 'check' : 'chevron-right'}"></i></button>
-          </div>`;
-        overlay.querySelector('.rs-close').onclick = close;
-        overlay.querySelector('.rs-prev').onclick = () => go(-1);
-        overlay.querySelector('.rs-next').onclick = () => go(1);
-        refreshIcons();
-        // Rebuilding the card replaces its buttons: keep focus on the same one.
-        if (focused) {
-          const again = overlay.querySelector('.' + focused);
-          (again && !again.disabled ? again : overlay.querySelector('.rs-next')).focus();
-        }
-        schedule();
-      };
-      const go = (step) => {
-        const next = index + step;
-        if (next >= cards.length) return close();
-        index = Math.max(0, next);
-        render();
-      };
-      const onKey = (e) => {
-        if (e.key === 'Tab') return trapFocus(e, overlay);
-        if (e.key === 'Escape') close();
-        else if (e.key === 'ArrowRight' || e.key === ' ') { e.preventDefault(); go(1); }
-        else if (e.key === 'ArrowLeft') go(-1);
-      };
-      let touchX = null;
-      overlay.addEventListener('touchstart', e => { touchX = e.touches[0].clientX; }, { passive: true });
-      overlay.addEventListener('touchend', e => {
-        if (touchX == null) return;
-        const dx = e.changedTouches[0].clientX - touchX;
-        if (Math.abs(dx) > 40) go(dx < 0 ? 1 : -1);
-        touchX = null;
-      });
-      overlay.addEventListener('mouseenter', () => clearTimeout(timer));
-      overlay.addEventListener('mouseleave', schedule);
-      function close() {
-        clearTimeout(timer);
-        document.removeEventListener('keydown', onKey);
-        overlay.remove();
-        if (opener?.isConnected) opener.focus({ preventScroll: true });
-      }
-      document.addEventListener('keydown', onKey);
-      document.body.appendChild(overlay);
-      render();
-      overlay.querySelector('.rs-next')?.focus();
     }
 
     let overviewRequest = null;
@@ -4378,9 +3538,10 @@
     }
 
     async function loadAnnouncer() {
-      const data = await SwiftBotAPI.getJSON('/api/announcer', { fallbackError: 'Announcer unavailable' });
-      announcerData = data;
-      return data;
+      return readWithNotice('announcerConfigsList', 'Announcer configurations', async () => {
+        announcerData = await SwiftBotAPI.getJSON('/api/announcer', { channel: 'announcer' });
+        return announcerData;
+      }, { hasData: () => !!announcerData, rerender: () => { if (currentView === 'announcer') renderAnnouncerView(); } });
     }
 
     // ===== Automations / Moderation =====================================
@@ -4518,22 +3679,17 @@
     }
 
     async function loadAutomations(category) {
-      const data = typeof SwiftBotAPI !== 'undefined'
-        ? await SwiftBotAPI.getJSON(`/api/automations?category=${encodeURIComponent(category)}`, {
-            channel: `automations:${category}`,
-            fallbackError: 'Automations unavailable'
-          })
-        : await (async () => {
-            const response = await fetch(`/api/automations?category=${encodeURIComponent(category)}`);
-            if (!response.ok) throw new Error('Automations unavailable');
-            return response.json();
-          })();
+      const data = await SwiftBotAPI.getJSON(`/api/automations?category=${encodeURIComponent(category)}`, {
+        channel: `automations:${category}`,
+        fallbackError: 'Automations unavailable'
+      });
       automationData[category] = data;
       return data;
     }
 
     async function refreshRuleList(category) {
-      const host = document.getElementById(category === 'automation' ? 'automationsRules' : 'moderationRules');
+      const host = document.getElementById(currentRoute() === 'automations/all'
+        ? 'automationsAllContent' : category === 'automation' ? 'automationsRules' : category + 'Rules');
       if (automationData[category]) renderAutomationsView(category);
       readNotice(host, 'rules');
       try {
@@ -4544,6 +3700,7 @@
         if (!error.stale) readNotice(host, 'rules', {
           stale: !!automationData[category], retry: () => refreshRuleList(category)
         });
+        return false;
       }
     }
 
@@ -4555,6 +3712,7 @@
       renderAutomationHistory(category, data);
       if (category === 'events') renderDiscordEvents(data);
       if (category === 'moderation') renderModerationOverview(data);
+      if (currentRoute() === 'automations/all') updateAutomationsAllTab();
       refreshIcons();
     }
 
@@ -4841,20 +3999,10 @@
     }
 
     function confirmRemoveEventAnnouncement(rule) {
-      showModal('Remove announcement', `<p>Remove “${escapeHTML(rule.name || 'this announcement')}”?</p><p class="ub-help">This cancels the scheduled announcement.</p><div id="eventRemovalError" class="ub-help" role="alert"></div>`,
-        '<button class="secondary-action" type="button" data-action="hideModal">Cancel</button><button id="eventRemovalConfirm" class="primary-action is-destructive" type="button">Remove</button>');
-      document.getElementById('eventRemovalConfirm').addEventListener('click', async () => {
-        const button = document.getElementById('eventRemovalConfirm');
-        button.disabled = true;
-        try {
-          await postJSON('/api/automations/delete', {id:rule.id});
-          await loadAutomations('events');
-          renderAutomationsView('events');
-          hideModal();
-        } catch (error) {
-          button.disabled = false;
-          document.getElementById('eventRemovalError').textContent = requestErrorText(error, 'Could not remove the announcement.');
-        }
+      confirmDestructive('Remove announcement?', `This cancels the scheduled announcement “${escapeHTML(rule.name)}”.`, 'Remove', async () => {
+        await postJSON('/api/automations/delete', { id: rule.id });
+        automationData.events.rules = automationData.events.rules.filter(item => item.id !== rule.id);
+        await refreshRuleList('events');
       });
     }
 
@@ -4945,13 +4093,12 @@
       renderAutomationEditorBody();
       document.getElementById('automationEditorSave')?.addEventListener('click', saveAutomationFromEditor);
       document.getElementById('automationEditorSimulate')?.addEventListener('click', openAutomationSimulator);
-      document.getElementById('automationEditorDelete')?.addEventListener('click', async () => {
-        if (!(await confirmDialog({ title: `Delete “${rule.name || 'this rule'}”?`, message: 'This can’t be undone.', confirmLabel: 'Delete', destructive: true }))) return;
-        await postJSON('/api/automations/delete', { id: rule.id });
-        await loadAutomations(category);
-        renderAutomationsView(category);
-        hideModal();
-      });
+      bindEditorDelete('automationEditorDelete', { title: `Delete “${rule.name || 'this rule'}”?`, message: 'This can’t be undone.' },
+        () => postJSON('/api/automations/delete', { id: rule.id }), () => {
+          const data = automationData[category];
+          data.rules = data.rules.filter(item => item.id !== rule.id);
+          return refreshRuleList(category);
+        });
       document.getElementById('automationEditorValidate')?.addEventListener('click', async () => {
         const feedback = document.getElementById('automationValidationFeedback');
         const btn = document.getElementById('automationEditorValidate');
@@ -5067,8 +4214,8 @@
 
     async function saveAutomationFromEditor() {
       const { rule, category } = automationEditorState;
-      if (!rule.name?.trim()) { alert('Give the rule a name.'); return; }
-      if (!rule.steps?.length) { alert('Add at least one step.'); return; }
+      if (!rule.name?.trim()) return editorFeedback('Give the rule a name.', document.getElementById('autoName'));
+      if (!rule.steps?.length) return editorFeedback('Add at least one step.', document.getElementById('autoAddStep'));
       if (rule.enabled && rule.steps.some(s => s.kind === 'modifyMember' && s.memberOp === 'ban') && !(await confirmDialog({
         title: `Save “${rule.name}” with bans enabled?`,
         message: 'Every member matching its conditions will be banned.',
@@ -5077,16 +4224,15 @@
       }))) return;
       rule.category = category;
       const saveButton = document.getElementById('automationEditorSave');
-      if (saveButton) saveButton.disabled = true;
-      try {
-        await postJSON('/api/automations/upsert', { rule });
-        await loadAutomations(category);
-        renderAutomationsView(category);
-        hideModal();
-        if (automationEditorState.isNew) offerAnnouncerFollowUps(rule, category).catch(() => {});
-      } catch (error) {
-        setMessage(requestErrorText(error, error.message || 'Could not save the rule.'), 'error');
-      } finally { if (saveButton) saveButton.disabled = false; }
+      const isNew = automationEditorState.isNew;
+      const saved = await commitEditor(saveButton, () => postJSON('/api/automations/upsert', { rule }), () => {
+        // The accepted draft must be safe to reopen even while the GET is pending.
+        const rules = automationData[category].rules;
+        const index = rules.findIndex(item => item.id === rule.id);
+        rules[index < 0 ? rules.length : index] = structuredClone(rule);
+        return refreshRuleList(category);
+      });
+      if (saved && isNew) offerAnnouncerFollowUps(rule, category).catch(() => {});
     }
 
     // Join/leave announcers come in sets. After creating one, offer the rest
@@ -5946,9 +5092,8 @@
             await saveWelcomeFlow();
           } catch (error) {
             setMessage(error.message || 'Welcome Flow could not be saved.', 'error');
-            await loadWelcomeFlow();
-            renderWelcomeFlow();
           }
+          await refreshWelcomeFlow().catch(() => {});
         });
       });
     }
@@ -5985,10 +5130,19 @@
       return '';
     }
 
-    async function saveWelcomeFlow() {
-      await postJSON('/api/welcome-flow', { settings: welcomeSettings() });
-      await loadWelcomeFlow();
-      renderWelcomeFlow();
+    function saveWelcomeFlow() {
+      return postJSON('/api/welcome-flow', { settings: welcomeSettings() });
+    }
+
+    function refreshWelcomeFlow() {
+      return readWithNotice(currentRoute() === 'automations/all' ? 'automationsAllContent' : 'welcomeRules',
+        'Welcome Flow', loadWelcomeFlow, {
+          hasData: () => !!welcomeData,
+          rerender: () => {
+            renderWelcomeFlow();
+            if (currentRoute() === 'automations/all') updateAutomationsAllTab();
+          }
+        });
     }
 
     function openWelcomeEditor(kind) {
@@ -6005,17 +5159,8 @@
         renderWelcomeFlow();
       };
       renderWelcomeEditorBody(kind);
-      document.getElementById('welcomeEditorSave')?.addEventListener('click', async (e) => {
-        e.currentTarget.disabled = true;
-        try {
-          await saveWelcomeFlow();
-          modalDismissHandler = null;
-          hideModal();
-        } catch (error) {
-          e.currentTarget.disabled = false;
-          alert(error.message || 'Welcome Flow could not be saved.');
-        }
-      });
+      document.getElementById('welcomeEditorSave')?.addEventListener('click', e =>
+        commitEditor(e.currentTarget, saveWelcomeFlow, refreshWelcomeFlow));
     }
 
     function channelSelect(id, selected) {
@@ -6091,9 +5236,9 @@
         <label class="ac-toggle"><input id="${id}" type="checkbox" ${checked ? 'checked' : ''}>
           <span class="ac-toggle-text"><span class="ac-toggle-title">${title}</span>${desc ? `<span class="ac-toggle-desc">${desc}</span>` : ''}</span></label>`;
       const segmented = (id, value) => `
-        <div class="segmented wf-format" id="${id}">
-          <button type="button" data-value="plainText" class="${value !== 'embed' ? 'active' : ''}">Text</button>
-          <button type="button" data-value="embed" class="${value === 'embed' ? 'active' : ''}">Embed</button>
+        <div class="segmented wf-format" id="${id}" role="radiogroup" aria-label="Message format">
+          <button type="button" role="radio" aria-checked="${value !== 'embed'}" data-value="plainText" class="${value !== 'embed' ? 'active' : ''}">Text</button>
+          <button type="button" role="radio" aria-checked="${value === 'embed'}" data-value="embed" class="${value === 'embed' ? 'active' : ''}">Embed</button>
         </div>`;
       const tokens = `<div class="wf-tokens"><span>Insert</span>${WELCOME_TOKENS.map(t => `<button type="button" class="cmd-opt wf-token" data-token="${t}">${t}</button>`).join('')}</div>`;
       const channelName = id => ctx.textChannels?.find(c => c.id === id)?.name;
@@ -6212,7 +5357,17 @@
 
       if (kind === 'publicGreeting' || g) {
         byID('wfChannel').onchange = e => { s[g ? 'goodbyeChannelId' : 'publicChannelId'] = e.target.value; preview(); };
-        root.querySelectorAll('#wfFormat button').forEach(btn => btn.onclick = () => { s[g ? 'goodbyeMessageFormat' : 'publicMessageFormat'] = btn.dataset.value; rerender(); });
+        const format = root.querySelector('#wfFormat');
+        if (format) {
+          bindChoiceKeys(format);
+          format.onclick = event => {
+            const choice = event.target.closest('button');
+            if (!choice) return;
+            s[g ? 'goodbyeMessageFormat' : 'publicMessageFormat'] = choice.dataset.value;
+            rerender();
+            root.querySelector('#wfFormat .active')?.focus({ preventScroll: true });
+          };
+        }
         byID('wfMessage').oninput = e => { s[g ? 'goodbyeMessageTemplate' : 'publicMessageTemplate'] = e.target.value; preview(); };
         if (byID('wfPool')) byID('wfPool').oninput = e => { s.publicMessageTemplatePool = e.target.value.split('\n').map(value => value.trim()).filter(Boolean); };
         if (byID('wfTitle')) byID('wfTitle').oninput = e => { s[g ? 'goodbyeEmbedTitleTemplate' : 'publicEmbedTitleTemplate'] = e.target.value; preview(); };
@@ -6843,15 +5998,17 @@
             const question = resolution === 'missing' ? 'Retry this post? It may duplicate a post if Discord already received it.'
               : resolution === 'discard' ? 'Discard this prepared post? The next check will re-evaluate these players with current settings.'
               : 'Confirm this post is already in Discord? Its players will not be posted again for this change.';
-            if (!await confirmDialog('Resolve ranked delivery', question, 'Confirm')) return;
-            b.disabled = true;
-            try {
-              await postGameTrackerUpdate({ action: 'resolveRankDelivery', deliveryNonce: pending.nonce, deliveryResolution: resolution });
-              hideModal();
-            } catch (error) {
-              b.disabled = false;
-              setMessage(requestErrorText(error, 'Could not resolve this delivery. Check current settings and try again.'), 'error');
-            }
+            const label = { discard: 'Discard', delivered: 'Mark delivered', missing: 'Retry post' }[resolution];
+            if (!await confirmDialog({
+              title: label + '?', message: question, confirmLabel: label, destructive: true
+            }) || !b.isConnected) return;
+            await commitEditor(b, () => postJSON('/api/gametracker/update', {
+              action: 'resolveRankDelivery', deliveryNonce: pending.nonce, deliveryResolution: resolution
+            }), () => {
+              gameTrackerData.pendingRankDeliveries = gameTrackerData.pendingRankDeliveries.filter(item => item.nonce !== pending.nonce);
+              if (currentView === 'gametracker') renderGameTrackerView();
+              return loadGameTracker();
+            });
           }));
         }));
       }
@@ -7296,8 +6453,9 @@
 
       const body = document.getElementById('gtStyleBody');
       modalDismissHandler = () => { editorActive = false; previewSeq++; };
+      const groupNames = { layout: 'Layout', accent: 'Accent', tab: 'Post type', sample: 'Preview players' };
       const seg = (name, value, options, locked = off) => `
-        <div class="segmented prefs-seg" data-seg="${name}" role="radiogroup">
+        <div class="segmented prefs-seg" data-seg="${name}" role="radiogroup" aria-label="${groupNames[name]}">
           ${Object.entries(options).map(([v, label]) => `<button type="button" role="radio" data-value="${v}" class="${v === value ? 'active' : ''}" aria-checked="${v === value}" ${locked}>${label}</button>`).join('')}
         </div>`;
       const row = (label, html) => `<div class="automation-editor-row"><label>${label}</label><div>${html}</div></div>`;
@@ -7387,15 +6545,21 @@
             ${testable.length > 1 ? `<select id="gtTestPlayer" class="field-select" aria-label="Send the test to">${testable.map(p => `<option value="${escapeHTML(p.id)}" ${p.id === selectedTestPlayer ? 'selected' : ''}>Test with ${escapeHTML(gameTrackerPlayerName(p))} → #${escapeHTML(p.destinationChannelName)}</option>`).join('')}</select>` : ''}
           </div>`;
 
-        body.querySelectorAll('[data-seg] button').forEach(btn => btn.addEventListener('click', () => {
-          const name = btn.closest('[data-seg]').dataset.seg;
-          if (name === 'tab') { tab = btn.dataset.value; render(); return; }
-          if (name === 'sample') { sample = btn.dataset.value; render(); return; }
-          if (draft[name] === btn.dataset.value) return;
-          draft[name] = btn.dataset.value;
-          render();
-          refreshPreview();
-        }));
+        body.querySelectorAll('[data-seg]').forEach(group => {
+          bindChoiceKeys(group);
+          group.onclick = event => {
+            const choice = event.target.closest('button');
+            if (!choice) return;
+            const { seg: name } = group.dataset;
+            const { value } = choice.dataset;
+            if (name === 'tab') tab = value;
+            else if (name === 'sample') sample = value;
+            else draft[name] = value;
+            render();
+            body.querySelector(`[data-seg="${name}"] .active`)?.focus({ preventScroll: true });
+            if (name !== 'tab' && name !== 'sample') refreshPreview();
+          };
+        });
         body.querySelector('[data-color]')?.addEventListener('input', e => { draft.customColor = e.target.value.toUpperCase(); refreshPreview(); });
         body.querySelectorAll('[data-flag]').forEach(box => box.addEventListener('change', () => { draft[box.dataset.flag] = box.checked; refreshPreview(); }));
         body.querySelectorAll('[data-stat-list]').forEach(box => box.addEventListener('change', () => {
@@ -7515,8 +6679,7 @@
         read();
         const message = issue();
         const save = document.getElementById('gtEditorSave');
-        if (save) save.disabled = !!message;
-        document.getElementById('gtEditorHint').textContent = message;
+        editorValidity(save, document.getElementById('gtEditorHint'), message);
       };
       const render = () => {
         const row = (label, html) => `<div class="automation-editor-row"><label>${label}</label><div>${html}</div></div>`;
@@ -7545,22 +6708,18 @@
       document.getElementById('gtEditorBody').addEventListener('change', validate);
       render();
 
-      document.getElementById('gtEditorDelete')?.addEventListener('click', async () => {
-        if (!(await confirmDialog({ title: `Remove ${existing.displayName}?`, message: 'Their saved baseline is removed too.', confirmLabel: 'Remove', destructive: true }))) return;
-        await postGameTrackerUpdate({ action: 'deletePlayer', playerID: existing.id });
-        hideModal();
-      });
-      document.getElementById('gtEditorSave')?.addEventListener('click', async (e) => {
+      bindEditorDelete('gtEditorDelete', { title: `Remove ${existing.displayName}?`, message: 'Their saved baseline is removed too.', confirmLabel: 'Remove' },
+        () => postJSON('/api/gametracker/update', { action: 'deletePlayer', playerID: existing.id }), () => {
+          gameTrackerData.players = gameTrackerData.players.filter(item => item.id !== existing.id);
+          if (currentView === 'gametracker') renderGameTrackerView();
+          return loadGameTracker();
+        });
+      document.getElementById('gtEditorSave')?.addEventListener('click', e => {
         read();
         if (issue()) return;
-        e.currentTarget.disabled = true;
-        try {
-          await postGameTrackerUpdate({ action: 'upsertPlayer', player: { ...draft, playerID: draft.playerID.trim() } });
-          hideModal();
-        } catch (error) {
-          e.currentTarget.disabled = false;
-          alert(error.message || 'Player could not be saved.');
-        }
+        commitEditor(e.currentTarget, () => postJSON('/api/gametracker/update', {
+          action: 'upsertPlayer', player: { ...draft, playerID: draft.playerID.trim() }
+        }), loadGameTracker);
       });
     }
 
@@ -7812,28 +6971,19 @@
         <button id="announcerEditorSave" class="primary-action" type="button">Save</button>
       `, { wide: true });
 
-      document.getElementById('announcerEditorDelete')?.addEventListener('click', async () => {
-        if (!(await confirmDialog({ title: `Delete “${config.name || 'this voice channel'}”?`, message: 'This can’t be undone.', confirmLabel: 'Delete', destructive: true }))) return;
-        await postJSON('/api/announcer/config/delete', { id: config.id });
-        await loadAnnouncer();
-        renderAnnouncerView();
-        hideModal();
-      });
+      bindEditorDelete('announcerEditorDelete', { title: `Delete “${config.name || 'this voice channel'}”?`, message: 'This can’t be undone.' },
+        () => postJSON('/api/announcer/config/delete', { id: config.id }), () => {
+          announcerData.configs = announcerData.configs.filter(item => item.id !== config.id);
+          if (currentView === 'announcer') renderAnnouncerView();
+          return loadAnnouncer();
+        });
 
       renderAnnouncerEditor(config);
 
-      document.getElementById('announcerEditorSave').onclick = async () => {
+      document.getElementById('announcerEditorSave').onclick = e => {
         readAnnouncerEditorInto(config);
         if (!config.name) config.name = 'Voice Channel';
-
-        const success = await postJSON('/api/announcer/config/upsert', { config });
-        if (success) {
-          await loadAnnouncer();
-          renderAnnouncerView();
-          hideModal();
-        } else {
-          alert('Failed to save announcer configuration.');
-        }
+        commitEditor(e.currentTarget, () => postJSON('/api/announcer/config/upsert', { config }), loadAnnouncer);
       };
     }
 
@@ -8491,32 +7641,20 @@
         await refreshStatus();
         show(...result);
       }));
-      document.getElementById('patchyEditorDelete')?.addEventListener('click', async () => {
-        if (!(await confirmDialog({ title: 'Delete this Patchy target?', message: 'This can’t be undone.', confirmLabel: 'Delete', destructive: true }))) return;
-        await postJSON('/api/patchy/target/delete', { targetID });
-        await Promise.all([loadPatchy(), loadConfig(), loadOverview()]);
-        renderPatchyView();
-        hideModal();
-      });
-      document.getElementById('patchyEditorSave')?.addEventListener('click', async (e) => {
+      const reload = () => Promise.all([loadPatchy(), loadConfig(), loadOverview()]);
+      bindEditorDelete('patchyEditorDelete', { title: 'Delete this Patchy target?', message: 'This can’t be undone.' },
+        () => postJSON('/api/patchy/target/delete', { targetID }), () => {
+          patchyData.targets = patchyData.targets.filter(item => item.id !== targetID);
+          if (currentView === 'patchy') renderPatchyView();
+          return reload();
+        });
+      document.getElementById('patchyEditorSave')?.addEventListener('click', e => {
         readPatchyEditorInto(draft);
         if (patchyValidationIssue(draft)) return;
-        const button = e.currentTarget;
-        button.disabled = true;
-        try {
-          // Upsert inserts unknown IDs, so a new target is created here, in one step.
-          const { swiftMinerCustomGame, swiftMinerCheck, ...target } = draft;
-          // Save Twitch's exact spelling of a checked game.
-          const exact = patchySwiftMinerExactGame(draft);
-          if (exact) target.swiftMinerGameName = exact.name;
-          await postJSON('/api/patchy/target/upsert', { target });
-          await Promise.all([loadPatchy(), loadConfig(), loadOverview()]);
-          renderPatchyView();
-          hideModal();
-        } catch (error) {
-          button.disabled = false;
-          alert(error.message || 'Patchy target could not be saved.');
-        }
+        const { swiftMinerCustomGame, swiftMinerCheck, ...target } = draft;
+        const exact = patchySwiftMinerExactGame(draft);
+        if (exact) target.swiftMinerGameName = exact.name;
+        commitEditor(e.currentTarget, () => postJSON('/api/patchy/target/upsert', { target }), reload);
       });
       refreshIcons();
     }
@@ -8528,12 +7666,7 @@
       if (!button) return;
       const probe = structuredClone(draft);
       readPatchyEditorInto(probe);
-      const issue = patchyValidationIssue(probe);
-      button.disabled = !!issue;
-      if (hint) {
-        hint.textContent = issue;
-        hint.classList.remove('is-ok', 'is-error');
-      }
+      editorValidity(button, hint, patchyValidationIssue(probe));
     }
 
     function renderPatchyEditor(draft, readOnly, isNew) {
@@ -8990,35 +8123,19 @@
       showModal(isNew ? 'New Lookup source' : (draft.name || 'Lookup source'), '<div id="wikiEditorBody"></div>', footer, { wide: true });
       renderWikiSourceEditor(draft, isNew);
 
-      const reload = async () => {
-        await Promise.all([loadWikiBridge(), loadConfig(), loadOverview()]);
-        renderWikiBridgeView();
-      };
-      document.getElementById('wikiEditorPrimary')?.addEventListener('click', async () => {
-        await postJSON('/api/wikibridge/source/primary', { sourceID });
-        await reload();
-        hideModal();
-      });
-      document.getElementById('wikiEditorDelete')?.addEventListener('click', async () => {
-        if (!(await confirmDialog({ title: `Delete “${draft.name || 'this source'}”?`, message: 'Its commands are deleted too.', confirmLabel: 'Delete', destructive: true }))) return;
-        await postJSON('/api/wikibridge/source/delete', { sourceID });
-        await reload();
-        hideModal();
-      });
-      document.getElementById('wikiEditorSave')?.addEventListener('click', async (e) => {
+      const reload = () => Promise.all([loadWikiBridge(), loadConfig(), loadOverview()]);
+      document.getElementById('wikiEditorPrimary')?.addEventListener('click', e =>
+        commitEditor(e.currentTarget, () => postJSON('/api/wikibridge/source/primary', { sourceID }), reload));
+      bindEditorDelete('wikiEditorDelete', { title: `Delete “${draft.name || 'this source'}”?`, message: 'Its commands are deleted too.' },
+        () => postJSON('/api/wikibridge/source/delete', { sourceID }), () => {
+          wikiBridgeData.sources = wikiBridgeData.sources.filter(item => item.id !== sourceID);
+          if (currentView === 'wikibridge') renderWikiBridgeView();
+          return reload();
+        });
+      document.getElementById('wikiEditorSave')?.addEventListener('click', e => {
         readWikiEditorInto(draft);
         if (wikiValidationIssue(draft)) return;
-        const button = e.currentTarget;
-        button.disabled = true;
-        try {
-          // Upsert inserts unknown IDs, so a new source is created in one step.
-          await postJSON('/api/wikibridge/source/upsert', { source: sanitizeWikiSource(draft) });
-          await reload();
-          hideModal();
-        } catch (error) {
-          button.disabled = false;
-          alert(error.message || 'Lookup source could not be saved.');
-        }
+        commitEditor(e.currentTarget, () => postJSON('/api/wikibridge/source/upsert', { source: sanitizeWikiSource(draft) }), reload);
       });
       refreshIcons();
     }
@@ -9055,9 +8172,7 @@
       if (!button) return;
       const probe = structuredClone(draft);
       readWikiEditorInto(probe);
-      const issue = wikiValidationIssue(probe);
-      button.disabled = !!issue;
-      if (hint) hint.textContent = issue;
+      editorValidity(button, hint, wikiValidationIssue(probe));
     }
 
     function renderWikiSourceEditor(draft, isNew) {
@@ -9656,8 +8771,7 @@
       const validate = () => {
         read();
         const message = issue();
-        document.getElementById('tzSave').disabled = !!message;
-        document.getElementById('tzHint').textContent = message;
+        editorValidity(document.getElementById('tzSave'), document.getElementById('tzHint'), message);
       };
       const render = () => {
         document.getElementById('tzBody').innerHTML = `
@@ -9700,18 +8814,15 @@
       document.getElementById('tzBody').addEventListener('change', (e) => { if (e.target.classList.contains('tz-user')) { read(); render(); } });
       render();
 
-      document.getElementById('tzSave').addEventListener('click', async (e) => {
+      document.getElementById('tzSave').addEventListener('click', e => {
         read();
         if (issue()) return;
-        e.currentTarget.disabled = true;
-        const mappings = Object.fromEntries(rows.filter(r => r.userID && r.zone).map(r => [r.userID, r.zone]));
-        try {
-          await saveConfigPatch({ userTimezones: mappings });
-          hideModal();
-        } catch (error) {
-          e.currentTarget.disabled = false;
-          alert(error.message || 'Timezones could not be saved.');
-        }
+        const userTimezones = Object.fromEntries(rows.filter(r => r.userID && r.zone).map(r => [r.userID, r.zone]));
+        commitEditor(e.currentTarget, () => postJSON('/api/config', { userTimezones }), () =>
+          readWithNotice('settingsPanels', 'timezones', loadConfig, {
+            hasData: () => !!dashboardConfig,
+            rerender: () => { if (currentView === 'settings') renderSettingsView(); }
+          }));
       });
     }
 
@@ -11144,7 +10255,7 @@
 
     // Views reachable from the address bar: every sidebar page plus Preferences.
     function navigableViews() {
-      return new Set([...document.querySelectorAll('#sidebar .nav-link[data-view]')].map(link => link.dataset.view).concat('userprefs', 'moderation', 'welcome', 'events'));
+      return new Set([...document.querySelectorAll('#sidebar .nav-link[data-view]')].map(link => link.dataset.view).concat('userprefs', 'moderation', 'welcome', 'events')).add('automations/all');
     }
 
     function viewFromHash() {
@@ -11155,13 +10266,13 @@
     // bookmarks land on the same page. `history` is 'push' (a click),
     // 'replace' (startup) or 'none' (already moved by Back/Forward).
     function syncViewLocation(view, history = 'push') {
-      const hash = view === 'overview' ? '' : `#${encodeURIComponent(view)}`;
+      const hash = view === 'overview' ? '' : `#${encodeURI(view)}`;
       if (history !== 'none' && location.hash !== hash) {
         const url = hash || location.pathname + location.search;
         if (history === 'replace') window.history.replaceState(null, '', url);
         else window.history.pushState(null, '', url);
       }
-      const name = view === 'userprefs'
+      const name = view === 'automations/all' ? 'Automations · All' : view === 'userprefs'
         ? 'Preferences'
         : document.querySelector(`#automationsHubTabs [data-auto-tab="${view}"]`)?.textContent.trim()
           || document.querySelector(`#sidebar .nav-link[data-view="${view}"]`)?.textContent.trim();
@@ -11172,7 +10283,7 @@
     window.addEventListener('popstate', () => {
       if (!currentUser || !document.getElementById('appShell')?.classList.contains('active')) return;
       const view = viewFromHash() || 'overview';
-      if (view !== currentView && navigableViews().has(view)) selectView(view, { history: 'none' });
+      if (view !== currentRoute() && navigableViews().has(view)) selectView(view, { history: 'none' });
     });
 
     function updateSwiftMeshSidebarVisibility() {
@@ -11184,14 +10295,22 @@
       link.classList.toggle('hidden', hideInSidebar);
     }
 
-    function selectView(view, { history = 'push' } = {}) {
+    function currentRoute() {
+      return currentView === 'automations' && automationsHubMode === 'all' ? 'automations/all' : currentView;
+    }
+
+    function selectView(view, { history = 'push', period } = {}) {
       // Apple Intelligence moved into Settings.
       if (view === 'aibots') view = 'settings';
+      const route = view;
+      const changingPage = currentRoute() !== route;
+      if (route === 'automations/all') view = 'automations';
+      if (changingPage) dismissRouteDialogs();
       // Leaving Recordings stops its player and any hover previews.
       if (currentView === 'recordings' && view !== 'recordings') releaseVideos(document.getElementById('mediaPanels'));
       currentView = view;
       if (typeof SwiftBotLifecycle !== 'undefined') SwiftBotLifecycle.transitionTo(view);
-      syncViewLocation(view, history);
+      syncViewLocation(route, history);
       if (view === 'overview') { updateHomeGreeting(); if (currentUser) refreshOverview(); }
       updateSidebarAlerts();
       updateSwiftMeshSidebarVisibility();
@@ -11201,38 +10320,12 @@
         if (link.dataset.view === navView) link.setAttribute('aria-current', 'page');
         else link.removeAttribute('aria-current');
       });
-      const overview = document.getElementById('overviewView');
-      const commands = document.getElementById('commandsView');
-      const analytics = document.getElementById('analyticsView');
-      const rewind = document.getElementById('rewindView');
-      const patchy = document.getElementById('patchyView');
-      const sweep = document.getElementById('sweepView');
-      const gametracker = document.getElementById('gametrackerView');
-      const events = document.getElementById('eventsView');
-      const automations = document.getElementById('automationsView');
-      const moderation = document.getElementById('moderationView');
-      const welcome = document.getElementById('welcomeView');
-      const announcer = document.getElementById('announcerView');
-      const wikibridge = document.getElementById('wikibridgeView');
-      const settings = document.getElementById('settingsView');
-      const diagnostics = document.getElementById('diagnosticsView');
-      const aibots = { classList: { add() {}, remove() {} } };
-      const recordings = document.getElementById('recordingsView');
-      const activity = document.getElementById('activityView');
-      const swiftmesh = document.getElementById('swiftmeshView');
-      const expressions = document.getElementById('expressionsView');
-      const userprefs = document.getElementById('userPrefsView');
-      // The legacy 'voice' DOM section has been removed; keep a stub object
-      // so the show/hide branches below can still call .classList.add safely.
-      const voice = { classList: { add() {}, remove() {} } };
-      const section = document.getElementById('sectionView');
       const mobileSubtitle = document.querySelector('.mobile-topbar .brand-subtitle');
-      const selected = viewCopy[view];
-      const hideAllViews = () => {
-        [overview, commands, analytics, rewind, patchy, sweep, gametracker, events, automations, moderation, welcome, announcer, wikibridge, settings, diagnostics, aibots, recordings, activity, swiftmesh, expressions, userprefs, voice, section]
-          .forEach(node => node?.classList.add('hidden'));
-      };
-      hideAllViews();
+      const scroller = document.querySelector('#appShell > .content');
+      const page = { userprefs: 'userPrefs', emojis: 'expressions', soundboard: 'expressions' }[navView] || navView;
+      const destination = document.getElementById(page + 'View') || document.getElementById('sectionView');
+      scroller.querySelectorAll(':scope > .view').forEach(node => node.classList.toggle('hidden', node !== destination));
+      if (changingPage) scroller.scrollTop = 0;
 
       if (dashboardStatus?.isFailoverManagedNode) {
         // Ownership changed before the public role poll completed. The server
@@ -11241,71 +10334,32 @@
         return;
       }
 
+      setMessage('', '');
       if (view === 'overview') {
-        overview.classList.remove('hidden');
-        commands.classList.add('hidden');
-        patchy.classList.add('hidden');
-        wikibridge.classList.add('hidden');
-        settings.classList.add('hidden');
-        diagnostics.classList.add('hidden');
-        aibots.classList.add('hidden');
-        recordings.classList.add('hidden');
-        activity.classList.add('hidden');
-        swiftmesh.classList.add('hidden');
-        userprefs.classList.add('hidden');
-        voice.classList.add('hidden');
-        section.classList.add('hidden');
         if (mobileSubtitle) mobileSubtitle.textContent = 'Overview';
-        setMessage('', '');
       } else if (view === 'analytics') {
-        analytics.classList.remove('hidden');
         renderAnalyticsView();
         // Shows what's loaded now, then refreshes (cheap: the server caches it).
-        loadAnalytics().catch(() => {});
+        loadAnalytics(period);
         if (mobileSubtitle) mobileSubtitle.textContent = 'Analytics';
-        setMessage('', '');
       } else if (view === 'rewind') {
-        rewind.classList.remove('hidden');
-        loadRewind().catch(() => renderRewindView());
+        loadRewind();
         if (mobileSubtitle) mobileSubtitle.textContent = 'Rewind';
-        setMessage('', '');
       } else if (view === 'commands') {
-        overview.classList.add('hidden');
-        commands.classList.remove('hidden');
-        patchy.classList.add('hidden');
-        wikibridge.classList.add('hidden');
-        settings.classList.add('hidden');
-        diagnostics.classList.add('hidden');
-        aibots.classList.add('hidden');
-        recordings.classList.add('hidden');
-        activity.classList.add('hidden');
-        swiftmesh.classList.add('hidden');
-        userprefs.classList.add('hidden');
-        voice.classList.add('hidden');
-        section.classList.add('hidden');
         renderCommandsView();
         if (mobileSubtitle) mobileSubtitle.textContent = 'Commands';
-        setMessage('', '');
       } else if (view === 'patchy') {
-        patchy.classList.remove('hidden');
         renderPatchyView();
         if (mobileSubtitle) mobileSubtitle.textContent = 'Patchy';
-        setMessage('', '');
       } else if (view === 'sweep') {
-        sweep.classList.remove('hidden');
         renderSweepView();
         if (mobileSubtitle) mobileSubtitle.textContent = 'Sweep';
-        setMessage('', '');
       } else if (view === 'gametracker') {
-        gametracker?.classList.remove('hidden');
         renderGameTrackerView();
         loadGameTracker().catch(() => {});
         if (mobileSubtitle) mobileSubtitle.textContent = 'Game Tracker';
-        setMessage('', '');
       } else if (view === 'events') {
-        automations?.classList.remove('hidden');
         syncAutomationsHubShell('events');
-        setMessage('', '');
         if (automationData.events) renderAutomationsView('events');
         loadAutomations('events')
           .then(() => { if (currentView === 'events') renderAutomationsView('events'); })
@@ -11317,188 +10371,65 @@
           });
         if (mobileSubtitle) mobileSubtitle.textContent = 'Automations · Events';
       } else if (view === 'automations') {
-        automations?.classList.remove('hidden');
-        syncAutomationsHubShell(automationsHubMode === 'all' ? 'all' : 'rules');
+        syncAutomationsHubShell(route === 'automations/all' ? 'all' : 'rules');
         if (mobileSubtitle) mobileSubtitle.textContent = 'Automations';
-        setMessage('', '');
       } else if (view === 'moderation') {
-        automations?.classList.remove('hidden');
         syncAutomationsHubShell('moderation');
         refreshRuleList('moderation');
         if (mobileSubtitle) mobileSubtitle.textContent = 'Automations · Moderation';
-        setMessage('', '');
       } else if (view === 'welcome') {
-        automations?.classList.remove('hidden');
         syncAutomationsHubShell('welcome');
-        (async () => {
-          try { await loadWelcomeFlow(); } catch (e) { console.error(e); }
-          renderWelcomeFlow();
-        })();
+        refreshWelcomeFlow().catch(() => {});
         if (mobileSubtitle) mobileSubtitle.textContent = 'Automations · Welcome Flow';
-        setMessage('', '');
       } else if (view === 'announcer') {
-        announcer?.classList.remove('hidden');
-        (async () => {
-          try { await loadAnnouncer(); } catch (e) { console.error(e); }
-          renderAnnouncerView();
-        })();
+        if (announcerData) renderAnnouncerView();
+        loadAnnouncer().catch(() => {});
         if (mobileSubtitle) mobileSubtitle.textContent = 'Announcer';
-        setMessage('', '');
       } else if (view === 'wikibridge') {
-        overview.classList.add('hidden');
-        commands.classList.add('hidden');
-        patchy.classList.add('hidden');
-        wikibridge.classList.remove('hidden');
-        settings.classList.add('hidden');
-        diagnostics.classList.add('hidden');
-        aibots.classList.add('hidden');
-        swiftmesh.classList.add('hidden');
-        userprefs.classList.add('hidden');
-        section.classList.add('hidden');
         renderWikiBridgeView();
         if (mobileSubtitle) mobileSubtitle.textContent = 'Lookup';
-        setMessage('', '');
       } else if (view === 'settings') {
-        overview.classList.add('hidden');
-        commands.classList.add('hidden');
-        patchy.classList.add('hidden');
-        wikibridge.classList.add('hidden');
-        settings.classList.remove('hidden');
-        diagnostics.classList.add('hidden');
-        aibots.classList.add('hidden');
-        recordings.classList.add('hidden');
-        activity.classList.add('hidden');
-        swiftmesh.classList.add('hidden');
-        userprefs.classList.add('hidden');
-        voice.classList.add('hidden');
-        section.classList.add('hidden');
         renderSettingsView();
         if (mobileSubtitle) mobileSubtitle.textContent = 'Settings';
-        setMessage('', '');
       } else if (view === 'diagnostics') {
-        overview.classList.add('hidden');
-        commands.classList.add('hidden');
-        patchy.classList.add('hidden');
-        wikibridge.classList.add('hidden');
-        settings.classList.add('hidden');
-        diagnostics.classList.remove('hidden');
-        aibots.classList.add('hidden');
-        recordings.classList.add('hidden');
-        activity.classList.add('hidden');
-        swiftmesh.classList.add('hidden');
-        userprefs.classList.add('hidden');
-        voice.classList.add('hidden');
-        section.classList.add('hidden');
         renderDiagnosticsView();
         if (mobileSubtitle) mobileSubtitle.textContent = 'Diagnostics';
-        setMessage('', '');
       } else if (view === 'recordings') {
-        overview.classList.add('hidden');
-        commands.classList.add('hidden');
-        patchy.classList.add('hidden');
-        wikibridge.classList.add('hidden');
-        settings.classList.add('hidden');
-        diagnostics.classList.add('hidden');
-        aibots.classList.add('hidden');
-        recordings.classList.remove('hidden');
-        activity.classList.add('hidden');
-        swiftmesh.classList.add('hidden');
-        userprefs.classList.add('hidden');
-        voice.classList.add('hidden');
-        section.classList.add('hidden');
         renderRecordingsView();
         if (mobileSubtitle) mobileSubtitle.textContent = 'Recordings';
-        setMessage('', '');
       } else if (view === 'activity') {
-        overview.classList.add('hidden');
-        commands.classList.add('hidden');
-        patchy.classList.add('hidden');
-        wikibridge.classList.add('hidden');
-        settings.classList.add('hidden');
-        diagnostics.classList.add('hidden');
-        aibots.classList.add('hidden');
-        recordings.classList.add('hidden');
-        activity.classList.remove('hidden');
-        swiftmesh.classList.add('hidden');
-        voice.classList.add('hidden');
-        section.classList.add('hidden');
         renderActivityView();
         if (mobileSubtitle) mobileSubtitle.textContent = 'Activity';
-        setMessage('', '');
       } else if (view === 'swiftmesh') {
-        overview.classList.add('hidden');
-        commands.classList.add('hidden');
-        patchy.classList.add('hidden');
-        wikibridge.classList.add('hidden');
-        settings.classList.add('hidden');
-        diagnostics.classList.add('hidden');
-        aibots.classList.add('hidden');
-        recordings.classList.add('hidden');
-        activity.classList.add('hidden');
-        swiftmesh.classList.remove('hidden');
-        userprefs.classList.add('hidden');
-        voice.classList.add('hidden');
-        section.classList.add('hidden');
         // With nothing loaded yet, renderSwiftMeshView starts the first load
         // itself; only refresh here when it drew cached data.
         const meshCached = !!swiftMeshData;
         renderSwiftMeshView();
         if (meshCached) loadSwiftMesh().then(() => { if (currentView === 'swiftmesh') { renderSwiftMeshView(); startSwiftMeshPolling(); } }).catch(() => {});
         if (mobileSubtitle) mobileSubtitle.textContent = 'SwiftMesh';
-        setMessage('', '');
       } else if (view === 'expressions' || view === 'emojis' || view === 'soundboard') {
-        expressions.classList.remove('hidden');
         if (view === 'emojis' || view === 'soundboard') {
           window.setExpressionsTab?.(view);
         } else {
           window.renderExpressionsView?.();
         }
         if (mobileSubtitle) mobileSubtitle.textContent = 'Expressions';
-        setMessage('', '');
       } else if (view === 'userprefs') {
-        overview.classList.add('hidden');
-        commands.classList.add('hidden');
-        patchy.classList.add('hidden');
-        wikibridge.classList.add('hidden');
-        settings.classList.add('hidden');
-        diagnostics.classList.add('hidden');
-        aibots.classList.add('hidden');
-        recordings.classList.add('hidden');
-        activity.classList.add('hidden');
-        swiftmesh.classList.add('hidden');
-        userprefs.classList.remove('hidden');
-        voice.classList.add('hidden');
-        section.classList.add('hidden');
         renderUserPrefsView();
         if (mobileSubtitle) mobileSubtitle.textContent = 'Preferences';
-        setMessage('', '');
       } else {
-        overview.classList.add('hidden');
-        commands.classList.add('hidden');
-        patchy.classList.add('hidden');
-        wikibridge.classList.add('hidden');
-        settings.classList.add('hidden');
-        diagnostics.classList.add('hidden');
-        aibots.classList.add('hidden');
-        recordings.classList.add('hidden');
-        activity.classList.add('hidden');
-        swiftmesh.classList.add('hidden');
-        userprefs.classList.add('hidden');
-        voice.classList.add('hidden');
-        section.classList.remove('hidden');
         renderSectionView(view);
-        if (mobileSubtitle) mobileSubtitle.textContent = selected?.title ?? view;
-        setMessage('', '');
+        if (mobileSubtitle) mobileSubtitle.textContent = viewCopy[view]?.title ?? view;
       }
 
       const lastKey = lastViewStorageKey();
       if (lastKey && view !== 'userprefs') {
-        localStorage.setItem(lastKey, view);
+        localStorage.setItem(lastKey, route);
       }
 
       const fromDrawer = document.getElementById('sidebar').classList.contains('open');
       setSidebarOpen(false, false);
-      if (fromDrawer) focusPageTitle();
+      if (fromDrawer || (changingPage && history === 'none')) focusPageTitle();
       // Views render their own markup; make sure every icon in it is drawn.
       refreshIcons();
     }
@@ -12037,7 +10968,7 @@
       // first page instead of in front of it.
       loadCommandsCatalog().catch(() => {});
       await Promise.allSettled([loadOverview(), loadSettings(), loadStatus(), loadConfig(), loadActions(), loadPatchy(), loadSweep(), loadWikiBridge(), loadAIBots(), loadMediaData(), loadAnnouncer()]);
-      loadAnalytics().catch(() => {});
+      loadAnalytics();
       let remembered = 'overview';
       try {
         remembered = userPrefs.startPage === 'last'
@@ -12403,14 +11334,8 @@
       const button = event.target.closest('[data-weekly-series], [data-weekly-view]');
       if (!button) return;
       if (button.dataset.weeklyView) { selectView(button.dataset.weeklyView); return; }
-      analyticsPeriod = '7d';
       analyticsSeries = button.dataset.weeklySeries;
-      if (overviewUsage?.period?.period === '7d') {
-        dashboardAnalytics = overviewUsage;
-        window.dashboardAnalytics = overviewUsage;
-      }
-      selectView('analytics');
-      if (!overviewUsage?.period) loadAnalytics().catch(() => {});
+      selectView('analytics', { period: '7d' });
     });
 
     // ============================================================

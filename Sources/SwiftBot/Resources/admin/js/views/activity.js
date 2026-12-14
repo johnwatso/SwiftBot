@@ -98,11 +98,29 @@
           'In today’s activity', errors ? 'critical' : warnings ? 'warning' : 'healthy')
       ].join('');
 
-      chips.innerHTML = ACTIVITY_FILTERS.map(f => `
-        <button type="button" class="filter-chip${activityFilters.has(f.id) ? ' is-on' : ''}" data-activity-filter="${f.id}" aria-pressed="${activityFilters.has(f.id)}">
-          <i class="lucide" data-lucide="${f.icon}"></i>${f.label}
-        </button>`).join('') +
-        `<button type="button" class="tertiary-action" data-activity-all>${activityFilters.size === ACTIVITY_FILTERS.length ? 'Deselect all' : 'Reset filters'}</button>`;
+      if (!chips.childElementCount) {
+        chips.innerHTML = ACTIVITY_FILTERS.map(f => `
+          <button type="button" class="filter-chip" data-activity-filter="${f.id}">
+            <i class="lucide" data-lucide="${f.icon}"></i>${f.label}
+          </button>`).join('') +
+          '<button type="button" class="tertiary-action" data-activity-all></button>';
+        chips.addEventListener('click', event => {
+          const button = event.target.closest('button');
+          if (!button) return;
+          const id = button.dataset.activityFilter;
+          if (!id) activityFilters = activityFilters.size === ACTIVITY_FILTERS.length ? new Set() : new Set(ACTIVITY_FILTERS.map(f => f.id));
+          else if (activityFilters.has(id)) activityFilters.delete(id);
+          else activityFilters.add(id);
+          try { localStorage.setItem('swiftbot.activity.filters', JSON.stringify([...activityFilters])); } catch {}
+          renderActivityView();
+        });
+      }
+      chips.querySelectorAll('[data-activity-filter]').forEach(button => {
+        const on = activityFilters.has(button.dataset.activityFilter);
+        button.classList.toggle('is-on', on);
+        button.setAttribute('aria-pressed', String(on));
+      });
+      chips.querySelector('[data-activity-all]').textContent = activityFilters.size === ACTIVITY_FILTERS.length ? 'Deselect all' : 'Reset filters';
 
       const visible = visibleActivityEntries();
       const dayLabel = (d) => {
@@ -147,17 +165,6 @@
              <div class="ub-empty-title">${!activityFilters.size ? 'Choose at least one filter' : activitySearchText.trim() ? 'Nothing matches your search' : 'No activity yet'}</div>
              <div class="ub-empty-sub">${activitySearchText.trim() ? 'Try a different word, or turn on more filters.' : 'Commands, sign-ins, setting changes and bot events show up here as they happen.'}</div>
            </div>`;
-      chips.querySelectorAll('[data-activity-filter]').forEach(btn => btn.addEventListener('click', () => {
-        const id = btn.dataset.activityFilter;
-        activityFilters.has(id) ? activityFilters.delete(id) : activityFilters.add(id);
-        try { localStorage.setItem('swiftbot.activity.filters', JSON.stringify([...activityFilters])); } catch {}
-        renderActivityView();
-      }));
-      chips.querySelector('[data-activity-all]')?.addEventListener('click', () => {
-        activityFilters = activityFilters.size === ACTIVITY_FILTERS.length ? new Set() : new Set(ACTIVITY_FILTERS.map(f => f.id));
-        try { localStorage.setItem('swiftbot.activity.filters', JSON.stringify([...activityFilters])); } catch {}
-        renderActivityView();
-      });
       panels.querySelector('#activityMore')?.addEventListener('click', async (e) => {
         e.currentTarget.disabled = true;
         activityLimit += 400;

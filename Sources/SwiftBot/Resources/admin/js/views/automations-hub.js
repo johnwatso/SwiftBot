@@ -28,7 +28,12 @@ function syncAutomationsHubShell(activeTab) {
     tab.setAttribute('tabindex', isActive ? '0' : '-1');
   });
 
-  bindChoiceKeys(document.getElementById('automationsHubTabs'));
+  const strip = document.getElementById('automationsHubTabs');
+  bindChoiceKeys(strip);
+  // Reveal the selected label within the strip without scrolling the page.
+  const selected = strip.querySelector('[aria-selected=true]').getBoundingClientRect();
+  const bounds = strip.getBoundingClientRect();
+  strip.scrollLeft += Math.min(0, selected.left - bounds.left) + Math.max(0, selected.right - bounds.right);
   // Show only the matching tab panel inside the single shared #automationsView shell.
   document.getElementById('automationsAllPanel')?.classList.toggle('hidden', activeTab !== 'all');
   document.getElementById('automationsRulesPanel')?.classList.toggle('hidden', activeTab !== 'rules');
@@ -70,6 +75,12 @@ async function renderAutomationsAllTab() {
     return;
   }
   readNotice(panel);
+  updateAutomationsAllTab();
+}
+
+function updateAutomationsAllTab() {
+  const panel = document.getElementById('automationsAllContent');
+  const focused = document.activeElement?.dataset.autoAllOpen;
   const rulesList = automationData.automation?.rules || [];
   const modList = automationData.moderation?.rules || [];
   const eventsList = automationData.events?.rules || [];
@@ -79,13 +90,13 @@ async function renderAutomationsAllTab() {
     id: r.id, kind: 'rules', typeLabel: 'Rule', name: r.name || 'Untitled',
     enabled: !!r.enabled, icon: AUTO_TRIGGER_ICONS[r.trigger?.kind] || 'zap', color: '#f59e0b',
     summary: automationPlainSummary(r, automationData.automation),
-    open: () => openAutomationEditor(structuredClone(r), 'automation', false)
+    category: 'automation'
   }));
   modList.forEach((r) => items.push({
     id: r.id, kind: 'moderation', typeLabel: 'Moderation', name: r.name || 'Untitled',
     enabled: !!r.enabled, icon: AUTO_TRIGGER_ICONS[r.trigger?.kind] || 'shield', color: '#ef4444',
     summary: automationPlainSummary(r, automationData.moderation),
-    open: () => openAutomationEditor(structuredClone(r), 'moderation', false)
+    category: 'moderation'
   }));
   WELCOME_TEMPLATES.forEach((t) => {
     const enabled = welcomeRuleEnabled(t.id);
@@ -100,7 +111,7 @@ async function renderAutomationsAllTab() {
     id: r.id, kind: 'events', typeLabel: 'Event', name: r.name || 'Event announcement',
     enabled: !!r.enabled, icon: 'calendar-days', color: '#0a84ff',
     summary: automationPlainSummary(r, automationData.events),
-    open: () => openAutomationEditor(structuredClone(r), 'events', false)
+    category: 'events'
   }));
 
   const enabledCount = items.filter((i) => i.enabled).length;
@@ -150,9 +161,9 @@ async function renderAutomationsAllTab() {
   `;
   const results = `<section class="ub-group">
       <div class="ub-group-head"><h2>All automations · ${filtered.length}${filtered.length !== items.length ? ` of ${items.length}` : ''}</h2></div>
-      ${filtered.length ? `<div class="ub-list glass">${filtered.map((it, idx) => `
+      ${filtered.length ? `<div class="ub-list glass">${filtered.map(it => `
         <div class="ub-item${it.enabled ? '' : ' is-off'}">
-          <button class="ub-item-main" type="button" data-auto-all-open="${idx}">
+          <button class="ub-item-main" type="button" data-auto-all-open="${escapeHTML(it.kind + '/' + it.id)}">
             <span class="ub-item-icon" style="--brand:${it.color};"><i class="lucide" data-lucide="${it.icon}"></i></span>
             <span class="ub-item-text">
               <span class="ub-item-title">${escapeHTML(it.name)} <span class="badge">${escapeHTML(it.typeLabel)}</span></span>
@@ -183,28 +194,20 @@ async function renderAutomationsAllTab() {
     panel.querySelector('.ub-group').outerHTML = results;
   }
   panel.querySelectorAll('[data-auto-all-open]').forEach((btn) => {
-    btn.addEventListener('click', () => { filtered[Number(btn.dataset.autoAllOpen)]?.open?.(); });
+    if (focused === btn.dataset.autoAllOpen) btn.focus({ preventScroll: true });
+    btn.addEventListener('click', () => {
+      const item = filtered.find(it => it.kind + '/' + it.id === btn.dataset.autoAllOpen);
+      if (item?.open) return item.open();
+      const rule = automationData[item.category]?.rules.find(r => r.id === item.id);
+      if (rule) openAutomationEditor(structuredClone(rule), item.category, false);
+    });
   });
+  if (focused && document.activeElement === document.body) panel.querySelector('#autoAllSearch').focus({ preventScroll: true });
   refreshIcons();
 }
 
 document.addEventListener('click', (event) => {
   const tab = event.target.closest('.auto-hub-tab');
   if (!tab) return;
-  const targetTab = tab.dataset.autoTab;
-  if (targetTab === 'all') {
-    automationsHubMode = 'all';
-    if (currentView !== 'automations') selectView('automations');
-    else syncAutomationsHubShell('all');
-  } else if (targetTab === 'rules') {
-    automationsHubMode = 'rules';
-    if (currentView !== 'automations') selectView('automations');
-    else syncAutomationsHubShell('rules');
-  } else if (targetTab === 'moderation') {
-    selectView('moderation');
-  } else if (targetTab === 'welcome') {
-    selectView('welcome');
-  } else if (targetTab === 'events') {
-    selectView('events');
-  }
+  selectView(tab.dataset.autoTab === 'all' ? 'automations/all' : tab.dataset.view);
 });

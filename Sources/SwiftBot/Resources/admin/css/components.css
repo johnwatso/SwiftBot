@@ -616,13 +616,12 @@
     .an-trend.is-down { color: var(--status-failed); background: color-mix(in srgb, var(--status-failed-fill) 12%, transparent); }
     .an-live { color: #1f9d55; }
     .an-period { display: inline-flex; }
-    .an-body.is-loading { opacity: 0.55; transition: opacity 120ms ease; }
     .an-series { display: inline-flex; }
     .an-chart { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px; height: var(--chart-h); padding-top: 14px; }
     .an-yaxis { position: relative; width: 32px; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
-    .an-yaxis span { position: absolute; right: 0; transform: translateY(50%); line-height: 1; }
+    .an-yaxis span { bottom: var(--tick); position: absolute; right: 0; transform: translateY(50%); line-height: 1; }
     .an-plot { position: relative; min-width: 0; }
-    .an-gridline { position: absolute; left: 0; right: 0; height: 0; border-top: 1px dashed var(--ub-divider); }
+    .an-gridline { bottom: var(--tick); position: absolute; left: 0; right: 0; height: 0; border-top: 1px dashed var(--ub-divider); }
     .an-gridline.is-base { border-top-style: solid; border-color: var(--ub-stroke); }
     .an-cols { position: absolute; inset: 0; display: grid; grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); gap: 4px; align-items: end; }
     .an-col { display: flex; gap: 3px; align-items: flex-end; justify-content: center; height: 100%; border-radius: 6px; }
@@ -662,7 +661,7 @@
     .an-rank-n { width: 20px; flex: none; text-align: center; font-size: 12px; font-weight: 700; color: var(--muted); font-variant-numeric: tabular-nums; }
     .an-rank-count { flex: none; min-width: 84px; text-align: right; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
     .an-bar { display: block; height: 4px; margin-top: 6px; border-radius: 999px; background: var(--ub-fill); overflow: hidden; }
-    .an-bar > span { display: block; height: 100%; border-radius: inherit; background: var(--accent, #0a84ff); }
+    .an-bar > span { width: var(--bar-value); display: block; height: 100%; border-radius: inherit; background: var(--accent); }
     @media (max-width: 880px) { .an-grid { grid-template-columns: minmax(0, 1fr); } }
     @media (min-width: 1600px) { .an-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
     .settings-host-note { display: flex; gap: 8px; align-items: flex-start; margin: 4px 4px 0; }

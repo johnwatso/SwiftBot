@@ -369,30 +369,22 @@
         await runSweepPolicy(existing.id);
         hideModal();
       });
-      document.getElementById('sweepEditorDelete')?.addEventListener('click', async () => {
-        if (!(await confirmDialog({ title: `Delete “${existing.name}”?`, message: 'This can’t be undone.', confirmLabel: 'Delete', destructive: true }))) return;
-        await postJSON('/api/sweep/policy/delete', { policyID: existing.id });
-        await loadSweep();
-        renderSweepView();
-        hideModal();
-      });
-      document.getElementById('sweepEditorSave')?.addEventListener('click', async (e) => {
+      bindEditorDelete('sweepEditorDelete', { title: `Delete “${existing.name}”?`, message: 'This can’t be undone.' },
+        () => postJSON('/api/sweep/policy/delete', { policyID: existing.id }), () => {
+          sweepData.policies = sweepData.policies.filter(item => item.id !== existing.id);
+          if (currentView === 'sweep') renderSweepView();
+          return loadSweep();
+        });
+      document.getElementById('sweepEditorSave')?.addEventListener('click', e => {
         readSweepEditorInto(draft);
         if (sweepEditorIssue(draft)) return;
-        e.currentTarget.disabled = true;
-        try {
-          const saved = finalize();
-          const suggestionChannel = saved.fromSuggestionChannelID;
-          delete saved.fromSuggestionChannelID;
-          await postJSON('/api/sweep/policy/update', saved);
+        const saved = finalize();
+        const suggestionChannel = saved.fromSuggestionChannelID;
+        delete saved.fromSuggestionChannelID;
+        commitEditor(e.currentTarget, () => postJSON('/api/sweep/policy/update', saved), async () => {
           if (suggestionChannel) await clearSweepSuggestionsForChannel(suggestionChannel);
           await loadSweep();
-          renderSweepView();
-          hideModal();
-        } catch (error) {
-          e.currentTarget.disabled = false;
-          alert(error.message || 'Sweep rule could not be saved.');
-        }
+        });
       });
     }
 
@@ -411,10 +403,9 @@
       const issue = sweepEditorIssue(probe);
       const save = document.getElementById('sweepEditorSave');
       const tryRun = document.getElementById('sweepEditorTry');
-      if (save) save.disabled = !!issue;
       if (tryRun) tryRun.disabled = !!issue;
       const hint = document.getElementById('sweepEditorHint');
-      if (hint) hint.textContent = issue;
+      editorValidity(save, hint, issue);
     }
 
     function renderSweepEditor(draft) {
