@@ -128,6 +128,12 @@
         <button type="button" aria-selected="false"><i data-lucide="audio-waveform"></i>Soundboard</button>
       </div>
     </div>
+    <div class="gallery-row-label">Editor colour</div>
+    <div id="sampleColours" class="ac-choice-row" role="radiogroup" aria-label="Editor colour">
+      <button class="ac-tint-choice" type="button" role="radio" aria-label="Blue" aria-checked="true" style="--swatch:#2563EB"></button>
+      <button class="ac-tint-choice" type="button" role="radio" aria-label="Teal" aria-checked="false" style="--swatch:#0D9488"></button>
+      <button class="ac-tint-choice" type="button" role="radio" aria-label="Amber" aria-checked="false" style="--swatch:#F59E0B"></button>
+    </div>
     <div class="gallery-row-label">Secondary Tab Strip</div>
     <div class="tab-strip" data-demo-seg role="tablist" aria-label="Library scope">
       <button type="button" class="tab-strip-btn active" aria-selected="true">On server (12)</button>
@@ -357,6 +363,7 @@
     failure.textContent = 'Rules refreshed.';
   }});
 
+  bindRadioChoices(document.querySelector('#sampleColours'));
   document.querySelector('#sampleSwitchRows').innerHTML =
     switchRow('sampleSwitchOn', 'Commands', 'Turn off to remove every command from Discord’s / menu.', true) +
     switchRow('sampleSwitchLong', 'Announce new members in a very long configuration title that has to wrap on phones', '', false) +

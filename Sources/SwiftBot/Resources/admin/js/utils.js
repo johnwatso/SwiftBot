@@ -172,6 +172,27 @@ function bindChoiceKeys(group) {
   };
 }
 
+// Editor radio buttons update in place. The group keeps a single tab stop
+// even when an external input (e.g. a custom colour) clears the selection.
+function bindRadioChoices(group, changed) {
+  const select = choice => {
+    group.querySelectorAll('[role=radio]').forEach(button => {
+      button.setAttribute('aria-checked', String(button === choice));
+      button.classList.toggle('is-selected', button === choice);
+    });
+    bindChoiceKeys(group);
+  };
+  bindChoiceKeys(group);
+  group.onclick = event => {
+    const choice = event.target.closest('button[role=radio]:enabled');
+    if (!choice) return;
+    select(choice);
+    choice.focus({ preventScroll: true });
+    changed?.(choice);
+  };
+  return select;
+}
+
 // Canonical settings switch row (WEBUI_DESIGN.md · Form section). The visible
 // title names the native checkbox and the description describes it, so every
 // row gets the same accessible name, state and hit area.

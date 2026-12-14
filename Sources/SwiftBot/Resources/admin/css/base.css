@@ -986,24 +986,6 @@
     #wikiSettings { margin-top: 10px; }
     #wikiSettings:empty { display: none; }
 
-    .patchy-accent-grid {
-      display: flex;
-      gap: 8px;
-      margin-top: 4px;
-    }
-    .patchy-accent-chip {
-      width: 24px;
-      height: 24px;
-      border-radius: 50%;
-      cursor: pointer;
-      border: 2px solid transparent;
-      transition: all 0.15s ease;
-    }
-    .patchy-accent-chip.selected {
-      border-color: #fff;
-      box-shadow: 0 0 0 2px var(--accent);
-    }
-
     .settings-shell,
     .diagnostics-shell {
       display: grid;

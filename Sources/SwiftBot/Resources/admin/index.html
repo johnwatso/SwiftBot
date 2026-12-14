@@ -7124,11 +7124,11 @@
             <input id="acName" class="field-input" value="${escapeHTML(config.name || '')}" placeholder="Name, e.g. Lounge Announcer" aria-label="Name">
             <div class="ac-identity-pickers">
               <input id="acSymbol" type="hidden" value="${escapeHTML(currentSymbol)}">
-              <div class="ac-choice-row" role="radiogroup" aria-label="Icon">
+              <div id="acSymbols" class="ac-choice-row" role="radiogroup" aria-label="Icon">
                 ${ANNOUNCER_SYMBOLS.map(sym => `<button type="button" class="ac-icon-choice${sym.sf === currentSymbol ? ' is-selected' : ''}" data-symbol="${escapeHTML(sym.sf)}" title="${escapeHTML(sym.label)}" aria-label="${escapeHTML(sym.label)}" role="radio" aria-checked="${sym.sf === currentSymbol}"><i class="lucide" data-lucide="${sym.lucide}"></i></button>`).join('')}
               </div>
               <input id="acTint" type="hidden" value="${escapeHTML(currentTint)}">
-              <div class="ac-choice-row" role="radiogroup" aria-label="Colour">
+              <div id="acColours" class="ac-choice-row" role="radiogroup" aria-label="Colour">
                 ${['purple', 'blue', 'indigo', 'teal', 'green', 'orange', 'pink'].map(t => `<button type="button" class="ac-tint-choice${t === currentTint ? ' is-selected' : ''}" data-tint="${t}" style="--swatch:${getTintHex(t)};" title="${t[0].toUpperCase() + t.slice(1)}" aria-label="${t}" role="radio" aria-checked="${t === currentTint}"></button>`).join('')}
               </div>
             </div>
@@ -7229,18 +7229,16 @@
 
       // Icon and colour choices update the hidden fields and the preview in
       // place, so typing in the name isn't lost to a re-render.
-      root.querySelectorAll('.ac-icon-choice').forEach(btn => btn.addEventListener('click', () => {
+      bindRadioChoices(root.querySelector('#acSymbols'), btn => {
         document.getElementById('acSymbol').value = btn.dataset.symbol;
-        root.querySelectorAll('.ac-icon-choice').forEach(b => { b.classList.toggle('is-selected', b === btn); b.setAttribute('aria-checked', String(b === btn)); });
         const preview = document.getElementById('acPreview');
         preview.innerHTML = `<i class="lucide" data-lucide="${announcerSymbolLucide(btn.dataset.symbol)}"></i>`;
         refreshIcons();
-      }));
-      root.querySelectorAll('.ac-tint-choice').forEach(btn => btn.addEventListener('click', () => {
+      });
+      bindRadioChoices(root.querySelector('#acColours'), btn => {
         document.getElementById('acTint').value = btn.dataset.tint;
-        root.querySelectorAll('.ac-tint-choice').forEach(b => { b.classList.toggle('is-selected', b === btn); b.setAttribute('aria-checked', String(b === btn)); });
         document.getElementById('acPreview').style.setProperty('--brand', getTintHex(btn.dataset.tint));
-      }));
+      });
 
       // Text channels for the selected voice channel's server.
       let serverId = '';
@@ -7747,13 +7745,18 @@
             <option value="${escapeHTML(role.id)}" ${selectedRoles.has(role.id) ? 'selected' : ''}>@${escapeHTML(role.name)}</option>`).join('')}</select>`
         : '<div class="ub-help">No roles found for this server.</div>';
 
-      const accents = ['#76B900', '#ED1C24', '#0071C5', '#2563EB', '#7C3AED', '#0D9488', '#F59E0B'];
+      const accents = [
+        ['Green', '#76B900'], ['Red', '#ED1C24'], ['Sky blue', '#0071C5'], ['Blue', '#2563EB'],
+        ['Purple', '#7C3AED'], ['Teal', '#0D9488'], ['Amber', '#F59E0B']
+      ];
       const accent = (draft.embedColorHex || '').toLowerCase();
       const accentHTML = `
-        <div class="patchy-accent-grid">
-          <button type="button" class="patchy-accent-chip patchy-accent-auto ${accent ? '' : 'selected'}" data-color="" title="Brand colour" aria-label="Use the brand colour" ${off}>A</button>
-          ${accents.map(c => `<button type="button" class="patchy-accent-chip ${accent === c.toLowerCase() ? 'selected' : ''}" style="background:${c};" data-color="${c}" aria-label="Accent ${c}" ${off}></button>`).join('')}
-          <input id="peAccentCustom" type="color" class="patchy-accent-custom" value="${escapeHTML(draft.embedColorHex || '#5865F2')}" title="Custom colour" ${off}>
+        <div class="ac-choice-row">
+          <div class="ac-choice-row" id="peColours" role="radiogroup" aria-label="Embed colour">
+            <button type="button" class="ac-tint-choice" role="radio" aria-checked="${!accent}" data-color="" title="Brand colour" aria-label="Use the brand colour" ${off}>A</button>
+            ${accents.map(([name, color]) => `<button type="button" class="ac-tint-choice" role="radio" aria-checked="${accent === color.toLowerCase()}" style="--swatch:${color};" data-color="${color}" aria-label="${name}" title="${name}" ${off}></button>`).join('')}
+          </div>
+          <input id="peAccentCustom" type="color" value="${escapeHTML(draft.embedColorHex || '#5865F2')}" title="Custom colour" aria-label="Custom colour" ${off}>
         </div>`;
 
       const delivery = row('Server', `<select id="peServer" aria-label="Server" class="field-select" ${off}>${asOptions(servers, draft.serverId)}</select>`)
@@ -7789,12 +7792,18 @@
       `;
 
       ['peSource', 'peGithubMode', 'peServer', 'peSwiftMinerGamePick'].forEach(id => document.getElementById(id)?.addEventListener('change', rerender));
-      root.querySelectorAll('.patchy-accent-chip').forEach(chip => chip.addEventListener('click', () => {
-        readPatchyEditorInto(draft);
-        draft.embedColorHex = chip.dataset.color;
-        renderPatchyEditor(draft, readOnly, isNew);
-      }));
-      document.getElementById('peAccentCustom')?.addEventListener('change', rerender);
+      const colours = root.querySelector('#peColours');
+      const custom = root.querySelector('#peAccentCustom');
+      if (colours) {
+        const select = bindRadioChoices(colours, chip => {
+          draft.embedColorHex = chip.dataset.color;
+          custom.value = draft.embedColorHex || '#5865f2';
+        });
+        custom.addEventListener('input', () => {
+          draft.embedColorHex = custom.value;
+          select([...colours.querySelectorAll('[data-color]')].find(chip => chip.dataset.color.toLowerCase() === custom.value));
+        });
+      }
       const gameInput = document.getElementById('peSwiftMinerGame');
       if (gameInput && !readOnly) {
         let timer;

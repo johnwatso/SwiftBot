@@ -54,7 +54,6 @@
     .patchy-role-chip input { width: 14px; height: 14px; margin: 0; }
     .patchy-interval { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 13px; }
     .patchy-interval .field-input { width: 96px; }
-    .patchy-accent-custom { width: 28px; height: 28px; padding: 0; border: 0; background: transparent; cursor: pointer; }
     .ub-editor-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
     .ub-editor-stat {
       display: grid;
@@ -100,15 +99,6 @@
     /* Help that opens its container or follows its heading sits flush (M7). */
     .ub-help:first-child, :is(h2, h3, summary) + .ub-help { margin-top: 0; }
     .ub-help strong { color: var(--text); }
-    #modalOverlay .patchy-accent-auto {
-      display: grid;
-      place-items: center;
-      font-size: 11px;
-      font-weight: 700;
-      color: var(--muted);
-      background: var(--ub-fill);
-      border: 1px dashed var(--ub-stroke);
-    }
 
     @media (max-width: 640px) {
       .ub-editor-stats { grid-template-columns: 1fr; }
@@ -824,7 +814,6 @@
     #modalOverlay .ac-identity-preview svg { width: 28px; height: 28px; }
     .ac-identity-fields { flex: 1; min-width: 0; display: grid; gap: 10px; }
     .ac-identity-pickers { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; }
-    .ac-choice-row { display: flex; flex-wrap: wrap; gap: 6px; }
     .ac-icon-choice {
       all: unset; box-sizing: border-box; width: 32px; height: 32px; border-radius: 9px; display: inline-flex; align-items: center; justify-content: center;
       cursor: pointer; color: var(--muted); background: var(--ub-fill); border: 1px solid var(--ub-stroke);
@@ -832,12 +821,7 @@
     .ac-icon-choice svg { width: 16px; height: 16px; }
     .ac-icon-choice:hover { color: var(--text); }
     .ac-icon-choice.is-selected { color: var(--text); border-color: var(--accent, #0a84ff); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent, #0a84ff) 35%, transparent); }
-    .ac-tint-choice {
-      all: unset; box-sizing: border-box; width: 22px; height: 22px; border-radius: 50%; cursor: pointer;
-      background: var(--swatch); box-shadow: inset 0 0 0 1px rgba(0,0,0,0.12);
-    }
-    .ac-tint-choice.is-selected { box-shadow: 0 0 0 2px var(--panel, #fff), 0 0 0 4px var(--swatch); }
-    .ac-icon-choice:focus-visible, .ac-tint-choice:focus-visible { outline: 2px solid var(--ub-focus, rgba(10,132,255,0.6)); outline-offset: 2px; }
+    .ac-icon-choice:focus-visible { outline: 2px solid var(--focus-color); outline-offset: 2px; }
     .ac-behaviour-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 10px; }
     #modalOverlay .ac-behaviour-chip { justify-content: flex-start; }
     #modalOverlay .ac-combo input.ac-combo-input { padding-left: 36px; }
@@ -855,7 +839,7 @@
     .sweep-fact svg { width: 13px; height: 13px; }
     .sweep-fact.is-impact { color: var(--text); font-weight: 600; }
     .sweep-suggestion-actions { display: flex; align-items: center; gap: 8px; justify-content: flex-end; }
-    .sweep-wrap { white-space: normal !important; }
+    .sweep-wrap { white-space: normal; }
     .sweep-task { padding: 12px; border-radius: 12px; background: var(--ub-fill); margin-bottom: 10px; }
     .sweep-task-head { display: flex; align-items: center; gap: 10px; }
     .sweep-task-head .field-select { flex: 1; min-width: 0; }
@@ -1917,22 +1901,7 @@
     }
     :is(#modalOverlay, #confirmOverlay) .ac-chips-empty { font-size: 12.5px; color: var(--dlg-text-3); }
 
-    /* Colour swatches. */
-    :is(#modalOverlay, #confirmOverlay) .patchy-accent-grid { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 4px; }
-    :is(#modalOverlay, #confirmOverlay) .patchy-accent-chip {
-      appearance: none;
-      width: 26px;
-      height: 26px;
-      padding: 0;
-      border-radius: 50%;
-      border: 0;
-      box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08);
-      transition: box-shadow 150ms ease, transform 150ms ease;
-    }
-    :is(#modalOverlay, #confirmOverlay) .patchy-accent-chip:hover:not(:disabled) { transform: scale(1.08); }
-    :is(#modalOverlay, #confirmOverlay) .patchy-accent-chip.selected { box-shadow: 0 0 0 2px var(--dlg-bg), 0 0 0 4px var(--accent, #2f7cf6); }
-    :is(#modalOverlay, #confirmOverlay) .patchy-accent-chip:focus-visible { outline: 2px solid var(--accent, #2f7cf6); outline-offset: 3px; }
-    :is(#modalOverlay, #confirmOverlay) .patchy-accent-auto { color: var(--dlg-text-2); background: var(--dlg-control-bg); box-shadow: inset 0 0 0 1px var(--dlg-control-border); }
+    /* Native custom colour field. */
     :is(#modalOverlay, #confirmOverlay) input[type="color"] { width: 30px; height: 30px; padding: 0; border: 0; border-radius: 50%; background: none; cursor: pointer; }
     :is(#modalOverlay, #confirmOverlay) input[type="color"]::-webkit-color-swatch-wrapper { padding: 0; }
     :is(#modalOverlay, #confirmOverlay) input[type="color"]::-webkit-color-swatch { border: 0; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.1); }
