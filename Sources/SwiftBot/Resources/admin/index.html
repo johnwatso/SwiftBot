@@ -298,13 +298,13 @@
           <div class="section-sticky">
             <div class="section-sticky-row">
               <div class="section-mini-title"><i class="lucide" data-lucide="terminal"></i> Commands <span class="scope-pill">All Discord servers</span></div>
-              <div class="section-actions">
-                <label class="search-field"><i class="lucide" data-lucide="search"></i><input id="commandsSearch" type="search" placeholder="Search commands" aria-label="Search commands" autocomplete="off" spellcheck="false"></label>
-              </div>
             </div>
           </div>
 
           <div id="commandsTop" class="ub-status glass"></div>
+          <div class="page-filters">
+            <label class="search-field"><i class="lucide" data-lucide="search"></i><input id="commandsSearch" type="search" placeholder="Search commands" aria-label="Search commands" autocomplete="off" spellcheck="false"></label>
+          </div>
           <div class="gt-shell">
             <div id="commandsSettings"></div>
             <div id="commandsCatalog"></div>
@@ -376,7 +376,9 @@
 
         <section id="settingsView" class="view hidden">
           <div class="section-sticky">
-            <div class="section-mini-title"><i class="lucide" data-lucide="settings"></i> Settings <span class="scope-pill">Global &amp; This Mac</span></div>
+            <div class="section-sticky-row">
+              <div class="section-mini-title"><i class="lucide" data-lucide="settings"></i> Settings <span class="scope-pill">Global &amp; This Mac</span></div>
+            </div>
           </div>
           <div id="settingsPanels"></div>
         </section>
@@ -406,7 +408,6 @@
             <div class="section-sticky-row">
               <div class="section-mini-title"><i class="lucide" data-lucide="clipboard-list"></i> Activity <span class="scope-pill">This Mac · Runtime feed</span></div>
               <div class="section-actions">
-                <label class="search-field"><i class="lucide" data-lucide="search"></i><input id="activitySearch" type="search" placeholder="Search activity" aria-label="Search activity" autocomplete="off" spellcheck="false"></label>
                 <button id="activityCopy" class="secondary-action" type="button" title="Copy the visible entries"><i class="lucide" data-lucide="copy"></i> Copy</button>
                 <a id="activityExport" class="secondary-action" href="/api/activity/export" download title="Download a diagnostic report with secrets removed" style="text-decoration:none;"><i class="lucide" data-lucide="download"></i> Export</a>
                 <button id="activityClear" class="secondary-action is-destructive" type="button" title="Remove all activity"><i class="lucide" data-lucide="trash-2"></i> Clear log</button>
@@ -414,8 +415,13 @@
             </div>
           </div>
           <section id="logsTop" class="ub-status glass"></section>
-          <div id="activityFilters" class="activity-filters"></div>
-          <div class="gt-shell" style="margin-top:14px;"><div id="logsPanels"></div></div>
+          <div class="page-filters-stack">
+            <div class="page-filters-row">
+              <label class="search-field"><i class="lucide" data-lucide="search"></i><input id="activitySearch" type="search" placeholder="Search activity" aria-label="Search activity" autocomplete="off" spellcheck="false"></label>
+            </div>
+            <div id="activityFilters" class="activity-filters"></div>
+          </div>
+          <div class="gt-shell"><div id="logsPanels"></div></div>
         </section>
 
         <section id="gametrackerView" class="view hidden">
@@ -488,7 +494,9 @@
 
         <section id="userPrefsView" class="view hidden">
           <div class="section-sticky">
-            <div class="section-mini-title"><i class="lucide" data-lucide="sliders-horizontal"></i> Preferences <span class="scope-pill">Your browser · Personal</span></div>
+            <div class="section-sticky-row">
+              <div class="section-mini-title"><i class="lucide" data-lucide="sliders-horizontal"></i> Preferences <span class="scope-pill">Your browser · Personal</span></div>
+            </div>
           </div>
           <div class="settings-shell">
             <section id="userPrefsTop" class="hidden"></section>
@@ -3028,12 +3036,11 @@
           </div>`
         : `<div class="cmd-groups${master ? '' : ' is-dimmed'}">${groups.map(group => {
             const groupOn = group.items.filter(i => i.enabled).length;
+            const countText = groupOn === group.items.length ? String(group.items.length) : `${groupOn} of ${group.items.length} on`;
             return `
               <section class="ub-group">
-                <div class="ub-group-head gt-game-head">
-                  <span class="ub-item-icon" style="--brand:${group.color};"><i class="lucide" data-lucide="${group.icon}"></i></span>
-                  <h2>${escapeHTML(group.name)}</h2>
-                  <span class="gt-game-count">${groupOn === group.items.length ? group.items.length : `${groupOn} of ${group.items.length} on`}</span>
+                <div class="ub-group-head">
+                  <h2>${escapeHTML(group.name)} · ${countText}</h2>
                 </div>
                 <div class="ub-list glass">${group.items.map(item => row(item, group)).join('')}</div>
               </section>`;
@@ -11707,7 +11714,7 @@
       // Nothing loaded yet (Recordings was off, or the first load failed):
       // load it now instead of leaving the page blank.
       if (!mediaLibraryData) {
-        header.innerHTML = '<div class="media-library-head"><div class="section-mini-title">Recordings</div></div>';
+        header.innerHTML = '<div class="media-library-head"><div class="section-mini-title"><i class="lucide" data-lucide="film"></i> Recordings</div></div>';
         if (mediaLibraryLoading) return;
         mediaLibraryLoading = true;
         panels.innerHTML = '<div class="placeholder">Loading recordings…</div>';
@@ -11877,7 +11884,7 @@
         : `${mediaLibraryData.totalItems || 0} ${(mediaLibraryData.totalItems || 0) === 1 ? 'recording' : 'recordings'}`;
       header.innerHTML = `
         <div class="media-library-head">
-          <div class="section-mini-title">Recordings</div>
+          <div class="section-mini-title"><i class="lucide" data-lucide="film"></i> Recordings</div>
           <span class="media-subtle">${countLabel}</span>
           ${mediaLibraryData.coordinationStatus ? `<span class="media-subtle">${escapeHTML(mediaLibraryData.coordinationStatus)}</span>` : ''}
         </div>

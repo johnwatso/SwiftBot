@@ -269,7 +269,7 @@
                       <span class="expr-swap-opt-name">${isEmoji ? `:${escapeHTML(c.item.name)}:` : escapeHTML(c.item.name)}</span>
                       <span class="expr-swap-opt-reason">${escapeHTML(c.reason)}</span>
                     </span>
-                    ${!q && idx === 0 ? '<span class="expr-best-pill">Best match</span>' : ''}
+                    ${!q && idx === 0 ? '<span class="badge is-accent">Best match</span>' : ''}
                   </label>`;
               }).join('')}
             </div>
@@ -693,7 +693,7 @@
             ${servers.map(s => `<option value="${escapeHTML(s.id)}"${s.id === selectedGuildID ? ' selected' : ''}>${escapeHTML(s.name)}</option>`).join('')}
           </select>` : ''}
         ${!readOnly && selectedGuildID ? `<button id="exprSyncVaultBtn" class="secondary-action" type="button" title="Back up all active emojis and soundboard clips to the Vault"><i class="lucide" data-lucide="cloud-download"></i> Backup all${unbackedTotal > 0 ? ` (${unbackedTotal})` : ''}</button>` : ''}
-        <button id="exprRefreshBtn" class="secondary-action" type="button" aria-label="Refresh"><i class="lucide" data-lucide="refresh-cw"></i></button>`;
+        <button id="exprRefreshBtn" class="icon-btn" type="button" aria-label="Refresh" data-tooltip="Refresh" data-tooltip-pos="bottom"><i class="lucide" data-lucide="refresh-cw"></i></button>`;
       headerActions.querySelector('#exprGuildSelect')?.addEventListener('change', (e) => {
         selectedGuildID = e.currentTarget.value;
         selectedIDs.clear(); swapState = null; stopAudio(); data = null;
@@ -837,14 +837,14 @@
               ? (item.isOnServer ? operationalStatusBadge('healthy', 'On server') : operationalStatusBadge('disabled', 'In Vault'))
               : operationalStatusBadge('healthy', 'On server');
             const backupBadge = isVaultTab
-              ? (item.isDuplicate ? '<span class="expr-backup-pill is-warn"><i class="lucide" data-lucide="copy"></i> Duplicate</span>' : `<span class="expr-backup-pill">${formatBytesCompact(item.byteCount)}</span>`)
+              ? (item.isDuplicate ? '<span class="badge is-warn"><i class="lucide" data-lucide="copy"></i> Duplicate</span>' : `<span class="badge">${formatBytesCompact(item.byteCount)}</span>`)
               : (item.isBackedUp
-                  ? '<span class="expr-backup-pill"><i class="lucide" data-lucide="cloud-check"></i> Backed up</span>'
-                  : '<span class="expr-backup-pill is-warn"><i class="lucide" data-lucide="cloud-off"></i> Not backed up</span>');
+                  ? '<span class="badge"><i class="lucide" data-lucide="cloud-check"></i> Backed up</span>'
+                  : '<span class="badge is-warn"><i class="lucide" data-lucide="cloud-off"></i> Not backed up</span>');
 
             const quickAction = !canMutate ? '' : (isVaultTab
-              ? (item.isOnServer ? '' : `<button class="expr-quick-btn" type="button" data-quick-swap-in="${escapeHTML(item.id)}"><i class="lucide" data-lucide="arrow-left-right"></i> Swap in</button>`)
-              : `<button class="expr-quick-btn" type="button" data-quick-swap-out="${escapeHTML(item.id)}"><i class="lucide" data-lucide="arrow-left-right"></i> Swap</button>`);
+              ? (item.isOnServer ? '' : `<button class="mini-btn" type="button" data-quick-swap-in="${escapeHTML(item.id)}"><i class="lucide" data-lucide="arrow-left-right"></i> Swap in</button>`)
+              : `<button class="mini-btn" type="button" data-quick-swap-out="${escapeHTML(item.id)}"><i class="lucide" data-lucide="arrow-left-right"></i> Swap</button>`);
 
             const menuOpen = openMenuID === item.id;
             const menuHTML = menuOpen ? `
@@ -872,7 +872,7 @@
                     <div class="expr-name-line">
                       ${!isEmoji && item.emojiName ? `<span class="expr-sound-emoji">${escapeHTML(item.emojiName)}</span>` : ''}
                       <span class="expr-name-text">${isEmoji ? `:${escapeHTML(item.name)}:` : escapeHTML(item.name)}</span>
-                      ${isSwiftBotOwned(item) ? '<span class="expr-bot-pill" title="Managed by SwiftBot (e.g. Game Tracker rank badge)"><i class="lucide" data-lucide="bot"></i> SwiftBot</span>' : ''}
+                      ${isSwiftBotOwned(item) ? '<span class="badge is-accent" title="Managed by SwiftBot (e.g. Game Tracker rank badge)"><i class="lucide" data-lucide="bot"></i> SwiftBot</span>' : ''}
                       ${item.isFavourite ? '<i class="lucide expr-flag-icon is-fav" data-lucide="star" title="Favourite"></i>' : ''}
                       ${item.isProtected ? '<i class="lucide expr-flag-icon is-protected" data-lucide="shield" title="Protected from rotation"></i>' : ''}
                     </div>
@@ -918,9 +918,11 @@
     workspace.className = 'expr-workspace';
     workspace.innerHTML = `
       <div class="expr-main">
-        <div class="expr-dest-bar" role="tablist" aria-label="Expression type">
-          <button type="button" class="expr-dest-btn${isEmoji ? ' active' : ''}" data-dest="emojis" role="tab" aria-selected="${isEmoji}"><i class="lucide" data-lucide="smile"></i> Emojis</button>
-          <button type="button" class="expr-dest-btn${!isEmoji ? ' active' : ''}" data-dest="soundboard" role="tab" aria-selected="${!isEmoji}"><i class="lucide" data-lucide="audio-waveform"></i> Soundboard</button>
+        <div class="page-toolbar" style="margin-bottom:0">
+          <div class="segmented" role="tablist" aria-label="Expression type">
+            <button type="button" class="${isEmoji ? 'active' : ''}" data-dest="emojis" role="tab" aria-selected="${isEmoji}"><i class="lucide" data-lucide="smile"></i> Emojis</button>
+            <button type="button" class="${!isEmoji ? 'active' : ''}" data-dest="soundboard" role="tab" aria-selected="${!isEmoji}"><i class="lucide" data-lucide="audio-waveform"></i> Soundboard</button>
+          </div>
         </div>
 
         <div class="expr-summary-grid">
@@ -930,14 +932,14 @@
         </div>
 
         <div class="expr-subnav-row">
-          <div class="expr-subtabs" role="tablist">
-            <button type="button" class="expr-subtab${subTab === 'server' ? ' active' : ''}" data-subtab="server" role="tab" aria-selected="${subTab === 'server'}">On server (${liveAll.length})</button>
-            <button type="button" class="expr-subtab${subTab === 'vault' ? ' active' : ''}" data-subtab="vault" role="tab" aria-selected="${subTab === 'vault'}">Vault (${vaultForKind.length})</button>
-            <button type="button" class="expr-subtab${subTab === 'collections' ? ' active' : ''}" data-subtab="collections" role="tab" aria-selected="${subTab === 'collections'}"><i class="lucide" data-lucide="folder"></i> Collections (${collections.length})</button>
+          <div class="tab-strip" role="tablist">
+            <button type="button" class="tab-strip-btn${subTab === 'server' ? ' active' : ''}" data-subtab="server" role="tab" aria-selected="${subTab === 'server'}">On server (${liveAll.length})</button>
+            <button type="button" class="tab-strip-btn${subTab === 'vault' ? ' active' : ''}" data-subtab="vault" role="tab" aria-selected="${subTab === 'vault'}">Vault (${vaultForKind.length})</button>
+            <button type="button" class="tab-strip-btn${subTab === 'collections' ? ' active' : ''}" data-subtab="collections" role="tab" aria-selected="${subTab === 'collections'}"><i class="lucide" data-lucide="folder"></i> Collections (${collections.length})</button>
           </div>
           ${subTab !== 'collections' ? `
             <div class="expr-subnav-right">
-              <input id="exprSearch" class="field-input expr-search-input" type="search" value="${escapeHTML(searchQuery)}" placeholder="Search ${isEmoji ? 'emojis' : 'sounds'}…" aria-label="Search expressions">
+              <label class="search-field expr-search-field"><i class="lucide" data-lucide="search"></i><input id="exprSearch" type="search" value="${escapeHTML(searchQuery)}" placeholder="Search ${isEmoji ? 'emojis' : 'sounds'}…" aria-label="Search expressions"></label>
               <select id="exprSort" class="field-select" aria-label="Sort expressions" style="width:auto;">
                 <option value="most_used"${sortMode === 'most_used' ? ' selected' : ''}>Most used</option>
                 <option value="least_used"${sortMode === 'least_used' ? ' selected' : ''}>Least used</option>
@@ -950,15 +952,15 @@
         ${subTab !== 'collections' ? `
           <div class="expr-chip-bar">
             <div class="expr-chips">
-              ${activeColObj ? `<button type="button" class="expr-chip is-active" id="exprClearCol"><i class="lucide" data-lucide="folder"></i> ${escapeHTML(activeColObj.name)} <i class="lucide" data-lucide="x"></i></button>` : ''}
-              ${subTab === 'server' && unclearCount > 0 ? `<button type="button" class="expr-chip" id="exprChipRenames"><i class="lucide" data-lucide="sparkles"></i> Suggest renames <span class="expr-chip-count">${unclearCount}</span></button>` : ''}
-              ${subTab === 'server' && unusedCount > 0 ? `<button type="button" class="expr-chip${filterMode === 'unused' ? ' is-active' : ''}" data-filter-chip="unused"><i class="lucide" data-lucide="search"></i> Find unused <span class="expr-chip-count">${unusedCount}</span></button>` : ''}
-              <button type="button" class="expr-chip${filterMode === 'favourites' ? ' is-active' : ''}" data-filter-chip="favourites"><i class="lucide" data-lucide="star"></i> Favourites</button>
+              ${activeColObj ? `<button type="button" class="filter-chip is-active" id="exprClearCol"><i class="lucide" data-lucide="folder"></i> ${escapeHTML(activeColObj.name)} <i class="lucide" data-lucide="x"></i></button>` : ''}
+              ${subTab === 'server' && unclearCount > 0 ? `<button type="button" class="filter-chip" id="exprChipRenames"><i class="lucide" data-lucide="sparkles"></i> Suggest renames <span class="filter-chip-count">${unclearCount}</span></button>` : ''}
+              ${subTab === 'server' && unusedCount > 0 ? `<button type="button" class="filter-chip${filterMode === 'unused' ? ' is-active' : ''}" data-filter-chip="unused"><i class="lucide" data-lucide="search"></i> Find unused <span class="filter-chip-count">${unusedCount}</span></button>` : ''}
+              <button type="button" class="filter-chip${filterMode === 'favourites' ? ' is-active' : ''}" data-filter-chip="favourites"><i class="lucide" data-lucide="star"></i> Favourites</button>
               ${isEmoji ? `
-                <button type="button" class="expr-chip${filterMode === 'static' ? ' is-active' : ''}" data-filter-chip="static">Static</button>
-                <button type="button" class="expr-chip${filterMode === 'animated' ? ' is-active' : ''}" data-filter-chip="animated">Animated</button>
-                ${swiftBotHiddenCount > 0 ? `<button type="button" class="expr-chip${showSwiftBotManaged ? ' is-active' : ''}" id="exprToggleBotManaged"><i class="lucide" data-lucide="bot"></i> ${showSwiftBotManaged ? 'Showing SwiftBot' : 'Show SwiftBot'} <span class="expr-chip-count">${swiftBotHiddenCount}</span></button>` : ''}` : ''}
-              ${!isEmoji && !readOnly ? `<button type="button" class="expr-chip" id="exprImportSoundBtn"><i class="lucide" data-lucide="upload"></i> Import audio</button>` : ''}
+                <button type="button" class="filter-chip${filterMode === 'static' ? ' is-active' : ''}" data-filter-chip="static">Static</button>
+                <button type="button" class="filter-chip${filterMode === 'animated' ? ' is-active' : ''}" data-filter-chip="animated">Animated</button>
+                ${swiftBotHiddenCount > 0 ? `<button type="button" class="filter-chip${showSwiftBotManaged ? ' is-active' : ''}" id="exprToggleBotManaged"><i class="lucide" data-lucide="bot"></i> ${showSwiftBotManaged ? 'Showing SwiftBot' : 'Show SwiftBot'} <span class="filter-chip-count">${swiftBotHiddenCount}</span></button>` : ''}` : ''}
+              ${!isEmoji && !readOnly ? `<button type="button" class="filter-chip" id="exprImportSoundBtn"><i class="lucide" data-lucide="upload"></i> Import audio</button>` : ''}
             </div>
           </div>` : ''}
 

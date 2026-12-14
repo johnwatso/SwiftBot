@@ -3,81 +3,316 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>SwiftBot component gallery</title>
+  <title>SwiftBot WebUI — Component Gallery (Dev Only)</title>
   <!-- production-styles -->
   <style>
     body { overflow: auto; background: var(--home-wallpaper); }
-    #appShell.active { display: block; height: auto; min-height: 100vh; padding: clamp(12px, 4vw, 48px); }
-    #specimens { max-width: 840px; margin: auto; display: grid; gap: var(--space-4); }
-    #specimens section { padding: var(--space-4); }
-    #specimens h2 { font-size: 15px; margin: 0 0 var(--space-3); }
+    #appShell.active { display: block; height: auto; min-height: 100vh; padding: clamp(14px, 4vw, 40px); }
+    #specimens { max-width: 960px; margin: 0 auto; display: grid; gap: var(--space-4); }
+    #specimens > section { padding: var(--space-4) var(--space-5); border-radius: var(--panel-radius); }
+    .gallery-section-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-2); margin-bottom: var(--space-3); }
+    .gallery-section-head h2 { font-size: 15px; font-weight: 650; margin: 0; }
+    .gallery-section-head span { font-size: 12px; color: var(--muted); }
+    .gallery-row-label { font-size: 11.5px; font-weight: 600; color: var(--muted); margin: 12px 0 6px; }
+    .gallery-row-label:first-of-type { margin-top: 0; }
     .samples { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); }
-    #featureIcons .ub-item-icon { background: var(--app-grad); color: white; }
     .samples > :is(input, select, textarea) { width: auto; }
+    .gallery-header-demo { padding: 10px 14px; border-radius: var(--inset-radius); background: var(--ub-fill); border: 1px solid var(--ub-divider); }
+    .gallery-header-demo .section-sticky-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-height: var(--control-height); }
+    #featureIcons .gallery-icon-chip { display: inline-flex; flex-direction: column; align-items: center; gap: 5px; width: 76px; text-align: center; }
+    #featureIcons .ub-item-icon { background: var(--app-grad); color: #fff; }
+    #featureIcons .gallery-icon-label { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
   </style>
 </head>
 <body>
 <main id="appShell" class="app-shell active"><div id="specimens">
-  <header class="section-sticky-row"><h1 class="section-mini-title">Component gallery</h1>
-    <div class="section-actions"><select id="appearance" aria-label="Appearance">
-      <option value="">System appearance</option><option value="light">Light</option><option value="dark">Dark</option>
-    </select></div>
+  <header class="section-sticky-row">
+    <h1 class="section-mini-title">
+      <span class="ub-item-icon" data-feature="overview" style="width:30px;height:30px;border-radius:8px;color:#fff;background:var(--app-grad)"><i data-lucide="layers"></i></span>
+      Component Gallery
+      <span class="scope-pill">Dev Preview Only</span>
+    </h1>
+    <div class="section-actions">
+      <div class="segmented" id="themeSeg" role="tablist" aria-label="Appearance">
+        <button type="button" data-theme-pick="">System</button>
+        <button type="button" data-theme-pick="light">Light</button>
+        <button type="button" data-theme-pick="dark" class="active" aria-selected="true">Dark</button>
+      </div>
+      <a class="secondary-action" href="/#overview"><i data-lucide="arrow-left"></i>Back to WebUI</a>
+    </div>
   </header>
-  <section class="glass"><h2>Actions</h2><div class="samples" id="actions">
-    <button class="primary-action"><i data-lucide="plus"></i>Create</button>
-    <button class="secondary-action">Refresh</button><button class="tertiary-action">Details</button>
-    <button class="secondary-action is-destructive">Remove</button><button class="primary-action is-destructive">Delete</button>
-    <button class="mini-btn">Edit</button><button class="icon-btn" aria-label="Archive" data-tooltip="Archive"><i data-lucide="archive"></i></button>
-  </div></section>
-  <section class="glass"><h2>Fields and selectors</h2><div class="samples">
-    <label class="search-field"><i data-lucide="search"></i><input type="search" aria-label="Search" placeholder="Search"></label>
-    <input class="field-input" aria-label="Name" placeholder="Name"><select aria-label="Server"><option>Preview server</option><option>Studio</option></select>
-    <textarea class="field-textarea" aria-label="Notes" placeholder="Notes"></textarea>
-    <input class="field-input" disabled value="Disabled" aria-label="Disabled field">
-    <select aria-label="Disabled selector" disabled><option>Disabled</option></select>
-    <div class="segmented" aria-label="Layout"><button class="active" aria-pressed="true">List</button><button aria-pressed="false">Grid</button></div>
-    <label class="switch"><input type="checkbox" aria-label="Enable"><span class="switch-track"><span class="switch-knob"></span></span></label>
-  </div></section>
-  <section class="glass"><h2>Status and badges</h2><div id="status" class="samples"></div></section>
-  <section class="ub-group-card glass"><h2>Grouped list</h2><div class="ub-item"><button class="ub-item-main">
-    <span class="ub-item-icon" style="--brand:#f28c00"><i data-lucide="zap"></i></span>
-    <span class="ub-item-text"><span class="ub-item-title">Automations</span><span class="ub-item-sub">Rules and scheduled actions</span></span>
-  </button><span class="badge">Rule</span></div>
-  <table class="data-table"><thead><tr><th>Node</th><th>Role</th></tr></thead><tbody><tr><td>Studio</td><td>Standby</td></tr></tbody></table></section>
-  <section class="glass"><h2>Navigation icons</h2><div id="featureIcons" class="samples"><!-- navigation-icons --></div></section>
-  <section class="glass ub-empty"><div class="ub-empty-title">No matching commands</div><div class="ub-empty-sub">Try another search term.</div></section>
-  <section class="glass"><h2>Dialogs</h2><div class="samples"><button id="openEditor" class="secondary-action">Open editor</button>
-    <button id="openConfirm" class="secondary-action is-destructive">Confirm removal</button></div></section>
+
+  <section class="glass">
+    <div class="gallery-section-head">
+      <h2>1. Page Header &amp; Action Toolbar</h2>
+      <span>38px controls · aligned icon button</span>
+    </div>
+    <div class="gallery-header-demo">
+      <div class="section-sticky-row">
+        <div class="section-mini-title"><i data-lucide="zap"></i> Automations <span class="scope-pill">Server-wide</span></div>
+        <div class="section-actions">
+          <select aria-label="Server filter"><option>Preview server</option><option>Studio</option></select>
+          <button class="secondary-action" type="button"><i data-lucide="cloud-download"></i>Export</button>
+          <button class="icon-btn" type="button" aria-label="Refresh" data-tooltip="Refresh" data-tooltip-pos="bottom"><i data-lucide="refresh-cw"></i></button>
+          <button class="primary-action" type="button"><i data-lucide="plus"></i>New Rule</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="glass">
+    <div class="gallery-section-head">
+      <h2>2. Buttons &amp; Action Hierarchy</h2>
+      <span>Primary 38px · Compact 32px · Icon 32px / 38px toolbar</span>
+    </div>
+    <div class="gallery-row-label">Enabled</div>
+    <div class="samples" id="actionsEnabled">
+      <button class="primary-action" type="button"><i data-lucide="plus"></i>Create</button>
+      <button class="secondary-action" type="button"><i data-lucide="refresh-cw"></i>Refresh</button>
+      <button class="tertiary-action" type="button">Details</button>
+      <button class="secondary-action is-destructive" type="button"><i data-lucide="trash-2"></i>Remove</button>
+      <button class="primary-action is-destructive" type="button"><i data-lucide="alert-triangle"></i>Delete</button>
+      <button class="tertiary-action is-destructive" type="button">Clear log</button>
+      <button class="mini-btn" type="button"><i data-lucide="arrow-left-right"></i>Swap</button>
+      <button class="icon-btn" type="button" aria-label="Archive" data-tooltip="Archive"><i data-lucide="archive"></i></button>
+      <button class="icon-btn is-destructive" type="button" aria-label="Delete item" data-tooltip="Delete item"><i data-lucide="trash-2"></i></button>
+      <button class="icon-btn is-toolbar" type="button" aria-label="Sync" data-tooltip="Toolbar icon (38px)"><i data-lucide="refresh-cw"></i></button>
+    </div>
+    <div class="gallery-row-label">Disabled</div>
+    <div class="samples" id="actionsDisabled"></div>
+  </section>
+
+  <section class="glass">
+    <div class="gallery-section-head">
+      <h2>3. Inputs, Dropdowns, Search &amp; Switches</h2>
+      <span>38px height · 10px radius · single chevron</span>
+    </div>
+    <div class="samples">
+      <label class="search-field"><i data-lucide="search"></i><input type="search" aria-label="Search" placeholder="Search rules…"></label>
+      <input class="field-input" aria-label="Name" placeholder="Rule name">
+      <select aria-label="Server"><option>Preview server</option><option>Studio</option></select>
+      <textarea class="field-textarea" rows="1" aria-label="Notes" placeholder="Optional notes…"></textarea>
+    </div>
+    <div class="gallery-row-label">Disabled &amp; Toggle States</div>
+    <div class="samples">
+      <input class="field-input" disabled value="Disabled field" aria-label="Disabled field">
+      <select aria-label="Disabled selector" disabled><option>Disabled selector</option></select>
+      <label class="switch"><input type="checkbox" aria-label="Toggle off"><span class="switch-track"><span class="switch-knob"></span></span></label>
+      <label class="switch"><input type="checkbox" checked aria-label="Toggle on"><span class="switch-track"><span class="switch-knob"></span></span></label>
+      <label class="switch"><input type="checkbox" disabled aria-label="Toggle disabled"><span class="switch-track"><span class="switch-knob"></span></span></label>
+    </div>
+  </section>
+
+  <section class="glass">
+    <div class="gallery-section-head">
+      <h2>4. Segmented Controls, Tab Strips &amp; Filter Chips</h2>
+      <span>38px segmented · 32px sub-tabs · 30px filter chips</span>
+    </div>
+    <div class="gallery-row-label">Segmented Controls</div>
+    <div class="samples">
+      <div class="segmented" data-demo-seg role="tablist" aria-label="View mode">
+        <button type="button" class="active" aria-selected="true">All</button>
+        <button type="button" aria-selected="false">Rules</button>
+        <button type="button" aria-selected="false">Moderation</button>
+        <button type="button" aria-selected="false">Events</button>
+      </div>
+      <div class="segmented" data-demo-seg role="tablist" aria-label="Media type">
+        <button type="button" class="active" aria-selected="true"><i data-lucide="smile"></i>Emojis</button>
+        <button type="button" aria-selected="false"><i data-lucide="audio-waveform"></i>Soundboard</button>
+      </div>
+    </div>
+    <div class="gallery-row-label">Secondary Tab Strip</div>
+    <div class="tab-strip" data-demo-seg role="tablist" aria-label="Library scope">
+      <button type="button" class="tab-strip-btn active" aria-selected="true">On server (12)</button>
+      <button type="button" class="tab-strip-btn" aria-selected="false">Vault (5)</button>
+      <button type="button" class="tab-strip-btn" aria-selected="false"><i data-lucide="folder"></i>Collections (3)</button>
+    </div>
+    <div class="gallery-row-label">Filter Chips</div>
+    <div class="samples" id="filterChipsDemo">
+      <button type="button" class="filter-chip is-active" aria-pressed="true"><i data-lucide="sparkles"></i>Suggest renames <span class="filter-chip-count">2</span></button>
+      <button type="button" class="filter-chip" aria-pressed="false"><i data-lucide="search"></i>Find unused <span class="filter-chip-count">4</span></button>
+      <button type="button" class="filter-chip" aria-pressed="false"><i data-lucide="star"></i>Favourites</button>
+      <button type="button" class="filter-chip" aria-pressed="false">Animated</button>
+    </div>
+  </section>
+
+  <section class="glass">
+    <div class="gallery-section-head">
+      <h2>5. Status Indicators &amp; Badges</h2>
+      <span>6 canonical operational states + metadata badges</span>
+    </div>
+    <div class="gallery-row-label">Operational Status Taxonomy</div>
+    <div id="status" class="samples"></div>
+    <div class="gallery-row-label">Metadata &amp; Semantic Badges</div>
+    <div class="samples">
+      <span class="badge">Rule</span>
+      <span class="badge"><i data-lucide="cloud-check"></i>Backed up</span>
+      <span class="badge is-accent"><i data-lucide="bot"></i>SwiftBot</span>
+      <span class="badge is-warn"><i data-lucide="cloud-off"></i>Not backed up</span>
+      <span class="badge is-danger"><i data-lucide="alert-circle"></i>Conflict</span>
+      <span class="scope-pill" style="margin-left:0">Global &amp; This Mac</span>
+    </div>
+  </section>
+
+  <section class="ub-group-card glass">
+    <div class="gallery-section-head" style="padding-top:14px">
+      <h2>6. Grouped List Rows &amp; Data Table</h2>
+      <span>Active row · WCAG-AA disabled row · Data table</span>
+    </div>
+    <div class="ub-item">
+      <button class="ub-item-main" type="button">
+        <span class="ub-item-icon" style="--brand:#f28c00"><i data-lucide="zap"></i></span>
+        <span class="ub-item-text">
+          <span class="ub-item-title">Welcome to voice <span class="badge">Voice</span></span>
+          <span class="ub-item-sub">Someone joins voice → Send a message</span>
+        </span>
+      </button>
+      <button class="mini-btn" type="button">Test</button>
+      <label class="switch"><input type="checkbox" checked aria-label="Enable welcome rule"><span class="switch-track"><span class="switch-knob"></span></span></label>
+    </div>
+    <div class="ub-item is-off">
+      <button class="ub-item-main" type="button">
+        <span class="ub-item-icon" style="--brand:#0a84ff"><i data-lucide="message-square"></i></span>
+        <span class="ub-item-text">
+          <span class="ub-item-title">Sleepy react <span class="badge">Message</span></span>
+          <span class="ub-item-sub">Disabled row retains readable WCAG-AA text contrast</span>
+        </span>
+      </button>
+      <label class="switch"><input type="checkbox" aria-label="Enable sleepy react"><span class="switch-track"><span class="switch-knob"></span></span></label>
+    </div>
+    <table class="data-table" style="margin:12px 0 8px">
+      <thead><tr><th>Node</th><th>Role</th><th>Latency</th><th>Status</th></tr></thead>
+      <tbody>
+        <tr><td>Preview Mac</td><td>Primary</td><td>3 ms</td><td><span class="op-status-badge" data-op-status="healthy"><i data-lucide="check-circle-2"></i>Healthy</span></td></tr>
+        <tr><td>Studio</td><td>Standby</td><td>18 ms</td><td><span class="op-status-badge" data-op-status="healthy"><i data-lucide="check-circle-2"></i>Healthy</span></td></tr>
+        <tr><td>Old MacBook</td><td>Standby</td><td>—</td><td><span class="op-status-badge" data-op-status="failed"><i data-lucide="circle-alert"></i>Failed</span></td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section class="glass">
+    <div class="gallery-section-head">
+      <h2>7. Tooltips &amp; Modals</h2>
+      <span>Hover or Tab-focus to inspect · opaque modal surface</span>
+    </div>
+    <div class="samples">
+      <button class="secondary-action" type="button" data-tooltip="Default top tooltip">Hover for top tooltip</button>
+      <button class="secondary-action" type="button" data-tooltip="Bottom placement for header controls" data-tooltip-pos="bottom">Hover for bottom tooltip</button>
+      <button id="openEditor" class="secondary-action" type="button"><i data-lucide="sliders-horizontal"></i>Open editor modal</button>
+      <button id="openConfirm" class="secondary-action is-destructive" type="button"><i data-lucide="trash-2"></i>Open destructive confirm</button>
+    </div>
+  </section>
+
+  <section class="glass ub-empty">
+    <div class="ub-empty-icon"><i data-lucide="inbox"></i></div>
+    <div class="ub-empty-title">No matching commands</div>
+    <div class="ub-empty-sub">Try another search term or clear your active filters to see all available commands.</div>
+    <div class="ub-empty-actions">
+      <button class="secondary-action" type="button">Reset filters</button>
+      <button class="primary-action" type="button"><i data-lucide="plus"></i>New Command</button>
+    </div>
+  </section>
+
+  <section class="glass">
+    <div class="gallery-section-head">
+      <h2>8. Navigation &amp; Feature Iconography</h2>
+      <span>Canonical Lucide glyphs + feature gradients</span>
+    </div>
+    <div id="featureIcons" class="samples"><!-- navigation-icons --></div>
+  </section>
 </div></main>
 <!-- production-dialogs -->
-<script src="/assets/lucide.min.js"></script><script src="/js/utils.js"></script>
-<script src="/js/components/feature-icons.js"></script><script src="/js/status.js"></script><script src="/js/components/dialogs.js"></script>
+<script src="/assets/lucide.min.js"></script>
+<script src="/js/utils.js"></script>
+<script src="/js/components/feature-icons.js"></script>
+<script src="/js/status.js"></script>
+<script src="/js/components/dialogs.js"></script>
 <script>
   function refreshIcons() { lucide.createIcons(); }
   function escapeHTML(value) { const el = document.createElement('span'); el.textContent = value; return el.innerHTML; }
+
+  // Populate operational status taxonomy
   document.querySelector('#status').innerHTML = Object.keys(OPERATIONAL_STATUS).map(s => operationalStatusBadge(s)).join('');
-  document.querySelector('#appearance').onchange = ({target}) => {
-    if (target.value) document.documentElement.dataset.theme = target.value;
-    else delete document.documentElement.dataset.theme;
-  };
-  for (const action of [...document.querySelector('#actions').children]) {
-    const disabled = action.cloneNode(true);
-    disabled.disabled = true;
-    document.querySelector('#actions').append(disabled);
+
+  // Mirror enabled actions into disabled row
+  const enabledRow = document.querySelector('#actionsEnabled');
+  const disabledRow = document.querySelector('#actionsDisabled');
+  for (const action of [...enabledRow.children]) {
+    const clone = action.cloneNode(true);
+    clone.disabled = true;
+    disabledRow.append(clone);
   }
-  document.querySelector('.segmented').onclick = ({target}) => {
-    if (!target.matches('button')) return;
-    for (const button of target.parentNode.children) {
-      button.classList.toggle('active', button === target);
-      button.setAttribute('aria-pressed', button === target);
+
+  // Appearance switcher
+  const setTheme = (val) => {
+    if (val) document.documentElement.dataset.theme = val;
+    else delete document.documentElement.dataset.theme;
+    for (const btn of document.querySelectorAll('#themeSeg button')) {
+      const on = btn.dataset.themePick === val;
+      btn.classList.toggle('active', on);
+      btn.setAttribute('aria-selected', on);
     }
   };
-  document.querySelector('#openEditor').onclick = () => showModal('Edit command',
-    '<label>Name <input class="field-input" value="Welcome"></label>',
-    '<button class="secondary-action" data-action="hideModal">Cancel</button><button class="primary-action" data-action="hideModal">Save</button>');
-  document.querySelector('#openConfirm').onclick = () => confirmDialog({title:'Remove command?', message:'The command will leave this list.', confirmLabel:'Remove', destructive:true});
-  document.addEventListener('click', e => { if (e.target.closest('[data-action="hideModal"]')) hideModal(); });
-  for (const tile of document.querySelectorAll("[data-feature]")) tile.style.cssText = homeGradientStyle(tile.dataset.feature);
+  setTheme(document.documentElement.dataset.theme || 'dark');
+  document.querySelector('#themeSeg').onclick = ({ target }) => {
+    const btn = target.closest('button[data-theme-pick]');
+    if (btn) setTheme(btn.dataset.themePick);
+  };
+
+  // Interactive segmented controls & tab strips
+  for (const group of document.querySelectorAll('[data-demo-seg]')) {
+    group.onclick = ({ target }) => {
+      const btn = target.closest('button');
+      if (!btn || !group.contains(btn)) return;
+      for (const b of group.querySelectorAll('button')) {
+        b.classList.toggle('active', b === btn);
+        b.setAttribute('aria-selected', b === btn);
+      }
+    };
+  }
+
+  // Interactive filter chips
+  document.querySelector('#filterChipsDemo').onclick = ({ target }) => {
+    const chip = target.closest('.filter-chip');
+    if (!chip) return;
+    const next = !chip.classList.contains('is-active');
+    chip.classList.toggle('is-active', next);
+    chip.setAttribute('aria-pressed', next);
+  };
+
+  // Production modal & destructive confirmation dialogs
+  document.querySelector('#openEditor').onclick = () => showModal(
+    'Edit command',
+    '<div class="automation-editor-row"><label>Command name</label><input class="field-input" value="Welcome"></div>' +
+    '<div class="automation-editor-row"><label>Target server</label><select class="field-select"><option>Preview server</option><option>Studio</option></select></div>',
+    '<button class="secondary-action" data-action="hideModal">Cancel</button><button class="primary-action" data-action="hideModal">Save changes</button>'
+  );
+  document.querySelector('#openConfirm').onclick = () => confirmDialog({
+    title: 'Remove command?',
+    message: 'This command will be permanently removed from the server list.',
+    confirmLabel: 'Remove',
+    destructive: true
+  });
+  document.addEventListener('click', (e) => {
+    if (e.target.closest('[data-action="hideModal"]')) hideModal();
+  });
+
+  // Wrap navigation icons with readable labels and canonical gradients
+  for (const tile of [...document.querySelectorAll('#featureIcons [data-feature]')]) {
+    tile.style.cssText = homeGradientStyle(tile.dataset.feature);
+    const label = tile.getAttribute('title') || tile.dataset.feature;
+    const wrap = document.createElement('div');
+    wrap.className = 'gallery-icon-chip';
+    tile.replaceWith(wrap);
+    wrap.append(tile);
+    const caption = document.createElement('span');
+    caption.className = 'gallery-icon-label';
+    caption.textContent = label;
+    wrap.append(caption);
+  }
+  for (const tile of document.querySelectorAll('header [data-feature]')) {
+    tile.style.cssText += ';' + homeGradientStyle(tile.dataset.feature);
+  }
   refreshIcons();
 </script>
 </body>

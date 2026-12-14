@@ -91,7 +91,7 @@
       ].join('');
 
       chips.innerHTML = ACTIVITY_FILTERS.map(f => `
-        <button type="button" class="activity-chip${activityFilters.has(f.id) ? ' is-on' : ''}" data-activity-filter="${f.id}" aria-pressed="${activityFilters.has(f.id)}">
+        <button type="button" class="filter-chip${activityFilters.has(f.id) ? ' is-on' : ''}" data-activity-filter="${f.id}" aria-pressed="${activityFilters.has(f.id)}">
           <i class="lucide" data-lucide="${f.icon}"></i>${f.label}
         </button>`).join('') +
         `<button type="button" class="cmd-row-link activity-chip-all" data-activity-all>${activityFilters.size === ACTIVITY_FILTERS.length ? 'Deselect all' : 'Reset filters'}</button>`;

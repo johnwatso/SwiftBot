@@ -257,7 +257,7 @@ final class AdminWebCopyTests: XCTestCase {
         let html = try String(contentsOf: adminHTML, encoding: .utf8)
 
         // Verify every extracted stylesheet and script referenced by index.html is packaged in Bundle.main.
-        let expectedCSS = ["base", "design-system", "components", "refinements"]
+        let expectedCSS = ["base", "design-system", "components", "refinements", "expressions"]
         for name in expectedCSS {
             XCTAssertTrue(html.contains(#"href="/css/\#(name).css""#), "index.html must link /css/\(name).css")
             XCTAssertNotNil(
@@ -273,9 +273,11 @@ final class AdminWebCopyTests: XCTestCase {
             ("utils", "admin/js", "/js/utils.js"),
             ("status", "admin/js", "/js/status.js"),
             ("dialogs", "admin/js/components", "/js/components/dialogs.js"),
+            ("feature-icons", "admin/js/components", "/js/components/feature-icons.js"),
             ("palette", "admin/js/components", "/js/components/palette.js"),
             ("automations-hub", "admin/js/views", "/js/views/automations-hub.js"),
             ("activity", "admin/js/views", "/js/views/activity.js"),
+            ("expressions", "admin/js/views", "/js/views/expressions.js"),
             ("swiftmesh", "admin/js/views", "/js/views/swiftmesh.js"),
             ("preferences", "admin/js/views", "/js/views/preferences.js")
         ]
@@ -341,15 +343,18 @@ final class AdminWebCopyTests: XCTestCase {
             ("/css/design-system.css", "text/css; charset=utf-8"),
             ("/css/components.css", "text/css; charset=utf-8"),
             ("/css/refinements.css", "text/css; charset=utf-8"),
+            ("/css/expressions.css", "text/css; charset=utf-8"),
             ("/js/state.js", "application/javascript; charset=utf-8"),
             ("/js/api.js", "application/javascript; charset=utf-8"),
             ("/js/lifecycle.js", "application/javascript; charset=utf-8"),
             ("/js/utils.js", "application/javascript; charset=utf-8"),
             ("/js/status.js", "application/javascript; charset=utf-8"),
             ("/js/components/dialogs.js", "application/javascript; charset=utf-8"),
+            ("/js/components/feature-icons.js", "application/javascript; charset=utf-8"),
             ("/js/components/palette.js", "application/javascript; charset=utf-8"),
             ("/js/views/automations-hub.js", "application/javascript; charset=utf-8"),
             ("/js/views/activity.js", "application/javascript; charset=utf-8"),
+            ("/js/views/expressions.js", "application/javascript; charset=utf-8"),
             ("/js/views/swiftmesh.js", "application/javascript; charset=utf-8"),
             ("/js/views/preferences.js", "application/javascript; charset=utf-8")
         ]
@@ -367,6 +372,7 @@ final class AdminWebCopyTests: XCTestCase {
         }
 
         let blockedPaths = [
+            "/components",
             "/css/../standby.html",
             "/css/standby%202.html",
             "/js/%2e%2e/index.html",

@@ -119,6 +119,16 @@ Every service, rule, target, and cluster surface **must** use the six canonical 
 - On mobile (`≤ 880px`), every available destination is accessible in the slide-over drawer.
 - Existing URL hashes (`#welcome`, `#moderation`, `#events`, `#automations`, etc.) remain functional and route directly to the corresponding Automations hub tab.
 
+### Standard Page Anatomy (6 Regions)
+Every WebUI destination follows a shared 6-region vertical composition defined in `css/design-system.css` (`--page-header-height: 44px`, `--page-region-gap: 16px`, `--page-section-gap: 20px`). Omit regions a page does not need—never render empty placeholder blocks solely to pad alignment:
+
+1. **Page Header (`.section-sticky` → `.section-sticky-row`):** Identical `44px` minimum height, `16px` bottom margin, `36×36px` feature icon tile (`10px` radius), `21px / 650` title (`10px` icon-to-title gap), optional `.scope-pill`, and right-aligned **page-level actions only** (`.section-actions`: primary CTA, global refresh/export/clear, or server scope picker). Never place content search fields inside the Page Header.
+2. **Page Toolbar (`.page-toolbar`, optional):** View-level mode switcher directly beneath the header (e.g. Expressions `Emojis | Soundboard` `.segmented` control).
+3. **Page Summary (`.ub-status` / `.page-summary`, optional):** Compact KPI strip with uniform `16px` bottom margin. Pages whose first region after the header is Page Summary align at the exact same vertical offset across destinations.
+4. **Page Navigation & Content Filters (`.page-filters` / `.page-filters-stack`, optional):** Search field (`.search-field`), sort/filter dropdowns, sub-tabs (`.tab-strip`), and `.filter-chip` rows directly above Main Content.
+5. **Main Content (`.gt-shell` / `.settings-shell` / `.wiki-shell`):** Uniform section headings (`.ub-group-head h2` and `.ub-group-label`: `13px / 600`, `color: var(--muted)`, `Title · Count` grammar) above `.ub-group-card` / `.ub-list` surfaces.
+6. **Contextual Drawers, Dialogs & Footer Actions (optional):** Opaque `--dlg-bg` modals (`#modalOverlay`, `#confirmOverlay`) and contextual sync/footer bars.
+
 ### Automations Hub
 - Consolidates **All | Rules | Moderation | Welcome Flow | Events** inside a **single unified `#automationsView` page shell** with one stationary sticky header and one compact, content-width segmented control (`display: inline-flex; width: fit-content; max-width: 100%`) supporting `ArrowLeft` / `ArrowRight` / `Home` / `End` keyboard navigation.
 - **Stationary page identity (Apple macOS HIG toolbar pattern):** All five tabs share a 3-column grid header (`grid-template-columns: 1fr auto 1fr`, `48px` height): orange **Automations** title on the left, the compact segmented control mathematically centered in the middle (`All | Rules | Moderation | Welcome Flow | Events`), and contextual actions on the right (`+ New Rule`, `Refresh`). On narrow viewports (`≤ 1080px`), the segmented control drops cleanly onto a left-aligned second row. Switching tabs produces `0.0px` shift on the header, segmented control, and 3-column `.ub-status` summary strip.
@@ -136,10 +146,28 @@ Every service, rule, target, and cluster surface **must** use the six canonical 
 - **Stable expansions:** Expanding diagnostic details (e.g. Overview *Show details* / *Hide details*) must not duplicate summary tiles or cause jarring layout shifts.
 
 ### Button Hierarchy
-- **Primary (`.primary-action`):** One dominant action per header or modal footer (e.g. `Save`, `New Rule`, `Add Target`).
-- **Secondary (`.secondary-action`):** Supporting actions (`Check`, `Simulate`, `Refresh`, `Cancel`).
-- **Destructive (`.is-destructive`):** Red tinted/outlined action, always guarded by confirmation for irreversible deletes or log wipes.
-- **Disabled state:** Visually muted (`opacity: 0.45`, `cursor: not-allowed`) and non-interactive.
+- **Primary (`.primary-action`):** One dominant action per header or modal footer (`38px` height, `10px` radius, accent gradient, e.g. `Save`, `New Rule`, `Add Target`).
+- **Secondary (`.secondary-action`):** Supporting actions (`38px` height, `10px` radius, `--ub-fill` + `--ub-stroke`, e.g. `Check`, `Simulate`, `Refresh`, `Cancel`).
+- **Tertiary (`.tertiary-action`):** Quiet text-only inline action (`38px` height, transparent fill, hover tint).
+- **Compact (`.mini-btn`):** Row-level secondary action (`32px` height, `10px` radius, `12.5px` text, e.g. `Swap`, `Edit`, `Test`).
+- **Icon-only (`.icon-btn`):** Square `32×32px` inside rows/cards; automatically `38×38px` with subtle fill/border inside `.section-actions` or with `.is-toolbar` so header icon actions align cleanly with adjacent `38px` buttons and selects.
+- **Destructive (`.is-destructive`):** Solid red gradient on `.primary-action.is-destructive`; red-tinted fill/border (`--danger-ink`, `--danger-bg`, `--danger-border`) on `.secondary-action.is-destructive` / `.mini-btn.is-destructive`; red ink on `.tertiary-action.is-destructive` / `.icon-btn.is-destructive`. Always guarded by confirmation for irreversible deletes or log wipes.
+- **Disabled state:** Visually muted (`opacity: var(--disabled-opacity)`, `cursor: not-allowed`) and non-interactive.
+
+### Shared Control Primitives (`css/design-system.css`)
+All controls are owned authoritatively by `Sources/SwiftBot/Resources/admin/css/design-system.css` using tokens on `:root` (`--control-height: 38px`, `--control-compact: 32px`, `--control-radius: 10px`, `--panel-radius: 16px`, `--inset-radius: 12px`, `--dialog-radius: 18px`, `--pill-radius: 999px`, `--ub-fill`, `--ub-stroke`, `--ub-divider`, `--ub-chevron`, `--status-*`, `--danger-*`, `--focus-color`). **Never add `#appShell input` / `#appShell select` overrides or reinvent these primitives in feature CSS:**
+- **Inputs & Selects:** `.field-input`, `.field-select`, `.field-textarea`, native `<select>` (always `38px` height, `10px` radius, single `--ub-chevron` via `appearance: none`—never double or missing chevrons).
+- **Search Fields:** `<label class="search-field"><i class="lucide" data-lucide="search"></i><input type="search" ...></label>` (`38px` single-bordered wrapper with borderless inner `<input>`).
+- **Segmented Controls:** `.segmented` (`38px` height, `10px` radius, supports text-only and icon+text buttons with identical geometry).
+- **Secondary Tab Strips:** `.tab-strip` + `.tab-strip-btn` (`32px` height, tinted active state).
+- **Filter Chips:** `.filter-chip` + `.filter-chip-count` (`30px` capsule toggle pills with active accent state).
+- **Badges & Status:** `.op-status-badge` (6 canonical operational states) and `.badge` (`.is-accent`, `.is-warn`, `.is-danger`).
+- **Tooltips:** `[data-tooltip]` (default top placement; add `data-tooltip-pos="bottom"` on header/top-edge controls).
+- **Empty States:** `.ub-empty` with optional `.ub-empty-icon`, `.ub-empty-title`, `.ub-empty-sub`, and `.ub-empty-actions`.
+- **Tables & Grouped Rows:** `.data-table`, `.ub-group-card`, `.ub-item` / `.ub-item-main` (including WCAG-AA readable `.is-off` state).
+
+### Development Component Gallery
+Preview all shared components, variants, and interactive states in Light, Dark, and System appearances at `http://127.0.0.1:4179/components` when running `node Tools/AdminPreview/server.js`. The gallery (`Tools/AdminPreview/components.html`) lives outside `Resources/admin` and is **never** exposed by `AdminWebServer.swift` in production.
 
 ### Forms, Controls & Feedback
 - **Selects:** Always apply `appearance: none; -webkit-appearance: none;` consistently with a single custom chevron—never double chevrons.

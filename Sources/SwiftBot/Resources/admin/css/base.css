@@ -3017,28 +3017,7 @@
       background: var(--cv-surface-2);
     }
 
-    /* Inputs & selects */
-    #appShell input[type="text"],
-    #appShell input[type="search"],
-    #appShell input[type="email"],
-    #appShell input[type="number"],
-    #appShell select,
-    #appShell textarea {
-      background: var(--cv-surface-1);
-      border: 1px solid var(--cv-border-softer);
-      color: var(--cv-text-body);
-      border-radius: 12px;
-      padding: 9px 12px;
-      font-size: 13px;
-      transition: border-color 0.2s ease, box-shadow 0.2s ease;
-    }
-    #appShell input:focus,
-    #appShell select:focus,
-    #appShell textarea:focus {
-      outline: none;
-      border-color: rgba(59, 130, 246, 0.5);
-      box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.18);
-    }
+    /* Inputs, selects & textareas are styled authoritatively by css/design-system.css */
 
     /* Auto-staggered fade-in for first-render tiles/cards */
     #appShell .stats-grid > * { animation: cv-fade-in-up 0.7s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
@@ -4311,35 +4290,7 @@
     #appShell.active,
     #memberHome,
     #modalOverlay {
-      accent-color: #2f7cf6;
-      --ub-fill: rgba(255, 255, 255, 0.06);
-      --ub-fill-hover: rgba(255, 255, 255, 0.10);
-      --ub-stroke: rgba(255, 255, 255, 0.10);
-      --ub-divider: rgba(255, 255, 255, 0.07);
-      --ub-focus: rgba(100, 160, 255, 0.45);
-      --ub-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23ffffff' stroke-opacity='.6' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
-    }
-    html[data-theme="light"] #appShell.active,
-    html[data-theme="light"] #memberHome,
-    html[data-theme="light"] #modalOverlay {
-      --ub-fill: rgba(0, 0, 0, 0.04);
-      --ub-fill-hover: rgba(0, 0, 0, 0.07);
-      --ub-stroke: rgba(0, 0, 0, 0.08);
-      --ub-divider: rgba(0, 0, 0, 0.06);
-      --ub-focus: rgba(0, 122, 255, 0.35);
-      --ub-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000000' stroke-opacity='.55' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
-    }
-    @media (prefers-color-scheme: light) {
-      html:not([data-theme]) #appShell.active,
-      html:not([data-theme]) #memberHome,
-      html:not([data-theme]) #modalOverlay {
-        --ub-fill: rgba(0, 0, 0, 0.04);
-        --ub-fill-hover: rgba(0, 0, 0, 0.07);
-        --ub-stroke: rgba(0, 0, 0, 0.08);
-        --ub-divider: rgba(0, 0, 0, 0.06);
-        --ub-focus: rgba(0, 122, 255, 0.35);
-        --ub-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000000' stroke-opacity='.55' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
-      }
+      accent-color: var(--accent, #2f7cf6);
     }
 
     /* Page header: large title with the section's colored icon. */

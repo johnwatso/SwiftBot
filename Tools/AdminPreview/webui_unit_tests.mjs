@@ -4,7 +4,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import vm from 'node:vm';
 import path from 'node:path';
@@ -156,4 +156,71 @@ test('Shared utils handle media URLs, durations, and trigger-compatible action d
 
   const voiceTargets = ctx.allowedSendTargetsForTrigger('userJoinedVoice').map(([k]) => k);
   assert.ok(!voiceTargets.includes('replyToTrigger'), 'Voice triggers must not allow replyToTrigger');
+});
+
+test('Design system tokens, primitives, and anti-drift guards remain intact', () => {
+  const ds = readFileSync(path.join(ADMIN_DIR, 'css/design-system.css'), 'utf8');
+  const base = readFileSync(path.join(ADMIN_DIR, 'css/base.css'), 'utf8');
+  const comps = readFileSync(path.join(ADMIN_DIR, 'css/components.css'), 'utf8');
+  const exprCSS = readFileSync(path.join(ADMIN_DIR, 'css/expressions.css'), 'utf8');
+  const exprJS = readFileSync(path.join(ADMIN_DIR, 'js/views/expressions.js'), 'utf8');
+
+  // Authoritative tokens on :root
+  for (const token of [
+    '--control-height:', '--control-compact:', '--control-radius:', '--panel-radius:',
+    '--ub-fill:', '--ub-stroke:', '--ub-divider:', '--ub-chevron:',
+    '--status-healthy:', '--status-degraded:', '--status-failed:', '--danger-fill:', '--danger-ink:', '--focus-color:'
+  ]) {
+    assert.ok(ds.includes(token), `design-system.css must define ${token}`);
+  }
+
+  // Shared component primitives
+  for (const selector of [
+    '.primary-action', '.secondary-action', '.tertiary-action', '.mini-btn', '.icon-btn',
+    '.search-field', '.segmented', '.tab-strip', '.filter-chip',
+    '.op-status-badge', '.badge', '.data-table', '.ub-item', '.ub-empty', '[data-tooltip]'
+  ]) {
+    assert.ok(ds.includes(selector), `design-system.css must style ${selector}`);
+  }
+
+  // Prevent ID-specificity overrides in base.css / components.css from breaking inputs, selects, and search fields
+  assert.ok(!base.includes('#appShell input[type="search"]'), 'base.css must not override #appShell input[type="search"] over design-system.css');
+  assert.ok(!base.includes('#appShell select,'), 'base.css must not override #appShell select over design-system.css');
+  assert.ok(!comps.includes('#appShell button:focus-visible'), 'components.css must not override design-system.css button focus rings');
+
+  // Prevent feature stylesheets from reinventing shared primitives
+  for (const legacy of ['.expr-dest-bar', '.expr-dest-btn', '.expr-quick-btn', '.expr-chip {', '.expr-bot-pill', '.expr-backup-pill']) {
+    assert.ok(!exprCSS.includes(legacy), `expressions.css must not reintroduce custom primitive ${legacy}`);
+  }
+  assert.ok(exprJS.includes('class="segmented"'), 'expressions.js must use shared .segmented');
+  assert.ok(exprJS.includes('class="tab-strip"'), 'expressions.js must use shared .tab-strip');
+  assert.ok(exprJS.includes('class="search-field'), 'expressions.js must use shared .search-field');
+  assert.ok(exprJS.includes('class="filter-chip'), 'expressions.js must use shared .filter-chip');
+  assert.ok(exprJS.includes('class="mini-btn"'), 'expressions.js must use shared .mini-btn');
+
+  // Dev-only component gallery must stay outside production Resources/admin
+  assert.ok(existsSync(path.join(__dirname, 'components.html')), 'Tools/AdminPreview/components.html must exist');
+  assert.ok(!existsSync(path.join(ADMIN_DIR, 'components.html')), 'components.html must never be placed inside Resources/admin');
+});
+
+test('Standard 6-region page anatomy and uniform page headers remain intact', () => {
+  const ds = readFileSync(path.join(ADMIN_DIR, 'css/design-system.css'), 'utf8');
+  const html = readFileSync(path.join(ADMIN_DIR, 'index.html'), 'utf8');
+
+  for (const token of ['--page-header-height:', '--page-region-gap:', '.page-toolbar', '.page-filters', '.page-filters-stack']) {
+    assert.ok(ds.includes(token), `design-system.css must define page layout primitive ${token}`);
+  }
+
+  // Commands and Activity must place search in .page-filters, never inside .section-sticky-row
+  const commandsSticky = html.match(/<section id="commandsView"[\s\S]*?<div class="section-sticky">([\s\S]*?)<\/div>\s*<div id="commandsTop"/)?.[1] || '';
+  const activitySticky = html.match(/<section id="activityView"[\s\S]*?<div class="section-sticky">([\s\S]*?)<\/div>\s*<section id="logsTop"/)?.[1] || '';
+  assert.ok(!commandsSticky.includes('search-field'), 'commandsView header must not contain .search-field');
+  assert.ok(!activitySticky.includes('search-field'), 'activityView header must not contain .search-field');
+
+  // Settings and Preferences must wrap their page header in .section-sticky-row
+  assert.match(html, /<section id="settingsView"[\s\S]{0,160}<div class="section-sticky-row">/, 'settingsView must use .section-sticky-row');
+  assert.match(html, /<section id="userPrefsView"[\s\S]{0,160}<div class="section-sticky-row">/, 'userPrefsView must use .section-sticky-row');
+
+  // Recordings must include its feature icon in .section-mini-title
+  assert.ok(html.includes('<div class="section-mini-title"><i class="lucide" data-lucide="film"></i> Recordings</div>'), 'recordingsView header must include its feature icon');
 });
