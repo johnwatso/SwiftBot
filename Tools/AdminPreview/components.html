@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SwiftBot component gallery</title>
+  <!-- production-styles -->
+  <style>
+    body { overflow: auto; background: var(--home-wallpaper); }
+    #appShell.active { display: block; height: auto; min-height: 100vh; padding: clamp(12px, 4vw, 48px); }
+    #specimens { max-width: 840px; margin: auto; display: grid; gap: var(--space-4); }
+    #specimens section { padding: var(--space-4); }
+    #specimens h2 { font-size: 15px; margin: 0 0 var(--space-3); }
+    .samples { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); }
+    #featureIcons .ub-item-icon { background: var(--app-grad); color: white; }
+    .samples > :is(input, select, textarea) { width: auto; }
+  </style>
+</head>
+<body>
+<main id="appShell" class="app-shell active"><div id="specimens">
+  <header class="section-sticky-row"><h1 class="section-mini-title">Component gallery</h1>
+    <div class="section-actions"><select id="appearance" aria-label="Appearance">
+      <option value="">System appearance</option><option value="light">Light</option><option value="dark">Dark</option>
+    </select></div>
+  </header>
+  <section class="glass"><h2>Actions</h2><div class="samples" id="actions">
+    <button class="primary-action"><i data-lucide="plus"></i>Create</button>
+    <button class="secondary-action">Refresh</button><button class="tertiary-action">Details</button>
+    <button class="secondary-action is-destructive">Remove</button><button class="primary-action is-destructive">Delete</button>
+    <button class="mini-btn">Edit</button><button class="icon-btn" aria-label="Archive" data-tooltip="Archive"><i data-lucide="archive"></i></button>
+  </div></section>
+  <section class="glass"><h2>Fields and selectors</h2><div class="samples">
+    <label class="search-field"><i data-lucide="search"></i><input type="search" aria-label="Search" placeholder="Search"></label>
+    <input class="field-input" aria-label="Name" placeholder="Name"><select aria-label="Server"><option>Preview server</option><option>Studio</option></select>
+    <textarea class="field-textarea" aria-label="Notes" placeholder="Notes"></textarea>
+    <input class="field-input" disabled value="Disabled" aria-label="Disabled field">
+    <select aria-label="Disabled selector" disabled><option>Disabled</option></select>
+    <div class="segmented" aria-label="Layout"><button class="active" aria-pressed="true">List</button><button aria-pressed="false">Grid</button></div>
+    <label class="switch"><input type="checkbox" aria-label="Enable"><span class="switch-track"><span class="switch-knob"></span></span></label>
+  </div></section>
+  <section class="glass"><h2>Status and badges</h2><div id="status" class="samples"></div></section>
+  <section class="ub-group-card glass"><h2>Grouped list</h2><div class="ub-item"><button class="ub-item-main">
+    <span class="ub-item-icon" style="--brand:#f28c00"><i data-lucide="zap"></i></span>
+    <span class="ub-item-text"><span class="ub-item-title">Automations</span><span class="ub-item-sub">Rules and scheduled actions</span></span>
+  </button><span class="badge">Rule</span></div>
+  <table class="data-table"><thead><tr><th>Node</th><th>Role</th></tr></thead><tbody><tr><td>Studio</td><td>Standby</td></tr></tbody></table></section>
+  <section class="glass"><h2>Navigation icons</h2><div id="featureIcons" class="samples"><!-- navigation-icons --></div></section>
+  <section class="glass ub-empty"><div class="ub-empty-title">No matching commands</div><div class="ub-empty-sub">Try another search term.</div></section>
+  <section class="glass"><h2>Dialogs</h2><div class="samples"><button id="openEditor" class="secondary-action">Open editor</button>
+    <button id="openConfirm" class="secondary-action is-destructive">Confirm removal</button></div></section>
+</div></main>
+<!-- production-dialogs -->
+<script src="/assets/lucide.min.js"></script><script src="/js/utils.js"></script>
+<script src="/js/components/feature-icons.js"></script><script src="/js/status.js"></script><script src="/js/components/dialogs.js"></script>
+<script>
+  function refreshIcons() { lucide.createIcons(); }
+  function escapeHTML(value) { const el = document.createElement('span'); el.textContent = value; return el.innerHTML; }
+  document.querySelector('#status').innerHTML = Object.keys(OPERATIONAL_STATUS).map(s => operationalStatusBadge(s)).join('');
+  document.querySelector('#appearance').onchange = ({target}) => {
+    if (target.value) document.documentElement.dataset.theme = target.value;
+    else delete document.documentElement.dataset.theme;
+  };
+  for (const action of [...document.querySelector('#actions').children]) {
+    const disabled = action.cloneNode(true);
+    disabled.disabled = true;
+    document.querySelector('#actions').append(disabled);
+  }
+  document.querySelector('.segmented').onclick = ({target}) => {
+    if (!target.matches('button')) return;
+    for (const button of target.parentNode.children) {
+      button.classList.toggle('active', button === target);
+      button.setAttribute('aria-pressed', button === target);
+    }
+  };
+  document.querySelector('#openEditor').onclick = () => showModal('Edit command',
+    '<label>Name <input class="field-input" value="Welcome"></label>',
+    '<button class="secondary-action" data-action="hideModal">Cancel</button><button class="primary-action" data-action="hideModal">Save</button>');
+  document.querySelector('#openConfirm').onclick = () => confirmDialog({title:'Remove command?', message:'The command will leave this list.', confirmLabel:'Remove', destructive:true});
+  document.addEventListener('click', e => { if (e.target.closest('[data-action="hideModal"]')) hideModal(); });
+  for (const tile of document.querySelectorAll("[data-feature]")) tile.style.cssText = homeGradientStyle(tile.dataset.feature);
+  refreshIcons();
+</script>
+</body>
+</html>

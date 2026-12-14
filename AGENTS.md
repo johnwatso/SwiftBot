@@ -129,4 +129,10 @@ Token management endpoints are `POST /api/auth/tokens` and `POST /api/auth/token
 ## Coordination
 
 - Use `Documentation/AI_CONTEXT.md` for architecture, file ownership, cluster safety rules, and UI rules.
+- For any **WebUI** work (`Sources/SwiftBot/Resources/admin/`), read `Documentation/WEBUI_DESIGN.md` alongside `Documentation/DESIGN.md` before editing:
+  - Preserve the approved 5-group sidebar (**Monitor**, **Discord**, **Services**, **Media**, **System** + **Preferences** footer), the **Automations** hub tabs, and the Aurora appearance.
+  - Locate the relevant feature module (`js/views/`) or shared component (`js/components/`) first; reuse `SwiftBotStore` (`js/state.js`), `SwiftBotAPI` (`js/api.js`), `SwiftBotLifecycle` (`js/lifecycle.js`), `js/status.js`, `js/utils.js`, `css/components.css`, and `css/refinements.css`.
+  - Respect state ownership (avoid adding new cross-feature globals), register view-scoped polling/timers with `SwiftBotLifecycle` so deactivation cleans them up, and follow the 6-state operational status taxonomy (`Healthy`, `Degraded`, `Failed`, `Disabled`, `Not configured`, `Unknown`).
+  - Place new stylesheets under `Resources/admin/css/` and new scripts/views under `Resources/admin/js/`, `js/components/`, or `js/views/`—do not grow monolithic inline `<style>` or `<script>` blocks in `index.html`.
+  - Verify with `node --test Tools/AdminPreview/webui_unit_tests.mjs`, `Tools/AdminPreview/server.js` (desktop + mobile + Standby), and `AdminWebCopyTests` (which asserts `Bundle.main` resource packaging).
 - If guidance in this file and `Documentation/AI_CONTEXT.md` ever appear to conflict, follow the repo reality and preserve existing behavior, then document the inconsistency in your final note.

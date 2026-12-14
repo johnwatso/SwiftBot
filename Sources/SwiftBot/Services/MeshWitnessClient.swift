@@ -2,6 +2,22 @@ import Foundation
 import RuruClient
 
 /// Optional independent arbiter. Its credential is stored only in Keychain.
+/// What the active Primary does if Ruru becomes unreachable past its local lease deadline.
+enum RuruUnreachablePolicy: String, Codable, CaseIterable, Hashable, Sendable {
+    /// Fail-closed default: stop Discord output and demote once the local lease expires.
+    case pauseOnLeaseExpiry
+    /// Fail-open for the active Primary: keep running Discord output and retry Ruru in the background.
+    /// Explicit lease revocation from Ruru still demotes immediately, and Standbys still never promote without Ruru.
+    case stayPrimary
+
+    var displayName: String {
+        switch self {
+        case .pauseOnLeaseExpiry: return "Pause when lease expires"
+        case .stayPrimary: return "Stay as Primary"
+        }
+    }
+}
+
 struct MeshWitnessConfiguration: Codable, Equatable, Sendable {
     var endpoint = ""
     var clusterID = ""

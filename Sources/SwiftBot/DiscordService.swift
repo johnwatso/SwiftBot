@@ -9,12 +9,17 @@ actor DiscordService {
     private var outputGeneration: UInt64 = 0
     private var outputEnabled = false
     private var outputLeaseDeadline: ContinuousClock.Instant?
+    private var allowsOutputPastLeaseDeadline = false
     var outputAllowed: Bool {
-        outputEnabled && (outputLeaseDeadline.map { ContinuousClock.now < $0 } ?? true)
+        outputEnabled && (allowsOutputPastLeaseDeadline || (outputLeaseDeadline.map { ContinuousClock.now < $0 } ?? true))
     }
 
     func setOutputLeaseDeadline(_ deadline: ContinuousClock.Instant?) {
         outputLeaseDeadline = deadline
+    }
+
+    func setAllowsOutputPastLeaseDeadline(_ allowed: Bool) {
+        allowsOutputPastLeaseDeadline = allowed
     }
 
     func setOutputAllowed(_ allowed: Bool) {
@@ -1102,6 +1107,51 @@ actor DiscordService {
             canSend: { await self.outputAllowed })
         rankEmojiCache[guildID] = (Date(), aliases)
         return aliases.count
+    }
+
+    func fetchGuildExpressionsInventory(guildID: String, token: String) async throws -> DiscordMessageRESTClient.GuildExpressionsInventory {
+        try await messageRESTClient.fetchGuildExpressionsInventory(guildID: guildID, token: token)
+    }
+
+    func renameGuildEmoji(guildID: String, emojiID: String, name: String, token: String) async throws {
+        guard outputAllowed else { throw CancellationError() }
+        try await messageRESTClient.renameGuildEmoji(guildID: guildID, emojiID: emojiID, name: name, token: token, canSend: { await self.outputAllowed })
+        rankEmojiCache.removeValue(forKey: guildID)
+    }
+
+    func deleteGuildEmoji(guildID: String, emojiID: String, token: String) async throws {
+        guard outputAllowed else { throw CancellationError() }
+        try await messageRESTClient.deleteGuildEmoji(guildID: guildID, emojiID: emojiID, token: token, canSend: { await self.outputAllowed })
+        rankEmojiCache.removeValue(forKey: guildID)
+    }
+
+    func updateGuildSoundboardSound(guildID: String, soundID: String, name: String, volume: Double, token: String) async throws {
+        guard outputAllowed else { throw CancellationError() }
+        try await messageRESTClient.updateGuildSoundboardSound(guildID: guildID, soundID: soundID, name: name, volume: volume, token: token, canSend: { await self.outputAllowed })
+    }
+
+    func deleteGuildSoundboardSound(guildID: String, soundID: String, token: String) async throws {
+        guard outputAllowed else { throw CancellationError() }
+        try await messageRESTClient.deleteGuildSoundboardSound(guildID: guildID, soundID: soundID, token: token, canSend: { await self.outputAllowed })
+    }
+
+    func downloadExpressionAsset(from urlString: String, maxBytes: Int) async throws -> (data: Data, mimeType: String) {
+        try await messageRESTClient.downloadExpressionAsset(from: urlString, maxBytes: maxBytes)
+    }
+
+    @discardableResult
+    func createGuildEmoji(guildID: String, name: String, imageData: Data, mimeType: String, token: String) async throws -> String? {
+        guard outputAllowed else { throw CancellationError() }
+        let newID = try await messageRESTClient.createGuildEmoji(guildID: guildID, name: name, imageData: imageData, mimeType: mimeType, token: token, canSend: { await self.outputAllowed })
+        rankEmojiCache.removeValue(forKey: guildID)
+        return newID
+    }
+
+    @discardableResult
+    func createGuildSoundboardSound(guildID: String, name: String, soundData: Data, mimeType: String, volume: Double,
+                                    emojiID: String?, emojiName: String?, token: String) async throws -> String? {
+        guard outputAllowed else { throw CancellationError() }
+        return try await messageRESTClient.createGuildSoundboardSound(guildID: guildID, name: name, soundData: soundData, mimeType: mimeType, volume: volume, emojiID: emojiID, emojiName: emojiName, token: token, canSend: { await self.outputAllowed })
     }
 
     /// Replace `:name:` shorthand with the `<:name:id>` token Discord needs for

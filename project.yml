@@ -98,6 +98,10 @@ targets:
       - name: SwiftLint
         script: "if which swiftlint > /dev/null; then swiftlint; fi"
         basedOnDependencyAnalysis: false
+    postBuildScripts:
+      - name: Strip workspace duplicate files from app bundle
+        script: "find \"$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH\" -name '* 2.*' -delete"
+        basedOnDependencyAnalysis: false
     dependencies:
       - target: RecordingsKit
       - package: Sparkle

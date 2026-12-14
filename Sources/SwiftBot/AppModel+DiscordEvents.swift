@@ -183,6 +183,13 @@ extension AppModel {
         // Failover dashboards rely on the mesh snapshot for connectedServers.
         // Push immediately rather than waiting up to ~60 s for the next tick.
         await pushLiveSnapshotEagerly(reason: "GUILD_CREATE \(event.guildName ?? event.guildID)")
+
+        if !Self.isRunningUnderXCTest, !isFailoverManagedNode {
+            let guildID = event.guildID
+            Task { [weak self] in
+                await self?.syncExpressionVaultIfNeeded(guildID: guildID)
+            }
+        }
     }
 
     private func updateGuildIcon(from event: GatewayGuildCreateEvent) async {

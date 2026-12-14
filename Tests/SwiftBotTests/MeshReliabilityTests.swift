@@ -1,4 +1,5 @@
 import CryptoKit
+import os
 import XCTest
 @testable import SwiftBot
 
@@ -474,6 +475,123 @@ final class MeshReliabilityTests: XCTestCase {
         await client.configure(settings, nodeID: "stable-node-id", nodeName: "two\nlines")
         let reported = await client.reportPresence(role: .unknown)
         XCTAssertTrue(reported)
+    }
+
+    func testRuruUnreachablePolicyStayPrimaryKeepsOwnershipPastExpiryOnConfiguredPrimary() async {
+        let coordinator = ClusterCoordinator()
+
+        await coordinator.setOwnershipTimingForTesting(renewal: .milliseconds(25), retry: .milliseconds(20), recovery: .milliseconds(50))
+        await coordinator.setAutoReclaimPolicy(isConfiguredPrimary: true, afterHours: 0, automaticHandbackEnabled: true)
+        await coordinator.setRuruUnreachablePolicy(.stayPrimary)
+        await coordinator.setDesiredBotRunning(true)
+
+        let renewAttempts = OSAllocatedUnfairLock(initialState: 0)
+        await coordinator.applySettings(mode: .leader, nodeName: "Primary", leaderAddress: "", listenPort: MeshTestPorts.free(), sharedSecret: "secret")
+        await coordinator.setOwnershipHandlers(
+            acquire: { term in max(term, 1) },
+            renew: { _ in
+                renewAttempts.withLock { $0 += 1 }
+                return .unreachable(stillValid: false)
+            },
+            release: { _ in },
+            witnessFingerprint: "cluster@ruru.example.com",
+            preservingOwnership: false
+        )
+
+        try? await Task.sleep(for: .milliseconds(120))
+        let snapshot = await coordinator.currentSnapshot()
+        let hasOwnership = await coordinator.hasActiveOwnership()
+        XCTAssertEqual(snapshot.mode, .leader)
+        XCTAssertTrue(hasOwnership)
+        XCTAssertGreaterThanOrEqual(renewAttempts.withLock { $0 }, 2)
+        await coordinator.stopAll()
+    }
+
+    func testRuruUnreachablePolicyStandbyAlwaysPausesWhenLeaseExpires() async {
+        let coordinator = ClusterCoordinator()
+
+        await coordinator.setOwnershipTimingForTesting(renewal: .milliseconds(25), retry: .milliseconds(20), recovery: .milliseconds(50))
+        await coordinator.setAutoReclaimPolicy(isConfiguredPrimary: false, afterHours: 0, automaticHandbackEnabled: true)
+        await coordinator.setRuruUnreachablePolicy(.stayPrimary)
+        await coordinator.setDesiredBotRunning(true)
+
+        await coordinator.applySettings(mode: .leader, nodeName: "Failover", leaderAddress: "", listenPort: MeshTestPorts.free(), sharedSecret: "secret")
+        await coordinator.setOwnershipHandlers(
+            acquire: { term in max(term, 1) },
+            renew: { _ in .unreachable(stillValid: false) },
+            release: { _ in },
+            witnessFingerprint: "cluster@ruru.example.com",
+            preservingOwnership: false
+        )
+
+        try? await Task.sleep(for: .milliseconds(120))
+        let snapshot = await coordinator.currentSnapshot()
+        let hasOwnership = await coordinator.hasActiveOwnership()
+        XCTAssertEqual(snapshot.mode, .standby)
+        XCTAssertFalse(hasOwnership)
+        await coordinator.stopAll()
+    }
+
+    func testRuruUnreachablePolicyStayPrimaryStillDemotesOnExplicitLoss() async {
+        let coordinator = ClusterCoordinator()
+
+        await coordinator.setOwnershipTimingForTesting(renewal: .milliseconds(25), retry: .milliseconds(20), recovery: .milliseconds(50))
+        await coordinator.setAutoReclaimPolicy(isConfiguredPrimary: true, afterHours: 0, automaticHandbackEnabled: true)
+        await coordinator.setRuruUnreachablePolicy(.stayPrimary)
+        await coordinator.setDesiredBotRunning(true)
+
+        let acquiredOnce = OSAllocatedUnfairLock(initialState: false)
+        await coordinator.applySettings(mode: .leader, nodeName: "Primary", leaderAddress: "", listenPort: MeshTestPorts.free(), sharedSecret: "secret")
+        await coordinator.setOwnershipHandlers(
+            acquire: { term in
+                let shouldGrant = acquiredOnce.withLock { granted -> Bool in
+                    guard !granted else { return false }
+                    granted = true
+                    return true
+                }
+                return shouldGrant ? max(term, 1) : nil
+            },
+            renew: { _ in .lost },
+            release: { _ in },
+            witnessFingerprint: "cluster@ruru.example.com",
+            preservingOwnership: false
+        )
+
+        try? await Task.sleep(for: .milliseconds(100))
+        let snapshot = await coordinator.currentSnapshot()
+        let hasOwnership = await coordinator.hasActiveOwnership()
+        XCTAssertEqual(snapshot.mode, .standby)
+        XCTAssertFalse(hasOwnership)
+        await coordinator.stopAll()
+    }
+
+    func testDiscordServiceOutputAllowedRespectsPastDeadlinePolicy() async {
+        let service = DiscordService()
+        await service.setOutputAllowed(true)
+        await service.setOutputLeaseDeadline(ContinuousClock.now - .seconds(5))
+
+        let allowedDefault = await service.outputAllowed
+        XCTAssertFalse(allowedDefault)
+
+        await service.setAllowsOutputPastLeaseDeadline(true)
+        let allowedWhenStayingPrimary = await service.outputAllowed
+        XCTAssertTrue(allowedWhenStayingPrimary)
+
+        // Explicit output gate off must always close output regardless of policy.
+        await service.setOutputAllowed(false)
+        let allowedWhenDisabled = await service.outputAllowed
+        XCTAssertFalse(allowedWhenDisabled)
+    }
+
+    func testBotSettingsRuruUnreachablePolicyDefaultsAndRoundTrips() throws {
+        let empty = try JSONDecoder().decode(BotSettings.self, from: Data("{}".utf8))
+        XCTAssertEqual(empty.clusterRuruUnreachablePolicy, .pauseOnLeaseExpiry)
+
+        var custom = BotSettings()
+        custom.clusterRuruUnreachablePolicy = .stayPrimary
+        let encoded = try JSONEncoder().encode(custom)
+        let decoded = try JSONDecoder().decode(BotSettings.self, from: encoded)
+        XCTAssertEqual(decoded.clusterRuruUnreachablePolicy, .stayPrimary)
     }
 }
 

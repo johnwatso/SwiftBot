@@ -402,6 +402,181 @@ struct DiscordMessageRESTClient {
         return try JSONDecoder().decode([RankEmoji].self, from: data)
     }
 
+    struct GuildEmojiRecord: Decodable, Sendable {
+        struct Creator: Decodable, Sendable {
+            let id: String
+            let username: String?
+            let globalName: String?
+
+            enum CodingKeys: String, CodingKey {
+                case id, username
+                case globalName = "global_name"
+            }
+        }
+        let id: String
+        let name: String?
+        let animated: Bool?
+        let managed: Bool?
+        let available: Bool?
+        let user: Creator?
+    }
+
+    struct GuildSoundboardSoundRecord: Decodable, Sendable {
+        let soundID: String
+        let name: String
+        let volume: Double
+        let emojiID: String?
+        let emojiName: String?
+        let available: Bool?
+        let user: GuildEmojiRecord.Creator?
+
+        enum CodingKeys: String, CodingKey {
+            case soundID = "sound_id"
+            case name, volume
+            case emojiID = "emoji_id"
+            case emojiName = "emoji_name"
+            case available, user
+        }
+    }
+
+    struct GuildExpressionsInventory: Sendable {
+        let emojis: [GuildEmojiRecord]
+        let sounds: [GuildSoundboardSoundRecord]
+        let staticEmojiLimit: Int
+        let animatedEmojiLimit: Int
+        let soundboardLimit: Int
+    }
+
+    func fetchGuildExpressionsInventory(guildID: String, token: String) async throws -> GuildExpressionsInventory {
+        async let guildDataTask = expressionRequest(method: "GET", path: "guilds/\(guildID)", token: token)
+        async let emojisDataTask = expressionRequest(method: "GET", path: "guilds/\(guildID)/emojis", token: token)
+        async let soundsDataTask = try? await expressionRequest(method: "GET", path: "guilds/\(guildID)/soundboard-sounds", token: token)
+
+        let guildDetails = (try? JSONSerialization.jsonObject(with: await guildDataTask) as? [String: Any]) ?? [:]
+        let tier = min(max(guildDetails["premium_tier"] as? Int ?? 0, 0), 3)
+        let features = guildDetails["features"] as? [String] ?? []
+        let baseEmojiLimit = [50, 100, 150, 250][tier]
+        let emojiLimit = features.contains("MORE_EMOJI") ? max(baseEmojiLimit, 200) : baseEmojiLimit
+        let soundboardLimit = [8, 24, 36, 48][tier]
+
+        let emojis = try JSONDecoder().decode([GuildEmojiRecord].self, from: await emojisDataTask)
+        var sounds: [GuildSoundboardSoundRecord] = []
+        if let soundsData = await soundsDataTask {
+            struct SoundboardResponse: Decodable { let items: [GuildSoundboardSoundRecord] }
+            if let decoded = try? JSONDecoder().decode(SoundboardResponse.self, from: soundsData) {
+                sounds = decoded.items
+            }
+        }
+        return GuildExpressionsInventory(
+            emojis: emojis,
+            sounds: sounds,
+            staticEmojiLimit: emojiLimit,
+            animatedEmojiLimit: emojiLimit,
+            soundboardLimit: soundboardLimit
+        )
+    }
+
+    func renameGuildEmoji(guildID: String, emojiID: String, name: String, token: String,
+                          canSend: @escaping @Sendable () async -> Bool) async throws {
+        let body = try JSONSerialization.data(withJSONObject: ["name": name])
+        _ = try await expressionRequest(method: "PATCH", path: "guilds/\(guildID)/emojis/\(emojiID)", token: token, body: body, canSend: canSend)
+    }
+
+    func deleteGuildEmoji(guildID: String, emojiID: String, token: String,
+                          canSend: @escaping @Sendable () async -> Bool) async throws {
+        _ = try await expressionRequest(method: "DELETE", path: "guilds/\(guildID)/emojis/\(emojiID)", token: token, canSend: canSend)
+    }
+
+    func updateGuildSoundboardSound(guildID: String, soundID: String, name: String, volume: Double, token: String,
+                                    canSend: @escaping @Sendable () async -> Bool) async throws {
+        let clampedVolume = min(max(volume, 0), 1)
+        let body = try JSONSerialization.data(withJSONObject: ["name": name, "volume": clampedVolume])
+        _ = try await expressionRequest(method: "PATCH", path: "guilds/\(guildID)/soundboard-sounds/\(soundID)", token: token, body: body, canSend: canSend)
+    }
+
+    func deleteGuildSoundboardSound(guildID: String, soundID: String, token: String,
+                                    canSend: @escaping @Sendable () async -> Bool) async throws {
+        _ = try await expressionRequest(method: "DELETE", path: "guilds/\(guildID)/soundboard-sounds/\(soundID)", token: token, canSend: canSend)
+    }
+
+    func downloadExpressionAsset(from urlString: String, maxBytes: Int) async throws -> (data: Data, mimeType: String) {
+        guard let url = URL(string: urlString), url.scheme == "https" else {
+            throw NSError(domain: "Expressions", code: 1, userInfo: [NSLocalizedDescriptionKey: "Invalid expression asset URL."])
+        }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 20
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            throw NSError(domain: "Expressions", code: 2, userInfo: [NSLocalizedDescriptionKey: "Could not download the expression asset from Discord."])
+        }
+        guard !data.isEmpty, data.count <= maxBytes else {
+            throw NSError(domain: "Expressions", code: 3, userInfo: [NSLocalizedDescriptionKey: "Expression asset exceeds Discord's upload size limit (\(maxBytes / 1024) KB)."])
+        }
+        let rawMime = (http.value(forHTTPHeaderField: "Content-Type") ?? "").split(separator: ";").first.map(String.init)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return (data, rawMime)
+    }
+
+    @discardableResult
+    func createGuildEmoji(guildID: String, name: String, imageData: Data, mimeType: String, token: String,
+                          canSend: @escaping @Sendable () async -> Bool) async throws -> String? {
+        let resolvedMime = mimeType.isEmpty ? "image/png" : mimeType
+        let dataURI = "data:\(resolvedMime);base64,\(imageData.base64EncodedString())"
+        let body = try JSONSerialization.data(withJSONObject: ["name": name, "image": dataURI, "roles": []])
+        let data = try await expressionRequest(method: "POST", path: "guilds/\(guildID)/emojis", token: token, body: body, canSend: canSend)
+        let obj = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])
+        return obj?["id"] as? String
+    }
+
+    @discardableResult
+    func createGuildSoundboardSound(guildID: String, name: String, soundData: Data, mimeType: String, volume: Double,
+                                    emojiID: String?, emojiName: String?, token: String,
+                                    canSend: @escaping @Sendable () async -> Bool) async throws -> String? {
+        let resolvedMime = mimeType.isEmpty ? "audio/ogg" : mimeType
+        let dataURI = "data:\(resolvedMime);base64,\(soundData.base64EncodedString())"
+        var payload: [String: Any] = [
+            "name": name,
+            "sound": dataURI,
+            "volume": min(max(volume, 0), 1)
+        ]
+        if let emojiID, !emojiID.isEmpty {
+            payload["emoji_id"] = emojiID
+        } else if let emojiName, !emojiName.isEmpty {
+            payload["emoji_name"] = emojiName
+        }
+        let body = try JSONSerialization.data(withJSONObject: payload)
+        let data = try await expressionRequest(method: "POST", path: "guilds/\(guildID)/soundboard-sounds", token: token, body: body, canSend: canSend)
+        let obj = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])
+        return obj?["sound_id"] as? String
+    }
+
+    private func expressionRequest(method: String, path: String, token: String, body: Data? = nil,
+                                   canSend: (@Sendable () async -> Bool)? = nil) async throws -> Data {
+        var request = URLRequest(url: restBase.appendingPathComponent(path))
+        request.httpMethod = method
+        request.timeoutInterval = 20
+        request.setValue("Bot \(token)", forHTTPHeaderField: "Authorization")
+        if let body {
+            request.httpBody = body
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
+        if method != "GET" {
+            request.setValue("SwiftBot Expressions manager", forHTTPHeaderField: "X-Audit-Log-Reason")
+        }
+        let (data, response) = try await transport.perform(request, canSend: canSend)
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            let code = (response as? HTTPURLResponse)?.statusCode ?? -1
+            let message: String
+            switch code {
+            case 403: message = "SwiftBot is missing Manage Expressions permission in this server."
+            case 404: message = "That expression no longer exists on Discord."
+            case 429: message = "Discord rate-limited this request. Try again in a moment."
+            default: message = "Discord returned an error (\(code))."
+            }
+            throw NSError(domain: "Expressions", code: code, userInfo: [NSLocalizedDescriptionKey: message])
+        }
+        return data
+    }
+
     /// Permission and capacity checks happen before the first create. A retry
     /// re-lists and reuses the bot's existing names; no emojis are ever deleted.
     func installFinalsRankEmojis(guildID: String, images: [String: Data], token: String,

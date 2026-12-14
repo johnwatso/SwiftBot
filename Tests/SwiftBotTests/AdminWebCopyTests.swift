@@ -191,4 +191,193 @@ final class AdminWebCopyTests: XCTestCase {
         XCTAssertFalse(html.contains("Discord sign-in is not configured yet."), "Don't tell visitors how the instance is configured")
         XCTAssertFalse(html.contains("OAuth client ID and secret"), "Don't tell visitors how the instance is configured")
     }
+
+    func testAutomationValidationRejectsIncompleteAndIncompatibleSteps() {
+        let emptySend = Automations.Rule(
+            id: "r1", name: "Empty send", enabled: true, category: .automation,
+            trigger: .init(kind: .messageCreated), filterLogic: .all, filters: [],
+            steps: [.init(id: "s1", kind: .sendMessage, sendTarget: .replyToTrigger, content: "   ")]
+        )
+        XCTAssertThrowsError(try emptySend.validate(), "Empty sendMessage step must fail validation")
+
+        let replyOnVoice = Automations.Rule(
+            id: "r2", name: "Reply on voice", enabled: true, category: .automation,
+            trigger: .init(kind: .userJoinedVoice), filterLogic: .all, filters: [],
+            steps: [.init(id: "s1", kind: .sendMessage, sendTarget: .replyToTrigger, content: "Welcome!")]
+        )
+        XCTAssertThrowsError(try replyOnVoice.validate(), "replyToTrigger must be rejected for voice triggers")
+
+        let modifyMsgOnVoice = Automations.Rule(
+            id: "r3", name: "Delete on voice", enabled: true, category: .moderation,
+            trigger: .init(kind: .userJoinedVoice), filterLogic: .all, filters: [],
+            steps: [.init(id: "s1", kind: .modifyMessage, messageOp: .delete)]
+        )
+        XCTAssertThrowsError(try modifyMsgOnVoice.validate(), "modifyMessage must be rejected for voice triggers")
+
+        let missingChannel = Automations.Rule(
+            id: "r4", name: "Missing channel", enabled: false, category: .automation,
+            trigger: .init(kind: .userJoinedVoice), filterLogic: .all, filters: [],
+            steps: [.init(id: "s1", kind: .sendMessage, sendTarget: .specificChannel, channelId: "", content: "Hi")]
+        )
+        XCTAssertThrowsError(try missingChannel.validate(), "specificChannel without channelId must fail validation")
+
+        let validVoice = Automations.Rule(
+            id: "r5", name: "Voice greet", enabled: true, category: .automation,
+            trigger: .init(kind: .userJoinedVoice), filterLogic: .all, filters: [],
+            steps: [.init(id: "s1", kind: .sendMessage, sendTarget: .sameChannel, content: "Welcome {username}!")]
+        )
+        XCTAssertNoThrow(try validVoice.validate(), "Valid voice rule with sameChannel and text must pass")
+
+        let aiOnlySend = Automations.Rule(
+            id: "r6", name: "AI reply", enabled: true, category: .automation,
+            trigger: .init(kind: .messageCreated), filterLogic: .all, filters: [],
+            steps: [.init(id: "s1", kind: .sendMessage, sendTarget: .replyToTrigger, content: "", aiPrompt: "Answer politely")]
+        )
+        XCTAssertNoThrow(try aiOnlySend.validate(), "AI-generated sendMessage step without static content must remain valid")
+
+        let embedOnlySend = Automations.Rule(
+            id: "r7", name: "Embed announce", enabled: true, category: .automation,
+            trigger: .init(kind: .userJoinedVoice), filterLogic: .all, filters: [],
+            steps: [.init(id: "s1", kind: .sendMessage, sendTarget: .sameChannel, content: "", embed: .init(title: "Joined", description: "Someone joined voice"))]
+        )
+        XCTAssertNoThrow(try embedOnlySend.validate(), "Embed-only sendMessage step must remain valid")
+
+        // Persisted legacy rules decode cleanly without being silently discarded on load.
+        let legacyJSON = """
+        {"id":"legacy-1","name":"Old Voice Rule","enabled":true,"category":"automation","trigger":{"kind":"userJoinedVoice"},"filterLogic":"all","filters":[],"steps":[{"id":"s1","kind":"sendMessage","sendTarget":"replyToTrigger","content":"Hi"}]}
+        """.data(using: .utf8)!
+        XCTAssertNoThrow(try JSONDecoder().decode(Automations.Rule.self, from: legacyJSON),
+                         "Legacy persisted rules must still decode cleanly")
+    }
+
+    func testWebUIProductionPackagingAndModularResources() throws {
+        let adminHTML = try XCTUnwrap(
+            Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: "admin")
+        )
+        let html = try String(contentsOf: adminHTML, encoding: .utf8)
+
+        // Verify every extracted stylesheet and script referenced by index.html is packaged in Bundle.main.
+        let expectedCSS = ["base", "design-system", "components", "refinements"]
+        for name in expectedCSS {
+            XCTAssertTrue(html.contains(#"href="/css/\#(name).css""#), "index.html must link /css/\(name).css")
+            XCTAssertNotNil(
+                Bundle.main.url(forResource: name, withExtension: "css", subdirectory: "admin/css"),
+                "Bundled admin/css/\(name).css is missing from SwiftBot.app resources"
+            )
+        }
+
+        let expectedJS = [
+            ("state", "admin/js", "/js/state.js"),
+            ("api", "admin/js", "/js/api.js"),
+            ("lifecycle", "admin/js", "/js/lifecycle.js"),
+            ("utils", "admin/js", "/js/utils.js"),
+            ("status", "admin/js", "/js/status.js"),
+            ("dialogs", "admin/js/components", "/js/components/dialogs.js"),
+            ("palette", "admin/js/components", "/js/components/palette.js"),
+            ("automations-hub", "admin/js/views", "/js/views/automations-hub.js"),
+            ("activity", "admin/js/views", "/js/views/activity.js"),
+            ("swiftmesh", "admin/js/views", "/js/views/swiftmesh.js"),
+            ("preferences", "admin/js/views", "/js/views/preferences.js")
+        ]
+        for (name, subdir, ref) in expectedJS {
+            XCTAssertTrue(html.contains(#"src="\#(ref)""#), "index.html must load \(ref)")
+            XCTAssertNotNil(
+                Bundle.main.url(forResource: name, withExtension: "js", subdirectory: subdir),
+                "Bundled \(subdir)/\(name).js is missing from SwiftBot.app resources"
+            )
+        }
+    }
+
+    func testWebUIRegressionGuardsAndNavigationStructure() throws {
+        let adminHTML = try XCTUnwrap(
+            Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: "admin")
+        )
+        let html = try String(contentsOf: adminHTML, encoding: .utf8)
+        let utilsJS = try String(contentsOf: XCTUnwrap(Bundle.main.url(forResource: "utils", withExtension: "js", subdirectory: "admin/js")), encoding: .utf8)
+        let statusJS = try String(contentsOf: XCTUnwrap(Bundle.main.url(forResource: "status", withExtension: "js", subdirectory: "admin/js")), encoding: .utf8)
+        let activityJS = try String(contentsOf: XCTUnwrap(Bundle.main.url(forResource: "activity", withExtension: "js", subdirectory: "admin/js/views")), encoding: .utf8)
+        let standbyHTML = try String(contentsOf: XCTUnwrap(Bundle.main.url(forResource: "standby", withExtension: "html", subdirectory: "admin")), encoding: .utf8)
+
+        // Prevent #modalBody listener leak from Music Link Watcher.
+        XCTAssertFalse(html.contains("getElementById('musicWatchChannels').parentElement.addEventListener"),
+                       "Music Link Watcher must not attach persistent listeners to shared #modalBody")
+
+        // Defensive recording playback URL & passkey JSON error handling.
+        XCTAssertTrue(utilsJS.contains("if (!base) return ''"), "mediaMP4URL must guard empty streamURL")
+        XCTAssertTrue(html.contains("Passkeys aren’t available on this server."), "passkeyRequest must handle non-JSON 404 responses cleanly")
+
+        // Unified status model, Overview Hide details toggle, save feedback, pagination, Activity disambiguation, and scope pills.
+        XCTAssertTrue(statusJS.contains("OPERATIONAL_STATUS"), "Unified operational status taxonomy must be defined in js/status.js")
+        XCTAssertTrue(html.contains("Hide details"), "Overview diagnostics must flip Show details to Hide details")
+        XCTAssertTrue(html.contains("id=\"saveStatusPill\""), "Quiet save-status pill must exist")
+        XCTAssertTrue(html.contains("data-ac-load-more"), "Large channel picker must support loading beyond 50 results")
+        XCTAssertTrue(html.contains("Clear log"), "Activity destructive wipe must be clearly labeled Clear log")
+        XCTAssertTrue(activityJS.contains("Reset filters"), "Activity filter reset must be clearly labeled Reset filters in js/views/activity.js")
+        XCTAssertTrue(html.contains("class=\"scope-pill\""), "Administrative scope pills must be present")
+        XCTAssertTrue(html.contains("id=\"connectionLostBanner\""), "Connection lost banner must be present")
+
+        // Standby Primary URL hardening (no credentials, no query tokens, no fragments).
+        XCTAssertTrue(standbyHTML.contains("!parsed.username && !parsed.password && !parsed.search && !parsed.hash"), "Standby Primary URL must reject credentials, query tokens, and fragments")
+
+        // Workspace duplicates (e.g. standby 2.html) must be stripped from the built app bundle.
+        XCTAssertNil(
+            Bundle.main.url(forResource: "standby 2", withExtension: "html", subdirectory: "admin"),
+            "Workspace duplicate standby 2.html must not be bundled in SwiftBot.app"
+        )
+
+        // Refined 5-group sidebar & Automations hub tabs.
+        for heading in ["Monitor", "Discord", "Services", "Media", "System"] {
+            XCTAssertTrue(html.contains("<div class=\"nav-heading\">\(heading)</div>"), "Missing sidebar group \(heading)")
+        }
+        XCTAssertTrue(html.contains("id=\"automationsHubTabs\""), "Automations hub tabs must be present")
+        XCTAssertFalse(html.contains("data-lucide=\"arrow-up-right\"></i>\n            </button>"), "Preferences must not use external-link arrow icon")
+    }
+
+    func testAdminWebServerServesModularAssetsAndRejectsTraversal() async throws {
+        let server = AdminWebServer()
+
+        let allowedPaths: [(String, String)] = [
+            ("/css/base.css", "text/css; charset=utf-8"),
+            ("/css/design-system.css", "text/css; charset=utf-8"),
+            ("/css/components.css", "text/css; charset=utf-8"),
+            ("/css/refinements.css", "text/css; charset=utf-8"),
+            ("/js/state.js", "application/javascript; charset=utf-8"),
+            ("/js/api.js", "application/javascript; charset=utf-8"),
+            ("/js/lifecycle.js", "application/javascript; charset=utf-8"),
+            ("/js/utils.js", "application/javascript; charset=utf-8"),
+            ("/js/status.js", "application/javascript; charset=utf-8"),
+            ("/js/components/dialogs.js", "application/javascript; charset=utf-8"),
+            ("/js/components/palette.js", "application/javascript; charset=utf-8"),
+            ("/js/views/automations-hub.js", "application/javascript; charset=utf-8"),
+            ("/js/views/activity.js", "application/javascript; charset=utf-8"),
+            ("/js/views/swiftmesh.js", "application/javascript; charset=utf-8"),
+            ("/js/views/preferences.js", "application/javascript; charset=utf-8")
+        ]
+        for (path, expectedMIME) in allowedPaths {
+            let raw = Data("GET \(path) HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n".utf8)
+            let response = await server.testProcessRequest(raw)
+            let text = String(decoding: response, as: UTF8.self)
+            let parts = text.components(separatedBy: "\r\n\r\n")
+            let headerBlock = parts.first ?? ""
+            let body = parts.dropFirst().joined(separator: "\r\n\r\n")
+            XCTAssertTrue(headerBlock.hasPrefix("HTTP/1.1 200 OK"), "Expected 200 OK for \(path), got: \(headerBlock.prefix(80))")
+            XCTAssertTrue(headerBlock.contains("Content-Type: \(expectedMIME)"), "Expected \(expectedMIME) for \(path)")
+            XCTAssertTrue(headerBlock.contains("Cache-Control: no-cache"), "Expected Cache-Control: no-cache for \(path)")
+            XCTAssertFalse(body.isEmpty, "Expected non-empty body for \(path)")
+        }
+
+        let blockedPaths = [
+            "/css/../standby.html",
+            "/css/standby%202.html",
+            "/js/%2e%2e/index.html",
+            "/standby%202.html",
+            "/js/views/nonexistent.js"
+        ]
+        for path in blockedPaths {
+            let raw = Data("GET \(path) HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n".utf8)
+            let response = await server.testProcessRequest(raw)
+            let headerBlock = String(decoding: response, as: UTF8.self).components(separatedBy: "\r\n\r\n").first ?? ""
+            XCTAssertTrue(headerBlock.hasPrefix("HTTP/1.1 404 Not Found"), "Expected 404 Not Found for blocked path \(path), got: \(headerBlock.prefix(80))")
+        }
+    }
 }

@@ -103,8 +103,15 @@ enum Automations {
                 try filter.validate()
             }
             for step in steps {
-                if enabled, step.kind == .sendMessage, step.sendTarget == .specificChannel, (step.channelId ?? "").isEmpty {
+                if step.kind == .sendMessage, step.sendTarget == .specificChannel, (step.channelId ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     throw ValidationError.invalidValue("Choose a destination channel")
+                }
+                if step.kind == .sendMessage, step.sendTarget == .replyToTrigger,
+                   ![.messageCreated, .reactionAdded, .slashCommand].contains(trigger.kind) {
+                    throw ValidationError.invalidValue("Reply can only be used with message, reaction, or slash command triggers")
+                }
+                if step.kind == .modifyMessage, ![.messageCreated, .reactionAdded].contains(trigger.kind) {
+                    throw ValidationError.invalidValue("Message actions require a message or reaction trigger")
                 }
                 if trigger.kind == .schedule || trigger.kind == .scheduledEvent {
                     if step.kind == .modifyMember || step.kind == .modifyMessage {
@@ -545,6 +552,12 @@ enum Automations {
                 }
             case .sendMessage:
                 try embed?.validate()
+                let hasContent = !(content ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                let hasAIPrompt = !(aiPrompt ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                let hasEmbed = embed != nil
+                if !hasContent && !hasAIPrompt && !hasEmbed {
+                    throw ValidationError.invalidValue("Send Message requires message text, an AI prompt, or an embed")
+                }
             case .webhook:
                 // A saved step keeps its URL in the Keychain; an edit that leaves
                 // the URL blank keeps that saved URL.

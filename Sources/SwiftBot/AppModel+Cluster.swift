@@ -652,6 +652,7 @@ extension AppModel {
             isConfiguredPrimary: settings.clusterMode == .leader,
             afterHours: settings.clusterAutoReclaimAfterHours, automaticHandbackEnabled: settings.clusterAutomaticHandbackEnabled
         )
+        await applyRuruUnreachablePolicy()
         // Sync secondary safety guard from the reconciled runtime role, not
         // only the configured role. A returning Primary may start as Standby
         // when another healthy Primary already exists.

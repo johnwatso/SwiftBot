@@ -331,6 +331,11 @@ final class AppModel: ObservableObject {
     let voiceSessionStore = VoiceSessionStore()
     /// Day totals behind the Analytics period views.
     let communityStatsStore = CommunityStatsStore()
+    let expressionUsageStore = ExpressionUsageStore()
+    let expressionVaultStore = ExpressionVaultStore()
+    let expressionIntelligence = ExpressionIntelligence()
+    var expressionVaultSyncedGuildIDs: Set<String> = []
+    var activeExpressionMutations: Set<String> = []
     /// Rewind's message archive (see AppModel+Rewind.swift). Kept out of
     /// `AnalyticsRuntimeStore` on purpose: that one rewrites its whole file per
     /// append, which does not survive message volume.
@@ -1166,6 +1171,7 @@ final class AppModel: ObservableObject {
         await clearVoicePresence()
         await stopRewind()
         await communityStatsStore.flush()
+        await expressionUsageStore.flush()
         userAvatarHashById.removeAll()
         guildAvatarHashByMemberKey.removeAll()
         lastGatewayEventName = "-"

@@ -141,6 +141,8 @@ struct AdminWebSwiftMeshPayload: Codable {
     var automaticHandbackEnabled: Bool = true
     let autoReclaimAfterHours: Int
     let autoReclaimRemainingSeconds: Double?
+    var ruruUnreachablePolicy: String = RuruUnreachablePolicy.pauseOnLeaseExpiry.rawValue
+    var holdingPrimaryWhileWitnessUnreachable: Bool = false
     let server: Status
     let worker: Status
     let diagnostics: String
@@ -218,7 +220,7 @@ struct AdminWebOperatorsPatch: Codable {
 /// POST /api/swiftmesh/action.
 struct AdminWebSwiftMeshAction: Codable {
     /// "handoverTest", "cancelHandoverTest", "promote", "forget", "setIcon",
-    /// "ruruPair" or "ruruPairCancel".
+    /// "setRuruUnreachablePolicy", "ruruPair" or "ruruPairCancel".
     let action: String
     /// The node's display name, for "forget" and "setIcon".
     var node: String?
@@ -226,6 +228,152 @@ struct AdminWebSwiftMeshAction: Codable {
     var icon: String?
     /// For "ruruPair": the line Ruru shows, such as `ruru.example.com 7KQ4-M2XP`.
     var pairingCode: String?
+    /// For "setRuruUnreachablePolicy": "pauseOnLeaseExpiry" or "stayPrimary".
+    var ruruUnreachablePolicy: String?
+}
+
+/// GET /api/expressions: guild custom emojis & soundboard inventory with usage stats.
+struct AdminWebExpressionsPayload: Codable {
+    struct EmojiCapacity: Codable {
+        let staticUsed: Int
+        let staticLimit: Int
+        let animatedUsed: Int
+        let animatedLimit: Int
+    }
+    struct SoundboardCapacity: Codable {
+        let used: Int
+        let limit: Int
+    }
+    struct EmojiItem: Codable {
+        let id: String
+        let name: String
+        let animated: Bool
+        let available: Bool
+        let managed: Bool
+        let creatorName: String?
+        let imageURL: String
+        let totalUses: Int
+        let uses30d: Int
+        var uses60d: Int = 0
+        var uses90d: Int = 0
+        let messageUses: Int
+        let reactionUses: Int
+        let lastUsedAt: Date?
+        var isBackedUp: Bool = false
+        var vaultID: String?
+        var isFavourite: Bool = false
+        var isProtected: Bool = false
+        var isBotManaged: Bool = false
+        var collectionIDs: [String] = []
+        var poorNameReason: String?
+    }
+    struct SoundItem: Codable {
+        let id: String
+        let name: String
+        let volume: Double
+        let emojiID: String?
+        let emojiName: String?
+        let available: Bool
+        let creatorName: String?
+        let audioURL: String
+        let totalUses: Int
+        let uses30d: Int
+        var uses60d: Int = 0
+        var uses90d: Int = 0
+        let lastUsedAt: Date?
+        var durationSeconds: Double?
+        var waveformPeaks: [Double]?
+        var isBackedUp: Bool = false
+        var vaultID: String?
+        var isFavourite: Bool = false
+        var isProtected: Bool = false
+        var isBotManaged: Bool = false
+        var collectionIDs: [String] = []
+        var poorNameReason: String?
+    }
+
+    struct VaultItem: Codable {
+        let id: String
+        let kind: String
+        let guildID: String
+        let originalID: String
+        var currentDiscordID: String?
+        let name: String
+        var previousNames: [String] = []
+        let animated: Bool
+        let volume: Double?
+        let emojiID: String?
+        let emojiName: String?
+        let mediaURL: String
+        let byteCount: Int
+        var contentHash: String = ""
+        var durationSeconds: Double?
+        var waveformPeaks: [Double]?
+        var isFavourite: Bool = false
+        var isProtected: Bool = false
+        var isBotManaged: Bool = false
+        var collectionIDs: [String] = []
+        var totalUses: Int = 0
+        var uses30d: Int = 0
+        var lastUsedAt: Date?
+        var isOnServer: Bool = false
+        var isDuplicate: Bool = false
+        let archivedAt: Date
+    }
+
+    struct CollectionItem: Codable {
+        let id: String
+        let name: String
+        let kind: String?
+        let createdAt: Date
+    }
+
+    let servers: [AdminWebSimpleOption]
+    let selectedGuildID: String?
+    let emojiCapacity: EmojiCapacity
+    let soundboardCapacity: SoundboardCapacity
+    let emojis: [EmojiItem]
+    let sounds: [SoundItem]
+    var vault: [VaultItem] = []
+    var collections: [CollectionItem] = []
+    var emojiInsights: [ExpressionIntelligence.Insight] = []
+    var soundInsights: [ExpressionIntelligence.Insight] = []
+    var lastSyncedAt: Date?
+    var aiAvailable: Bool = false
+    var aiProviderLabel: String = "Apple Intelligence (On-Device)"
+    let isFailoverManagedNode: Bool
+    var error: String?
+}
+
+/// POST /api/expressions/action.
+struct AdminWebExpressionsAction: Codable {
+    let action: String
+    let guildID: String
+    let id: String
+    var kind: String?
+    var name: String?
+    var volume: Double?
+    var animated: Bool?
+    var emojiID: String?
+    var emojiName: String?
+    var targetVaultID: String?
+    var outgoingID: String?
+    var boolValue: Bool?
+    var collectionIDs: [String]?
+    var itemIDs: [String]?
+    var audioBase64: String?
+    var mimeType: String?
+}
+
+struct AdminWebExpressionsAnalyzeRequest: Codable {
+    let guildID: String
+    let kind: String
+}
+
+struct AdminWebExpressionsAnalyzeResponse: Codable {
+    let suggestions: [ExpressionIntelligence.NameSuggestion]
+    let aiAvailable: Bool
+    let aiProviderLabel: String
 }
 
 /// One-off things the Web UI asks the host to do right now: run the bot,
@@ -636,8 +784,15 @@ struct AdminWebGameTrackerPayload: Codable {
     var clubSync: AdminWebGameTrackerClubSyncPayload = AdminWebGameTrackerClubSyncPayload()
     var clubRecap: AdminWebGameTrackerClubRecapPayload = AdminWebGameTrackerClubRecapPayload()
     var pendingRankDeliveries: [AdminWebGameRankDelivery] = []
-    var emojiServers: [AdminWebSimpleOption] = []
+    var emojiServers: [AdminWebEmojiServerOption] = []
     var rankEmojiStatus: String = ""
+}
+
+struct AdminWebEmojiServerOption: Codable {
+    let id: String
+    let name: String
+    var installedCount: Int?
+    var expectedCount: Int = 6
 }
 
 struct AdminWebGameRankDelivery: Codable {
@@ -2012,6 +2167,11 @@ actor AdminWebServer {
     private var setMediaSourceOwner: (@Sendable (String, String) async -> Bool)?
     private var fixMediaGameMatch: (@Sendable (AdminWebMediaGameMatchPatch) async -> Bool)?
     private var runSwiftMeshAction: (@Sendable (AdminWebSwiftMeshAction) async -> String?)?
+    private var expressionsProvider: (@Sendable (String?) async -> AdminWebExpressionsPayload?)?
+    private var runExpressionsAction: (@Sendable (AdminWebExpressionsAction) async -> String?)?
+    private var expressionVaultMediaProvider: (@Sendable (UUID) async -> (data: Data, mimeType: String)?)?
+    private var expressionDownloadProvider: (@Sendable (String, String, String?) async -> (data: Data, mimeType: String, fileName: String)?)?
+    private var expressionAnalyzeNamesProvider: (@Sendable (AdminWebExpressionsAnalyzeRequest) async -> AdminWebExpressionsAnalyzeResponse?)?
     private var swiftMinerWebhookHandler: (@Sendable ([String: String], Data) async -> (status: String, body: Data))?
     /// Registers a companion-app hostname (e.g. SwiftMiner's dashboard) on the
     /// Cloudflare tunnel. HMAC-authenticated inside the handler; fail-closed.
@@ -2157,6 +2317,11 @@ actor AdminWebServer {
         setMediaSourceOwner: (@Sendable (String, String) async -> Bool)? = nil,
         fixMediaGameMatch: (@Sendable (AdminWebMediaGameMatchPatch) async -> Bool)? = nil,
         runSwiftMeshAction: (@Sendable (AdminWebSwiftMeshAction) async -> String?)? = nil,
+        expressionsProvider: (@Sendable (String?) async -> AdminWebExpressionsPayload?)? = nil,
+        runExpressionsAction: (@Sendable (AdminWebExpressionsAction) async -> String?)? = nil,
+        expressionVaultMediaProvider: (@Sendable (UUID) async -> (data: Data, mimeType: String)?)? = nil,
+        expressionDownloadProvider: (@Sendable (String, String, String?) async -> (data: Data, mimeType: String, fileName: String)?)? = nil,
+        expressionAnalyzeNamesProvider: (@Sendable (AdminWebExpressionsAnalyzeRequest) async -> AdminWebExpressionsAnalyzeResponse?)? = nil,
         swiftMinerWebhookHandler: @escaping @Sendable ([String: String], Data) async -> (status: String, body: Data),
         swiftMinerTunnelHostnameHandler: (@Sendable ([String: String], Data) async -> (status: String, body: Data))? = nil,
         swiftMinerTunnelInfoProvider: (@Sendable () async -> (status: String, body: Data))? = nil,
@@ -2263,6 +2428,11 @@ actor AdminWebServer {
         self.setMediaSourceOwner = setMediaSourceOwner
         self.fixMediaGameMatch = fixMediaGameMatch
         self.runSwiftMeshAction = runSwiftMeshAction
+        self.expressionsProvider = expressionsProvider
+        self.runExpressionsAction = runExpressionsAction
+        self.expressionVaultMediaProvider = expressionVaultMediaProvider
+        self.expressionDownloadProvider = expressionDownloadProvider
+        self.expressionAnalyzeNamesProvider = expressionAnalyzeNamesProvider
         self.swiftMinerWebhookHandler = swiftMinerWebhookHandler
         self.swiftMinerTunnelHostnameHandler = swiftMinerTunnelHostnameHandler
         self.swiftMinerTunnelInfoProvider = swiftMinerTunnelInfoProvider
@@ -2873,6 +3043,38 @@ actor AdminWebServer {
             return serveAsset(named: "tabler-icons", ext: "js")
         case ("GET", "/assets/node-role.js"):
             return serveAsset(named: "node-role", ext: "js")
+        case ("GET", let path) where path.hasPrefix("/css/"):
+            let filename = path.replacingOccurrences(of: "/css/", with: "")
+            guard !filename.contains("/"), !filename.contains(".."),
+                  filename.range(of: "^[a-z0-9-]+\\.css$", options: .regularExpression) != nil else {
+                return httpResponse(status: "404 Not Found", body: Data("Not Found".utf8))
+            }
+            let stem = String(filename.dropLast(4))
+            return serveAsset(named: stem, ext: "css", subdirectories: ["admin/css", "Resources/admin/css"], headers: ["Cache-Control": "no-cache"])
+        case ("GET", let path) where path.hasPrefix("/js/components/"):
+            let filename = path.replacingOccurrences(of: "/js/components/", with: "")
+            guard !filename.contains("/"), !filename.contains(".."),
+                  filename.range(of: "^[a-z0-9-]+\\.js$", options: .regularExpression) != nil else {
+                return httpResponse(status: "404 Not Found", body: Data("Not Found".utf8))
+            }
+            let stem = String(filename.dropLast(3))
+            return serveAsset(named: stem, ext: "js", subdirectories: ["admin/js/components", "Resources/admin/js/components"], headers: ["Cache-Control": "no-cache"])
+        case ("GET", let path) where path.hasPrefix("/js/views/"):
+            let filename = path.replacingOccurrences(of: "/js/views/", with: "")
+            guard !filename.contains("/"), !filename.contains(".."),
+                  filename.range(of: "^[a-z0-9-]+\\.js$", options: .regularExpression) != nil else {
+                return httpResponse(status: "404 Not Found", body: Data("Not Found".utf8))
+            }
+            let stem = String(filename.dropLast(3))
+            return serveAsset(named: stem, ext: "js", subdirectories: ["admin/js/views", "Resources/admin/js/views"], headers: ["Cache-Control": "no-cache"])
+        case ("GET", let path) where path.hasPrefix("/js/"):
+            let filename = path.replacingOccurrences(of: "/js/", with: "")
+            guard !filename.contains("/"), !filename.contains(".."),
+                  filename.range(of: "^[a-z0-9-]+\\.js$", options: .regularExpression) != nil else {
+                return httpResponse(status: "404 Not Found", body: Data("Not Found".utf8))
+            }
+            let stem = String(filename.dropLast(3))
+            return serveAsset(named: stem, ext: "js", subdirectories: ["admin/js", "Resources/admin/js"], headers: ["Cache-Control": "no-cache"])
         case ("GET", let path) where path.hasPrefix("/assets/games/"):
             let filename = path.replacingOccurrences(of: "/assets/games/", with: "")
             guard !filename.contains("/"), !filename.contains(".."),
@@ -4663,6 +4865,83 @@ actor AdminWebServer {
             }
             audit(source: "Web Config", actor: actorLabel(session), action: "SwiftMesh \(action.action)\(action.node.map { " \($0)" } ?? "")")
             return jsonResponse(["ok": true])
+        case ("GET", "/api/expressions"):
+            guard authenticatedSession(for: request) != nil else {
+                return unauthorizedResponse()
+            }
+            let guildID = request.query["guildId"]
+            guard let payload = await expressionsProvider?(guildID) else {
+                return jsonResponse(["error": "unavailable"], status: "503 Service Unavailable")
+            }
+            return codableResponse(payload)
+        case ("GET", "/api/expressions/vault-media"):
+            guard authenticatedSession(for: request) != nil else {
+                return unauthorizedResponse()
+            }
+            guard let rawID = request.query["id"], let uuid = UUID(uuidString: rawID),
+                  let media = await expressionVaultMediaProvider?(uuid) else {
+                return jsonResponse(["error": "not_found"], status: "404 Not Found")
+            }
+            return httpResponse(
+                status: "200 OK",
+                body: media.data,
+                contentType: media.mimeType.isEmpty ? "application/octet-stream" : media.mimeType,
+                headers: ["Cache-Control": "private, max-age=300"]
+            )
+        case ("GET", "/api/expressions/download"):
+            guard authenticatedSession(for: request) != nil else {
+                return unauthorizedResponse()
+            }
+            let kind = request.query["kind"] ?? ""
+            let id = request.query["id"] ?? ""
+            let guildID = request.query["guildId"]
+            guard !kind.isEmpty, !id.isEmpty,
+                  let asset = await expressionDownloadProvider?(kind, id, guildID) else {
+                return jsonResponse(["error": "not_found"], status: "404 Not Found")
+            }
+            let safeName = asset.fileName.replacingOccurrences(of: "\"", with: "")
+            return httpResponse(
+                status: "200 OK",
+                body: asset.data,
+                contentType: asset.mimeType.isEmpty ? "application/octet-stream" : asset.mimeType,
+                headers: [
+                    "Content-Disposition": "attachment; filename=\"\(safeName)\"",
+                    "Cache-Control": "no-store"
+                ]
+            )
+        case ("POST", "/api/expressions/analyze-names"):
+            guard let session = authenticatedSession(for: request) else {
+                return unauthorizedResponse()
+            }
+            guard requireRole(.admin, session: session) else {
+                return forbiddenResponse()
+            }
+            guard validateCSRF(session: session, request: request) else {
+                return jsonResponse(["error": "csrf_mismatch"], status: "403 Forbidden")
+            }
+            guard let body = try? decoder.decode(AdminWebExpressionsAnalyzeRequest.self, from: request.body),
+                  let response = await expressionAnalyzeNamesProvider?(body) else {
+                return jsonResponse(["error": "invalid_payload"], status: "400 Bad Request")
+            }
+            return codableResponse(response)
+        case ("POST", "/api/expressions/action"):
+            guard let session = authenticatedSession(for: request) else {
+                return unauthorizedResponse()
+            }
+            guard requireRole(.admin, session: session) else {
+                return forbiddenResponse()
+            }
+            guard validateCSRF(session: session, request: request) else {
+                return jsonResponse(["error": "csrf_mismatch"], status: "403 Forbidden")
+            }
+            guard let action = try? decoder.decode(AdminWebExpressionsAction.self, from: request.body) else {
+                return jsonResponse(["error": "invalid_payload"], status: "400 Bad Request")
+            }
+            if let problem = await runExpressionsAction?(action) {
+                return jsonResponse(["error": problem], status: "409 Conflict")
+            }
+            audit(source: "Web Config", actor: actorLabel(session), action: "Expressions \(action.action) \(action.id)")
+            return jsonResponse(["ok": true])
 
         // MARK: - OAuth Authentication
         //
@@ -4867,7 +5146,7 @@ actor AdminWebServer {
         return parts.joined(separator: "; ")
     }
 
-    private func serveAsset(named name: String, ext: String, subdirectories: [String] = []) -> Data {
+    private func serveAsset(named name: String, ext: String, subdirectories: [String] = [], headers: [String: String] = [:]) -> Data {
         let baseDirectories = ["Resources", "admin", "admin/assets", "Resources/admin", "Resources/admin/assets"]
         let candidates: [(Bundle, String)] = subdirectories.isEmpty
             ? baseDirectories.map { (.main, $0) }
@@ -4878,9 +5157,9 @@ actor AdminWebServer {
             case "png": return "image/png"
             case "jpg", "jpeg": return "image/jpeg"
             case "gif": return "image/gif"
-            case "js": return "application/javascript"
-            case "css": return "text/css"
-            case "html": return "text/html"
+            case "js": return "application/javascript; charset=utf-8"
+            case "css": return "text/css; charset=utf-8"
+            case "html": return "text/html; charset=utf-8"
             default: return "application/octet-stream"
             }
         }()
@@ -4888,14 +5167,14 @@ actor AdminWebServer {
         for (bundle, subdirectory) in candidates {
             if let url = bundle.url(forResource: name, withExtension: ext, subdirectory: subdirectory),
                let data = try? Data(contentsOf: url) {
-                return httpResponse(status: "200 OK", body: data, contentType: contentType)
+                return httpResponse(status: "200 OK", body: data, contentType: contentType, headers: headers)
             }
         }
 
         if subdirectories.isEmpty,
            let url = Bundle.main.url(forResource: name, withExtension: ext),
            let data = try? Data(contentsOf: url) {
-            return httpResponse(status: "200 OK", body: data, contentType: contentType)
+            return httpResponse(status: "200 OK", body: data, contentType: contentType, headers: headers)
         }
 
         return httpResponse(status: "404 Not Found", body: Data("Not Found".utf8))

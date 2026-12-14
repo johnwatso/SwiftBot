@@ -59,6 +59,8 @@ extension AppModel {
             automaticHandbackEnabled: settings.clusterAutomaticHandbackEnabled,
             autoReclaimAfterHours: settings.clusterAutoReclaimAfterHours,
             autoReclaimRemainingSeconds: autoReclaimRemainingSeconds,
+            ruruUnreachablePolicy: effectiveRuruUnreachablePolicy.rawValue,
+            holdingPrimaryWhileWitnessUnreachable: meshHoldingPrimaryWhileWitnessUnreachable,
             server: .init(state: snapshot.serverState.rawValue, text: snapshot.serverStatusText),
             worker: .init(state: snapshot.workerState.rawValue, text: snapshot.workerStatusText),
             diagnostics: snapshot.diagnostics,
@@ -136,6 +138,18 @@ extension AppModel {
                 settings.clusterNodeIconOverrides.removeValue(forKey: node.displayName)
             }
             saveSettings()
+        case "setRuruUnreachablePolicy":
+            guard settings.clusterMode == .leader else {
+                return "Only the configured Primary can change the Ruru unreachable policy."
+            }
+            guard let raw = request.ruruUnreachablePolicy,
+                  let policy = RuruUnreachablePolicy(rawValue: raw) else {
+                return "Unknown Ruru unreachable policy."
+            }
+            settings.clusterRuruUnreachablePolicy = policy
+            saveSettings()
+            await applyRuruUnreachablePolicy()
+            logs.append("SwiftMesh Ruru unreachable policy set to \(policy.displayName).")
         case "ruruPair":
             return startAdminWebRuruPairing(request.pairingCode ?? "")
         case "ruruPairCancel":

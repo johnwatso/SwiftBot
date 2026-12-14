@@ -199,6 +199,8 @@ actor ClusterCoordinator {
     private var isConfiguredPrimary: Bool = false
     /// Auto-reclaim threshold in seconds. `0` disables auto-reclaim.
     private var autoReclaimAfterSeconds: TimeInterval = 0
+    /// What this node does when acting as Primary and Ruru becomes unreachable past the lease deadline.
+    private var ruruUnreachablePolicy: RuruUnreachablePolicy = .pauseOnLeaseExpiry
 
     // Phase 2: per-node replication cursors (keyed by nodeName, persisted on leader)
     var replicationCursors: [String: ReplicationCursor] = [:]
@@ -464,11 +466,16 @@ actor ClusterCoordinator {
         }
     }
 
+    func setRuruUnreachablePolicy(_ policy: RuruUnreachablePolicy) {
+        ruruUnreachablePolicy = policy
+    }
+
     /// Renews the lease and returns how long to wait before the next attempt.
     /// One slow or failed request is not a lost lease: an unanswered renewal is
-    /// retried sooner until the local deadline passes, and only Ruru refusing,
-    /// or the deadline passing, demotes. Output is closed at that deadline by
-    /// `DiscordService.outputAllowed` even if this task stalls.
+    /// retried sooner until the local deadline passes. Under `.pauseOnLeaseExpiry`
+    /// (default), passing the deadline demotes; under `.stayPrimary`, the active
+    /// Primary keeps running while Ruru is unreachable and continues retrying.
+    /// An explicit `.lost` refusal from Ruru always demotes immediately.
     private func renewOwnership() async -> Duration {
         guard mode == .leader, ownershipGranted, let renew = ownershipRenew else { return ownershipRenewalInterval }
         let expectedTerm = leaderTerm
@@ -481,11 +488,19 @@ actor ClusterCoordinator {
             snapshot.diagnostics = "Ruru did not answer a lease renewal; retrying while the lease is still valid"
             await publishSnapshot()
             return ownershipRetryInterval
-        case .lost, .unreachable(stillValid: false):
+        case .unreachable(stillValid: false):
+            if ruruUnreachablePolicy == .stayPrimary && isConfiguredPrimary {
+                snapshot.diagnostics = "Ruru is unreachable past the lease deadline; staying as Primary per policy and retrying"
+                await publishSnapshot()
+                return ownershipRetryInterval
+            }
             await demoteToStandby(observedTerm: expectedTerm, newLeaderAddress: nil)
-            snapshot.diagnostics = result == .lost
-                ? "Ruru ended this Mac's lease; bot output and writes paused"
-                : "Ruru unreachable until the lease expired; bot output and writes paused"
+            snapshot.diagnostics = "Ruru unreachable until the lease expired; bot output and writes paused"
+            await publishSnapshot()
+            return ownershipRenewalInterval
+        case .lost:
+            await demoteToStandby(observedTerm: expectedTerm, newLeaderAddress: nil)
+            snapshot.diagnostics = "Ruru ended this Mac's lease; bot output and writes paused"
             await publishSnapshot()
             return ownershipRenewalInterval
         }

@@ -210,7 +210,7 @@ function analyticsPeriodFixture(period) {
       { name: 'jonwatso', game: 'THE FINALS', points: rankPoints(27100, [0, 420, 380, -210, 816, -183, -674]) },
       { name: 'sam', game: 'THE FINALS', points: rankPoints(17600, [0, 300, 120, 400]) }
     ],
-    clipsByGame: [['THE FINALS', 3], ['Helldivers 2', 2], ['Apex Legends', 2], ['Minecraft', 3]].map(([title, c]) => ({ title, count: c * scale })),
+    clipsByGame: [['THE FINALS', 3], ['Minecraft', 3], ['Helldivers 2', 2], ['Apex Legends', 2]].map(([title, c]) => ({ title, count: c * scale })),
     featureUses: { announcer: 72 * scale, patchy: 8 * scale, gametracker: 12 * scale, sweep: 140 * scale },
     messagesAvailable: true, rewindEnabled: true
   };
@@ -457,13 +457,122 @@ async function handleAPI(req, res, pathname, query) {
         }
         if (meshState.ruruPairing) mesh.ruruPairing = { state: meshState.ruruPairing.state, message: meshState.ruruPairing.message };
         if (mesh.configuredMode !== 'Standalone' || meshState.ruruConnected) mesh.witness = { host: 'ruru.example.com', health: 'ready', leaseHeld: mesh.configuredMode === 'Leader', preferenceStatus: 'current', preferredPrimary: 'Studio', preferredIsThisMac: false, currentOwner: 'Preview Mac (this Mac)' };
+        mesh.ruruUnreachablePolicy = mesh.configuredMode === 'Leader' ? (meshState.ruruUnreachablePolicy || 'pauseOnLeaseExpiry') : 'pauseOnLeaseExpiry';
+        mesh.holdingPrimaryWhileWitnessUnreachable = Boolean(mesh.configuredMode === 'Leader' && mesh.witness?.health === 'unreachable' && !mesh.witness?.leaseHeld && mesh.runtimeMode === 'Leader' && mesh.ruruUnreachablePolicy === 'stayPrimary');
         return sendJSON(res, mesh);
       }
       case '/api/operators': return sendJSON(res, operatorsFixture());
       case '/api/wikibridge': return sendJSON(res, wikibridge);
       case '/api/sweep': return sendJSON(res, sweep);
       case '/api/gametracker': {
-        return sendJSON(res, { ...gametracker, emojiServers: [{id:'123456789012345678',name:'Preview server'}], stylePreview: renderGamePostPreview(gametracker.announcementStyle || {}) });
+        const installedSet = gametracker._installedEmojiServers || (gametracker._installedEmojiServers = new Set(['123456789012345678']));
+        const emojiServers = [
+          { id: '123456789012345678', name: 'Preview server', installedCount: installedSet.has('123456789012345678') ? 6 : 0, expectedCount: 6 },
+          { id: '234567890123456789', name: 'Second server', installedCount: installedSet.has('234567890123456789') ? 6 : 0, expectedCount: 6 }
+        ];
+        return sendJSON(res, { ...gametracker, emojiServers, stylePreview: renderGamePostPreview(gametracker.announcementStyle || {}) });
+      }
+      case '/api/expressions': {
+        const guildID = (query.get ? query.get('guildId') : query.guildId) || '123456789012345678';
+        if (!globalThis.__previewExpressions) {
+          const hoursAgo = (h) => new Date(Date.now() - h * 3600_000).toISOString();
+          globalThis.__previewExpressions = {
+            lastSyncedAt: hoursAgo(0.02),
+            collections: [
+              { id: 'col-finals', name: 'THE FINALS', kind: 'emoji', createdAt: hoursAgo(200) },
+              { id: 'col-memes', name: 'Memes', kind: 'emoji', createdAt: hoursAgo(180) },
+              { id: 'col-seasonal', name: 'Seasonal', kind: null, createdAt: hoursAgo(150) },
+              { id: 'col-classic-sfx', name: 'Classic soundboard', kind: 'sound', createdAt: hoursAgo(120) }
+            ],
+            dismissedRenames: new Set(),
+            emojis: [
+              { id: '100000000000000001', name: 'swiftbot_tf_ruby', animated: false, available: true, managed: false, creatorName: 'SwiftBot', imageURL: '/assets/ranks/the-finals/ruby.png', totalUses: 214, uses30d: 64, uses60d: 120, uses90d: 185, messageUses: 152, reactionUses: 62, lastUsedAt: hoursAgo(2), isFavourite: true, isProtected: true, isBotManaged: true, collectionIDs: ['col-finals'], poorNameReason: null },
+              { id: '100000000000000002', name: 'swiftbot_tf_diamond', animated: false, available: true, managed: false, creatorName: 'SwiftBot', imageURL: '/assets/ranks/the-finals/diamond-1.png', totalUses: 138, uses30d: 41, uses60d: 82, uses90d: 124, messageUses: 90, reactionUses: 48, lastUsedAt: hoursAgo(5), isFavourite: true, isProtected: false, isBotManaged: true, collectionIDs: ['col-finals'], poorNameReason: null },
+              { id: '100000000000000003', name: 'party_parrot', animated: true, available: true, managed: false, creatorName: 'jonwatso', imageURL: '/assets/ranks/the-finals/platinum-1.png', totalUses: 89, uses30d: 19, uses60d: 44, uses90d: 71, messageUses: 34, reactionUses: 55, lastUsedAt: hoursAgo(18), isFavourite: false, isProtected: false, collectionIDs: ['col-memes'], poorNameReason: null },
+              { id: '100000000000000004', name: 'image_20261214', animated: false, available: true, managed: false, creatorName: 'alex', imageURL: '/assets/ranks/the-finals/bronze-1.png', totalUses: 0, uses30d: 0, uses60d: 0, uses90d: 0, messageUses: 0, reactionUses: 0, lastUsedAt: null, isFavourite: false, isProtected: false, collectionIDs: ['col-memes'], poorNameReason: 'Looks like an auto-generated filename' },
+              { id: '100000000000000005', name: 'gif_final_v2', animated: true, available: true, managed: false, creatorName: 'sam', imageURL: '/assets/ranks/the-finals/silver-1.png', totalUses: 3, uses30d: 0, uses60d: 0, uses90d: 3, messageUses: 2, reactionUses: 1, lastUsedAt: hoursAgo(960), isFavourite: false, isProtected: false, collectionIDs: [], poorNameReason: 'Contains draft or version suffix' }
+            ],
+            sounds: [
+              { id: '200000000000000001', name: 'Airhorn', volume: 0.85, emojiID: null, emojiName: '📣', available: true, creatorName: 'jonwatso', audioURL: '', totalUses: 57, uses30d: 22, uses60d: 39, uses90d: 51, lastUsedAt: hoursAgo(3), durationSeconds: 2.4, waveformPeaks: [0.2, 0.7, 0.95, 1, 0.88, 0.92, 0.85, 0.78, 0.65, 0.72, 0.8, 0.6, 0.5, 0.42, 0.35, 0.25, 0.18, 0.12], isFavourite: true, isProtected: true, collectionIDs: ['col-classic-sfx'], poorNameReason: null },
+              { id: '200000000000000002', name: 'Bruh', volume: 1.0, emojiID: null, emojiName: '🗿', available: true, creatorName: 'sam', audioURL: '', totalUses: 34, uses30d: 11, uses60d: 23, uses90d: 31, lastUsedAt: hoursAgo(14), durationSeconds: 1.1, waveformPeaks: [0.15, 0.55, 0.9, 1, 0.85, 0.7, 0.62, 0.48, 0.38, 0.28, 0.2, 0.14, 0.1, 0.08, 0.08, 0.08, 0.08, 0.08], isFavourite: false, isProtected: false, collectionIDs: ['col-classic-sfx'], poorNameReason: null },
+              { id: '200000000000000003', name: 'sound_001', volume: 0.65, emojiID: null, emojiName: '🦗', available: true, creatorName: 'alex', audioURL: '', totalUses: 0, uses30d: 0, uses60d: 0, uses90d: 0, lastUsedAt: null, durationSeconds: 3.6, waveformPeaks: [0.1, 0.35, 0.4, 0.12, 0.1, 0.38, 0.42, 0.15, 0.1, 0.36, 0.4, 0.14, 0.1, 0.32, 0.38, 0.15, 0.1, 0.08], isFavourite: false, isProtected: false, collectionIDs: [], poorNameReason: 'Looks like an auto-generated filename' }
+            ],
+            vault: [
+              { id: 'v-0001', kind: 'emoji', guildID: '123456789012345678', originalID: '100000000000000099', currentDiscordID: null, name: 'crown_react', previousNames: [], animated: false, volume: null, emojiID: null, emojiName: null, mediaURL: '/assets/ranks/the-finals/gold-1.png', byteCount: 28672, contentHash: 'h-crown', durationSeconds: null, waveformPeaks: null, isFavourite: true, isProtected: false, collectionIDs: ['col-finals'], totalUses: 42, uses30d: 0, lastUsedAt: hoursAgo(320), isDuplicate: false, archivedAt: hoursAgo(72) },
+              { id: 'v-0002', kind: 'emoji', guildID: '123456789012345678', originalID: '100000000000000098', currentDiscordID: null, name: 'party_blob', previousNames: [], animated: true, volume: null, emojiID: null, emojiName: null, mediaURL: '/assets/ranks/the-finals/platinum-2.png', byteCount: 64200, contentHash: 'h-blob', durationSeconds: null, waveformPeaks: null, isFavourite: false, isProtected: false, collectionIDs: ['col-memes'], totalUses: 27, uses30d: 0, lastUsedAt: hoursAgo(500), isDuplicate: false, archivedAt: hoursAgo(120) },
+              { id: 'v-0003', kind: 'emoji', guildID: '123456789012345678', originalID: '100000000000000001', currentDiscordID: '100000000000000001', name: 'swiftbot_tf_ruby', previousNames: [], animated: false, volume: null, emojiID: null, emojiName: null, mediaURL: '/assets/ranks/the-finals/ruby.png', byteCount: 21500, contentHash: 'h-ruby', durationSeconds: null, waveformPeaks: null, isFavourite: true, isProtected: true, collectionIDs: ['col-finals'], totalUses: 214, uses30d: 64, lastUsedAt: hoursAgo(2), isDuplicate: false, archivedAt: hoursAgo(24) },
+              { id: 'v-0004', kind: 'emoji', guildID: '123456789012345678', originalID: '100000000000000002', currentDiscordID: '100000000000000002', name: 'swiftbot_tf_diamond', previousNames: [], animated: false, volume: null, emojiID: null, emojiName: null, mediaURL: '/assets/ranks/the-finals/diamond-1.png', byteCount: 22100, contentHash: 'h-diamond', durationSeconds: null, waveformPeaks: null, isFavourite: true, isProtected: false, collectionIDs: ['col-finals'], totalUses: 138, uses30d: 41, lastUsedAt: hoursAgo(5), isDuplicate: false, archivedAt: hoursAgo(24) },
+              { id: 'v-0005', kind: 'emoji', guildID: '123456789012345678', originalID: '100000000000000003', currentDiscordID: '100000000000000003', name: 'party_parrot', previousNames: [], animated: true, volume: null, emojiID: null, emojiName: null, mediaURL: '/assets/ranks/the-finals/platinum-1.png', byteCount: 54000, contentHash: 'h-parrot', durationSeconds: null, waveformPeaks: null, isFavourite: false, isProtected: false, collectionIDs: ['col-memes'], totalUses: 89, uses30d: 19, lastUsedAt: hoursAgo(18), isDuplicate: false, archivedAt: hoursAgo(24) },
+              { id: 'v-0006', kind: 'sound', guildID: '123456789012345678', originalID: '200000000000000099', currentDiscordID: null, name: 'Xmas Bells', previousNames: [], animated: false, volume: 0.8, emojiID: null, emojiName: '🔔', mediaURL: '', byteCount: 61440, contentHash: 'h-xmas', durationSeconds: 2.8, waveformPeaks: [0.3, 0.8, 0.95, 0.7, 0.5, 0.85, 0.9, 0.65, 0.45, 0.75, 0.6, 0.4, 0.3, 0.25, 0.2, 0.15, 0.12, 0.1], isFavourite: false, isProtected: false, collectionIDs: ['col-seasonal'], totalUses: 19, uses30d: 0, lastUsedAt: hoursAgo(600), isDuplicate: false, archivedAt: hoursAgo(240) },
+              { id: 'v-0007', kind: 'sound', guildID: '123456789012345678', originalID: '200000000000000001', currentDiscordID: '200000000000000001', name: 'Airhorn', previousNames: [], animated: false, volume: 0.85, emojiID: null, emojiName: '📣', mediaURL: '', byteCount: 49200, contentHash: 'h-airhorn', durationSeconds: 2.4, waveformPeaks: [0.2, 0.7, 0.95, 1, 0.88, 0.92, 0.85, 0.78, 0.65, 0.72, 0.8, 0.6, 0.5, 0.42, 0.35, 0.25, 0.18, 0.12], isFavourite: true, isProtected: true, collectionIDs: ['col-classic-sfx'], totalUses: 57, uses30d: 22, lastUsedAt: hoursAgo(3), isDuplicate: false, archivedAt: hoursAgo(24) }
+            ]
+          };
+        }
+        const store = globalThis.__previewExpressions;
+        const activeEmojiIDs = new Set(store.emojis.map(e => e.id));
+        const activeSoundIDs = new Set(store.sounds.map(s => s.id));
+        const vaultedByEmoji = new Map(store.vault.filter(v => v.kind === 'emoji').map(v => [v.currentDiscordID || v.originalID, v]));
+        const vaultedBySound = new Map(store.vault.filter(v => v.kind === 'sound').map(v => [v.currentDiscordID || v.originalID, v]));
+
+        const emojis = store.emojis.map(e => {
+          const v = vaultedByEmoji.get(e.id);
+          const dKey = `emoji:${e.id}:${e.name.toLowerCase()}`;
+          return { ...e, isBackedUp: !!v, vaultID: v?.id || null, poorNameReason: store.dismissedRenames.has(dKey) ? null : e.poorNameReason };
+        });
+        const sounds = store.sounds.map(s => {
+          const v = vaultedBySound.get(s.id);
+          const dKey = `sound:${s.id}:${s.name.toLowerCase()}`;
+          return { ...s, isBackedUp: !!v, vaultID: v?.id || null, poorNameReason: store.dismissedRenames.has(dKey) ? null : s.poorNameReason };
+        });
+        const vault = store.vault.map(v => ({
+          ...v,
+          isOnServer: v.kind === 'emoji' ? activeEmojiIDs.has(v.currentDiscordID || v.originalID) : activeSoundIDs.has(v.currentDiscordID || v.originalID)
+        }));
+
+        const staticUsed = emojis.filter(e => !e.animated && !e.managed).length;
+        const animatedUsed = emojis.filter(e => e.animated && !e.managed).length;
+        const emojiInsights = [];
+        const unclearEmoji = emojis.filter(e => e.poorNameReason).length;
+        const unusedEmoji = emojis.filter(e => !e.isProtected && e.uses30d === 0).length;
+        const unbackedEmoji = emojis.filter(e => !e.isBackedUp).length;
+        const popVaultEmoji = vault.filter(v => v.kind === 'emoji' && !v.isOnServer && v.totalUses >= 10).length;
+        if (unclearEmoji) emojiInsights.push({ id: 'unclear_names', kind: 'unclear_names', title: `${unclearEmoji} emojis with unclear names`, detail: 'Auto-generated filenames or draft suffixes can be renamed cleanly.', count: unclearEmoji, actionLabel: 'Review renames', actionType: 'review_renames' });
+        if (unusedEmoji) emojiInsights.push({ id: 'unused', kind: 'unused', title: `${unusedEmoji} unused in the last 30 days`, detail: 'Move unused emojis to your Vault to keep server slots free.', count: unusedEmoji, actionLabel: 'Find unused', actionType: 'filter_unused' });
+        if (unbackedEmoji) emojiInsights.push({ id: 'unbacked', kind: 'unbacked', title: `${unbackedEmoji} not yet backed up`, detail: 'Back up active emojis to your Vault so they can be rotated safely.', count: unbackedEmoji, actionLabel: 'Backup all', actionType: 'sync_vault' });
+        if (popVaultEmoji) emojiInsights.push({ id: 'restore_popular', kind: 'restore_popular', title: `${popVaultEmoji} popular archived emojis`, detail: 'Previously popular emojis in your Vault are ready to rotate back in.', count: popVaultEmoji, actionLabel: 'Open Vault', actionType: 'open_vault' });
+
+        const soundInsights = [];
+        const unclearSound = sounds.filter(s => s.poorNameReason).length;
+        const unusedSound = sounds.filter(s => !s.isProtected && s.uses30d === 0).length;
+        const unbackedSound = sounds.filter(s => !s.isBackedUp).length;
+        if (unclearSound) soundInsights.push({ id: 'unclear_names', kind: 'unclear_names', title: `${unclearSound} sound with unclear name`, detail: 'Auto-generated clip names can be renamed cleanly.', count: unclearSound, actionLabel: 'Review renames', actionType: 'review_renames' });
+        if (unusedSound) soundInsights.push({ id: 'unused', kind: 'unused', title: `${unusedSound} unused in the last 30 days`, detail: 'Archive unused soundboard clips to free slots.', count: unusedSound, actionLabel: 'Find unused', actionType: 'filter_unused' });
+        if (unbackedSound) soundInsights.push({ id: 'unbacked', kind: 'unbacked', title: `${unbackedSound} not yet backed up`, detail: 'Back up active sounds to your Vault.', count: unbackedSound, actionLabel: 'Backup all', actionType: 'sync_vault' });
+
+        return sendJSON(res, {
+          servers: [
+            { id: '123456789012345678', name: 'Preview server' },
+            { id: '234567890123456789', name: 'Second server' }
+          ],
+          selectedGuildID: guildID,
+          emojiCapacity: { staticUsed, staticLimit: 50, animatedUsed, animatedLimit: 50 },
+          soundboardCapacity: { used: sounds.length, limit: 24 },
+          emojis,
+          sounds,
+          vault,
+          collections: store.collections,
+          emojiInsights,
+          soundInsights,
+          lastSyncedAt: store.lastSyncedAt,
+          aiAvailable: true,
+          aiProviderLabel: 'Apple Intelligence (On-Device)',
+          isFailoverManagedNode: false,
+          error: null
+        });
+      }
+      case '/api/expressions/download': {
+        res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Disposition': 'attachment; filename="expression-preview.png"' });
+        return res.end('preview-binary');
       }
       case '/api/media': {
         const game = query.get ? query.get('game') : query.game;
@@ -743,6 +852,8 @@ async function handleAPI(req, res, pathname, query) {
         const player = players.find((p) => p.id === body.playerID);
         if (player) player.isEnabled = !!body.enabled;
       } else if (body.action === 'installRankEmojis') {
+        const installedSet = gametracker._installedEmojiServers || (gametracker._installedEmojiServers = new Set(['123456789012345678']));
+        if (body.emojiGuildID) installedSet.add(body.emojiGuildID);
         gametracker.rankEmojiStatus = 'Preview only: 6 rank badges ready. No Discord server was changed.';
       } else if (body.action === 'updateStyle') {
         gametracker.announcementStyle = { ...body.style };
@@ -795,8 +906,40 @@ async function handleAPI(req, res, pathname, query) {
           console.log('[automation upsert]', JSON.stringify(r, null, 2));
           break;
         }
-        case '/api/automations/validate':
+        case '/api/automations/validate': {
+          const r = body.rule || body;
+          const trig = r?.trigger?.kind || '';
+          const steps = Array.isArray(r?.steps) ? r.steps : [];
+          if (!String(r?.name || '').trim()) return sendJSON(res, { error: 'validation_failed', message: 'Rule name cannot be empty' });
+          if (!steps.length) return sendJSON(res, { error: 'validation_failed', message: 'Add at least one step' });
+          for (const st of steps) {
+            if (st.kind === 'sendMessage') {
+              const target = st.sendTarget || 'replyToTrigger';
+              if (target === 'replyToTrigger' && !['messageCreated', 'reactionAdded', 'slashCommand'].includes(trig)) {
+                return sendJSON(res, { error: 'validation_failed', message: 'Reply can only be used with message, reaction, or slash command triggers' });
+              }
+              if (target === 'specificChannel' && !String(st.channelId || '').trim()) {
+                return sendJSON(res, { error: 'validation_failed', message: 'Choose a destination channel' });
+              }
+              if (['schedule', 'scheduledEvent'].includes(trig) && target !== 'specificChannel') {
+                return sendJSON(res, { error: 'validation_failed', message: 'Scheduled messages need a specific destination channel' });
+              }
+              const hasContent = Boolean(String(st.content || '').trim());
+              const hasAI = Boolean(String(st.aiPrompt || '').trim());
+              const hasEmbed = Boolean(st.embed && (String(st.embed.title || '').trim() || String(st.embed.description || '').trim()));
+              if (!hasContent && !hasAI && !hasEmbed) {
+                return sendJSON(res, { error: 'validation_failed', message: 'Send Message requires message text, an AI prompt, or an embed' });
+              }
+            }
+            if (st.kind === 'modifyMessage' && !['messageCreated', 'reactionAdded'].includes(trig)) {
+              return sendJSON(res, { error: 'validation_failed', message: 'Message actions require a message or reaction trigger' });
+            }
+            if (st.kind === 'aiTransform' && !String(st.aiPrompt || '').trim()) {
+              return sendJSON(res, { error: 'validation_failed', message: 'AI Transform requires a prompt' });
+            }
+          }
           return sendJSON(res, { ok: true, issues: [] });
+        }
         case '/api/automations/simulate': {
           // A rough stand-in: the real trace comes from AutomationService.
           const r = body.rule;
@@ -897,6 +1040,235 @@ async function handleAPI(req, res, pathname, query) {
       if (process.env.PAIR_OK) return sendJSON(res, { joinURL: 'swiftmesh://join?b=preview' });
       return sendJSON(res, { error: 'reauth_required', message: 'For security, sign out and back in to pair a Mac. You signed in more than 15 minutes ago.' }, 401);
     }
+    if (pathname === '/api/expressions/analyze-names') {
+      const store = globalThis.__previewExpressions;
+      const kind = body.kind === 'sound' ? 'sound' : 'emoji';
+      const suggestions = [];
+      if (kind === 'emoji') {
+        for (const e of (store?.emojis || [])) {
+          const dKey = `emoji:${e.id}:${e.name.toLowerCase()}`;
+          if (!e.poorNameReason || store.dismissedRenames.has(dKey)) continue;
+          const picks = e.name.includes('2026') ? ['bronze_shield', 'rank_bronze', 'side_eye'] : ['silver_spin', 'celebration_dance', 'sparkle_gif'];
+          suggestions.push({ targetID: e.id, kind: 'emoji', currentName: e.name, suggestedNames: picks, reason: e.poorNameReason, source: 'apple_intelligence', contentHash: '' });
+        }
+      } else {
+        for (const s of (store?.sounds || [])) {
+          const dKey = `sound:${s.id}:${s.name.toLowerCase()}`;
+          if (!s.poorNameReason || store.dismissedRenames.has(dKey)) continue;
+          suggestions.push({ targetID: s.id, kind: 'sound', currentName: s.name, suggestedNames: ['Cricket Chirp', 'Awkward Silence', 'Night Crickets'], reason: s.poorNameReason, source: 'apple_intelligence', contentHash: '' });
+        }
+      }
+      return sendJSON(res, { suggestions, aiAvailable: true, aiProviderLabel: 'Apple Intelligence (On-Device)' });
+    }
+    if (pathname === '/api/expressions/action') {
+      const store = globalThis.__previewExpressions;
+      if (!store) return sendJSON(res, { error: 'Not loaded.' }, 400);
+      const findLive = (kind, id) => (kind === 'sound' ? store.sounds : store.emojis).find(x => x.id === id);
+      if (body.action === 'renameEmoji') {
+        const item = store.emojis.find(e => e.id === body.id);
+        if (!item) return sendJSON(res, { error: 'Emoji not found.' }, 404);
+        item.name = String(body.name || item.name).trim();
+        item.poorNameReason = null;
+      } else if (body.action === 'deleteEmoji') {
+        store.emojis = store.emojis.filter(e => e.id !== body.id);
+        const v = store.vault.find(x => x.kind === 'emoji' && (x.currentDiscordID === body.id || x.originalID === body.id));
+        if (v) v.currentDiscordID = null;
+      } else if (body.action === 'updateSound') {
+        const item = store.sounds.find(s => s.id === body.id);
+        if (!item) return sendJSON(res, { error: 'Sound not found.' }, 404);
+        if (body.name) { item.name = String(body.name).trim(); item.poorNameReason = null; }
+        if (typeof body.volume === 'number') item.volume = Math.min(1, Math.max(0, body.volume));
+      } else if (body.action === 'deleteSound') {
+        store.sounds = store.sounds.filter(s => s.id !== body.id);
+        const v = store.vault.find(x => x.kind === 'sound' && (x.currentDiscordID === body.id || x.originalID === body.id));
+        if (v) v.currentDiscordID = null;
+      } else if (body.action === 'backupEmoji' || body.action === 'archiveEmoji') {
+        const item = store.emojis.find(e => e.id === body.id);
+        if (!item) return sendJSON(res, { error: 'Emoji not found.' }, 404);
+        let existing = store.vault.find(v => v.kind === 'emoji' && (v.currentDiscordID === item.id || v.originalID === item.id));
+        if (!existing) {
+          existing = {
+            id: `v-${Date.now()}`, kind: 'emoji', guildID: body.guildID, originalID: item.id, currentDiscordID: item.id,
+            name: item.name, previousNames: [], animated: item.animated, volume: null, emojiID: null, emojiName: null,
+            mediaURL: item.imageURL, byteCount: 24576, contentHash: `h-${item.id}`, isFavourite: item.isFavourite, isProtected: item.isProtected,
+            collectionIDs: item.collectionIDs || [], totalUses: item.totalUses, uses30d: item.uses30d, lastUsedAt: item.lastUsedAt, isDuplicate: false, archivedAt: new Date().toISOString()
+          };
+          store.vault.unshift(existing);
+        }
+        if (body.action === 'archiveEmoji') {
+          store.emojis = store.emojis.filter(e => e.id !== item.id);
+          existing.currentDiscordID = null;
+        }
+      } else if (body.action === 'backupSound' || body.action === 'archiveSound') {
+        const item = store.sounds.find(s => s.id === body.id);
+        if (!item) return sendJSON(res, { error: 'Sound not found.' }, 404);
+        let existing = store.vault.find(v => v.kind === 'sound' && (v.currentDiscordID === item.id || v.originalID === item.id));
+        if (!existing) {
+          existing = {
+            id: `v-${Date.now()}`, kind: 'sound', guildID: body.guildID, originalID: item.id, currentDiscordID: item.id,
+            name: item.name, previousNames: [], animated: false, volume: item.volume, emojiID: item.emojiID, emojiName: item.emojiName,
+            mediaURL: item.audioURL || '', byteCount: 48128, contentHash: `h-${item.id}`, durationSeconds: item.durationSeconds, waveformPeaks: item.waveformPeaks,
+            isFavourite: item.isFavourite, isProtected: item.isProtected, collectionIDs: item.collectionIDs || [], totalUses: item.totalUses, uses30d: item.uses30d, lastUsedAt: item.lastUsedAt, isDuplicate: false, archivedAt: new Date().toISOString()
+          };
+          store.vault.unshift(existing);
+        }
+        if (body.action === 'archiveSound') {
+          store.sounds = store.sounds.filter(s => s.id !== item.id);
+          existing.currentDiscordID = null;
+        }
+      } else if (body.action === 'restoreVaultItem') {
+        const item = store.vault.find(v => v.id === body.id);
+        if (!item) return sendJSON(res, { error: 'Vault item not found.' }, 404);
+        const newID = String(Date.now());
+        item.currentDiscordID = newID;
+        if (item.kind === 'emoji') {
+          store.emojis.unshift({
+            id: newID, name: item.name, animated: item.animated, available: true, managed: false,
+            creatorName: 'SwiftBot', imageURL: item.mediaURL, totalUses: item.totalUses || 0, uses30d: item.uses30d || 0, uses60d: 0, uses90d: 0,
+            messageUses: item.totalUses || 0, reactionUses: 0, lastUsedAt: item.lastUsedAt, isFavourite: item.isFavourite, isProtected: item.isProtected, collectionIDs: item.collectionIDs || [], poorNameReason: null
+          });
+        } else {
+          store.sounds.unshift({
+            id: newID, name: item.name, volume: item.volume ?? 1, emojiID: item.emojiID, emojiName: item.emojiName,
+            available: true, creatorName: 'SwiftBot', audioURL: item.mediaURL || '', totalUses: item.totalUses || 0, uses30d: item.uses30d || 0, uses60d: 0, uses90d: 0,
+            lastUsedAt: item.lastUsedAt, durationSeconds: item.durationSeconds, waveformPeaks: item.waveformPeaks, isFavourite: item.isFavourite, isProtected: item.isProtected, collectionIDs: item.collectionIDs || [], poorNameReason: null
+          });
+        }
+      } else if (body.action === 'swapExpressions') {
+        const kind = body.kind === 'sound' ? 'sound' : 'emoji';
+        const outgoing = findLive(kind, body.outgoingID);
+        const incoming = store.vault.find(v => v.id === body.targetVaultID && v.kind === kind);
+        if (!outgoing || !incoming) return sendJSON(res, { error: 'Select both an active expression and a Vault expression.' }, 400);
+        if (kind === 'emoji' && outgoing.animated !== incoming.animated) return sendJSON(res, { error: 'Static and animated emojis use separate Discord slot pools.' }, 409);
+        let outVault = store.vault.find(v => v.kind === kind && (v.currentDiscordID === outgoing.id || v.originalID === outgoing.id));
+        if (!outVault) {
+          outVault = {
+            id: `v-${Date.now()}-out`, kind, guildID: body.guildID, originalID: outgoing.id, currentDiscordID: null,
+            name: outgoing.name, previousNames: [], animated: !!outgoing.animated, volume: outgoing.volume ?? null, emojiID: outgoing.emojiID ?? null, emojiName: outgoing.emojiName ?? null,
+            mediaURL: outgoing.imageURL || outgoing.audioURL || '', byteCount: 24576, contentHash: `h-${outgoing.id}`, durationSeconds: outgoing.durationSeconds ?? null, waveformPeaks: outgoing.waveformPeaks ?? null,
+            isFavourite: !!outgoing.isFavourite, isProtected: !!outgoing.isProtected, collectionIDs: outgoing.collectionIDs || [], totalUses: outgoing.totalUses || 0, uses30d: outgoing.uses30d || 0, lastUsedAt: outgoing.lastUsedAt, isDuplicate: false, archivedAt: new Date().toISOString()
+          };
+          store.vault.unshift(outVault);
+        } else {
+          outVault.currentDiscordID = null;
+        }
+        const newID = String(Date.now() + 1);
+        incoming.currentDiscordID = newID;
+        if (kind === 'emoji') {
+          store.emojis = store.emojis.filter(e => e.id !== outgoing.id);
+          store.emojis.unshift({
+            id: newID, name: incoming.name, animated: incoming.animated, available: true, managed: false,
+            creatorName: 'SwiftBot', imageURL: incoming.mediaURL, totalUses: incoming.totalUses || 0, uses30d: incoming.uses30d || 0, uses60d: 0, uses90d: 0,
+            messageUses: incoming.totalUses || 0, reactionUses: 0, lastUsedAt: incoming.lastUsedAt, isFavourite: incoming.isFavourite, isProtected: incoming.isProtected, collectionIDs: incoming.collectionIDs || [], poorNameReason: null
+          });
+        } else {
+          store.sounds = store.sounds.filter(s => s.id !== outgoing.id);
+          store.sounds.unshift({
+            id: newID, name: incoming.name, volume: incoming.volume ?? 1, emojiID: incoming.emojiID, emojiName: incoming.emojiName,
+            available: true, creatorName: 'SwiftBot', audioURL: incoming.mediaURL || '', totalUses: incoming.totalUses || 0, uses30d: incoming.uses30d || 0, uses60d: 0, uses90d: 0,
+            lastUsedAt: incoming.lastUsedAt, durationSeconds: incoming.durationSeconds, waveformPeaks: incoming.waveformPeaks, isFavourite: incoming.isFavourite, isProtected: incoming.isProtected, collectionIDs: incoming.collectionIDs || [], poorNameReason: null
+          });
+        }
+      } else if (body.action === 'deleteVaultItem') {
+        store.vault = store.vault.filter(v => v.id !== body.id);
+      } else if (body.action === 'renameVaultItem') {
+        const v = store.vault.find(x => x.id === body.id);
+        if (v && body.name) v.name = String(body.name).trim();
+      } else if (body.action === 'toggleFavourite') {
+        const v = store.vault.find(x => x.id === body.id || x.currentDiscordID === body.id || x.originalID === body.id);
+        if (v) v.isFavourite = !!body.boolValue;
+        const live = findLive(body.kind, body.id);
+        if (live) live.isFavourite = !!body.boolValue;
+      } else if (body.action === 'toggleProtected') {
+        const v = store.vault.find(x => x.id === body.id || x.currentDiscordID === body.id || x.originalID === body.id);
+        if (v) v.isProtected = !!body.boolValue;
+        const live = findLive(body.kind, body.id);
+        if (live) live.isProtected = !!body.boolValue;
+      } else if (body.action === 'createCollection') {
+        const name = String(body.name || '').trim();
+        if (!name) return sendJSON(res, { error: 'Enter a collection name.' }, 400);
+        store.collections.push({ id: `col-${Date.now()}`, name, kind: body.kind || null, createdAt: new Date().toISOString() });
+      } else if (body.action === 'deleteCollection') {
+        store.collections = store.collections.filter(c => c.id !== body.id);
+        [...store.emojis, ...store.sounds, ...store.vault].forEach(item => {
+          item.collectionIDs = (item.collectionIDs || []).filter(cid => cid !== body.id);
+        });
+      } else if (body.action === 'setItemCollections') {
+        const ids = Array.isArray(body.collectionIDs) ? body.collectionIDs : [];
+        const v = store.vault.find(x => x.id === body.id || x.currentDiscordID === body.id || x.originalID === body.id);
+        if (v) v.collectionIDs = ids;
+        const live = findLive(body.kind, body.id);
+        if (live) live.collectionIDs = ids;
+      } else if (body.action === 'dismissNameSuggestion') {
+        store.dismissedRenames.add(body.id);
+      } else if (body.action === 'importSoundToVault') {
+        const name = String(body.name || '').trim();
+        if (name.length < 2) return sendJSON(res, { error: 'Sound name must be 2–32 characters.' }, 400);
+        store.vault.unshift({
+          id: `v-import-${Date.now()}`, kind: 'sound', guildID: body.guildID, originalID: `import-${Date.now()}`, currentDiscordID: null,
+          name, previousNames: [], animated: false, volume: Number(body.volume ?? 1), emojiID: null, emojiName: body.emojiName || '🔊',
+          mediaURL: '', byteCount: Math.round((body.audioBase64 || '').length * 0.75) || 32768, contentHash: `h-imp-${Date.now()}`,
+          durationSeconds: 1.8, waveformPeaks: [0.2, 0.5, 0.8, 1, 0.75, 0.6, 0.85, 0.9, 0.55, 0.4, 0.3, 0.2, 0.15, 0.1, 0.1, 0.1, 0.1, 0.08],
+          isFavourite: false, isProtected: false, collectionIDs: [], totalUses: 0, uses30d: 0, lastUsedAt: null, isDuplicate: false, archivedAt: new Date().toISOString()
+        });
+      } else if (body.action === 'bulkAction') {
+        const ids = Array.isArray(body.itemIDs) ? body.itemIDs : [];
+        const kind = body.kind === 'sound' ? 'sound' : 'emoji';
+        if (body.id === 'archive') {
+          for (const id of ids) {
+            const item = findLive(kind, id);
+            if (!item) continue;
+            let v = store.vault.find(x => x.kind === kind && (x.currentDiscordID === id || x.originalID === id));
+            if (!v) {
+              store.vault.unshift({ id: `v-b-${id}`, kind, guildID: body.guildID, originalID: id, currentDiscordID: null, name: item.name, previousNames: [], animated: !!item.animated, volume: item.volume ?? null, emojiID: item.emojiID ?? null, emojiName: item.emojiName ?? null, mediaURL: item.imageURL || item.audioURL || '', byteCount: 24576, contentHash: `h-${id}`, isFavourite: !!item.isFavourite, isProtected: !!item.isProtected, collectionIDs: item.collectionIDs || [], totalUses: item.totalUses || 0, uses30d: item.uses30d || 0, lastUsedAt: item.lastUsedAt, isDuplicate: false, archivedAt: new Date().toISOString() });
+            } else { v.currentDiscordID = null; }
+            if (kind === 'emoji') store.emojis = store.emojis.filter(e => e.id !== id);
+            else store.sounds = store.sounds.filter(s => s.id !== id);
+          }
+        } else if (body.id === 'backup') {
+          for (const id of ids) {
+            const item = findLive(kind, id);
+            if (!item || store.vault.some(x => x.kind === kind && (x.currentDiscordID === id || x.originalID === id))) continue;
+            store.vault.unshift({ id: `v-b-${id}`, kind, guildID: body.guildID, originalID: id, currentDiscordID: id, name: item.name, previousNames: [], animated: !!item.animated, volume: item.volume ?? null, emojiID: item.emojiID ?? null, emojiName: item.emojiName ?? null, mediaURL: item.imageURL || item.audioURL || '', byteCount: 24576, contentHash: `h-${id}`, isFavourite: !!item.isFavourite, isProtected: !!item.isProtected, collectionIDs: item.collectionIDs || [], totalUses: item.totalUses || 0, uses30d: item.uses30d || 0, lastUsedAt: item.lastUsedAt, isDuplicate: false, archivedAt: new Date().toISOString() });
+          }
+        } else if (body.id === 'addToCollection') {
+          const cols = Array.isArray(body.collectionIDs) ? body.collectionIDs : [];
+          for (const id of ids) {
+            const live = findLive(kind, id);
+            if (live) live.collectionIDs = [...new Set([...(live.collectionIDs || []), ...cols])];
+            const v = store.vault.find(x => x.id === id || x.currentDiscordID === id || x.originalID === id);
+            if (v) v.collectionIDs = [...new Set([...(v.collectionIDs || []), ...cols])];
+          }
+        } else if (body.id === 'deleteVault') {
+          store.vault = store.vault.filter(v => !ids.includes(v.id));
+        }
+      } else if (body.action === 'syncVault') {
+        for (const item of store.emojis) {
+          if (!item.managed && !store.vault.some(v => v.kind === 'emoji' && (v.currentDiscordID === item.id || v.originalID === item.id))) {
+            store.vault.unshift({
+              id: `v-e-${item.id}`, kind: 'emoji', guildID: body.guildID, originalID: item.id, currentDiscordID: item.id,
+              name: item.name, previousNames: [], animated: item.animated, volume: null, emojiID: null, emojiName: null,
+              mediaURL: item.imageURL, byteCount: 24576, contentHash: `h-${item.id}`, isFavourite: item.isFavourite, isProtected: item.isProtected,
+              collectionIDs: item.collectionIDs || [], totalUses: item.totalUses, uses30d: item.uses30d, lastUsedAt: item.lastUsedAt, isDuplicate: false, archivedAt: new Date().toISOString()
+            });
+          }
+        }
+        for (const item of store.sounds) {
+          if (!store.vault.some(v => v.kind === 'sound' && (v.currentDiscordID === item.id || v.originalID === item.id))) {
+            store.vault.unshift({
+              id: `v-s-${item.id}`, kind: 'sound', guildID: body.guildID, originalID: item.id, currentDiscordID: item.id,
+              name: item.name, previousNames: [], animated: false, volume: item.volume, emojiID: item.emojiID, emojiName: item.emojiName,
+              mediaURL: item.audioURL || '', byteCount: 48128, contentHash: `h-${item.id}`, durationSeconds: item.durationSeconds, waveformPeaks: item.waveformPeaks,
+              isFavourite: item.isFavourite, isProtected: item.isProtected, collectionIDs: item.collectionIDs || [], totalUses: item.totalUses, uses30d: item.uses30d, lastUsedAt: item.lastUsedAt, isDuplicate: false, archivedAt: new Date().toISOString()
+            });
+          }
+        }
+        store.lastSyncedAt = new Date().toISOString();
+      } else {
+        return sendJSON(res, { error: 'Unknown action.' }, 400);
+      }
+      return sendJSON(res, { ok: true });
+    }
     if (pathname === '/api/swiftmesh/action') {
       const mesh = swiftMeshFixture();
       switch (body.action) {
@@ -917,6 +1289,13 @@ async function handleAPI(req, res, pathname, query) {
         case 'setIcon':
           if (body.icon) meshState.icons[body.node] = body.icon; else delete meshState.icons[body.node];
           console.log(`[swiftmesh] icon ${body.node} → ${body.icon || 'auto'}`);
+          break;
+        case 'setRuruUnreachablePolicy':
+          if (mesh.configuredMode !== 'Leader')
+            return sendJSON(res, { error: 'Only the configured Primary can change the Ruru unreachable policy.' }, 409);
+          if (!['pauseOnLeaseExpiry', 'stayPrimary'].includes(body.ruruUnreachablePolicy))
+            return sendJSON(res, { error: 'Unknown Ruru unreachable policy.' }, 400);
+          meshState.ruruUnreachablePolicy = body.ruruUnreachablePolicy;
           break;
         case 'ruruPair':
           // Same shape check as RuruPairingInvite: `host code`.
@@ -1086,6 +1465,12 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(200, { 'Content-Type': 'application/json' });
     return res.end('{"ok":true}');
   }
+  if (pathname === '/auth/passkeys/list') {
+    return sendJSON(res, { credentials: [{ id: 'preview-pk-1', name: 'Preview Mac Touch ID', createdAt: new Date(Date.now() - 14 * 86400000).toISOString() }] });
+  }
+  if (pathname === '/auth/passkeys/remove' && req.method === 'POST') {
+    return sendJSON(res, { ok: true });
+  }
   if (pathname === '/auth/discord/login') {
     signedIn = true;
     signedInAs = new URLSearchParams(req.url.split('?')[1] || '').get('as') === 'member' ? 'member' : 'admin';
@@ -1127,6 +1512,18 @@ const server = http.createServer(async (req, res) => {
       runtimeState: status.runtimeState, botUsername: status.botUsername,
       generatedAt: new Date().toISOString(), isFailoverManagedNode: status.isFailoverManagedNode
     });
+  }
+  // The gallery lives outside Resources/admin and uses the shipped dialog markup.
+  if (pathname === '/components') {
+    const shell = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+    const gallery = fs.readFileSync(path.join(__dirname, 'components.html'), 'utf8');
+    const styleLinks = shell.match(/<link rel="stylesheet"[^>]+>/g).join('\n');
+    const dialogs = shell.slice(shell.indexOf('<div id="modalOverlay"'), shell.indexOf('<!-- Every setMessage'));
+    const icons = [...shell.matchAll(/<button[^>]+class="nav-link[^"]*" data-view="([^"]+)"[^>]*>[\s\S]*?<span class="nav-icon">([\s\S]*?)<\/span>[\s\S]*?<span class="nav-text">([^<]*)<\/span>/g)]
+      .map(([, view, glyph, label]) => `<span class="ub-item-icon" title="${label}" data-feature="${view}">${glyph}</span>`).join('');
+    res.writeHead(200, { 'Content-Type': MIME['.html'], 'Cache-Control': 'no-store' });
+    return res.end(gallery.replace('<!-- production-styles -->', styleLinks)
+      .replace('<!-- production-dialogs -->', dialogs).replace('<!-- navigation-icons -->', icons));
   }
   const browserIndex = pathname === '/' || pathname === '/index.html';
   const relative = browserIndex ? (previewNodeStatus().isFailoverManagedNode ? '/standby.html' : '/index.html') : pathname;

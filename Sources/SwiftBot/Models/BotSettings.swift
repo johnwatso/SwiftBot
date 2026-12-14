@@ -348,6 +348,8 @@ struct BotSettings: Codable, Hashable {
     var clusterAutomaticHandbackEnabled: Bool = true
     /// 0 uses a 60-second stability window; positive values extend that window.
     var clusterAutoReclaimAfterHours: Int = 0
+    /// What the active Primary should do if Ruru becomes unreachable past the local lease deadline.
+    var clusterRuruUnreachablePolicy: RuruUnreachablePolicy = .pauseOnLeaseExpiry
     /// Persisted "last Handover Test" outcome shown in the SwiftMesh GUI tile.
     /// nil = never run on this node.
     var clusterLastHandoverTestAt: Date?
@@ -449,6 +451,7 @@ struct BotSettings: Codable, Hashable {
         case clusterOffloadWikiLookups
         case clusterAutomaticHandbackEnabled
         case clusterAutoReclaimAfterHours
+        case clusterRuruUnreachablePolicy
         case clusterLastHandoverTestAt
         case clusterLastHandoverTestOK
         case clusterNodeIconOverrides
@@ -512,6 +515,7 @@ struct BotSettings: Codable, Hashable {
         // saved a non-zero value keep theirs — decodeIfPresent handles that.
         clusterAutomaticHandbackEnabled = try container.decodeIfPresent(Bool.self, forKey: .clusterAutomaticHandbackEnabled) ?? true
         clusterAutoReclaimAfterHours = try container.decodeIfPresent(Int.self, forKey: .clusterAutoReclaimAfterHours) ?? 0
+        clusterRuruUnreachablePolicy = try container.decodeIfPresent(RuruUnreachablePolicy.self, forKey: .clusterRuruUnreachablePolicy) ?? .pauseOnLeaseExpiry
         clusterLastHandoverTestAt = try container.decodeIfPresent(Date.self, forKey: .clusterLastHandoverTestAt)
         clusterLastHandoverTestOK = try container.decodeIfPresent(Bool.self, forKey: .clusterLastHandoverTestOK) ?? false
         clusterNodeIconOverrides = try container.decodeIfPresent([String: String].self, forKey: .clusterNodeIconOverrides) ?? [:]
@@ -572,6 +576,7 @@ struct BotSettings: Codable, Hashable {
         try container.encode(clusterOffloadWikiLookups, forKey: .clusterOffloadWikiLookups)
         try container.encode(clusterAutomaticHandbackEnabled, forKey: .clusterAutomaticHandbackEnabled)
         try container.encode(clusterAutoReclaimAfterHours, forKey: .clusterAutoReclaimAfterHours)
+        try container.encode(clusterRuruUnreachablePolicy, forKey: .clusterRuruUnreachablePolicy)
         try container.encodeIfPresent(clusterLastHandoverTestAt, forKey: .clusterLastHandoverTestAt)
         try container.encode(clusterLastHandoverTestOK, forKey: .clusterLastHandoverTestOK)
         try container.encode(clusterNodeIconOverrides, forKey: .clusterNodeIconOverrides)

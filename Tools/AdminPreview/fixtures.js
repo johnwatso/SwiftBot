@@ -378,7 +378,7 @@ const config = {
   general: {
     autoStart: true, webUIEnabled: true, webUIBaseURL: 'http://127.0.0.1:4179',
     inviteURL: 'https://discord.com/oauth2/authorize?client_id=000000000000000000&permissions=8&scope=bot+applications.commands',
-    appVersion: '1.26.3', appBuild: '2026100109', hostName: 'Preview Mac', osVersion: 'Version 26.1 (Build 25B78)', macModel: 'Mac mini (M1, 2020) · 16 GB memory'
+    appVersion: '1.27.0', appBuild: '2026100212', hostName: 'Preview Mac', osVersion: 'Version 26.1 (Build 25B78)', macModel: 'Mac mini (M1, 2020) · 16 GB memory'
   },
   userTimezones: {
     mappings: { '412378964087275541': 'Pacific/Auckland', '280129381292318720': 'Pacific/Auckland', '512391234123412345': 'Europe/London' },
@@ -607,7 +607,7 @@ const sweepPolicies = [
     { interval: { minutes: 120 } }),
   sweepPolicy('e1e1e1e1-0000-4000-8000-000000000002', 'Weekly voice-chat reset', 't100', 'general',
     [{ id: 'e1e1e1e1-0000-4000-8000-0000000000a2', kind: 'keepLatest', ageHours: 24, keepCount: 20, fromBotsOnly: false }],
-    { daily: { hour: 4 } }, { isEnabled: false, lastRunAt: null, nextRunAt: null })
+    { daily: { hour: 4 } }, { isEnabled: false, lastRunAt: minutesAgo(1500), nextRunAt: null })
 ];
 const sweep = {
   globalPaused: false, state: 'Active', stateTone: 'success', nextRunDescription: 'Next run in 25m',
@@ -668,9 +668,9 @@ const gametrackerStylePreviews = {
 };
 
 const gametracker = {
-  enabled: true, dailyCheckEnabled: true, sessionTrackingEnabled: true, statusText: 'Tracking 3 players', statusTone: 'success',
+  enabled: true, dailyCheckEnabled: true, sessionTrackingEnabled: true, statusText: 'Tracking 4 players', statusTone: 'success',
   configurationIssue: null, checkInProgress: false, scheduleDescription: 'Daily at 9:00 am', lastCheckAt: minutesAgo(300), nextCheckAt: minutesAgo(-1140),
-  enabledPlayerCount: 3, totalPlayerCount: 3,
+  enabledPlayerCount: 4, totalPlayerCount: 4,
   clubRecap: { enabled: true, destinationChannelID: '', weekday: 2, lastPostedAt: minutesAgo(4 * 1440) },
   clubSync: { enabled: true, destinationChannelID: '', includeLeaderboardMembers: true, hasCredential: true, clubName: 'DA BOI5S', lastSyncedAt: minutesAgo(300), lastSyncNote: 'Added maximillian#5331, Peplord3000#5567', syncedPlayerCount: 2, pausedPlayerCount: 0 },
   announcementStyle: { layout: 'card', accent: 'rank', customColor: '#D21F3C', announceOn: ['rankTier', 'rankedScore'], sharedStats: ['damage', 'deaths', 'killDeathRatio', 'kills', 'leaderboardPosition', 'matchesPlayed', 'rankTier', 'rankedScore', 'wins'], showProgress: true, showSeason: true, mentionPlayer: false, rankTitleTemplate: '', sessionTitleTemplate: '', footerText: '' },
@@ -714,16 +714,16 @@ const gametracker = {
 const mediaItem = (i, game) => ({
   id: `m${i}`, nodeName: 'Preview Mac', sourceName: 'Clips', gameName: game, fileName: `${game.replace(/\W/g, '')}-${i}.mp4`,
   relativePath: `Clips/${game}/${i}.mp4`, fileExtension: 'mp4', sizeBytes: 48_000_000 + i * 1_000_000,
-  modifiedAt: minutesAgo([20, 140, 1500, 1620, 4400, 9000][i - 1] ?? i * 90), thumbnailURL: '', streamURL: ''
+  modifiedAt: minutesAgo([20, 140, 1500, 1620, 4400, 9000][i - 1] ?? i * 90), thumbnailURL: '', streamURL: `/api/media/stream?id=m${i}`
 });
 const media = {
   generatedAt: new Date().toISOString(),
-  sources: [{ id: 'clips', nodeName: 'Preview Mac', sourceName: 'Clips', itemCount: 6 }],
+  sources: [{ id: 'clips', nodeName: 'Preview Mac', sourceName: 'Clips', itemCount: 11 }],
   items: [
     ...[1, 2, 3, 4, 5, 6].map(i => mediaItem(i, i % 2 ? 'THE FINALS' : 'Minecraft')),
     ...[[7, 'Apex Legends', 2900], [8, 'Apex Legends', 3100], [9, 'Helldivers 2', 5800], [10, 'Counter-Strike 2', 12000], [11, 'Helldivers 2', 7300]]
       .map(([i, game, mins]) => ({ ...mediaItem(i, game), modifiedAt: minutesAgo(mins) }))
-  ],
+  ].sort((a, b) => new Date(b.modifiedAt).getTime() - new Date(a.modifiedAt).getTime()),
   games: ['Apex Legends', 'Counter-Strike 2', 'Helldivers 2', 'Minecraft', 'THE FINALS'], selectedSourceID: null, selectedDateRange: 'all', selectedGame: null,
   page: 1, pageSize: 24, totalItems: 11, totalPages: 1
 };

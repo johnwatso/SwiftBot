@@ -52,6 +52,7 @@ extension AppModel {
             },
             onRawEvent: { [weak self] name, payload in
                 await self?.recordRewindGatewayEvent(name: name, payload: payload)
+                await self?.expressionUsageStore.recordGatewayEvent(name: name, payload: payload)
             },
             onGuildUpdate: { [weak self] event in
                 await self?.handleGuildUpdate(event)

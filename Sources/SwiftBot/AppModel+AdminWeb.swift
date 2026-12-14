@@ -2328,7 +2328,7 @@ extension AppModel {
                         players: [], history: [], isPollingRuntime: false
                     )
                 }
-                return await MainActor.run { model.adminWebGameTrackerSnapshot() }
+                return await model.adminWebGameTrackerSnapshot()
             },
             gameTrackerCheckRunner: { [weak self] in
                 guard let model = self else { return false }
@@ -2546,6 +2546,26 @@ extension AppModel {
             runSwiftMeshAction: { [weak self] action in
                 guard let model = self else { return "unavailable" }
                 return await model.runAdminWebSwiftMeshAction(action)
+            },
+            expressionsProvider: { [weak self] guildID in
+                guard let model = self else { return nil }
+                return await model.adminWebExpressionsSnapshot(guildID: guildID)
+            },
+            runExpressionsAction: { [weak self] action in
+                guard let model = self else { return "Unavailable." }
+                return await model.runAdminWebExpressionsAction(action)
+            },
+            expressionVaultMediaProvider: { [weak self] id in
+                guard let model = self else { return nil }
+                return await model.expressionVaultStore.mediaData(for: id)
+            },
+            expressionDownloadProvider: { [weak self] kind, id, guildID in
+                guard let model = self else { return nil }
+                return await model.downloadAdminWebExpressionAsset(kind: kind, id: id, guildID: guildID)
+            },
+            expressionAnalyzeNamesProvider: { [weak self] request in
+                guard let model = self else { return nil }
+                return await model.analyzeAdminWebExpressionNames(request)
             },
             swiftMinerWebhookHandler: { [weak self] headers, body in
                 guard let model = self else {
@@ -3844,7 +3864,7 @@ extension AppModel {
 
 extension AppModel {
     @MainActor
-    func adminWebGameTrackerSnapshot() -> AdminWebGameTrackerPayload {
+    func adminWebGameTrackerSnapshot() async -> AdminWebGameTrackerPayload {
         let tracking = settings.gameTracking
         let issue = tracking.configurationIssue(connections: settings.gameProviders)
         let mode = runtimeClusterMode
@@ -3940,6 +3960,27 @@ extension AppModel {
             tone = "green"
         }
 
+        let expectedEmojiNames = Set(TheFinalsRankLadder.emojiAssetNames.map(TheFinalsRankLadder.emojiName(asset:)))
+        let emojiToken = settings.token.trimmingCharacters(in: .whitespacesAndNewlines)
+        var emojiServerOptions: [AdminWebEmojiServerOption] = []
+        for (guildID, guildName) in connectedServers.sorted(by: { $0.value < $1.value }) {
+            let installedCount: Int?
+            if !emojiToken.isEmpty {
+                let aliases = await service.finalsRankEmojiAliases(guildID: guildID, token: emojiToken)
+                installedCount = expectedEmojiNames.filter { aliases[$0] != nil }.count
+            } else {
+                installedCount = nil
+            }
+            emojiServerOptions.append(
+                AdminWebEmojiServerOption(
+                    id: guildID,
+                    name: guildName,
+                    installedCount: installedCount,
+                    expectedCount: expectedEmojiNames.count
+                )
+            )
+        }
+
         return AdminWebGameTrackerPayload(
             enabled: tracking.enabled,
             dailyCheckEnabled: tracking.dailyCheckEnabled,
@@ -3988,7 +4029,7 @@ extension AppModel {
                 .init(payload: String(data: $0.payload, encoding: .utf8) ?? "{}", nonce: $0.nonce, channelID: $0.channelID,
                       players: $0.players.map(\.resolvedDisplayName), attemptedAt: $0.attemptedAt)
             },
-            emojiServers: connectedServers.map { .init(id: $0.key, name: $0.value) }.sorted { $0.name < $1.name },
+            emojiServers: emojiServerOptions,
             rankEmojiStatus: gameTrackingRankEmojiStatus
         )
     }

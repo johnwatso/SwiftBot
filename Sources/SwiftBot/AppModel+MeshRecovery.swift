@@ -143,6 +143,7 @@ extension AppModel {
             afterHours: settings.clusterAutoReclaimAfterHours,
             automaticHandbackEnabled: settings.clusterAutomaticHandbackEnabled
         )
+        await applyRuruUnreachablePolicy()
         await configureRecordingCoordination()
     }
 
@@ -215,12 +216,33 @@ extension AppModel {
         }
     }
 
+    /// Only the configured Primary may stay active if Ruru becomes unreachable.
+    /// Standby/Fail Over and Worker nodes always fail closed when a lease expires.
+    var effectiveRuruUnreachablePolicy: RuruUnreachablePolicy {
+        settings.clusterMode == .leader ? settings.clusterRuruUnreachablePolicy : .pauseOnLeaseExpiry
+    }
+
+    func applyRuruUnreachablePolicy() async {
+        let policy = effectiveRuruUnreachablePolicy
+        await cluster.setRuruUnreachablePolicy(policy)
+        await service.setAllowsOutputPastLeaseDeadline(policy == .stayPrimary)
+    }
+
     /// The Mac that runs the bot now, from the cluster map.
     var meshCurrentOwnerName: String {
-        if runtimeClusterMode == .leader, !meshOwnershipExpired {
+        if runtimeClusterMode == .leader, (!meshOwnershipExpired || effectiveRuruUnreachablePolicy == .stayPrimary) {
             return settings.clusterNodeName.isEmpty ? "This Mac" : "\(settings.clusterNodeName) (this Mac)"
         }
         return clusterNodes.first { $0.role == .leader && $0.status != .disconnected }?.displayName ?? "None"
+    }
+
+    /// True when the local Ruru lease has expired, Ruru is unreachable, and this Primary
+    /// is intentionally continuing to run per `effectiveRuruUnreachablePolicy == .stayPrimary`.
+    var meshHoldingPrimaryWhileWitnessUnreachable: Bool {
+        runtimeClusterMode == .leader
+            && effectiveRuruUnreachablePolicy == .stayPrimary
+            && meshOwnershipExpired
+            && meshWitnessHealth == .unreachable
     }
 
     /// A node's name from its stable ID: this Mac, or a paired grant.
