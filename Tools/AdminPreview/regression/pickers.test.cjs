@@ -26,6 +26,7 @@ for (const engine of [undefined, webkit]) test('Shared channel picker: Show more
   assert.ok(await more.evaluate(el => el.matches('.tertiary-action') && !el.closest('[role="listbox"]')));
 
   await more.click();
+  await p.mouse.move(0, 0); // a pointer resting on the list makes the option under it active
   assert.equal(await options.count(), 100);
   assert.ok(await input.evaluate(el => el === document.activeElement), 'Show more keeps focus in the search field');
 
@@ -36,7 +37,6 @@ for (const engine of [undefined, webkit]) test('Shared channel picker: Show more
   assert.equal(await options.count(), 50);
 
   // Arrowing past the last result reveals the next batch and keeps the active option visible.
-  await p.mouse.move(0, 0); // hovering an option makes it the active one
   for (let i = 0; i < 51; i++) await input.press('ArrowDown');
   assert.equal(await options.count(), 100);
   const active = listbox.locator('.ac-combo-option.is-active');
