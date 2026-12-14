@@ -14,7 +14,14 @@ test('visual review', async t => {
     patchy: '#patchyView .ub-item', swiftmesh: '#swiftmeshView .ub-group-head',
     recordings: '#recordingsView .section-mini-title', components: '#specimens',
     overview: '.weekly-metric, .weekly-steady', analytics: '#analyticsBody .an-chart-card',
-    settings: '#settingsPanels .ub-row', userprefs: '#userPrefsPanels .ub-row'
+    settings: '#settingsPanels .ub-row', userprefs: '#userPrefsPanels .ub-row',
+    sweep: '#sweepView .ub-item', wikibridge: '#wikibridgeView .ub-item', gametracker: '#gametrackerView .ub-item',
+    announcer: '#announcerView .ub-item', rewind: '#rewindView .ub-group-head'
+  };
+  // Feature editors open from the first row of their page.
+  const editors = {
+    patchy: '#patchyView .ub-item-main', sweep: '#sweepView .ub-item-main', wikibridge: '#wikibridgeView .ub-item-main',
+    gametracker: '#gametrackerView .ub-item-main', announcer: '#announcerView .ub-item-main', welcome: '#welcomeView .ub-item-main'
   };
   for (const width of [1440, 390]) for (const theme of ['light','dark']) {
     const page = await open(width, theme);
@@ -30,6 +37,12 @@ test('visual review', async t => {
       console.log(width, theme, view);
       await page.locator(ready).first().waitFor();
       await capture(view);
+      if (editors[view]) {
+        await page.locator(editors[view]).first().click();
+        await page.locator('#modalOverlay .modal-body, #modalOverlay [role=dialog]').first().waitFor();
+        await capture(view + '-editor');
+        await page.keyboard.press('Escape');
+      }
       if (view === 'automations') {
         await page.locator('#automationsRules .ub-item-main').first().click();
         await page.click('#automationEditorValidate');
@@ -48,6 +61,11 @@ test('visual review', async t => {
         await capture('vault');
       }
     }
+    // A signed-in server member sees the member home, not the admin shell.
+    await page.goto('/auth/discord/login?as=member');
+    await page.locator('#memberContent button').first().waitFor();
+    await capture('member');
+    await page.goto('/auth/discord/login');
     await page.close();
   }
 });
