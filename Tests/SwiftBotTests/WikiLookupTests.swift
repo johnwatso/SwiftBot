@@ -178,8 +178,14 @@ final class WikiLookupTests: XCTestCase {
             Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: "admin")
         )
         let html = try String(contentsOf: adminHTML, encoding: .utf8)
+        XCTAssertTrue(html.contains(#"src="/js/views/wikibridge.js""#))
+        let module = try XCTUnwrap(
+            Bundle.main.url(forResource: "wikibridge", withExtension: "js", subdirectory: "admin/js/views")
+        )
+        let script = try String(contentsOf: module, encoding: .utf8)
         for starter in WikiSource.starters {
-            XCTAssertTrue(html.contains("baseURL: '\(starter.baseURL)', apiPath: '\(starter.apiPath)'"), starter.name)
+            XCTAssertTrue(script.contains("name: '\(starter.name)'"), starter.name)
+            XCTAssertTrue(script.contains("baseURL: '\(starter.baseURL)', apiPath: '\(starter.apiPath)'"), starter.name)
         }
     }
 }
