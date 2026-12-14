@@ -168,7 +168,6 @@
       top.querySelector('#patchyMonitoring')?.addEventListener('change', async (e) => {
         await postJSON('/api/patchy/state', { monitoringEnabled: e.target.checked });
         await Promise.all([loadPatchy(), loadConfig(), loadOverview()]);
-        renderPatchyView();
       });
 
       addButton.disabled = readOnly;
@@ -177,7 +176,6 @@
       runButton.onclick = async () => {
         await postJSON('/api/patchy/check', {});
         await loadPatchy();
-        renderPatchyView();
       };
 
       const groups = PATCHY_CATEGORIES
@@ -196,7 +194,6 @@
         row.querySelector('.patchy-enabled')?.addEventListener('change', async (e) => {
           await postJSON('/api/patchy/target/toggle', { targetID, enabled: e.target.checked });
           await loadPatchy();
-          renderPatchyView();
         });
       });
       refreshIcons();
@@ -363,7 +360,6 @@
 
       const refreshStatus = async () => {
         await loadPatchy();
-        renderPatchyView();
         const fresh = (patchyData.targets || []).find(t => t.id === targetID);
         if (!fresh) return;
         readPatchyEditorInto(draft);

@@ -23,10 +23,11 @@ const SwiftBotLifecycle = (() => {
   }
 
   function setViewTimeout(viewName, fn, ms) {
-    const id = setTimeout(() => {
+    const entry = trackTimer(viewName, setTimeout(() => {
+      timers.get(viewName)?.delete(entry);
       if (activeView === viewName) fn();
-    }, ms);
-    return trackTimer(viewName, id, false);
+    }, ms), false);
+    return entry;
   }
 
   function setViewInterval(viewName, fn, ms) {

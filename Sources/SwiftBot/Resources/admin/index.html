@@ -1713,7 +1713,7 @@
       document.getElementById('authScreen').classList.remove('hidden');
       populateAuthSymbols();
       applyAuthOptions();
-      loadAuthOptions();
+      loadAuthOptions().catch(() => setAuthFeedback('Couldn’t load sign-in options. Reload to try again.', 'error'));
       refreshIcons();
     }
 
@@ -3200,30 +3200,26 @@
 
     async function fetchOverview() {
       try {
-      const response = await fetch('/api/overview', { signal: AbortSignal.timeout(12000) });
-      if (!response.ok) {
-        throw new Error('Overview unavailable');
-      }
-
-      const data = await response.json();
-      normalizeOverviewLayout(data.metrics || []);
-      saveOverviewLayout();
-      renderHomeVitals(data);
-      renderInfoRows('clusterInfo', [
-        { label: 'Nodes Connected', value: String(data.cluster.connectedNodes) },
-        { label: 'Leader', value: data.cluster.leader },
-        { label: 'Mode', value: data.cluster.mode }
-      ]);
-      renderActiveVoice(data.activeVoice || []);
-      dashboardOverview = data;
-      renderOverviewHealth(data.health);
-      renderOverviewActivity();
-      renderOverviewPanels();
-      updateSidebarAlerts();
-      dashboardOverview = data;
-      overviewUpdatedAt = Date.now();
-      overviewRefreshFailed = false;
-      return data;
+        const data = await SwiftBotAPI.getJSON('/api/overview', {
+          signal: AbortSignal.timeout(12000), fallbackError: 'Overview unavailable'
+        });
+        normalizeOverviewLayout(data.metrics || []);
+        saveOverviewLayout();
+        renderHomeVitals(data);
+        renderInfoRows('clusterInfo', [
+          { label: 'Nodes Connected', value: String(data.cluster.connectedNodes) },
+          { label: 'Leader', value: data.cluster.leader },
+          { label: 'Mode', value: data.cluster.mode }
+        ]);
+        renderActiveVoice(data.activeVoice || []);
+        dashboardOverview = data;
+        renderOverviewHealth(data.health);
+        renderOverviewActivity();
+        renderOverviewPanels();
+        updateSidebarAlerts();
+        overviewUpdatedAt = Date.now();
+        overviewRefreshFailed = false;
+        return data;
       } catch (error) {
         overviewRefreshFailed = true;
         throw error;
@@ -3284,9 +3280,7 @@
     }
 
     async function loadAuthOptions() {
-      const response = await fetch('/api/auth/options');
-      if (!response.ok) return;
-      const data = await response.json();
+      const data = await SwiftBotAPI.getJSON('/api/auth/options');
       authOptions.discordEnabled = !!data.discordEnabled;
       authOptions.localEnabled = !!data.localEnabled;
       authOptions.passkeysEnabled = !!data.passkeysEnabled;
@@ -3494,9 +3488,6 @@
         throw error;
       }
     }
-
-    // loadActions removed — automations editor lives in the macOS app now.
-    async function loadActions() { /* no-op */ }
 
     async function loadAIBots() {
       const data = await SwiftBotAPI.getJSON('/api/aibots', { fallbackError: 'AI Bots unavailable' });
@@ -5067,7 +5058,7 @@
       showSaveStatus('saving', 'Saving…');
       try {
         await postJSON('/api/config', patch);
-        await Promise.all([loadConfig(), loadOverview(), loadAnalytics(), loadStatus(), loadSettings(), loadCommandsCatalog(), loadActions(), loadPatchy(), loadWikiBridge(), loadAIBots(), loadMediaData(), loadAnnouncer()]);
+        await Promise.all([loadConfig(), loadOverview(), currentView === 'analytics' && loadAnalytics(), loadStatus(), loadSettings(), loadCommandsCatalog(), loadPatchy(), loadWikiBridge(), loadAIBots(), loadMediaData(), loadAnnouncer()]);
         if (!isUserEditingModalOrInput()) refreshCurrentView();
         showSaveStatus('saved', 'Saved');
       } catch (error) {
@@ -5315,7 +5306,6 @@
         await postJSON('/api/gametracker/credential', body);
         hideModal();
         await loadGameTracker();
-        renderGameTrackerView();
         return true;
       } catch (error) {
         const info = gtCredentialError(error);
@@ -5384,7 +5374,6 @@
     async function postGameTrackerUpdate(update) {
       await postJSON('/api/gametracker/update', update);
       await loadGameTracker();
-      renderGameTrackerView();
     }
 
     // Game Tracker: players with switches, the two automations, and recent
@@ -5409,7 +5398,6 @@
         try {
           await postJSON('/api/gametracker/check', {});
           await loadGameTracker();
-          renderGameTrackerView();
         } catch (e) {
           console.error(e);
           setMessage('Game Tracker check failed.', 'error');
@@ -5871,7 +5859,6 @@
               await postGameTrackerUpdate({ action: 'installRankEmojis', emojiGuildID: serverID });
             } catch (error) {
               await loadGameTracker();
-              renderGameTrackerView();
               host.querySelector('[role="status"]').textContent = gameTrackerData.rankEmojiStatus || requestErrorText(error, 'Could not install rank badges.');
             }
           });
@@ -8082,7 +8069,7 @@
       return currentView === 'automations' && automationsHubMode === 'all' ? 'automations/all' : currentView;
     }
 
-    function selectView(view, { history = 'push', period } = {}) {
+    function selectView(view, { history = 'push', period, initial = false } = {}) {
       // Apple Intelligence moved into Settings.
       if (view === 'aibots') view = 'settings';
       const route = view;
@@ -8094,7 +8081,14 @@
       currentView = view;
       if (typeof SwiftBotLifecycle !== 'undefined') SwiftBotLifecycle.transitionTo(view);
       syncViewLocation(route, history);
-      if (view === 'overview') { updateHomeGreeting(); if (currentUser) refreshOverview(); }
+      if (view === 'overview') {
+        updateHomeGreeting();
+        if (currentUser) {
+          // Bootstrap already read the dashboard. Retry a failed read and refresh on re-entry.
+          if (initial && dashboardOverview && !overviewRefreshFailed) loadOverviewUsage();
+          else refreshOverview();
+        }
+      }
       updateSidebarAlerts();
       updateSwiftMeshSidebarVisibility();
       const navView = ['automations', 'moderation', 'welcome', 'events'].includes(view) ? 'automations' : view;
@@ -8166,7 +8160,7 @@
         if (mobileSubtitle) mobileSubtitle.textContent = 'Automations · Welcome Flow';
       } else if (view === 'announcer') {
         if (announcerData) renderAnnouncerView();
-        loadAnnouncer().catch(() => {});
+        if (!initial || !announcerData) loadAnnouncer().catch(() => {});
         if (mobileSubtitle) mobileSubtitle.textContent = 'Announcer';
       } else if (view === 'wikibridge') {
         renderWikiBridgeView();
@@ -8682,9 +8676,11 @@
       overviewUsageAttemptAt = Date.now();
       overviewUsageRequest = (async () => {
         try {
-          const response = await fetch('/api/analytics?period=7d', { signal: AbortSignal.timeout(30000) });
-          if (!response.ok) throw new Error('Usage unavailable');
-          overviewUsage = await response.json();
+          const usage = await SwiftBotAPI.getJSON('/api/analytics?period=7d', {
+            signal: AbortSignal.timeout(30000), fallbackError: 'Usage unavailable'
+          });
+          if (!usage) throw new Error('Usage unavailable');
+          overviewUsage = usage;
           overviewUsageUpdatedAt = Date.now();
           overviewUsageFailed = false;
         } catch (_) { overviewUsageFailed = true; }
@@ -8733,7 +8729,6 @@
       
       const me = await loadMe();
       if (!me) {
-        await loadAuthOptions();
         showAuthScreen();
         return;
       }
@@ -8746,11 +8741,9 @@
       loadOverviewLayout();
       showDashboard();
       // allSettled: one unavailable feature must not keep the whole dashboard
-      // from opening. Analytics takes seconds to build, so it loads behind the
-      // first page instead of in front of it.
+      // from opening. Only Overview and Analytics request usage data, on entry.
       loadCommandsCatalog().catch(() => {});
-      await Promise.allSettled([loadOverview(), loadSettings(), loadStatus(), loadConfig(), loadActions(), loadPatchy(), loadSweep(), loadWikiBridge(), loadAIBots(), loadMediaData(), loadAnnouncer()]);
-      loadAnalytics();
+      await Promise.allSettled([loadOverview(), loadSettings(), loadStatus(), loadConfig(), loadPatchy(), loadSweep(), loadWikiBridge(), loadAIBots(), loadMediaData(), loadAnnouncer()]);
       let remembered = 'overview';
       try {
         remembered = userPrefs.startPage === 'last'
@@ -8762,10 +8755,10 @@
       const linked = viewFromHash() || returnView;
       // A #page in the address bar (refresh, bookmark), or the page open when
       // Discord sign-in started, wins over the start page.
-      selectView(allowed.has(linked) ? linked : allowed.has(remembered) ? remembered : 'overview', { history: 'replace' });
+      selectView(allowed.has(linked) ? linked : allowed.has(remembered) ? remembered : 'overview', { history: 'replace', initial: true });
       
       // Load auth options in background for the "logout" logic/labels
-      loadAuthOptions();
+      loadAuthOptions().catch(() => {});
     }
 
     document.querySelectorAll('.nav-link').forEach(link => {

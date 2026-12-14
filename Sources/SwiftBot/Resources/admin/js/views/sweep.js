@@ -59,7 +59,6 @@
       pauseButton.onclick = async () => {
         await postJSON('/api/sweep/pause', { paused: !sweepData.globalPaused });
         await loadSweep();
-        renderSweepView();
       };
       newButton.onclick = () => openSweepNewRule();
 
@@ -130,7 +129,6 @@
         e.currentTarget.disabled = true;
         try { await postJSON('/api/sweep/suggestions/scan', {}); } catch (error) { setMessage(error.message || 'Scan failed.', 'error'); }
         await loadSweep();
-        renderSweepView();
       });
       suggestionsNode.querySelectorAll('[data-suggestion-id]').forEach(card => {
         const id = card.dataset.suggestionId;
@@ -207,7 +205,6 @@
     async function toggleSweepPolicy(id, enabled) {
       await postJSON('/api/sweep/policy/toggle', { policyID: id, enabled });
       await loadSweep();
-      renderSweepView();
     }
 
     function newSweepPolicyDraft() {
@@ -532,7 +529,6 @@
       await postJSON('/api/sweep/policy/run', { policyID: id });
       setMessage('Sweep started.', 'success');
       await loadSweep();
-      renderSweepView();
     }
 
     async function previewSweepPolicy(id) {
@@ -641,7 +637,6 @@
       if (!(await confirmDialog({ title: 'Delete this Sweep rule?', message: 'This can’t be undone.', confirmLabel: 'Delete', destructive: true }))) return;
       await postJSON('/api/sweep/policy/delete', { policyID: id });
       await loadSweep();
-      renderSweepView();
     }
 
     // Opens the normal rule editor pre-filled from a suggestion, so the
@@ -670,5 +665,4 @@
     async function dismissSweepSuggestion(id) {
       await postJSON('/api/sweep/suggestions/dismiss', { suggestionID: id });
       await loadSweep();
-      renderSweepView();
     }

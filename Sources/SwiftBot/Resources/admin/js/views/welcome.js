@@ -437,15 +437,18 @@
         // Only the invite list is taken from the reload: the open editor is
         // working on welcomeData.settings and must keep its unsaved edits.
         byID('wfInviteRefresh').onclick = async (e) => {
-          e.currentTarget.disabled = true;
+          const button = e.currentTarget;
+          button.disabled = true;
           try {
             await postJSON('/api/welcome-flow/invites/refresh', {});
-            const response = await fetch('/api/welcome-flow');
-            if (response.ok) welcomeData.invites = (await response.json()).invites || [];
+            const data = await SwiftBotAPI.getJSON('/api/welcome-flow');
+            if (!button.isConnected) return;
+            welcomeData.invites = data.invites || [];
             rerender();
           } catch (error) {
-            e.currentTarget.disabled = false;
-            byID('wfInviteHint').textContent = hostErrorMessage(error, 'Couldn’t read the server’s invites.');
+            if (button.isConnected) byID('wfInviteHint').textContent = hostErrorMessage(error, 'Couldn’t read the server’s invites.');
+          } finally {
+            button.disabled = false;
           }
         };
         root.querySelectorAll('.wf-invite-remove').forEach(btn => btn.onclick = e => { s.nextStepRules.splice(Number(e.currentTarget.closest('[data-index]').dataset.index), 1); rerender(); });

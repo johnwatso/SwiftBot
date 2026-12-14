@@ -72,4 +72,68 @@ for (const engine of [undefined, webkit]) {
     await p.goto('/components');
     await exercise('#sampleColours');
   });
+
+  test('Bootstrap reads each needed endpoint once and refreshes on re-entry ' + browser, async t => {
+    const { open } = await fixture(t, { engine });
+    for (const route of ['overview', 'analytics', 'commands', 'announcer', 'login']) {
+      const p = await open(1440);
+      const reads = [];
+      p.on('request', r => { if (r.method() === 'GET') reads.push(new URL(r.url()).pathname); });
+      const count = path => reads.filter(url => url === '/api/' + path).length;
+      if (route === 'login') await p.route('**/api/me', r => r.fulfill({ status: 401, json: {} }));
+      await p.goto('/#' + route, { waitUntil: 'networkidle' });
+      assert.equal(count('auth/options'), 1, route + ' sign-in options');
+      assert.equal(count('overview'), route === 'login' ? 0 : 1, route + ' overview');
+      assert.equal(count('analytics'), ['overview', 'analytics'].includes(route) ? 1 : 0, route + ' analytics');
+      if (route === 'announcer' || route === 'overview') {
+        assert.equal(count(route), 1);
+        await p.click('#sidebar [data-view=commands]');
+        await p.waitForSelector('#cmdMaster');
+        await Promise.all([p.waitForRequest('**/api/' + route), p.click('#sidebar [data-view=' + route + ']')]);
+        assert.equal(count(route), 2);
+      }
+      assert.equal(p.writes.length, 0);
+      await p.close();
+    }
+  });
+
+  test('Announcer actions recover after failure and reconnect stops on navigation ' + browser, async t => {
+    const { open } = await fixture(t, { engine });
+    const p = await open(1440);
+    await p.goto('/#announcer', { waitUntil: 'networkidle' });
+    p.writeStatus = 503;
+    for (const id of ['announcerReconnect', 'announcerTest']) {
+      await p.click('#' + id);
+      await p.waitForSelector('#' + id + ':enabled');
+    }
+    p.writeStatus = 0;
+    await p.click('#announcerTest');
+    await p.waitForSelector('#announcerTest:enabled');
+    await p.click('#announcerReconnect');
+    await p.waitForFunction(() => SwiftBotLifecycle.activeTimerCount('announcer') === 1);
+    await p.click('#sidebar [data-view=commands]');
+    await p.waitForSelector('#cmdMaster');
+    assert.equal(await p.evaluate(() => SwiftBotLifecycle.activeTimerCount('announcer')), 0);
+    assert.equal(p.writes.length, 4);
+  });
+
+  test('Welcome invite refresh retains the draft and allows retry ' + browser, async t => {
+    const { open } = await fixture(t, { engine });
+    const p = await open(390);
+    await p.goto('/#welcome');
+    await p.click('[data-welcome-rule=inviteRoles] [data-welcome-edit]');
+    await p.click('#wfInviteAdd');
+    const invite = p.locator('.wf-invite-code').last();
+    await invite.fill('unfinished');
+    p.writeStatus = 503;
+    await p.click('#wfInviteRefresh');
+    await p.waitForSelector('#wfInviteRefresh:enabled');
+    assert.match(await p.textContent('#wfInviteHint'), /invite|refused/i);
+    assert.equal(await invite.inputValue(), 'unfinished');
+    p.writeStatus = 0;
+    await p.click('#wfInviteRefresh');
+    await p.waitForSelector('#wfInviteRefresh:enabled');
+    assert.equal(await invite.inputValue(), 'unfinished');
+    assert.equal(p.writes.length, 2);
+  });
 }

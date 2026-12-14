@@ -155,7 +155,6 @@
       top.querySelector('#wikiEnabled')?.addEventListener('change', async (e) => {
         await postJSON('/api/wikibridge/state', { enabled: e.target.checked });
         await Promise.all([loadWikiBridge(), loadConfig(), loadOverview()]);
-        renderWikiBridgeView();
       });
 
       addButton.onclick = () => showWikiSourceEditor({
@@ -196,7 +195,6 @@
         settingsNode.querySelector('#wikiAnswers')?.addEventListener('change', async (e) => {
           await postJSON('/api/wikibridge/state', { answersQuestions: e.target.checked });
           await loadWikiBridge();
-          renderWikiBridgeView();
         });
       }
 
@@ -209,7 +207,6 @@
         row.querySelector('.wiki-enabled')?.addEventListener('change', async (e) => {
           await postJSON('/api/wikibridge/source/toggle', { targetID: sourceID, enabled: e.target.checked });
           await Promise.all([loadWikiBridge(), loadConfig(), loadOverview()]);
-          renderWikiBridgeView();
         });
       });
       refreshIcons();

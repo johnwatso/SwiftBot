@@ -329,3 +329,9 @@ test('The shell loads each shipped feature script exactly once and leaves its fu
     }
   }
 });
+
+test('Completed view timeouts release their tracking entry before the handler runs', async () => {
+  SwiftBotLifecycle.transitionTo('announcer');
+  await new Promise(resolve => SwiftBotLifecycle.setViewTimeout('announcer', resolve, 0));
+  assert.equal(SwiftBotLifecycle.activeTimerCount('announcer'), 0);
+});

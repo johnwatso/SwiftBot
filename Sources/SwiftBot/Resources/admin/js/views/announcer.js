@@ -60,7 +60,6 @@
           el.querySelector('.announcer-config-toggle').addEventListener('change', async (e) => {
             await postJSON('/api/announcer/config/toggle', { id: configId, enabled: e.target.checked });
             await loadAnnouncer();
-            renderAnnouncerView();
           });
           el.querySelector('[data-config-edit]').onclick = () => openAnnouncerConfigEditor(configId);
         });
@@ -129,26 +128,33 @@
       // one-hour hold, so auto-join and recovery don't pull the bot straight
       // back in.
       document.getElementById('announcerTest')?.addEventListener('click', async (e) => {
-        e.currentTarget.disabled = true;
+        const button = e.currentTarget;
+        button.disabled = true;
         try {
           await postJSON('/api/announcer/test', {});
+          if (!button.isConnected || currentView !== 'announcer') return;
           setMessage('Test announcement queued.', 'success');
         } catch (error) {
-          setMessage(hostErrorMessage(error, 'Couldn’t send a test announcement.'), 'error');
+          if (button.isConnected && currentView === 'announcer') setMessage(hostErrorMessage(error, 'Couldn’t send a test announcement.'), 'error');
+        } finally {
+          button.disabled = false;
         }
-        e.currentTarget.disabled = false;
       });
       // Same as the native Reconnect: clears a manual hold and rejoins the
       // first enabled voice channel.
       document.getElementById('announcerReconnect')?.addEventListener('click', async (e) => {
-        e.currentTarget.disabled = true;
+        const button = e.currentTarget;
+        button.disabled = true;
         try {
           await postJSON('/api/announcer/reconnect', {});
+          if (!button.isConnected || currentView !== 'announcer') return;
           setMessage('Reconnecting the announcer…', 'success');
-          setTimeout(async () => { await loadAnnouncer().catch(() => {}); if (currentView === 'announcer') renderAnnouncerView(); }, 4000);
+          SwiftBotLifecycle.setViewTimeout('announcer', () => {
+            loadAnnouncer().catch(() => { button.disabled = false; });
+          }, 4000);
         } catch (error) {
-          e.currentTarget.disabled = false;
-          setMessage(hostErrorMessage(error, 'Couldn’t reconnect the announcer.'), 'error');
+          button.disabled = false;
+          if (button.isConnected && currentView === 'announcer') setMessage(hostErrorMessage(error, 'Couldn’t reconnect the announcer.'), 'error');
         }
       });
       document.getElementById('announcerDisconnect')?.addEventListener('click', async () => {
@@ -157,7 +163,6 @@
           await postJSON('/api/announcer/disconnect', {});
           setMessage('Announcer disconnected. Automatic joins paused for one hour.', 'success');
           await loadAnnouncer();
-          renderAnnouncerView();
         } catch (error) {
           setMessage(error.message || 'Could not disconnect the announcer.', 'error');
         }
