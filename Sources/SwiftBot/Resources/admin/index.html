@@ -12874,30 +12874,37 @@
       return overviewUsageRequest;
     }
     function refreshOverview() { return Promise.allSettled([loadOverview(), loadOverviewUsage()]); }
-    setInterval(() => {
+    // Overview's clocks and polling run only while it is showing: SwiftBotLifecycle clears these
+    // timers when another view opens. Every element they update lives inside #overviewView.
+    function tickOverviewClocks() {
       updateOverviewFreshness();
       if (overviewUsageUpdatedAt && Date.now() - overviewUsageUpdatedAt >= 90000) renderOverviewWeekly();
       document.querySelectorAll('[data-voice-joined]').forEach(node => { node.textContent = voiceDuration(node.dataset.voiceJoined); });
-    }, 1000);
-    setInterval(() => {
-      if (currentUser && currentView === 'overview' && document.visibilityState === 'visible') {
-        loadOverview().catch(() => {});
-        if (Date.now() - overviewUsageAttemptAt >= 60000) loadOverviewUsage();
+    }
+    SwiftBotLifecycle.registerView('overview', {
+      activate() {
+        // Choosing Overview again re-activates it, so start from no timers.
+        SwiftBotLifecycle.clearViewTimers('overview');
+        tickOverviewClocks();
+        SwiftBotLifecycle.setViewInterval('overview', tickOverviewClocks, 1000);
+        SwiftBotLifecycle.setViewInterval('overview', () => {
+          if (currentUser && document.visibilityState === 'visible') {
+            loadOverview().catch(() => {});
+            if (Date.now() - overviewUsageAttemptAt >= 60000) loadOverviewUsage();
+          }
+        }, 15000);
+        // Keep "2m ago" labels honest between overview refreshes.
+        SwiftBotLifecycle.setViewInterval('overview', () => {
+          document.querySelectorAll('[data-ops-time]').forEach(node => { node.textContent = relativeTime(node.dataset.opsTime); });
+        }, 15000);
       }
-    }, 15000);
+    });
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible' && currentUser && currentView === 'overview') refreshOverview();
     });
     window.addEventListener('online', () => { if (currentUser && currentView === 'overview') refreshOverview(); });
     window.addEventListener('offline', () => { overviewRefreshFailed = true; updateOverviewFreshness(); });
     document.getElementById('connectionRetryBtn')?.addEventListener('click', () => { refreshOverview(); });
-
-    // Keep "2m ago" labels honest between overview refreshes.
-    setInterval(() => {
-      document.querySelectorAll('[data-ops-time]').forEach(node => {
-        node.textContent = relativeTime(node.dataset.opsTime);
-      });
-    }, 15000);
 
     // Command Palette (⌘K) is provided by /js/components/palette.js.
 
