@@ -114,9 +114,10 @@ final class AdminWebCopyTests: XCTestCase {
 
         // A guild can have hundreds of text channels, so the picker filters as
         // you type instead of rendering every channel as a checkbox.
-        XCTAssertTrue(html.contains("AC_CHANNEL_RESULT_LIMIT"), "Text-channel results must be capped")
+        let pickerJS = try String(contentsOf: XCTUnwrap(Bundle.main.url(forResource: "discord-picker", withExtension: "js", subdirectory: "admin/js/components")), encoding: .utf8)
+        XCTAssertTrue(pickerJS.contains("AC_CHANNEL_RESULT_LIMIT"), "Text-channel results must be capped")
         XCTAssertTrue(html.contains(#"id="acTextChannels" multiple data-channel-picker"#), "Text channels must use the shared searchable channel picker")
-        XCTAssertTrue(html.contains(#"role="combobox""#), "The shared channel picker must be a searchable combobox")
+        XCTAssertTrue(pickerJS.contains(#"role="combobox""#), "The shared channel picker must be a searchable combobox")
         XCTAssertFalse(html.contains("ac-text-channel-cb"), "The unbounded text-channel checkbox list was replaced")
 
         // `symbol` is rendered natively with Image(systemName:), so the stored
@@ -276,6 +277,7 @@ final class AdminWebCopyTests: XCTestCase {
             ("dialogs", "admin/js/components", "/js/components/dialogs.js"),
             ("feature-icons", "admin/js/components", "/js/components/feature-icons.js"),
             ("palette", "admin/js/components", "/js/components/palette.js"),
+            ("discord-picker", "admin/js/components", "/js/components/discord-picker.js"),
             ("automations-hub", "admin/js/views", "/js/views/automations-hub.js"),
             ("activity", "admin/js/views", "/js/views/activity.js"),
             ("expressions", "admin/js/views", "/js/views/expressions.js"),
@@ -299,6 +301,7 @@ final class AdminWebCopyTests: XCTestCase {
         let utilsJS = try String(contentsOf: XCTUnwrap(Bundle.main.url(forResource: "utils", withExtension: "js", subdirectory: "admin/js")), encoding: .utf8)
         let statusJS = try String(contentsOf: XCTUnwrap(Bundle.main.url(forResource: "status", withExtension: "js", subdirectory: "admin/js")), encoding: .utf8)
         let activityJS = try String(contentsOf: XCTUnwrap(Bundle.main.url(forResource: "activity", withExtension: "js", subdirectory: "admin/js/views")), encoding: .utf8)
+        let pickerJS = try String(contentsOf: XCTUnwrap(Bundle.main.url(forResource: "discord-picker", withExtension: "js", subdirectory: "admin/js/components")), encoding: .utf8)
         let standbyHTML = try String(contentsOf: XCTUnwrap(Bundle.main.url(forResource: "standby", withExtension: "html", subdirectory: "admin")), encoding: .utf8)
 
         // Prevent #modalBody listener leak from Music Link Watcher.
@@ -313,7 +316,7 @@ final class AdminWebCopyTests: XCTestCase {
         XCTAssertTrue(statusJS.contains("OPERATIONAL_STATUS"), "Unified operational status taxonomy must be defined in js/status.js")
         XCTAssertTrue(html.contains("Hide details"), "Overview diagnostics must flip Show details to Hide details")
         XCTAssertTrue(html.contains("id=\"saveStatusPill\""), "Quiet save-status pill must exist")
-        XCTAssertTrue(html.contains("data-ac-load-more"), "Large channel picker must support loading beyond 50 results")
+        XCTAssertTrue(pickerJS.contains("data-ac-load-more"), "Large channel picker must support loading beyond 50 results")
         XCTAssertTrue(html.contains("Clear log"), "Activity destructive wipe must be clearly labeled Clear log")
         XCTAssertTrue(activityJS.contains("Reset filters"), "Activity filter reset must be clearly labeled Reset filters in js/views/activity.js")
         XCTAssertTrue(html.contains("class=\"scope-pill\""), "Administrative scope pills must be present")
