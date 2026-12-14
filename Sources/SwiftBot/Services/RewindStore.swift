@@ -938,16 +938,20 @@ actor RewindStore {
             try FileManager.default.createDirectory(
                 at: rootURL, withIntermediateDirectories: true, attributes: Self.directoryAttributes
             )
-            // During rapid changes the first read can match, then revert to the
-            // previous flag. Let metadata settle before verifying the write.
-            // Keep the update in one actor turn so later toggles cannot overtake it.
-            for attempt in 0..<3 {
+            // The first read can match and then revert on a rapid toggle. Require
+            // two fresh reads separated in time before reporting success. Keep
+            // both in this actor turn so a later toggle cannot overtake the write.
+            // Requested waits total 4 ms normally and at most 124 ms on mismatch.
+            for milliseconds in [2, 4, 8, 16, 32] {
                 var url = rootURL
                 try url.setResourceValues(values)
-                Thread.sleep(forTimeInterval: 0.002 * Double(1 << attempt))
+                let interval = Double(milliseconds) / 1_000
+                Thread.sleep(forTimeInterval: interval)
+                guard try backupExclusionFlag() == excluded else { continue }
+                Thread.sleep(forTimeInterval: interval)
                 if try backupExclusionFlag() == excluded { return true }
             }
-            logger.error("Rewind backup exclusion did not match the requested value after three writes")
+            logger.error("Rewind backup exclusion did not match the requested value after bounded retries")
         } catch {
             logger.error("Could not apply Rewind backup exclusion: \(error.localizedDescription, privacy: .private)")
         }
