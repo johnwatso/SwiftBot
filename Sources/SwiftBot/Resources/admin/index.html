@@ -8042,9 +8042,9 @@
           ${toggle('seMVP', mvp.isEnabled, 'Announce the 7-day voice MVP', 'Keeps one pinned MVP card up to date each week and mentions the winner.')}
           ${mvp.isEnabled ? row('When', `<div class="sweep-inline"><select id="seMVPDay" class="field-select">${SWEEP_WEEKDAYS.map((d, i) => `<option value="${i + 1}" ${i + 1 === Number(mvp.weekday) ? 'selected' : ''}>${d}</option>`).join('')}</select><select id="seMVPHour" class="field-select">${hourOptions(Number(mvp.hour) || 0)}</select></div>`)
             + row('Message', `<textarea id="seMVPText" class="field-input" rows="2">${escapeHTML(mvp.template)}</textarea><div class="ub-help">Placeholders: {winner} · {duration}</div>`)
-            + row('', `<div class="sweep-inline"><button id="seMVPTest" class="secondary-action" type="button"><i class="lucide" data-lucide="send"></i> Send test MVP</button><span id="seMVPTestHint" class="ub-help" style="margin:0;">Posts a real message now; it won’t affect the weekly schedule.</span></div>`) : ''}
+            + row('', `<div class="sweep-inline"><button id="seMVPTest" class="secondary-action" type="button"><i class="lucide" data-lucide="send"></i> Send test MVP</button><span id="seMVPTestHint" class="ub-help sweep-test-hint">Posts a real message now; it won’t affect the weekly schedule.</span></div>`) : ''}
         </details>
-        <label class="ac-toggle" style="margin-top:12px;"><input id="seEnabled" type="checkbox" ${draft.isEnabled ? 'checked' : ''}><span class="ac-toggle-text"><span class="ac-toggle-title">Rule is on</span></span></label>
+        <label class="ac-toggle sweep-enabled-toggle"><input id="seEnabled" type="checkbox" ${draft.isEnabled ? 'checked' : ''}><span class="ac-toggle-text"><span class="ac-toggle-title">Rule is on</span></span></label>
       `;
 
       const mutate = (change) => () => { readSweepEditorInto(draft); change(); renderSweepEditor(draft); };
@@ -8188,15 +8188,15 @@
       };
       const body = `
         <p class="sweep-report-headline">${headline}</p>
-        ${report.error ? `<div class="ac-note patchy-dup-note" style="margin-top:4px;"><i class="lucide" data-lucide="triangle-alert"></i> ${escapeHTML(report.error)}</div>` : ''}
-        ${report.summary ? `<div class="automation-editor-section" style="margin-top:14px;"><h3><i class="lucide" data-lucide="sparkles"></i> Digest</h3><div class="sweep-wrap" style="font-size:13px;line-height:1.5;white-space:pre-wrap;">${escapeHTML(report.summary)}</div></div>` : ''}
-        ${changes.length ? `<div class="ub-group-head" style="margin-top:14px;"><h2>${report.dryRun ? 'What would change' : 'What changed'}</h2></div><div class="ub-list glass sweep-groups">${changes.map(groupRow).join('')}</div>` : ''}
-        ${protectedGroups.length ? `<div class="ub-group-head" style="margin-top:14px;"><h2>Protected</h2></div><div class="ub-list glass sweep-groups">${protectedGroups.map(groupRow).join('')}</div>` : ''}
-        ${kept ? `<p class="ub-help" style="margin-top:12px;">${plural(kept, 'other message')} ${report.dryRun ? 'would be' : 'were'} left alone.</p>` : ''}
+        ${report.error ? `<div class="ac-note patchy-dup-note sweep-report-error"><i class="lucide" data-lucide="triangle-alert"></i> ${escapeHTML(report.error)}</div>` : ''}
+        ${report.summary ? `<div class="automation-editor-section sweep-report-section"><h3><i class="lucide" data-lucide="sparkles"></i> Digest</h3><div class="sweep-wrap sweep-report-digest">${escapeHTML(report.summary)}</div></div>` : ''}
+        ${changes.length ? `<div class="ub-group-head sweep-report-section"><h2>${report.dryRun ? 'What would change' : 'What changed'}</h2></div><div class="ub-list glass sweep-groups">${changes.map(groupRow).join('')}</div>` : ''}
+        ${protectedGroups.length ? `<div class="ub-group-head sweep-report-section"><h2>Protected</h2></div><div class="ub-list glass sweep-groups">${protectedGroups.map(groupRow).join('')}</div>` : ''}
+        ${kept ? `<p class="ub-help sweep-report-kept">${plural(kept, 'other message')} ${report.dryRun ? 'would be' : 'were'} left alone.</p>` : ''}
       `;
       const title = options.title || `${report.dryRun ? 'Try run' : 'Run'} — ${report.policyName}`;
       showModal(title, body, `
-        <span class="modal-hint" style="color:var(--muted);">${report.startedAt ? escapeHTML(formatTime(report.startedAt)) : ''}</span>
+        <span class="modal-hint sweep-report-time">${report.startedAt ? escapeHTML(formatTime(report.startedAt)) : ''}</span>
         ${options.onBack ? '<button id="sweepReportBack" class="secondary-action" type="button"><i class="lucide" data-lucide="chevron-left"></i> Back to rule</button>' : ''}
         <button class="primary-action" type="button" data-action="hideModal">Done</button>
       `, { wide: true });

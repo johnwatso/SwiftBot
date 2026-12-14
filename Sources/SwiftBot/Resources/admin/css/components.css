@@ -2039,6 +2039,14 @@
       border: 1px solid var(--dlg-card-border);
       box-shadow: var(--dlg-card-shadow);
     }
+    /* Sweep editor and run report spacing (formerly inline styles). */
+    :is(#modalOverlay, #confirmOverlay) .ub-help.sweep-test-hint { margin: 0; }
+    :is(#modalOverlay, #confirmOverlay) .ac-toggle.sweep-enabled-toggle { margin-top: 12px; }
+    :is(#modalOverlay, #confirmOverlay) .ac-note.sweep-report-error { margin-top: 4px; }
+    :is(#modalOverlay, #confirmOverlay) .sweep-report-section { margin-top: 14px; }
+    :is(#modalOverlay, #confirmOverlay) .sweep-report-digest { font-size: 13px; line-height: 1.5; }
+    :is(#modalOverlay, #confirmOverlay) .ub-help.sweep-report-kept { margin-top: 12px; }
+    :is(#modalOverlay, #confirmOverlay) .modal-hint.sweep-report-time { color: var(--muted); }
     :is(#modalOverlay, #confirmOverlay) :is(.automation-filter-header, .automation-step-header) {
       justify-content: flex-start;
       gap: 6px;
