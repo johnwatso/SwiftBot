@@ -20,7 +20,7 @@
       overflow: hidden;
       text-overflow: ellipsis;
     }
-    .req-mark { color: #ff453a; margin-left: 2px; font-weight: 700; }
+    .req-mark { color: var(--status-failed); margin-left: 2px; font-weight: 700; }
 
     /* Overview contextual attention strip & flat diagnostic rows (no nested cards) */
     .ops-attention-inline { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--glass-stroke); }

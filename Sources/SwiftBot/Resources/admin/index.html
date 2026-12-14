@@ -5882,7 +5882,6 @@
     function renderWelcomeRules() {
       const root = document.getElementById('welcomeRules');
       if (!root) return;
-      const tints = { blue: '#3b82f6', green: '#22c55e', purple: '#a855f7', orange: '#f97316', red: '#ef4444' };
       const enabledCount = WELCOME_TEMPLATES.filter(t => welcomeRuleEnabled(t.id)).length;
       const item = (t, index) => {
         const enabled = welcomeRuleEnabled(t.id);
@@ -5891,7 +5890,7 @@
         return `
           <div class="ub-item${enabled ? '' : ' is-off'}" data-welcome-rule="${t.id}">
             <button class="ub-item-main" type="button" data-welcome-edit>
-              <span class="ub-item-icon" style="--brand:${tints[t.tint] || '#3b82f6'};"><i class="lucide" data-lucide="${sfSymbolToLucide(t.symbol)}"></i></span>
+              <span class="ub-item-icon" style="--brand:${AUTO_TEMPLATE_TINTS[t.tint] || '#3b82f6'};"><i class="lucide" data-lucide="${sfSymbolToLucide(t.symbol)}"></i></span>
               <span class="ub-item-text">
                 <span class="ub-item-title">${escapeHTML(t.title)} <span class="badge">${badgeLabel}</span></span>
                 <span class="ub-item-sub">${escapeHTML(enabled ? welcomeRuleSubtitle(t.id) : t.subtitle)}</span>

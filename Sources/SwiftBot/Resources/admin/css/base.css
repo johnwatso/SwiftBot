@@ -628,7 +628,7 @@
     .signin-submit:disabled { opacity: 0.6; cursor: default; }
     #authScreen .auth-feedback { font-size: 13px; margin-top: 12px; min-height: 0; }
     #authScreen .auth-feedback:empty { display: none; }
-    #authScreen .auth-feedback.error { color: #ff453a; }
+    #authScreen .auth-feedback.error { color: var(--status-failed); }
 
     .auth-feedback {
       min-height: 18px;

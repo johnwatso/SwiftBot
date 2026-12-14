@@ -186,7 +186,7 @@
   background: rgba(255, 159, 10, 0.10);
   border: 1px solid rgba(255, 159, 10, 0.32);
 }
-.expr-swap-warn svg { width: 15px; height: 15px; color: #ff9f0a; flex: 0 0 auto; margin-top: 1px; }
+.expr-swap-warn svg { width: 15px; height: 15px; color: var(--status-degraded); flex: 0 0 auto; margin-top: 1px; }
 .expr-swap-warn strong { color: var(--text); display: block; margin-bottom: 2px; }
 .expr-sub-line {
   font-size: 11.5px;
@@ -277,7 +277,7 @@
   border-radius: 0 0 16px 16px;
 }
 .expr-footer-left { display: inline-flex; align-items: center; gap: 7px; }
-.expr-footer-left svg { width: 14px; height: 14px; color: #30d158; }
+.expr-footer-left svg { width: 14px; height: 14px; color: var(--status-healthy); }
 
 /* Collections Grid */
 .expr-collections-grid {
