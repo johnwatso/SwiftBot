@@ -276,6 +276,20 @@ test('Audit contracts: one implementation per shared control (C1, H1, H2, H5, M4
   assert.ok(!/getElementById\('modalBody'\)\.addEventListener/.test(shipped), 'Listen on the dialog content, not the shared #modalBody');
 });
 
+test('Drift guard treats a narrowed selector list as a removal, and still flags real additions', { skip: !existsSync(path.join(__dirname, 'regression/node_modules/postcss')) && 'run npm ci in Tools/AdminPreview/regression first' }, () => {
+  const { additions } = require('./regression/drift.cjs');
+  const flagged = (before, after) => additions('css/base.css', before, after);
+  const list = '.a .x,\n.a .dead { color: #fff; }';
+  assert.deepEqual(flagged(list, '.a .x { color: #fff; }'), [], 'Dropping a list member adds nothing');
+  assert.deepEqual(flagged('.a, .b, .c { color: #fff; }', '.a, .c { color: #fff; }'), []);
+  assert.equal(flagged(list, '.a .x, .a .dead, .a .new { color: #fff; }').length, 1, 'Adding a member is new');
+  assert.equal(flagged(list, '.a .other { color: #fff; }').length, 1, 'A selector that was not in the list is new');
+  assert.equal(flagged(list, '.a .x { color: #000; }').length, 1, 'A changed value is new');
+  assert.equal(flagged(list, '@media (max-width: 600px) { .a .x { color: #fff; } }').length, 1, 'Moving into a media query is new');
+  assert.equal(flagged(':is(.a, .dead) { color: #fff; }', ':is(.a) { color: #fff; }').length, 1, 'Narrowing inside :is() can change specificity');
+  assert.equal(flagged(list, list + '\n.a .x { color: #fff; }').length, 1, 'A copy beside the unchanged list is new');
+});
+
 test('Design drift guard: no new control variants, literal colours, field overrides or stylesheets', { skip: !existsSync(path.join(__dirname, 'regression/node_modules/postcss')) && 'run npm ci in Tools/AdminPreview/regression first' }, async () => {
   const { execFileSync } = await import('node:child_process');
   try {

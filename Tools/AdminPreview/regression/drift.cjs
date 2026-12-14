@@ -14,11 +14,13 @@ const layout = /(?:^|;)\s*(?:display|position|flex[\w-]*|grid[\w-]*|gap|align-[\
 const literal = /(?:#[a-f\d]{3,8}\b|(?:rgba?|hsla?|oklch)\(|\b(?:red|green|orange|white|black)\b)/i;
 const normalize = text => text.trim().replace(/\s+/g, ' ');
 
-function risks(file, source) {
+// Each record keeps its kind, its selector list and its declaration, so a
+// rule whose list only lost members can be told apart from a new rule.
+function records(file, source) {
   const found = [];
   if (!file.endsWith('.css')) {
     for (const [, , value] of source.matchAll(inline)) {
-      if (layout.test(value)) found.push('inline ' + normalize(value));
+      if (layout.test(value)) found.push({ key: 'inline ' + normalize(value) });
     }
     return found;
   }
@@ -27,25 +29,33 @@ function risks(file, source) {
     if (d.parent.type !== 'rule') return;
     const selector = normalize(d.parent.selector);
     const prop = d.prop.toLowerCase();
-    const record = selector + ' { ' + prop + ': ' + normalize(d.value) + ' }';
-    if (d.important) found.push('important ' + record);
+    const declaration = prop + ': ' + normalize(d.value);
+    const record = selector + ' { ' + declaration + ' }';
+    const add = kind => found.push({ key: kind + ' ' + record, kind, declaration, context: d.parent.parent.type === 'atrule' ? d.parent.parent.params : '', selectors: d.parent.selectors.map(normalize) });
+    if (d.important) add('important');
     if (canonical) return;
-    if (/#[-\w]+/.test(selector) && /\b(?:input|select|textarea)\b/.test(selector) && chrome.test(prop)) found.push('field ' + record);
-    if ((primitives.test(selector) || variant.test(selector) || /\bbutton\b/.test(selector)) && chrome.test(prop)) found.push('control ' + record);
-    if (/color|background|fill|stroke|border|^--(?:status|danger|focus)/.test(prop) && literal.test(d.value)) found.push('colour ' + record);
-    if (/^--(?:control-|panel-radius|status-|danger-|focus-color|ub-)/.test(prop)) found.push('token ' + record);
+    if (/#[-\w]+/.test(selector) && /\b(?:input|select|textarea)\b/.test(selector) && chrome.test(prop)) add('field');
+    if ((primitives.test(selector) || variant.test(selector) || /\bbutton\b/.test(selector)) && chrome.test(prop)) add('control');
+    if (/color|background|fill|stroke|border|^--(?:status|danger|focus)/.test(prop) && literal.test(d.value)) add('colour');
+    if (/^--(?:control-|panel-radius|status-|danger-|focus-color|ub-)/.test(prop)) add('token');
   });
   return found;
 }
 
+const risks = (file, source) => records(file, source).map(r => r.key);
+
+// Removing members from a selector list adds nothing: every selector that
+// remains matched the same elements with the same specificity before. Only
+// top-level lists count; narrowing inside :is() can change specificity.
+const narrows = (next, prev) => prev.kind === next.kind && prev.declaration === next.declaration && prev.context === next.context
+  && next.selectors.length < prev.selectors.length && next.selectors.every(s => prev.selectors.includes(s));
+
 function additions(file, before, after) {
-  const counts = new Map();
-  for (const key of risks(file, before)) counts.set(key, (counts.get(key) || 0) + 1);
-  return risks(file, after).filter(key => {
-    if (!counts.get(key)) return true;
-    counts.set(key, counts.get(key) - 1);
-    return false;
-  }).map(key => file + ' ' + key);
+  const unmatched = records(file, before);
+  const take = test => { const i = unmatched.findIndex(test); if (i < 0) return false; unmatched.splice(i, 1); return true; };
+  // Exact matches first, so a narrowed copy can't consume a rule that is still there.
+  const added = records(file, after).filter(r => !take(prev => prev.key === r.key));
+  return added.filter(r => !(r.selectors && take(prev => prev.selectors && narrows(r, prev)))).map(r => file + ' ' + r.key);
 }
 
 if (require.main === module) {
@@ -75,4 +85,4 @@ if (require.main === module) {
     }
   }
 }
-module.exports = { additions };
+module.exports = { additions, risks };
