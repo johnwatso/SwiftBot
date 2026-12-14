@@ -21,7 +21,6 @@
     let activityData = null;
     let activityLimit = 400;
     let activitySearchText = '';
-    let activityRefreshTimer = null;
     let activityFilters = (() => {
       try {
         const saved = JSON.parse(localStorage.getItem('swiftbot.activity.filters') || 'null');
@@ -31,9 +30,15 @@
     })();
 
     async function loadActivity() {
-      const response = await fetch(`/api/activity?limit=${activityLimit}`);
-      if (!response.ok) throw new Error('Activity unavailable');
-      activityData = await response.json();
+      const host = document.getElementById('logsPanels');
+      if (!activityData) readNotice(host, 'activity');
+      try {
+        activityData = await SwiftBotAPI.getJSON(`/api/activity?limit=${activityLimit}`, { channel: 'activity' });
+        readNotice(host);
+      } catch (error) {
+        if (!error.stale) readNotice(host, 'activity', { stale: !!activityData, retry: refreshActivity });
+        throw error;
+      }
       return activityData;
     }
 
@@ -54,11 +59,17 @@
       return (activityData?.entries || []).filter(e => activityMatchesFilter(e) && (!q || `${e.title} ${e.detail || ''}`.toLowerCase().includes(q)));
     }
 
+    async function refreshActivity() {
+      try {
+        await loadActivity();
+        if (currentView === 'activity') renderActivityView();
+      } catch { /* loadActivity owns the local retry. */ }
+    }
+
     function scheduleActivityRefresh() {
-      clearTimeout(activityRefreshTimer);
-      activityRefreshTimer = setTimeout(async () => {
-        if (currentView !== 'activity' || document.hidden) return scheduleActivityRefresh();
-        try { await loadActivity(); renderActivityView({ keepScroll: true }); } catch {}
+      SwiftBotLifecycle.clearViewTimers('activity');
+      SwiftBotLifecycle.setViewInterval('activity', () => {
+        if (!document.hidden) refreshActivity();
       }, 15000);
     }
 
@@ -68,10 +79,7 @@
       const chips = document.getElementById('activityFilters');
       if (!top || !panels || !chips) return;
       if (!activityData) {
-        panels.innerHTML = '<div class="placeholder">Loading activity…</div>';
-        loadActivity().then(() => { if (currentView === 'activity') renderActivityView(); }).catch(() => {
-          panels.innerHTML = '<div class="placeholder">Activity is unavailable right now.</div>';
-        });
+        refreshActivity();
         return;
       }
       scheduleActivityRefresh();
@@ -94,7 +102,7 @@
         <button type="button" class="filter-chip${activityFilters.has(f.id) ? ' is-on' : ''}" data-activity-filter="${f.id}" aria-pressed="${activityFilters.has(f.id)}">
           <i class="lucide" data-lucide="${f.icon}"></i>${f.label}
         </button>`).join('') +
-        `<button type="button" class="cmd-row-link activity-chip-all" data-activity-all>${activityFilters.size === ACTIVITY_FILTERS.length ? 'Deselect all' : 'Reset filters'}</button>`;
+        `<button type="button" class="tertiary-action" data-activity-all>${activityFilters.size === ACTIVITY_FILTERS.length ? 'Deselect all' : 'Reset filters'}</button>`;
 
       const visible = visibleActivityEntries();
       const dayLabel = (d) => {
@@ -139,9 +147,6 @@
              <div class="ub-empty-title">${!activityFilters.size ? 'Choose at least one filter' : activitySearchText.trim() ? 'Nothing matches your search' : 'No activity yet'}</div>
              <div class="ub-empty-sub">${activitySearchText.trim() ? 'Try a different word, or turn on more filters.' : 'Commands, sign-ins, setting changes and bot events show up here as they happen.'}</div>
            </div>`;
-      // Each row's spacing comes from ub-item; group gaps like other pages.
-      panels.style.display = 'flex'; panels.style.flexDirection = 'column'; panels.style.gap = '22px';
-
       chips.querySelectorAll('[data-activity-filter]').forEach(btn => btn.addEventListener('click', () => {
         const id = btn.dataset.activityFilter;
         activityFilters.has(id) ? activityFilters.delete(id) : activityFilters.add(id);
@@ -193,6 +198,6 @@
 
 if (typeof SwiftBotLifecycle !== "undefined") {
   SwiftBotLifecycle.registerView("activity", {
-    deactivate() { clearTimeout(activityRefreshTimer); }
+    deactivate() { SwiftBotLifecycle.clearViewTimers('activity'); }
   });
 }

@@ -85,10 +85,19 @@
         return;
       }
       if (event.key !== 'Tab') return;
-      const dialog = overlay.querySelector('.modal');
+      trapFocus(event, overlay.querySelector('.modal'));
+    }
+
+    function trapFocus(event, dialog, cycle = false) {
       const focusable = [...dialog.querySelectorAll('a[href], button, input, select, textarea, summary, [tabindex]:not([tabindex="-1"])')]
         .filter(el => !el.disabled && el.type !== 'hidden' && el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden');
       if (!focusable.length) { event.preventDefault(); dialog.focus(); return; }
+      if (cycle) {
+        event.preventDefault();
+        const index = focusable.indexOf(document.activeElement);
+        focusable[(index + (event.shiftKey ? -1 : 1) + focusable.length) % focusable.length].focus();
+        return;
+      }
       const first = focusable[0];
       const last = focusable[focusable.length - 1];
       if (event.shiftKey && (document.activeElement === first || document.activeElement === dialog || !dialog.contains(document.activeElement))) {
@@ -126,17 +135,19 @@
     // thrown error keeps the dialog open with the server's explanation.
     function confirmDestructive(title, bodyHTML, label, onConfirm) {
       showModal(title, `<p class="ub-help" style="margin-top:0;">${bodyHTML}</p>`, `
-        <span id="confirmHint" class="modal-hint"></span>
+        <span id="confirmHint" role="alert" class="modal-hint"></span>
         <button class="secondary-action" type="button" data-action="hideModal">Cancel</button>
         <button id="confirmDestructive" class="primary-action is-destructive" type="button">${escapeHTML(label)}</button>
       `, { small: true });
+      document.querySelector('#modalFooter [data-action="hideModal"]').focus();
       document.getElementById('confirmDestructive').addEventListener('click', async (e) => {
         const button = e.currentTarget;
         button.disabled = true;
         try {
           await onConfirm();
-          hideModal();
+          if (button.isConnected) hideModal();
         } catch (error) {
+          if (!button.isConnected) return;
           document.getElementById('confirmHint').textContent = requestErrorText(error);
           button.disabled = false;
         }
@@ -191,3 +202,34 @@
       });
     }
 
+
+// Native light dismissal and Escape, with a viewport-clamped top layer.
+// Keep the trigger in place so focus and scroll position survive dismissal.
+function bindActionPopover(trigger) {
+  const menu = trigger.nextElementSibling;
+  function position() {
+    const rect = trigger.getBoundingClientRect();
+    const below = innerHeight - rect.bottom - 12;
+    const above = rect.top - 12;
+    const flip = below < menu.scrollHeight && above > below;
+    menu.style.maxHeight = `${Math.max(40, flip ? above : below)}px`;
+    menu.style.top = `${flip ? rect.top - menu.offsetHeight - 4 : rect.bottom + 4}px`;
+    menu.style.left = `${Math.max(8, Math.min(innerWidth - 8, rect.right) - menu.offsetWidth)}px`;
+  }
+  trigger.addEventListener('click', () => {
+    if (menu.matches(':popover-open')) return menu.hidePopover();
+    menu.showPopover({ source: trigger });
+    position();
+    menu.querySelector('button, a')?.focus({ preventScroll: true });
+  });
+  menu.addEventListener('beforetoggle', event => {
+    trigger.setAttribute('aria-expanded', String(event.newState === 'open'));
+  });
+  menu.addEventListener('keydown', event => {
+    if (event.key !== 'Escape') return;
+    event.preventDefault();
+    event.stopPropagation();
+    menu.hidePopover();
+    trigger.focus({ preventScroll: true });
+  });
+}

@@ -365,6 +365,29 @@ actor ExpressionVaultStore {
         try? persistIndex()
     }
 
+    // Bulk additions can address either a live Discord ID or a backup UUID.
+    // Resolve and merge inside the actor so concurrent edits cannot lose memberships.
+    func addToCollections(kind: Kind, targetID: String, collectionIDs: [UUID]) {
+        let existing: [UUID]
+        if let uuid = UUID(uuidString: targetID) {
+            guard let backup = item(id: uuid), backup.kind == kind else { return }
+            existing = backup.collectionIDs
+        } else {
+            existing = flags(kind: kind, discordID: targetID).collectionIDs
+        }
+        setCollections(kind: kind, targetID: targetID, collectionIDs: Array(Set(existing + collectionIDs)))
+    }
+
+    // Validate the complete review before removing any backup. The Vault is
+    // shared across guilds, so the selected server is not an ownership filter.
+    func deleteSelection(kind: Kind, itemIDs: [String]) -> Bool {
+        let ids = Set(itemIDs.compactMap(UUID.init(uuidString:)))
+        guard !ids.isEmpty, ids.count == itemIDs.count,
+              ids.allSatisfy({ item(id: $0)?.kind == kind }) else { return false }
+        for id in ids { _ = delete(id: id) }
+        return true
+    }
+
     func setCollections(kind: Kind, targetID: String, collectionIDs: [UUID]) {
         let validIDs = Set((document.collections ?? []).map(\.id))
         let filtered = collectionIDs.filter { validIDs.contains($0) }

@@ -97,7 +97,7 @@ function buildGamePostRenderer() {
     console.log('[gametracker] live post previews ready');
   });
 }
-buildGamePostRenderer();
+if (!process.env.FIXED_NOW) buildGamePostRenderer();
 // Pick up edits to the renderer while the server runs.
 RENDERER_SOURCES.forEach((f) => fs.watchFile(f, { interval: 1500 }, () => { rendererReady = false; buildGamePostRenderer(); }));
 
@@ -1559,6 +1559,6 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(PORT, HOST, () => {
-  console.log(`Admin WebUI preview on http://${HOST}:${PORT}`);
+  console.log(`Admin WebUI preview on http://${HOST}:${server.address().port}`);
   console.log(`Serving ${ROOT}`);
 });

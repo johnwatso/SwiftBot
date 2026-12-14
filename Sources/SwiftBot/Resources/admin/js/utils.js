@@ -109,3 +109,58 @@ function isUserEditingModalOrInput(containerId) {
   if (!containerId) return true;
   return Boolean(document.getElementById(containerId)?.contains(active));
 }
+
+// Keep the last successful rows visible and label their age on read failures.
+// The supplied retry must only repeat a GET, never a mutation.
+function readNotice(host, name, { retry, stale = false } = {}) {
+  const id = host.id + 'ReadNotice';
+  document.getElementById(id)?.remove();
+  if (!name) return;
+  const notice = document.createElement('div');
+  notice.id = id;
+  notice.className = 'ac-note';
+  notice.setAttribute('role', retry ? 'alert' : 'status');
+  notice.textContent = retry
+    ? `Could not load ${name}. ${stale ? 'Showing the last successful result. It may be out of date. ' : ''}`
+    : `Loading ${name}…`;
+  if (retry) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'mini-btn';
+    button.textContent = 'Retry';
+    button.addEventListener('click', retry, { once: true });
+    notice.append(button);
+  }
+  host.before(notice);
+}
+
+// Roving focus for exclusive controls. Panels are wired by their owning view.
+function bindChoiceKeys(group) {
+  const choices = [...group.querySelectorAll('button:not(:disabled)')];
+  const selected = choices.find(button => button.matches('[aria-selected=true], [aria-checked=true], [aria-pressed=true]')) || choices[0];
+  choices.forEach(button => { button.tabIndex = button === selected ? 0 : -1; });
+  group.onkeydown = event => {
+    const index = choices.indexOf(event.target);
+    if (index < 0) return;
+    const next = { ArrowRight: index + 1, ArrowDown: index + 1, ArrowLeft: index - 1, ArrowUp: index - 1, Home: 0, End: choices.length - 1 }[event.key];
+    if (next == null) return;
+    event.preventDefault();
+    const target = choices[(next + choices.length) % choices.length];
+    target.focus();
+    target.click();
+  };
+}
+
+// Canonical settings switch row (WEBUI_DESIGN.md · Form section). The visible
+// title names the native checkbox and the description describes it, so every
+// row gets the same accessible name, state and hit area.
+function switchRow(id, title, desc, on, extra = '') {
+  return `
+        <div class="ub-row">
+          <div class="ub-row-text">
+            <div class="ub-row-title" id="${id}-label">${title}</div>
+            ${desc ? `<div class="ub-row-desc" id="${id}-desc">${desc}</div>` : ''}
+          </div>
+          <label class="switch"><input id="${id}" type="checkbox" aria-labelledby="${id}-label"${desc ? ` aria-describedby="${id}-desc"` : ''} ${on ? 'checked' : ''} ${extra}><span class="switch-track"><span class="switch-knob"></span></span></label>
+        </div>`;
+}

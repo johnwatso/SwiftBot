@@ -14,7 +14,6 @@
   let activeCollectionID = '';
   let showSwiftBotManaged = false;
   let selectedIDs = new Set();
-  let openMenuID = null;
   let swapState = null;       // { direction: 'out'|'in', kind: 'emoji'|'sound', anchorID: string, selectedCandidateID: string, showAll: boolean, search: string }
 
   function isSwiftBotOwned(item) {
@@ -79,23 +78,49 @@
     return `<span class="expr-waveform" aria-hidden="true">${bars.map(p => `<span class="expr-wave-bar" style="height:${Math.max(18, Math.round(Number(p) * 100))}%"></span>`).join('')}</span>`;
   }
 
+  function changeLibrary(tab, collection = activeCollectionID, filter = 'all') {
+    subTab = tab;
+    activeCollectionID = tab === 'collections' ? '' : collection;
+    filterMode = filter;
+    searchQuery = '';
+    selectedIDs.clear();
+    swapState = null;
+    stopAudio();
+    renderExpressionsView();
+  }
+
   async function loadExpressions(guildID) {
     const query = guildID ? `?guildId=${encodeURIComponent(guildID)}` : '';
     const json = await SwiftBotAPI.getJSON(`/api/expressions${query}`, { channel: 'expressions' });
-    if (!json) return null;
+    if (!json) throw new Error('Empty Expressions response');
+    if (selectedGuildID !== (json.selectedGuildID || '')) {
+      selectedIDs.clear();
+      activeCollectionID = '';
+    }
     data = json;
-    if (json.selectedGuildID) selectedGuildID = json.selectedGuildID;
+    selectedGuildID = json.selectedGuildID || '';
     return data;
   }
 
-  async function runAction(payload, successLabel = 'Saved') {
+  async function runAction(payload, successLabel = 'Saved', inline = false) {
     try {
       await postJSON('/api/expressions/action', payload);
       if (typeof showSaveStatus === 'function') showSaveStatus('saved', successLabel);
-      await loadExpressions(selectedGuildID);
-      renderExpressionsView();
+      // A failed reread must never invite resubmission of an accepted write.
+      if (payload.guildID !== selectedGuildID) return true;
+      if (payload.action === 'bulkAction') payload.itemIDs.forEach(id => selectedIDs.delete(id));
+      try {
+        await loadExpressions(selectedGuildID);
+        readNotice(document.getElementById('expressionsWorkspace'));
+      } catch (error) {
+        if (error.stale) return true;
+        readNotice(document.getElementById('expressionsWorkspace'), 'Expressions', { stale: true, retry: refreshExpressions });
+        setMessage('Saved. Refresh Expressions to see the latest data.', 'error');
+      }
+      if (currentView === 'expressions') renderExpressionsView();
       return true;
     } catch (err) {
+      if (inline) throw err;
       let message = 'That didn’t work.';
       try { message = JSON.parse(err.message).error || message; } catch {}
       if (typeof setMessage === 'function') setMessage(message, 'error');
@@ -182,7 +207,6 @@
     swapState = { direction, kind, anchorID, selectedCandidateID: '', showAll: false, search: '' };
     const candidates = computeSwapCandidates(swapState);
     if (candidates.length) swapState.selectedCandidateID = candidates[0].item.id;
-    openMenuID = null;
     renderSwapModal();
   }
 
@@ -196,7 +220,7 @@
       : liveList.find(x => x.id === swapState.anchorID);
     if (!anchor) return;
 
-    const readOnly = !!data.isFailoverManagedNode;
+    const readOnly = !!data.isFailoverManagedNode || !selectedGuildID;
     const currentServerName = (data.servers || []).find(s => s.id === selectedGuildID)?.name || 'this server';
     const allCandidates = computeSwapCandidates(swapState);
     const q = (swapState.search || '').trim().toLowerCase();
@@ -377,10 +401,10 @@
     });
   }
 
-  function openCollectionsModal(kind, item) {
+  function openCollectionsModal(kind, item, bulk = null) {
     const collections = (data?.collections || []).filter(c => !c.kind || c.kind === kind);
-    const current = new Set(item.collectionIDs || []);
-    showModal(`Collections for ${kind === 'emoji' ? `:${item.name}:` : item.name}`, `
+    const current = new Set(item?.collectionIDs || []);
+    showModal(bulk ? `Add ${bulk.itemIDs.length} to collections` : `Collections for ${kind === 'emoji' ? `:${item.name}:` : item.name}`, `
       ${collections.length ? `
         <div class="expr-rename-list">
           ${collections.map(c => `
@@ -389,12 +413,15 @@
               <span class="expr-swap-opt-name">${escapeHTML(c.name)}</span>
             </label>`).join('')}
         </div>` : '<p class="ub-help" style="margin-top:0;">No collections yet. Create one below.</p>'}
-      <div style="display:flex;gap:8px;margin-top:12px;">
-        <input id="exprNewColInline" class="field-input" placeholder="New collection name…" maxlength="40" style="flex:1;">
+      ${bulk ? '' : `<div class="page-filters-row">
+        <input id="exprNewColInline" aria-label="New collection name"  class="field-input" placeholder="New collection name…" maxlength="40" style="flex:1;">
         <button id="exprAddColInline" class="secondary-action" type="button">Create</button>
-      </div>`, `
+      </div>`}`, `
       <button class="secondary-action" type="button" data-action="hideModal">Cancel</button>
-      <button id="exprSaveCols" class="primary-action" type="button">Save</button>`);
+      <button id="exprSaveCols" class="primary-action" type="button"${bulk ? ' disabled' : ''}>${bulk ? 'Add' : 'Save'}</button>`);
+    const save = document.getElementById('exprSaveCols');
+    const list = document.querySelector('#modalBody .expr-rename-list');
+    if (bulk) list.addEventListener('change', () => { save.disabled = !list.querySelector('input:checked'); });
     document.getElementById('exprAddColInline')?.addEventListener('click', async () => {
       const val = (document.getElementById('exprNewColInline')?.value || '').trim();
       if (!val) return;
@@ -403,8 +430,10 @@
     });
     document.getElementById('exprSaveCols')?.addEventListener('click', async (e) => {
       const checked = Array.from(document.querySelectorAll('#modalOverlay input[type="checkbox"]:checked')).map(cb => cb.value);
+      if (bulk && (!checked.length || bulk.guildID !== selectedGuildID)) return;
       e.currentTarget.disabled = true;
       hideModal();
+      if (bulk) return runAction({ ...bulk, collectionIDs: checked }, 'Added to collections');
       await runAction({ action: 'setItemCollections', guildID: selectedGuildID, id: item.id, kind, collectionIDs: checked }, 'Collections updated');
     });
   }
@@ -575,8 +604,8 @@
     document.querySelectorAll('[data-insight-action]').forEach((btn) => btn.addEventListener('click', async () => {
       const act = btn.dataset.insightAction;
       hideModal();
-      if (act === 'filter_unused') { subTab = 'server'; filterMode = 'unused'; renderExpressionsView(); }
-      else if (act === 'open_vault') { subTab = 'vault'; filterMode = 'all'; renderExpressionsView(); }
+      if (act === 'filter_unused') { changeLibrary('server', '', 'unused'); }
+      else if (act === 'open_vault') { changeLibrary('vault'); }
       else if (act === 'sync_vault') { await runAction({ action: 'syncVault', guildID: selectedGuildID, id: 'all' }, 'Vault synced'); }
       else if (act === 'review_renames') { await openRenameSuggestionsModal(); }
     }));
@@ -602,30 +631,22 @@
     });
   }
 
+  function backupSource(item) {
+    return data.servers?.find(server => server.id === item.guildID)?.name || item.guildID || 'Unknown source';
+  }
+
   function confirmDelete(kind, item, isVault) {
     const label = kind === 'emoji' ? `:${item.name}:` : `"${item.name}"`;
-    const botWarn = (!isVault && isSwiftBotOwned(item)) ? `
-      <div class="expr-swap-warn" style="margin-bottom:10px;">
-        <i class="lucide" data-lucide="triangle-alert"></i>
-        <div>
-          <strong>Used by SwiftBot</strong>
-          This emoji was added by SwiftBot (such as a Game Tracker rank badge). Deleting it may cause SwiftBot posts to fall back to plain text until you reinstall rank emojis.
-        </div>
-      </div>` : '';
-    showModal(`Delete ${label} permanently?`, `
-      ${botWarn}
-      <p class="ub-help" style="margin-top:0;">${isVault
-        ? 'Removes this backup file permanently from your local Vault. Any live copy currently on Discord is not affected.'
-        : 'Removes this expression from Discord. If you want to keep a copy first, use Move to Vault instead.'}</p>`, `
-      <button class="secondary-action" type="button" data-action="hideModal">Cancel</button>
-      <button id="exprDelConfirm" class="primary-action is-destructive" type="button">Delete permanently</button>`);
-    refreshIcons();
-    document.getElementById('exprDelConfirm')?.addEventListener('click', async (e) => {
-      e.currentTarget.disabled = true;
-      hideModal();
-      const action = isVault ? 'deleteVaultItem' : (kind === 'emoji' ? 'deleteEmoji' : 'deleteSound');
-      await runAction({ action, guildID: selectedGuildID, id: item.id }, 'Deleted');
-    });
+    const warning = !isVault && isSwiftBotOwned(item)
+      ? 'SwiftBot uses this emoji. Posts may fall back to plain text until you reinstall rank emojis. ' : '';
+    const effect = isVault
+      ? 'This permanently removes the backup from the local Vault. Live copies on Discord stay in place.'
+      : 'This removes the expression from Discord. Use Move to Vault to keep a backup first.';
+    const action = isVault ? 'deleteVaultItem' : (kind === 'emoji' ? 'deleteEmoji' : 'deleteSound');
+    const payload = { action, guildID: selectedGuildID, id: item.id };
+    const source = isVault ? `Backup from ${escapeHTML(backupSource(item))}. ` : '';
+    confirmDestructive(`Delete ${label} permanently?`, source + warning + effect, 'Delete permanently',
+      () => runAction(payload, 'Deleted', true));
   }
 
   // ---- Filtering & Sorting ----
@@ -634,7 +655,6 @@
     const q = searchQuery.trim().toLowerCase();
     return list.filter((item) => {
       if (isEmoji && !showSwiftBotManaged && isSwiftBotOwned(item)) return false;
-      if (activeCollectionID && !(item.collectionIDs || []).includes(activeCollectionID)) return false;
       if (q && !String(item.name || '').toLowerCase().includes(q) && !String(item.creatorName || '').toLowerCase().includes(q)) return false;
       if (filterMode === 'unused') return (item.uses30d || 0) === 0;
       if (filterMode === 'favourites') return !!item.isFavourite;
@@ -655,6 +675,18 @@
     });
   }
 
+  async function refreshExpressions() {
+    const host = document.getElementById('expressionsWorkspace');
+    readNotice(host, 'Expressions');
+    try {
+      await loadExpressions(selectedGuildID);
+      readNotice(host);
+      if (currentView === 'expressions') renderExpressionsView();
+    } catch (error) {
+      if (!error.stale) readNotice(host, 'Expressions', { stale: !!data, retry: refreshExpressions });
+    }
+  }
+
   // ---- Main Render ----
 
   function renderExpressionsView() {
@@ -664,17 +696,16 @@
 
     if (!data) {
       workspace.className = 'expr-workspace';
-      workspace.innerHTML = '<div class="placeholder">Loading Expressions…</div>';
-      loadExpressions(selectedGuildID)
-        .then(() => { if (currentView === 'expressions') renderExpressionsView(); })
-        .catch(() => { workspace.innerHTML = '<div class="placeholder">Expressions could not be loaded right now.</div>'; });
+      workspace.replaceChildren();
+      headerActions?.replaceChildren();
+      refreshExpressions();
       return;
     }
 
     const isEmoji = destination === 'emojis';
     const kind = isEmoji ? 'emoji' : 'sound';
     const servers = data.servers || [];
-    const readOnly = !!data.isFailoverManagedNode;
+    const readOnly = !!data.isFailoverManagedNode || !selectedGuildID;
     const currentServerName = servers.find(s => s.id === selectedGuildID)?.name || 'this server';
     const emojis = data.emojis || [];
     const sounds = data.sounds || [];
@@ -692,12 +723,12 @@
           <select id="exprGuildSelect" class="field-select expr-guild-select" aria-label="Discord server">
             ${servers.map(s => `<option value="${escapeHTML(s.id)}"${s.id === selectedGuildID ? ' selected' : ''}>${escapeHTML(s.name)}</option>`).join('')}
           </select>` : ''}
-        ${!readOnly && selectedGuildID ? `<button id="exprSyncVaultBtn" class="secondary-action" type="button" title="Back up all active emojis and soundboard clips to the Vault"><i class="lucide" data-lucide="cloud-download"></i> Backup all${unbackedTotal > 0 ? ` (${unbackedTotal})` : ''}</button>` : ''}
+        ${!readOnly && selectedGuildID ? `<button id="exprSyncVaultBtn" class="secondary-action" type="button" title="Back up all active emojis and soundboard clips to the Vault"><i class="lucide" data-lucide="cloud-download"></i> Back up both libraries${unbackedTotal > 0 ? ` (${unbackedTotal})` : ''}</button>` : ''}
         <button id="exprRefreshBtn" class="icon-btn" type="button" aria-label="Refresh" data-tooltip="Refresh" data-tooltip-pos="bottom"><i class="lucide" data-lucide="refresh-cw"></i></button>`;
       headerActions.querySelector('#exprGuildSelect')?.addEventListener('change', (e) => {
         selectedGuildID = e.currentTarget.value;
-        selectedIDs.clear(); swapState = null; stopAudio(); data = null;
-        renderExpressionsView();
+        data = null;
+        changeLibrary('server', '');
       });
       headerActions.querySelector('#exprSyncVaultBtn')?.addEventListener('click', async (e) => {
         e.currentTarget.disabled = true;
@@ -705,8 +736,9 @@
       });
       headerActions.querySelector('#exprRefreshBtn')?.addEventListener('click', async (e) => {
         e.currentTarget.disabled = true;
-        await loadExpressions(selectedGuildID).catch(() => {});
-        renderExpressionsView();
+        const refresh = e.currentTarget;
+        await refreshExpressions();
+        refresh.disabled = false;
       });
     }
 
@@ -748,25 +780,34 @@
     // Summary Card 2: Vault library
     const vaultBytes = vaultForKind.reduce((sum, v) => sum + (v.byteCount || 0), 0);
     const vaultCard = `
-      <div class="expr-summary-card glass is-clickable" id="exprCardVault" role="button" tabindex="0">
-        <div class="expr-summary-head"><span class="expr-summary-head-left"><i class="lucide" data-lucide="layers"></i> Vault library</span><i class="lucide" data-lucide="chevron-right" style="width:14px;height:14px;"></i></div>
-        <div class="expr-summary-value">${vaultForKind.length}</div>
-        <div class="expr-summary-sub">${archivedVault.length} archived off-server · ${formatBytesCompact(vaultBytes)}</div>
-      </div>`;
+      <button type="button" class="expr-summary-card glass is-clickable" id="exprCardVault">
+        <span class="expr-summary-head"><span class="expr-summary-head-left"><i class="lucide" data-lucide="layers"></i> Vault library</span><i class="lucide" data-lucide="chevron-right" style="width:14px;height:14px;"></i></span>
+        <span class="expr-summary-value">${vaultForKind.length}</span>
+        <span class="expr-summary-sub">${archivedVault.length} archived off-server · ${formatBytesCompact(vaultBytes)}</span>
+      </button>`;
 
     // Summary Card 3: Suggestions & recent activity
     const uses30d = liveAll.reduce((sum, x) => sum + (x.uses30d || 0), 0);
     const insightsCard = `
-      <div class="expr-summary-card glass is-clickable" id="exprCardInsights" role="button" tabindex="0">
-        <div class="expr-summary-head"><span class="expr-summary-head-left"><i class="lucide" data-lucide="sparkles"></i> Suggestions &amp; activity</span><i class="lucide" data-lucide="chevron-right" style="width:14px;height:14px;"></i></div>
-        <div class="expr-summary-value">${insights.length ? `${insights.length} <span style="font-size:14px;font-weight:500;color:var(--muted);">suggestion${insights.length === 1 ? '' : 's'}</span>` : `${uses30d.toLocaleString()} <span style="font-size:14px;font-weight:500;color:var(--muted);">uses (30d)</span>`}</div>
-        <div class="expr-summary-sub">${insights.length ? `${uses30d.toLocaleString()} ${isEmoji ? 'uses' : 'plays'} in 30d · Review cleanup &amp; renames` : (isEmoji ? 'Library looks tidy across all slots' : 'Tracked while SwiftBot is connected to voice')}</div>
-      </div>`;
+      <button type="button" class="expr-summary-card glass is-clickable" id="exprCardInsights">
+        <span class="expr-summary-head"><span class="expr-summary-head-left"><i class="lucide" data-lucide="sparkles"></i> Suggestions &amp; activity</span><i class="lucide" data-lucide="chevron-right" style="width:14px;height:14px;"></i></span>
+        <span class="expr-summary-value">${insights.length ? `${insights.length} <span style="font-size:14px;font-weight:500;color:var(--muted);">suggestion${insights.length === 1 ? '' : 's'}</span>` : `${uses30d.toLocaleString()} <span style="font-size:14px;font-weight:500;color:var(--muted);">uses (30d)</span>`}</span>
+        <span class="expr-summary-sub">${insights.length ? `${uses30d.toLocaleString()} ${isEmoji ? 'uses' : 'plays'} in 30d · Review cleanup &amp; renames` : (isEmoji ? 'Library looks tidy across all slots' : 'Tracked while SwiftBot is connected to voice')}</span>
+      </button>`;
 
     // Contextual action chips
     const unclearCount = liveAll.filter(x => x.poorNameReason).length;
     const unusedCount = liveAll.filter(x => !x.managed && !x.isProtected && !isSwiftBotOwned(x) && (x.uses30d || 0) === 0).length;
-    const swiftBotHiddenCount = isEmoji ? (subTab === 'vault' ? vaultForKind : liveAll).filter(isSwiftBotOwned).length : 0;
+    const inCollection = item => !activeCollectionID || item.collectionIDs?.includes(activeCollectionID);
+    const sourceList = (subTab === 'vault' ? (activeCollectionID ? archivedVault : vaultForKind) : liveAll).filter(inCollection);
+    const swiftBotHiddenCount = isEmoji ? sourceList.filter(isSwiftBotOwned).length : 0;
+    const eligible = item => !readOnly && !item.managed;
+    const selected = sourceList.filter(item => eligible(item) && selectedIDs.has(item.id));
+    selectedIDs = new Set(selected.map(item => item.id));
+    const filtered = getFilteredItems(sourceList, isEmoji);
+    const visible = filtered.filter(eligible);
+    const visibleSelection = visible.filter(item => selectedIDs.has(item.id));
+    const hidden = selected.length - visibleSelection.length;
     const activeColObj = collections.find(c => c.id === activeCollectionID);
 
     // Main table or Collections content
@@ -780,9 +821,9 @@
           ? `<span class="expr-collection-mini"><img src="${escapeHTML(m.imageURL || m.mediaURL)}" alt=""></span>`
           : `<span class="expr-collection-mini">${escapeHTML(m.emojiName || '🔊')}</span>`).join('');
         return `
-          <div class="expr-collection-card glass" data-open-col="${escapeHTML(col.id)}">
+          <div class="expr-collection-card glass">
             <div class="expr-collection-top">
-              <span class="expr-collection-name">${escapeHTML(col.name)}</span>
+              <button class="tertiary-action expr-collection-name" type="button" data-open-col="${escapeHTML(col.id)}">${escapeHTML(col.name)}</button>
               ${!readOnly ? `<button class="icon-btn mesh-forget-icon" type="button" data-del-col="${escapeHTML(col.id)}" aria-label="Delete ${escapeHTML(col.name)}" title="Delete collection"><i class="lucide" data-lucide="trash-2"></i></button>` : ''}
             </div>
             <div class="expr-collection-thumbs">${thumbs || '<span class="expr-usage-sub">No items yet</span>'}</div>
@@ -797,14 +838,13 @@
         ${collections.length ? `<div class="expr-collections-grid">${colCards}</div>` : `<div class="ub-empty glass"><div class="ub-empty-title">No collections yet</div><div class="ub-empty-sub">Create collections like Gaming, Memes, or Seasonal to group expressions.</div></div>`}`;
     } else {
       const isVaultTab = subTab === 'vault';
-      const sourceList = isVaultTab ? vaultForKind : liveAll;
-      const filtered = getFilteredItems(sourceList, isEmoji);
       const maxUses = Math.max(1, ...filtered.map(x => x.uses30d || 0));
-      const allVisibleSelected = filtered.length > 0 && filtered.every(x => selectedIDs.has(x.id));
+      const allVisibleSelected = visible.length > 0 && visible.length === visibleSelection.length;
 
       const bulkBar = selectedIDs.size > 0 ? `
         <div class="expr-bulk-bar">
-          <span class="expr-bulk-label">${selectedIDs.size} selected</span>
+          <span class="expr-bulk-label">${selected.length} selected · ${hidden} hidden</span>
+          ${hidden ? `<button type="button" id="exprVisibleOnly" class="mini-btn">Keep visible only (${visibleSelection.length})</button>` : ''}
           <div class="expr-bulk-actions">
             ${!isVaultTab ? `<button class="secondary-action" type="button" data-bulk="backup">Back up</button><button class="secondary-action" type="button" data-bulk="archive">Move to Vault</button>` : `<button class="secondary-action is-destructive" type="button" data-bulk="deleteVault">Delete from Vault</button>`}
             ${collections.length ? `<button class="secondary-action" type="button" data-bulk="addToCollection">Add to collection</button>` : ''}
@@ -826,16 +866,14 @@
               : `<div style="display:grid;gap:3px;">${renderWaveform(item.waveformPeaks)}<span class="expr-usage-sub">${formatDuration(item.durationSeconds)} · ${Math.round(Number(item.volume ?? 1) * 100)}%</span></div>`;
             const pct = Math.round(((item.uses30d || 0) / maxUses) * 100);
             const usageCol = `
-              <div class="expr-usage-cell">
+              <div class="expr-usage-cell" role="group" aria-label="Usage in 30 days">
                 <span class="expr-usage-top">${(item.uses30d || 0).toLocaleString()} ${isEmoji ? 'uses' : 'plays'}</span>
                 <div class="expr-bar-track"><div class="expr-bar-fill" style="width:${(item.uses30d || 0) > 0 ? Math.max(8, pct) : 0}%"></div></div>
                 <span class="expr-usage-sub">${escapeHTML(formatLastUsed(item.lastUsedAt))}</span>
               </div>`;
 
             // Clearly distinguish Server presence vs Backup status — never conflated.
-            const serverBadge = isVaultTab
-              ? (item.isOnServer ? operationalStatusBadge('healthy', 'On server') : operationalStatusBadge('disabled', 'In Vault'))
-              : operationalStatusBadge('healthy', 'On server');
+            const serverBadge = `<span class="badge">${isVaultTab && !item.isOnServer ? 'In Vault' : 'On server'}</span>`;
             const backupBadge = isVaultTab
               ? (item.isDuplicate ? '<span class="badge is-warn"><i class="lucide" data-lucide="copy"></i> Duplicate</span>' : `<span class="badge">${formatBytesCompact(item.byteCount)}</span>`)
               : (item.isBackedUp
@@ -846,26 +884,25 @@
               ? (item.isOnServer ? '' : `<button class="mini-btn" type="button" data-quick-swap-in="${escapeHTML(item.id)}"><i class="lucide" data-lucide="arrow-left-right"></i> Swap in</button>`)
               : `<button class="mini-btn" type="button" data-quick-swap-out="${escapeHTML(item.id)}"><i class="lucide" data-lucide="arrow-left-right"></i> Swap</button>`);
 
-            const menuOpen = openMenuID === item.id;
-            const menuHTML = menuOpen ? `
-              <div class="expr-menu" role="menu">
-                ${!isVaultTab && !item.isBackedUp ? `<button class="expr-menu-item" type="button" data-act="backup" data-id="${escapeHTML(item.id)}"><i class="lucide" data-lucide="cloud-download"></i> Back up</button>` : ''}
-                ${!isVaultTab ? `<button class="expr-menu-item" type="button" data-act="archive" data-id="${escapeHTML(item.id)}"><i class="lucide" data-lucide="archive"></i> Move to Vault</button>` : ''}
-                ${isVaultTab && !item.isOnServer ? `<button class="expr-menu-item" type="button" data-act="restore" data-id="${escapeHTML(item.id)}"><i class="lucide" data-lucide="upload"></i> Add to server</button>` : ''}
-                <button class="expr-menu-item" type="button" data-act="swap" data-id="${escapeHTML(item.id)}"><i class="lucide" data-lucide="arrow-left-right"></i> Swap…</button>
-                <button class="expr-menu-item" type="button" data-act="rename" data-id="${escapeHTML(item.id)}"><i class="lucide" data-lucide="pencil"></i> ${isEmoji || isVaultTab ? 'Rename…' : 'Edit name &amp; volume…'}</button>
-                <div class="expr-menu-sep"></div>
-                <button class="expr-menu-item" type="button" data-act="favourite" data-id="${escapeHTML(item.id)}"><i class="lucide" data-lucide="star"></i> ${item.isFavourite ? 'Remove favourite' : 'Favourite'}</button>
-                <button class="expr-menu-item" type="button" data-act="protect" data-id="${escapeHTML(item.id)}"><i class="lucide" data-lucide="shield"></i> ${item.isProtected ? 'Allow rotation' : 'Protect from rotation'}</button>
-                <button class="expr-menu-item" type="button" data-act="collections" data-id="${escapeHTML(item.id)}"><i class="lucide" data-lucide="folder"></i> Collections…</button>
-                <a class="expr-menu-item" href="/api/expressions/download?kind=${kind}&id=${encodeURIComponent(item.id)}&guildId=${encodeURIComponent(selectedGuildID)}" download><i class="lucide" data-lucide="download"></i> Download original</a>
-                <div class="expr-menu-sep"></div>
-                <button class="expr-menu-item is-danger" type="button" data-act="delete" data-id="${escapeHTML(item.id)}"><i class="lucide" data-lucide="trash-2"></i> Delete permanently</button>
-              </div>` : '';
+            const menuHTML = `
+              <div class="action-popover" popover="auto">
+                ${!isVaultTab && !item.isBackedUp ? `<button class="action-popover-item" type="button" data-act="backup" data-id="${escapeHTML(item.id)}"><i class="lucide" data-lucide="cloud-download"></i> Back up</button>` : ''}
+                ${!isVaultTab ? `<button class="action-popover-item" type="button" data-act="archive" data-id="${escapeHTML(item.id)}"><i class="lucide" data-lucide="archive"></i> Move to Vault</button>` : ''}
+                ${isVaultTab && !item.isOnServer ? `<button class="action-popover-item" type="button" data-act="restore" data-id="${escapeHTML(item.id)}"><i class="lucide" data-lucide="upload"></i> Add to server</button>` : ''}
+                <button class="action-popover-item" type="button" data-act="swap" data-id="${escapeHTML(item.id)}"><i class="lucide" data-lucide="arrow-left-right"></i> Swap…</button>
+                <button class="action-popover-item" type="button" data-act="rename" data-id="${escapeHTML(item.id)}"><i class="lucide" data-lucide="pencil"></i> ${isEmoji || isVaultTab ? 'Rename…' : 'Edit name &amp; volume…'}</button>
+                <div class="action-popover-sep"></div>
+                <button class="action-popover-item" type="button" data-act="favourite" data-id="${escapeHTML(item.id)}"><i class="lucide" data-lucide="star"></i> ${item.isFavourite ? 'Remove favourite' : 'Favourite'}</button>
+                <button class="action-popover-item" type="button" data-act="protect" data-id="${escapeHTML(item.id)}"><i class="lucide" data-lucide="shield"></i> ${item.isProtected ? 'Allow rotation' : 'Protect from rotation'}</button>
+                <button class="action-popover-item" type="button" data-act="collections" data-id="${escapeHTML(item.id)}"><i class="lucide" data-lucide="folder"></i> Collections…</button>
+                <a class="action-popover-item" href="/api/expressions/download?kind=${kind}&id=${encodeURIComponent(item.id)}&guildId=${encodeURIComponent(selectedGuildID)}" download><i class="lucide" data-lucide="download"></i> Download original</a>
+                <div class="action-popover-sep"></div>
+                <button class="action-popover-item is-danger" type="button" data-act="delete" data-id="${escapeHTML(item.id)}"><i class="lucide" data-lucide="trash-2"></i> Delete permanently</button>
+              </div>`;
 
             return `
               <div class="expr-row${checked ? ' is-selected' : ''}${playingSoundID === item.id ? ' is-playing' : ''}">
-                <input type="checkbox" class="expr-row-check" value="${escapeHTML(item.id)}"${checked ? ' checked' : ''} aria-label="Select ${escapeHTML(item.name)}">
+                <input type="checkbox" class="expr-row-check"${canMutate ? '' : ' disabled'} value="${escapeHTML(item.id)}"${checked ? ' checked' : ''} aria-label="Select ${escapeHTML(item.name)}">
                 <div class="expr-name-cell">
                   ${leading}
                   <div class="expr-name-stack">
@@ -882,12 +919,12 @@
                     </div>
                   </div>
                 </div>
-                <div class="expr-type-col">${typeCol}</div>
+                <div class="expr-type-col" role="group" aria-label="Type or audio">${typeCol}</div>
                 ${usageCol}
-                <div class="expr-status-cell">${serverBadge}${backupBadge}</div>
+                <div class="expr-status-cell" role="group" aria-label="Location and backup">${serverBadge}${backupBadge}</div>
                 <div class="expr-row-actions">
                   ${quickAction}
-                  ${canMutate ? `<div class="expr-menu-wrap"><button class="icon-btn" type="button" data-menu-toggle="${escapeHTML(item.id)}" aria-label="More actions"><i class="lucide" data-lucide="ellipsis"></i></button>${menuHTML}</div>` : ''}
+                  ${canMutate ? `<div class="expr-menu-wrap"><button class="icon-btn" type="button" data-menu-toggle="${escapeHTML(item.id)}" aria-label="More actions for ${escapeHTML(item.name)}" aria-expanded="false"><i class="lucide" data-lucide="ellipsis"></i></button>${menuHTML}</div>` : ''}
                 </div>
               </div>`;
           }).join('');
@@ -897,10 +934,15 @@
       const syncedNote = data.lastSyncedAt && typeof relativeTime === 'function' ? `Last synced ${relativeTime(data.lastSyncedAt)}` : 'Auto-backup enabled';
 
       contentHTML = `
+        <div class="page-filters-row">
+          <label class="ub-help"><input type="checkbox" id="exprSelectAll"${allVisibleSelected ? ' checked' : ''}${visible.length ? '' : ' disabled'}> Select all visible (${visible.length})</label>
+          <span role="status" class="ub-help">${isVaultTab ? (activeColObj ? 'Archived' : 'Vault') : 'On server'} · ${filtered.length} of ${sourceList.length} shown</span>
+          ${activeColObj ? `<button type="button" class="mini-btn" data-subtab="${isVaultTab ? 'server' : 'vault'}">${isVaultTab ? 'View on server' : 'View archived'} (${(isVaultTab ? liveAll : archivedVault).filter(inCollection).length})</button>` : ''}
+        </div>
         ${bulkBar}
         <div class="expr-table-card glass">
           <div class="expr-table-head">
-            <input type="checkbox" id="exprSelectAll"${allVisibleSelected ? ' checked' : ''} aria-label="Select all">
+            <span></span>
             <span>Name</span>
             <span>${isEmoji ? 'Type' : 'Audio'}</span>
             <span>Usage (30 days)</span>
@@ -915,111 +957,127 @@
         </div>`;
     }
 
+    // Keep the live search node, selection and composition while filtering.
+    const search = workspace.querySelector('#exprSearch');
+    const filtering = search && document.activeElement === search && search.value === searchQuery && subTab !== 'collections';
     workspace.className = 'expr-workspace';
-    workspace.innerHTML = `
-      <div class="expr-main">
-        <div class="page-toolbar" style="margin-bottom:0">
-          <div class="segmented" role="tablist" aria-label="Expression type">
-            <button type="button" class="${isEmoji ? 'active' : ''}" data-dest="emojis" role="tab" aria-selected="${isEmoji}"><i class="lucide" data-lucide="smile"></i> Emojis</button>
-            <button type="button" class="${!isEmoji ? 'active' : ''}" data-dest="soundboard" role="tab" aria-selected="${!isEmoji}"><i class="lucide" data-lucide="audio-waveform"></i> Soundboard</button>
-          </div>
-        </div>
-
-        <div class="expr-summary-grid">
-          ${capacityCard}
-          ${vaultCard}
-          ${insightsCard}
-        </div>
-
-        <div class="expr-subnav-row">
-          <div class="tab-strip" role="tablist">
-            <button type="button" class="tab-strip-btn${subTab === 'server' ? ' active' : ''}" data-subtab="server" role="tab" aria-selected="${subTab === 'server'}">On server (${liveAll.length})</button>
-            <button type="button" class="tab-strip-btn${subTab === 'vault' ? ' active' : ''}" data-subtab="vault" role="tab" aria-selected="${subTab === 'vault'}">Vault (${vaultForKind.length})</button>
-            <button type="button" class="tab-strip-btn${subTab === 'collections' ? ' active' : ''}" data-subtab="collections" role="tab" aria-selected="${subTab === 'collections'}"><i class="lucide" data-lucide="folder"></i> Collections (${collections.length})</button>
-          </div>
-          ${subTab !== 'collections' ? `
-            <div class="expr-subnav-right">
-              <label class="search-field expr-search-field"><i class="lucide" data-lucide="search"></i><input id="exprSearch" type="search" value="${escapeHTML(searchQuery)}" placeholder="Search ${isEmoji ? 'emojis' : 'sounds'}…" aria-label="Search expressions"></label>
-              <select id="exprSort" class="field-select" aria-label="Sort expressions" style="width:auto;">
-                <option value="most_used"${sortMode === 'most_used' ? ' selected' : ''}>Most used</option>
-                <option value="least_used"${sortMode === 'least_used' ? ' selected' : ''}>Least used</option>
-                <option value="recent"${sortMode === 'recent' ? ' selected' : ''}>Recently used</option>
-                <option value="name"${sortMode === 'name' ? ' selected' : ''}>Name (A–Z)</option>
-              </select>
-            </div>` : ''}
-        </div>
-
-        ${subTab !== 'collections' ? `
-          <div class="expr-chip-bar">
-            <div class="expr-chips">
-              ${activeColObj ? `<button type="button" class="filter-chip is-active" id="exprClearCol"><i class="lucide" data-lucide="folder"></i> ${escapeHTML(activeColObj.name)} <i class="lucide" data-lucide="x"></i></button>` : ''}
-              ${subTab === 'server' && unclearCount > 0 ? `<button type="button" class="filter-chip" id="exprChipRenames"><i class="lucide" data-lucide="sparkles"></i> Suggest renames <span class="filter-chip-count">${unclearCount}</span></button>` : ''}
-              ${subTab === 'server' && unusedCount > 0 ? `<button type="button" class="filter-chip${filterMode === 'unused' ? ' is-active' : ''}" data-filter-chip="unused"><i class="lucide" data-lucide="search"></i> Find unused <span class="filter-chip-count">${unusedCount}</span></button>` : ''}
-              <button type="button" class="filter-chip${filterMode === 'favourites' ? ' is-active' : ''}" data-filter-chip="favourites"><i class="lucide" data-lucide="star"></i> Favourites</button>
-              ${isEmoji ? `
-                <button type="button" class="filter-chip${filterMode === 'static' ? ' is-active' : ''}" data-filter-chip="static">Static</button>
-                <button type="button" class="filter-chip${filterMode === 'animated' ? ' is-active' : ''}" data-filter-chip="animated">Animated</button>
-                ${swiftBotHiddenCount > 0 ? `<button type="button" class="filter-chip${showSwiftBotManaged ? ' is-active' : ''}" id="exprToggleBotManaged"><i class="lucide" data-lucide="bot"></i> ${showSwiftBotManaged ? 'Showing SwiftBot' : 'Show SwiftBot'} <span class="filter-chip-count">${swiftBotHiddenCount}</span></button>` : ''}` : ''}
-              ${!isEmoji && !readOnly ? `<button type="button" class="filter-chip" id="exprImportSoundBtn"><i class="lucide" data-lucide="upload"></i> Import audio</button>` : ''}
+    if (filtering) {
+      workspace.querySelector('#exprResults').innerHTML = contentHTML;
+    } else {
+        workspace.innerHTML = `
+        <div class="expr-main">
+          <div class="page-toolbar">
+            <div class="segmented" role="tablist" aria-label="Expression type">
+              <button type="button" class="${isEmoji ? 'active' : ''}" data-dest="emojis" role="tab" aria-selected="${isEmoji}"><i class="lucide" data-lucide="smile"></i> Emojis</button>
+              <button type="button" class="${!isEmoji ? 'active' : ''}" data-dest="soundboard" role="tab" aria-selected="${!isEmoji}"><i class="lucide" data-lucide="audio-waveform"></i> Soundboard</button>
             </div>
-          </div>` : ''}
+          </div>
 
-        ${contentHTML}
-      </div>`;
+          <div id="exprKindPanel" role="tabpanel">
+          <div class="expr-summary-grid">
+            ${capacityCard}
+            ${vaultCard}
+            ${insightsCard}
+          </div>
 
-    // ---- Bind events ----
-    workspace.querySelectorAll('[data-dest]').forEach(btn => btn.addEventListener('click', () => {
-      destination = btn.dataset.dest;
-      subTab = 'server'; filterMode = 'all'; activeCollectionID = ''; selectedIDs.clear(); swapState = null; openMenuID = null; stopAudio();
-      renderExpressionsView();
-    }));
-    workspace.querySelectorAll('[data-subtab]').forEach(btn => btn.addEventListener('click', () => {
-      subTab = btn.dataset.subtab;
-      filterMode = 'all'; selectedIDs.clear(); openMenuID = null;
-      if (subTab === 'collections') activeCollectionID = '';
-      renderExpressionsView();
-    }));
-    workspace.querySelector('#exprCardVault')?.addEventListener('click', () => { subTab = 'vault'; filterMode = 'all'; renderExpressionsView(); });
-    workspace.querySelector('#exprCardInsights')?.addEventListener('click', () => openInsightsModal(insights));
-    workspace.querySelector('#exprChipRenames')?.addEventListener('click', () => openRenameSuggestionsModal());
+          <div class="page-filters-stack">
+            <div class="tab-strip" role="tablist" aria-label="Library scope">
+              <button type="button" class="tab-strip-btn${subTab === 'server' ? ' active' : ''}" data-subtab="server" role="tab" aria-selected="${subTab === 'server'}">On server (${liveAll.length})</button>
+              <button type="button" class="tab-strip-btn${subTab === 'vault' ? ' active' : ''}" data-subtab="vault" role="tab" aria-selected="${subTab === 'vault'}">Vault (${vaultForKind.length})</button>
+              <button type="button" class="tab-strip-btn${subTab === 'collections' ? ' active' : ''}" data-subtab="collections" role="tab" aria-selected="${subTab === 'collections'}"><i class="lucide" data-lucide="folder"></i> Collections (${collections.length})</button>
+            </div>
+            ${subTab !== 'collections' ? `
+              <div class="page-filters-row">
+                <label class="search-field"><i class="lucide" data-lucide="search"></i><input id="exprSearch" type="search" value="${escapeHTML(searchQuery)}" placeholder="Search ${isEmoji ? 'emojis' : 'sounds'}…" aria-label="Search expressions"></label>
+                <select id="exprSort" class="field-select" aria-label="Sort expressions">
+                  <option value="most_used"${sortMode === 'most_used' ? ' selected' : ''}>Most used</option>
+                  <option value="least_used"${sortMode === 'least_used' ? ' selected' : ''}>Least used</option>
+                  <option value="recent"${sortMode === 'recent' ? ' selected' : ''}>Recently used</option>
+                  <option value="name"${sortMode === 'name' ? ' selected' : ''}>Name (A–Z)</option>
+                </select>
+                ${!isEmoji && !readOnly ? `<button type="button" class="secondary-action" id="exprImportSoundBtn"><i class="lucide" data-lucide="upload"></i> Import audio</button>` : ''}
+                ${subTab === 'server' && unclearCount > 0 ? `<button type="button" class="secondary-action" id="exprChipRenames"><i class="lucide" data-lucide="sparkles"></i> Suggest renames <span class="filter-chip-count">${unclearCount}</span></button>` : ''}
+              </div>` : ''}
+          ${subTab !== 'collections' ? `
+              <div class="page-filters-row">
+                ${activeColObj ? `<button type="button" class="mini-btn" id="exprClearCol" aria-label="Clear collection ${escapeHTML(activeColObj.name)}"><i class="lucide" data-lucide="folder"></i> ${escapeHTML(activeColObj.name)} <i class="lucide" data-lucide="x"></i></button>` : ''}
+                ${subTab === 'server' && unusedCount > 0 ? `<button type="button" class="filter-chip${filterMode === 'unused' ? ' is-active' : ''}" data-filter-chip="unused"><i class="lucide" data-lucide="search"></i> Find unused <span class="filter-chip-count">${unusedCount}</span></button>` : ''}
+                <button type="button" class="filter-chip${filterMode === 'favourites' ? ' is-active' : ''}" data-filter-chip="favourites"><i class="lucide" data-lucide="star"></i> Favourites</button>
+                ${isEmoji ? `
+                  <button type="button" class="filter-chip${filterMode === 'static' ? ' is-active' : ''}" data-filter-chip="static">Static</button>
+                  <button type="button" class="filter-chip${filterMode === 'animated' ? ' is-active' : ''}" data-filter-chip="animated">Animated</button>
+                  ${swiftBotHiddenCount > 0 ? `<button type="button" class="filter-chip${showSwiftBotManaged ? ' is-active' : ''}" id="exprToggleBotManaged"><i class="lucide" data-lucide="bot"></i> ${showSwiftBotManaged ? 'Showing SwiftBot' : 'Show SwiftBot'} <span class="filter-chip-count">${swiftBotHiddenCount}</span></button>` : ''}` : ''}
+              </div>` : ''}
+          </div>
+          <div id="exprResults" role="tabpanel">${contentHTML}</div>
+          </div>
+        </div>`;
+
+      workspace.querySelectorAll('[role=tablist]').forEach(group => {
+        const panel = workspace.querySelector(group.matches('.segmented') ? '#exprKindPanel' : '#exprResults');
+        group.querySelectorAll('[role=tab]').forEach(tab => {
+          tab.id = 'expr-' + (tab.dataset.dest || tab.dataset.subtab);
+          tab.setAttribute('aria-controls', panel.id);
+          if (tab.classList.contains('active')) panel.setAttribute('aria-labelledby', tab.id);
+        });
+        bindChoiceKeys(group);
+      });
+      workspace.querySelectorAll('.filter-chip').forEach(chip => {
+        chip.setAttribute('aria-pressed', String(chip.classList.contains('is-active')));
+      });
+      // ---- Bind events ----
+      workspace.querySelectorAll('[data-dest]').forEach(btn => btn.addEventListener('click', () => {
+        destination = btn.dataset.dest;
+        changeLibrary('server', '');
+        document.getElementById(btn.id)?.focus({ preventScroll: true });
+      }));
+      workspace.querySelector('#exprCardVault')?.addEventListener('click', () => { changeLibrary('vault'); });
+      workspace.querySelector('#exprCardInsights')?.addEventListener('click', () => openInsightsModal(insights));
+      workspace.querySelector('#exprChipRenames')?.addEventListener('click', () => openRenameSuggestionsModal());
+      workspace.querySelector('#exprImportSoundBtn')?.addEventListener('click', () => openImportSoundModal());
+      workspace.querySelector('#exprNewColBtn')?.addEventListener('click', () => openCreateCollectionModal());
+      workspace.querySelector('#exprClearCol')?.addEventListener('click', () => { changeLibrary(subTab, ''); });
+      workspace.querySelector('#exprToggleBotManaged')?.addEventListener('click', () => { showSwiftBotManaged = !showSwiftBotManaged; renderExpressionsView(); });
+
+      workspace.querySelectorAll('[data-filter-chip]').forEach(btn => btn.addEventListener('click', () => {
+        const f = btn.dataset.filterChip;
+        filterMode = filterMode === f ? 'all' : f;
+        renderExpressionsView();
+      }));
+
+      workspace.querySelector('#exprSearch')?.addEventListener('input', (e) => {
+        searchQuery = e.currentTarget.value;
+        renderExpressionsView();
+      });
+      workspace.querySelector('#exprSort')?.addEventListener('change', (e) => {
+        sortMode = e.currentTarget.value;
+        renderExpressionsView();
+      });
+
+    }
+
+    workspace.querySelectorAll('[data-subtab]').forEach(btn => {
+      btn.onclick = () => {
+        changeLibrary(btn.dataset.subtab);
+        document.getElementById('expr-' + subTab)?.focus({ preventScroll: true });
+      };
+    });
     workspace.querySelectorAll('[data-open-renames]').forEach(btn => btn.addEventListener('click', () => openRenameSuggestionsModal()));
-    workspace.querySelector('#exprImportSoundBtn')?.addEventListener('click', () => openImportSoundModal());
-    workspace.querySelector('#exprNewColBtn')?.addEventListener('click', () => openCreateCollectionModal());
-    workspace.querySelector('#exprClearCol')?.addEventListener('click', () => { activeCollectionID = ''; renderExpressionsView(); });
-    workspace.querySelector('#exprToggleBotManaged')?.addEventListener('click', () => { showSwiftBotManaged = !showSwiftBotManaged; renderExpressionsView(); });
-
-    workspace.querySelectorAll('[data-filter-chip]').forEach(btn => btn.addEventListener('click', () => {
-      const f = btn.dataset.filterChip;
-      filterMode = filterMode === f ? 'all' : f;
-      renderExpressionsView();
-    }));
-
-    workspace.querySelector('#exprSearch')?.addEventListener('input', (e) => {
-      searchQuery = e.currentTarget.value;
-      renderExpressionsView();
-      const el = document.getElementById('exprSearch');
-      if (el) { el.focus(); el.setSelectionRange(searchQuery.length, searchQuery.length); }
-    });
-    workspace.querySelector('#exprSort')?.addEventListener('change', (e) => {
-      sortMode = e.currentTarget.value;
-      renderExpressionsView();
-    });
-
     // Collections cards
     workspace.querySelectorAll('[data-open-col]').forEach(card => card.addEventListener('click', (e) => {
       if (e.target.closest('[data-del-col]')) return;
-      activeCollectionID = card.dataset.openCol;
-      subTab = 'server';
-      renderExpressionsView();
+      changeLibrary('server', card.dataset.openCol);
     }));
-    workspace.querySelectorAll('[data-del-col]').forEach(btn => btn.addEventListener('click', async (e) => {
-      e.stopPropagation();
-      await runAction({ action: 'deleteCollection', guildID: selectedGuildID, id: btn.dataset.delCol }, 'Collection deleted');
+    workspace.querySelectorAll('[data-del-col]').forEach(btn => btn.addEventListener('click', () => {
+      const col = collections.find(c => c.id === btn.dataset.delCol);
+      const payload = { action: 'deleteCollection', guildID: selectedGuildID, id: col.id };
+      confirmDestructive('Delete collection?', `Remove <strong>${escapeHTML(col.name)}</strong> and its memberships across all servers? All assets stay on the server and in the Vault.`,
+        'Delete collection', () => runAction(payload, 'Collection deleted', true));
     }));
 
     // Bulk selection
     workspace.querySelector('#exprSelectAll')?.addEventListener('change', (e) => {
-      const checks = workspace.querySelectorAll('.expr-row-check');
+      const checks = workspace.querySelectorAll('.expr-row-check:enabled');
       checks.forEach(cb => {
         if (e.currentTarget.checked) selectedIDs.add(cb.value);
         else selectedIDs.delete(cb.value);
@@ -1031,18 +1089,26 @@
       renderExpressionsView();
     }));
     workspace.querySelector('#exprBulkClear')?.addEventListener('click', () => { selectedIDs.clear(); renderExpressionsView(); });
-    workspace.querySelectorAll('[data-bulk]').forEach(btn => btn.addEventListener('click', async () => {
+    workspace.querySelector('#exprVisibleOnly')?.addEventListener('click', () => {
+      selectedIDs = new Set(visibleSelection.map(item => item.id));
+      renderExpressionsView();
+    });
+    workspace.querySelectorAll('[data-bulk]').forEach(btn => btn.addEventListener('click', () => {
       const op = btn.dataset.bulk;
-      const itemIDs = Array.from(selectedIDs);
-      if (!itemIDs.length) return;
-      if (op === 'addToCollection') {
-        const firstCol = collections[0];
-        if (!firstCol) return;
-        await runAction({ action: 'bulkAction', guildID: selectedGuildID, id: 'addToCollection', kind, itemIDs, collectionIDs: [firstCol.id] }, `Added to ${firstCol.name}`);
-      } else {
-        await runAction({ action: 'bulkAction', guildID: selectedGuildID, id: op, kind, itemIDs }, op === 'archive' ? 'Moved to Vault' : op === 'backup' ? 'Backed up' : 'Deleted');
-      }
-      selectedIDs.clear();
+      if (readOnly || !selected.length || (op !== 'addToCollection' && (subTab === 'vault') !== (op === 'deleteVault'))) return;
+      const payload = { action: 'bulkAction', guildID: selectedGuildID, id: op, kind, itemIDs: selected.map(item => item.id) };
+      if (op === 'addToCollection') return openCollectionsModal(kind, null, payload);
+      if (op === 'backup') return runAction(payload, 'Backed up');
+      const deleting = op === 'deleteVault';
+      const effect = deleting ? 'Permanently delete these backups? Live copies stay on Discord.' : 'Back up these items and remove the live copies from Discord?';
+      const names = selected.map(item => {
+        const source = deleting ? ` (${escapeHTML(backupSource(item))})` : '';
+        return `${escapeHTML(item.name)}${source}`;
+      }).join(', ');
+      confirmDestructive(deleting ? 'Delete from Vault?' : 'Move to Vault?',
+        `<strong>${escapeHTML(currentServerName)}</strong> · ${selected.length} selected (${hidden} hidden)<br>${names}<br><br>${effect}`,
+        deleting ? 'Delete backups' : 'Move to Vault',
+        () => runAction(payload, deleting ? 'Deleted' : 'Moved to Vault', true));
     }));
 
     // Quick swap buttons
@@ -1050,19 +1116,16 @@
     workspace.querySelectorAll('[data-quick-swap-in]').forEach(btn => btn.addEventListener('click', () => openSwapModal('in', kind, btn.dataset.quickSwapIn)));
 
     // Overflow menu toggle & actions
-    workspace.querySelectorAll('[data-menu-toggle]').forEach(btn => btn.addEventListener('click', (e) => {
+    workspace.querySelectorAll('[data-menu-toggle]').forEach(bindActionPopover);
+    workspace.querySelectorAll('.action-popover-item[data-act]').forEach(btn => btn.addEventListener('click', async (e) => {
       e.stopPropagation();
-      const id = btn.dataset.menuToggle;
-      openMenuID = openMenuID === id ? null : id;
-      renderExpressionsView();
-    }));
-    workspace.querySelectorAll('.expr-menu-item[data-act]').forEach(btn => btn.addEventListener('click', async (e) => {
-      e.stopPropagation();
+      const menu = btn.closest('.action-popover');
+      menu.hidePopover();
+      menu.previousElementSibling.focus({ preventScroll: true });
       const act = btn.dataset.act;
       const id = btn.dataset.id;
       const isVaultTab = subTab === 'vault';
       const item = (isVaultTab ? vaultForKind : liveAll).find(x => x.id === id);
-      openMenuID = null;
       if (!item) return;
       if (act === 'backup') {
         await runAction({ action: isEmoji ? 'backupEmoji' : 'backupSound', guildID: selectedGuildID, id: item.id, name: item.name, animated: !!item.animated, volume: item.volume, emojiID: item.emojiID, emojiName: item.emojiName }, 'Backed up');
@@ -1098,32 +1161,16 @@
     refreshIcons();
   }
 
-  // Close overflow menu on outside click or Escape
-  document.addEventListener('click', () => {
-    if (openMenuID !== null && currentView === 'expressions') {
-      openMenuID = null;
-      renderExpressionsView();
-    }
-  });
-  document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && currentView === 'expressions') {
-      if (openMenuID !== null) { openMenuID = null; renderExpressionsView(); }
-    }
-  });
-
   window.renderExpressionsView = renderExpressionsView;
   window.setExpressionsTab = function (tab) {
-    if (tab === 'soundboard') { destination = 'soundboard'; subTab = 'server'; }
-    else if (tab === 'vault') { subTab = 'vault'; }
-    else { destination = 'emojis'; subTab = 'server'; }
-    renderExpressionsView();
+    if (tab !== 'vault') destination = tab === 'soundboard' ? 'soundboard' : 'emojis';
+    changeLibrary(tab === 'vault' ? 'vault' : 'server', '');
   };
 
   if (typeof SwiftBotLifecycle !== 'undefined') {
     SwiftBotLifecycle.registerView('expressions', {
       deactivate() {
         stopAudio();
-        openMenuID = null;
         swapState = null;
       }
     });

@@ -43,11 +43,9 @@ AppModel.handlePayload()
     ↓
 EventBus → Plugins (WeeklySummaryPlugin, etc.)
     ↓
-RuleEngine.evaluateRules(event)   [MainActor]
+AutomationService.dispatch(event)   (moderation first, then ordinary automations)
     ↓
-Rule.processedActions   (runtime migration of legacy bool toggles → modifier blocks)
-    ↓
-Pipeline: Trigger → Filters → Modifiers → Actions
+Automations.Rule: WHEN trigger → IF conditions → THEN steps   (§9, AutomationStore)
     ↓
 DiscordService.execute(action, for: event, context: &context)
     ├── Update PipelineContext (modifiers / AI)
@@ -106,9 +104,9 @@ struct PipelineContext {
 | `Sources/SwiftBot/Models/` | Directory containing modular data models: `Automations.swift` (rules), `BotSettings.swift` (config), `EventBus.swift` (pub/sub), `ClusterModels.swift` (mesh). |
 | `ClusterCoordinator.swift` | SwiftMesh cluster: leader election, health monitoring, replication, failover |
 | `Services/RecordingDirectoryClient.swift` / `AppModel+RecordingCoordination.swift` | WebUI pairing carries a local sharing choice into native confirmation, automatic website approval requests to Ruru, stable node routing and combined recordings; independent of Discord ownership. See `RECORDING_COORDINATION.md`. |
-| `Persistence.swift` | ConfigStore, RuleConfigStore, DiscordCacheStore, SwiftMeshConfigStore, MeshCursorStore (all actors). Keychain for secrets. |
+| `Persistence.swift` | ConfigStore, DiscordCacheStore, SwiftMeshConfigStore, MediaLibraryConfigStore, MeshCursorStore (actors). Rules live in `Services/AutomationStore.swift`. Keychain for secrets. |
 | `AdminWebServer.swift` | HTTP REST API for web admin UI. Discord OAuth. |
-| `Resources/admin/index.html` | The admin WebUI: every feature page (automations, moderation, events, commands, Patchy, Sweep, Lookup, Announcer, Analytics, Rewind, Game Tracker, Welcome Flow). The native app has no feature pages. |
+| `Resources/admin/` | The admin WebUI and every feature page. `index.html` holds the shell and most controllers; `js/views/` holds Automations hub, Activity, Expressions, SwiftMesh and Preferences; `js/components/` the shared dialogs, row menus, palette and feature icons; `css/design-system.css` the tokens and shared primitives. The native app has no feature pages. Rules: `WEBUI_DESIGN.md`. |
 | `Sources/UpdateEngine` | Standalone Swift package: vendor-agnostic update detection used by Patchy |
 
 ### Storage
@@ -188,6 +186,16 @@ All UI in SwiftBot **must** follow:
 **Typography:** System fonts only (`.headline`, `.subheadline`, `.caption`, `.title2`, `.title3`)
 **Color:** Semantic system colors (`.primary`, `.secondary`, `.accentColor`) — avoid hard-coded hex
 **Console spacing:** Match Overview: 36pt page gutters, 32pt top / 40pt bottom insets, 24–32pt between major sections, and a 1120pt maximum content width. Retain denser metrics inside diagnostic controls where useful.
+
+### Admin WebUI (`Resources/admin/`)
+
+The rules above are for native SwiftUI. The WebUI is vanilla HTML, CSS and JavaScript with its own reference, `Documentation/WEBUI_DESIGN.md`; read it before any WebUI change. In short:
+
+- Preserve Aurora, the five sidebar groups plus the Preferences footer, and the Automations hub tabs. No frontend framework, build step, new stylesheet or catch-all override file.
+- Name a peer page with the same layout archetype and reuse its regions and controls. Shared values and primitives live only in `css/design-system.css`; shared behaviour in `js/utils.js` (`switchRow`, `readNotice`, `bindChoiceKeys`) and `js/components/dialogs.js` (`confirmDestructive`, `confirmDialog`, `bindActionPopover`, `trapFocus`).
+- Bulk and destructive actions confirm the exact selection (server, count, items, effect) with Cancel focused, and never act on hidden or out-of-scope items.
+- A new visual variant of an existing control needs a documented justification in `Tools/AdminPreview/regression/exceptions.json`; the drift guard fails otherwise.
+- Verify rendered behaviour, not just source: `node --test Tools/AdminPreview/webui_unit_tests.mjs`, `npm test` in `Tools/AdminPreview/regression` (Chrome and WebKit against an intercepted local fixture), and `AdminWebCopyTests`. Never point the preview or tests at a real SwiftBot.
 
 ---
 
@@ -279,8 +287,8 @@ struct Rule: Codable, Identifiable, Hashable, Sendable, Validatable {
 `sendMessage` · `modifyMember` · `modifyMessage` · `log` · `webhook` · `delay` · `aiTransform` · `branch` · `otherwise` · `endBranch` · `incrementCounter` · `resetCounter`
 
 The active pipeline is `Automations.Rule` → `AutomationService`, edited in the
-WebUI. The earlier RuleEngine/processedActions diagram above describes the legacy
-pipeline. Conditions support nested flat-ID groups using all/any/none; If/Otherwise
+WebUI. The §2 diagram shows this active pipeline; RuleEngine and processedActions
+are legacy. Conditions support nested flat-ID groups using all/any/none; If/Otherwise
 steps may nest and persist their selected branch across delayed recovery. Named
 counters expire per occurrence and can be shared across rules by user/channel/guild
 scope, or isolated to one rule. Cooldowns, counter effects and schedule cursors
@@ -328,11 +336,12 @@ success/failure audit entries, searchable rules, and enforcement summaries.
 - [ ] Build succeeds — 0 errors, 0 new warnings
 - [ ] Modified feature works as expected
 - [ ] No regressions in unrelated features
+- [ ] If the WebUI changed, the contract tests, drift guard and browser regression suite pass, and shared changes have before/after screenshots in Light and Dark at desktop and phone widths (`WEBUI_DESIGN.md` §11)
 - [ ] If `project.yml` changed, regenerate with `xcodegen`
 - [ ] If versioning or release metadata changed, verify `project.yml`, `SwiftBot.xcodeproj/project.pbxproj`, and `Website/public/` stay aligned
 - [ ] **Update `ROADMAP.md`** — tick off any item this work closed, strike items that became invalid, and add a one-line entry under the session log with the commit hash(es) and key decisions. Don't let the roadmap drift out of sync with the codebase.
 
 ---
 
-*Last updated: 2026-05-07*
+*Last updated: 2026-12-14*
 *See `ARCHITECTURE.md` for full technical detail · `AI_GUIDE.md` for common task recipes*

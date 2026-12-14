@@ -69,7 +69,10 @@
       list.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
     }
 
+    let paletteOpener;
     function openHomePalette() {
+      if (document.querySelector('.modal-overlay.active, #sidebar.open, :popover-open')) return;
+      paletteOpener = document.activeElement;
       if (!document.getElementById('appShell')?.classList.contains('active')) return;
       const palette = document.getElementById('homePalette');
       const input = document.getElementById('homePaletteInput');
@@ -89,6 +92,8 @@
       palette.removeAttribute('role');
       palette.removeAttribute('aria-modal');
       palette.setAttribute('aria-hidden', 'true');
+      paletteOpener?.focus({ preventScroll: true });
+      paletteOpener = null;
     }
 
     function chooseHomePalette(index) {
@@ -96,6 +101,7 @@
       if (!entry) return;
       closeHomePalette();
       selectView(entry.view);
+      focusPageTitle();
     }
 
     document.getElementById('homeSearch')?.addEventListener('click', openHomePalette);
@@ -103,7 +109,8 @@
       homePaletteIndex = 0;
       renderHomePalette();
     });
-    document.getElementById('homePaletteInput').addEventListener('keydown', (event) => {
+    document.getElementById('homePalette').addEventListener('keydown', (event) => {
+      if (event.key === 'Tab') return trapFocus(event, event.currentTarget);
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
         event.preventDefault();
         const count = homePaletteMatches.length;

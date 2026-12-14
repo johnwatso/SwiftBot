@@ -1,0 +1,15 @@
+{
+  "private": true,
+  "scripts": {
+    "test": "node --test --test-concurrency=1 *.test.cjs",
+    "drift": "node drift.cjs",
+    "visual": "node --test visual.cjs",
+    "compare": "node compare.cjs"
+  },
+  "devDependencies": {
+    "axe-core": "4.14.1",
+    "playwright-core": "1.66.0",
+    "postcss": "8.5.35",
+    "sharp": "0.35.6"
+  }
+}

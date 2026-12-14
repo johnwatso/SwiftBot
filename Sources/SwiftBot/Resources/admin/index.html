@@ -215,7 +215,7 @@
         <section id="overviewView" class="view">
           <div class="section-sticky">
             <div class="section-sticky-row">
-              <div class="section-mini-title"><i class="lucide" data-lucide="layout-dashboard"></i> Dashboard <span class="scope-pill">This Mac · All servers</span></div>
+              <h1 class="section-mini-title" tabindex="-1"><i class="lucide" data-lucide="layout-dashboard"></i> Dashboard <span class="scope-pill">This Mac · All servers</span></h1>
             </div>
           </div>
 
@@ -229,7 +229,7 @@
               <h1 id="homeGreeting" class="home-greeting">Welcome back</h1>
               <div id="homeDate" class="home-date"></div>
             </div>
-            <button id="homeSearch" class="home-hero-search" type="button" aria-label="Search sections">
+            <button id="homeSearch" class="home-hero-search" type="button" aria-label="Jump to a section">
               <i class="lucide" data-lucide="search"></i>
               <span class="home-hero-search-label">Jump to…</span>
               <kbd class="home-kbd">⌘K</kbd>
@@ -266,7 +266,7 @@
                 <button type="button" data-activity-filter="commands" aria-pressed="false">Commands</button>
                 <button type="button" data-activity-filter="errors" aria-pressed="false">Errors</button>
               </div>
-              <div id="opsActivity" class="ops-list"></div>
+              <div id="opsActivity" class="ops-list" tabindex="0" role="region" aria-label="Recent activity"></div>
             </article>
           </section>
           <section id="opsRow" class="ops-row hidden" aria-label="Needs attention">
@@ -297,7 +297,7 @@
         <section id="commandsView" class="view hidden">
           <div class="section-sticky">
             <div class="section-sticky-row">
-              <div class="section-mini-title"><i class="lucide" data-lucide="terminal"></i> Commands <span class="scope-pill">All Discord servers</span></div>
+              <h1 class="section-mini-title" tabindex="-1"><i class="lucide" data-lucide="terminal"></i> Commands <span class="scope-pill">All Discord servers</span></h1>
             </div>
           </div>
 
@@ -314,16 +314,16 @@
         <section id="analyticsView" class="view hidden">
           <div class="section-sticky">
             <div class="section-sticky-row">
-              <div class="section-mini-title"><i class="lucide" data-lucide="activity"></i> Analytics <span class="scope-pill">All Discord servers</span></div>
-              <div class="section-actions">
-                <div class="segmented an-period" id="analyticsPeriod" role="tablist" aria-label="Period">
+              <h1 class="section-mini-title" tabindex="-1"><i class="lucide" data-lucide="activity"></i> Analytics <span class="scope-pill">All Discord servers</span></h1>
+            </div>
+          </div>
+          <div class="page-toolbar">
+                <div class="segmented an-period" id="analyticsPeriod" role="group" aria-label="Period">
                   <button type="button" data-period="7d">7 days</button>
                   <button type="button" data-period="30d">30 days</button>
                   <button type="button" data-period="365d">12 months</button>
                 </div>
                 <span id="analyticsUpdated" class="command-desc">Live analytics</span>
-              </div>
-            </div>
           </div>
           <div id="analyticsPulse" class="an-stats"></div>
           <div class="gt-shell" style="margin-top:22px;"><div id="analyticsBody" class="an-body"></div></div>
@@ -332,7 +332,7 @@
         <section id="rewindView" class="view hidden">
           <div class="section-sticky">
             <div class="section-sticky-row">
-              <div class="section-mini-title"><i class="lucide" data-lucide="history"></i> Rewind</div>
+              <h1 class="section-mini-title" tabindex="-1"><i class="lucide" data-lucide="history"></i> Rewind</h1>
               <div class="section-actions">
                 <select id="rewindGuild" class="field-select rw-picker hidden" aria-label="Server"></select>
                 <select id="rewindPeriod" class="field-select rw-picker" aria-label="Period"></select>
@@ -345,7 +345,7 @@
         <section id="patchyView" class="view hidden">
           <div class="section-sticky">
             <div class="section-sticky-row">
-              <div class="section-mini-title"><i class="lucide" data-lucide="wrench"></i> Patchy</div>
+              <h1 class="section-mini-title" tabindex="-1"><i class="lucide" data-lucide="wrench"></i> Patchy</h1>
               <div class="section-actions">
                 <button id="patchyRunCheck" class="secondary-action" type="button"><i class="lucide" data-lucide="refresh-cw"></i> Check Now</button>
                 <button id="patchyAddTarget" class="primary-action" type="button"><i class="lucide" data-lucide="plus"></i> Add Target</button>
@@ -361,7 +361,7 @@
         <section id="wikibridgeView" class="view hidden">
           <div class="section-sticky">
             <div class="section-sticky-row">
-              <div class="section-mini-title"><i class="lucide" data-lucide="scan-search"></i> Lookup</div>
+              <h1 class="section-mini-title" tabindex="-1"><i class="lucide" data-lucide="scan-search"></i> Lookup</h1>
               <div class="section-actions">
                 <button id="wikiAddSource" class="primary-action" type="button"><i class="lucide" data-lucide="plus"></i> Add Source</button>
               </div>
@@ -377,7 +377,7 @@
         <section id="settingsView" class="view hidden">
           <div class="section-sticky">
             <div class="section-sticky-row">
-              <div class="section-mini-title"><i class="lucide" data-lucide="settings"></i> Settings <span class="scope-pill">Global &amp; This Mac</span></div>
+              <h1 class="section-mini-title" tabindex="-1"><i class="lucide" data-lucide="settings"></i> Settings <span class="scope-pill">Global &amp; This Mac</span></h1>
             </div>
           </div>
           <div id="settingsPanels"></div>
@@ -385,7 +385,7 @@
 
         <section id="diagnosticsView" class="view hidden">
           <div class="section-sticky">
-            <div class="section-mini-title"><i class="lucide" data-lucide="activity"></i> Diagnostics</div>
+            <h1 class="section-mini-title" tabindex="-1"><i class="lucide" data-lucide="activity"></i> Diagnostics</h1>
           </div>
           <div class="diagnostics-shell">
             <section id="diagnosticsTop" class="diagnostics-top glass"></section>
@@ -398,6 +398,7 @@
           <div class="section-sticky">
             <div id="mediaHeader" class="section-sticky-row"></div>
           </div>
+          <div id="mediaControls"></div>
           <div class="settings-shell">
             <section id="mediaPanels" class="settings-panels"></section>
           </div>
@@ -406,7 +407,7 @@
         <section id="activityView" class="view hidden">
           <div class="section-sticky">
             <div class="section-sticky-row">
-              <div class="section-mini-title"><i class="lucide" data-lucide="clipboard-list"></i> Activity <span class="scope-pill">This Mac · Runtime feed</span></div>
+              <h1 class="section-mini-title" tabindex="-1"><i class="lucide" data-lucide="clipboard-list"></i> Activity <span class="scope-pill">This Mac · Runtime feed</span></h1>
               <div class="section-actions">
                 <button id="activityCopy" class="secondary-action" type="button" title="Copy the visible entries"><i class="lucide" data-lucide="copy"></i> Copy</button>
                 <a id="activityExport" class="secondary-action" href="/api/activity/export" download title="Download a diagnostic report with secrets removed" style="text-decoration:none;"><i class="lucide" data-lucide="download"></i> Export</a>
@@ -427,7 +428,7 @@
         <section id="gametrackerView" class="view hidden">
           <div class="section-sticky">
             <div class="section-sticky-row">
-              <div class="section-mini-title"><i class="lucide" data-lucide="gamepad-2"></i> Game Tracker</div>
+              <h1 class="section-mini-title" tabindex="-1"><i class="lucide" data-lucide="gamepad-2"></i> Game Tracker</h1>
               <div class="section-actions">
                 <button id="gametrackerCheckNow" class="secondary-action" type="button"><i class="lucide" data-lucide="refresh-cw"></i> Check Now</button>
                 <button id="gametrackerPostSettings" class="secondary-action" type="button"><i class="lucide" data-lucide="sliders-horizontal"></i> Post Settings</button>
@@ -451,7 +452,7 @@
         <section id="sweepView" class="view hidden">
           <div class="section-sticky">
             <div class="section-sticky-row">
-              <div class="section-mini-title"><i class="lucide" data-lucide="layers"></i> Sweep</div>
+              <h1 class="section-mini-title" tabindex="-1"><i class="lucide" data-lucide="layers"></i> Sweep</h1>
               <div class="section-actions">
                 <button id="sweepPauseAll" class="secondary-action" type="button"><i class="lucide" data-lucide="pause"></i> Pause All</button>
                 <button id="sweepNewRule" class="primary-action" type="button"><i class="lucide" data-lucide="plus"></i> New Rule</button>
@@ -470,7 +471,7 @@
         <section id="expressionsView" class="view hidden">
           <div class="section-sticky">
             <div class="section-sticky-row">
-              <div class="section-mini-title"><i class="lucide" data-lucide="smile"></i> Expressions <span class="scope-pill">Emojis &amp; Soundboard</span></div>
+              <h1 class="section-mini-title" tabindex="-1"><i class="lucide" data-lucide="smile"></i> Expressions <span class="scope-pill">Emojis &amp; Soundboard</span></h1>
               <div id="expressionsHubActions" class="section-actions"></div>
             </div>
           </div>
@@ -482,7 +483,7 @@
         <section id="swiftmeshView" class="view hidden">
           <div class="section-sticky">
             <div class="section-sticky-row">
-              <div class="section-mini-title"><i class="lucide" data-lucide="network"></i> SwiftMesh <span class="scope-pill">Cluster &amp; Nodes</span></div>
+              <h1 class="section-mini-title" tabindex="-1"><i class="lucide" data-lucide="network"></i> SwiftMesh <span class="scope-pill">Cluster &amp; Nodes</span></h1>
               <div id="swiftmeshHeaderActions" class="section-actions"></div>
             </div>
           </div>
@@ -495,7 +496,7 @@
         <section id="userPrefsView" class="view hidden">
           <div class="section-sticky">
             <div class="section-sticky-row">
-              <div class="section-mini-title"><i class="lucide" data-lucide="sliders-horizontal"></i> Preferences <span class="scope-pill">Your browser · Personal</span></div>
+              <h1 class="section-mini-title" tabindex="-1"><i class="lucide" data-lucide="sliders-horizontal"></i> Preferences <span class="scope-pill">Your browser · Personal</span></h1>
             </div>
           </div>
           <div class="settings-shell">
@@ -507,7 +508,7 @@
         <section id="automationsView" class="view hidden">
           <div class="section-sticky">
             <div class="section-sticky-row auto-sticky-header">
-              <div class="section-mini-title"><i class="lucide" data-lucide="zap"></i> Automations</div>
+              <h1 class="section-mini-title" tabindex="-1"><i class="lucide" data-lucide="zap"></i> Automations</h1>
               <nav class="segmented auto-hub-tabs" id="automationsHubTabs" aria-label="Automation sections" role="tablist">
                 <button type="button" class="auto-hub-tab" data-auto-tab="all" role="tab" aria-selected="false">All</button>
                 <button type="button" class="auto-hub-tab active" data-auto-tab="rules" data-view="automations" role="tab" aria-selected="true">Rules</button>
@@ -517,9 +518,9 @@
               </nav>
               <div id="automationsHubActions" class="section-actions">
                 <button id="autoActionNewRule" class="primary-action automation-new-rule" data-category="automation" type="button"><i class="lucide" data-lucide="plus"></i> New Rule</button>
-                <button id="moderationRefresh" class="secondary-action auto-icon-btn hidden" type="button" title="Refresh moderation" aria-label="Refresh moderation"><i class="lucide" data-lucide="refresh-cw"></i></button>
+                <button id="moderationRefresh" class="icon-btn hidden" type="button" title="Refresh moderation" aria-label="Refresh moderation"><i class="lucide" data-lucide="refresh-cw"></i></button>
                 <button id="autoActionNewMod" class="primary-action automation-new-rule hidden" data-category="moderation" type="button"><i class="lucide" data-lucide="plus"></i> New Rule</button>
-                <button id="eventsRefresh" class="secondary-action hidden" type="button"><i class="lucide" data-lucide="refresh-cw"></i> Refresh</button>
+                <button id="eventsRefresh" class="icon-btn hidden" type="button" aria-label="Refresh events" data-tooltip="Refresh events"><i class="lucide" data-lucide="refresh-cw"></i></button>
               </div>
             </div>
           </div>
@@ -528,9 +529,9 @@
 
           <div id="automationsRulesPanel" class="auto-tab-panel" role="tabpanel">
             <div id="rulesTop" class="ub-status glass"></div>
-            <div class="section-actions auto-toolbar">
-              <input id="rulesSearch" class="field-input" type="search" placeholder="Search rules" aria-label="Search automation rules" style="flex:1;min-width:180px;">
-              <select id="rulesRuleState" class="field-select" aria-label="Filter automation rules" style="width:auto;">
+            <div class="page-filters">
+              <label class="search-field"><i class="lucide" data-lucide="search"></i><input id="rulesSearch" type="search" placeholder="Search rules" aria-label="Search automation rules"></label>
+              <select id="rulesRuleState" class="field-select" aria-label="Filter automation rules">
                 <option value="all">All rules</option><option value="on">Enabled</option><option value="off">Disabled</option>
               </select>
             </div>
@@ -540,9 +541,9 @@
 
           <div id="moderationView" class="auto-tab-panel hidden" role="tabpanel">
             <div id="moderationTop" class="ub-status glass"></div>
-            <div class="section-actions auto-toolbar">
-              <input id="moderationSearch" class="field-input" type="search" placeholder="Search rules" aria-label="Search moderation rules" style="flex:1;min-width:180px;">
-              <select id="moderationRuleState" class="field-select" aria-label="Filter moderation rules" style="width:auto;">
+            <div class="page-filters">
+              <label class="search-field"><i class="lucide" data-lucide="search"></i><input id="moderationSearch" type="search" placeholder="Search rules" aria-label="Search moderation rules"></label>
+              <select id="moderationRuleState" class="field-select" aria-label="Filter moderation rules">
                 <option value="all">All rules</option><option value="on">Enabled</option><option value="off">Disabled</option>
               </select>
             </div>
@@ -563,7 +564,7 @@
         <section id="announcerView" class="view hidden">
           <div class="section-sticky">
             <div class="section-sticky-row">
-              <div class="section-mini-title"><i class="lucide" data-lucide="volume-2"></i> Announcer</div>
+              <h1 class="section-mini-title" tabindex="-1"><i class="lucide" data-lucide="volume-2"></i> Announcer</h1>
               <div class="section-actions">
                 <button id="announcerNewConfig" class="primary-action" type="button"><i class="lucide" data-lucide="plus"></i> Add Voice Channel</button>
               </div>
@@ -610,9 +611,9 @@
     <div class="home-palette-panel">
       <label class="home-palette-search">
         <i class="lucide" data-lucide="search"></i>
-        <input id="homePaletteInput" class="home-palette-input" type="text" placeholder="Jump to a section…" autocomplete="off" spellcheck="false" role="combobox" aria-controls="homePaletteList" aria-expanded="true">
+        <input id="homePaletteInput" aria-label="Jump to a section" class="home-palette-input" type="text" placeholder="Jump to a section…" autocomplete="off" spellcheck="false" role="combobox" aria-controls="homePaletteList" aria-expanded="true">
       </label>
-      <ul id="homePaletteList" class="home-palette-list" role="listbox"></ul>
+      <ul id="homePaletteList" aria-label="Matching sections" class="home-palette-list" role="listbox"></ul>
     </div>
   </div>
 
@@ -2437,9 +2438,9 @@
             <h1>Your clips</h1>
             <p>Clips recorded while you were in voice with whoever was recording.</p>
           </div>
-          <div class="segmented media-layout-toggle" role="tablist" aria-label="Clips view">
-            <button type="button" data-clip-layout="games" class="${layout === 'games' ? 'active' : ''}" aria-selected="${layout === 'games'}"><i class="lucide" data-lucide="library"></i> Games</button>
-            <button type="button" data-clip-layout="recent" class="${layout === 'recent' ? 'active' : ''}" aria-selected="${layout === 'recent'}"><i class="lucide" data-lucide="calendar-days"></i> Recent</button>
+          <div class="segmented media-layout-toggle" role="group" aria-label="Clips view">
+            <button type="button" data-clip-layout="games" class="${layout === 'games' ? 'active' : ''}" aria-pressed="${layout === 'games'}"><i class="lucide" data-lucide="library"></i> Games</button>
+            <button type="button" data-clip-layout="recent" class="${layout === 'recent' ? 'active' : ''}" aria-pressed="${layout === 'recent'}"><i class="lucide" data-lucide="calendar-days"></i> Recent</button>
           </div>
         </section>
         <div class="media-library">
@@ -2458,11 +2459,13 @@
       };
       content.querySelectorAll('[data-clip-game]').forEach(b => b.addEventListener('click', () => openGame(b.dataset.clipGame)));
       content.querySelector('#memberAllGames')?.addEventListener('click', () => openGame(''));
-      content.querySelectorAll('[data-clip-layout]').forEach(b => b.addEventListener('click', () => {
+      bindChoiceKeys(content.querySelector('.media-layout-toggle'));
+      content.querySelectorAll('[data-clip-layout]').forEach(b => b.addEventListener('click', async () => {
         if (b.dataset.clipLayout === memberState.clipLayout) return;
         memberState.clipLayout = b.dataset.clipLayout;
         try { localStorage.setItem('swiftbot.member.clipLayout', memberState.clipLayout); } catch {}
-        if (memberState.clipGame) openGame(''); else renderMemberClips();
+        if (memberState.clipGame) await openGame(''); else renderMemberClips();
+        content.querySelector('[data-clip-layout].active')?.focus({ preventScroll: true });
       }));
       content.querySelectorAll('[data-clip-index]').forEach(b => b.addEventListener('click', () => openMemberClip(d.items[Number(b.dataset.clipIndex)])));
       content.querySelectorAll('[data-latest-index]').forEach(b => b.addEventListener('click', () => openMemberClip(d.items[Number(b.dataset.latestIndex)])));
@@ -2979,15 +2982,11 @@
         ubStatusCell(master ? `${on} of ${items.length} on` : 'Commands off', master ? 'Registered with Discord' : 'Nothing shows in Discord’s / menu', master ? (on ? 'healthy' : 'warning') : 'critical')
       ].join('');
 
-      const sw = (id, checked, extra = '') => `<label class="switch"><input id="${id}" type="checkbox" ${checked ? 'checked' : ''} ${extra}><span class="switch-track"><span class="switch-knob"></span></span></label>`;
       settings.innerHTML = `
         <section class="ub-group">
           <div class="ub-group-head"><h2>Settings</h2></div>
           <div class="ub-group-card glass">
-            <div class="ub-row">
-              <div class="ub-row-text"><div class="ub-row-title">Commands</div><div class="ub-row-desc">Turn off to remove every command from Discord’s / menu.</div></div>
-              ${sw('cmdMaster', master)}
-            </div>
+            ${switchRow('cmdMaster', 'Commands', 'Turn off to remove every command from Discord’s / menu.', master)}
           </div>
         </section>`;
       settings.querySelector('#cmdMaster')?.addEventListener('change', (e) => saveConfigPatch({ commandsEnabled: e.target.checked, slashCommandsEnabled: e.target.checked }));
@@ -3329,7 +3328,7 @@
       if (updated) updated.textContent = `Updated ${relativeTime(data.generatedAt) || 'just now'}`;
       document.querySelectorAll('#analyticsPeriod [data-period]').forEach(btn => {
         btn.classList.toggle('active', btn.dataset.period === analyticsPeriod);
-        btn.setAttribute('aria-selected', String(btn.dataset.period === analyticsPeriod));
+        btn.setAttribute('aria-pressed', String(btn.dataset.period === analyticsPeriod));
         if (!btn.dataset.bound) {
           btn.dataset.bound = 'true';
           btn.addEventListener('click', async () => {
@@ -3346,6 +3345,7 @@
           });
         }
       });
+      bindChoiceKeys(document.getElementById('analyticsPeriod'));
       const body = document.getElementById('analyticsBody');
       const pulse = document.getElementById('analyticsPulse');
       if (!body || !pulse) return;
@@ -3400,7 +3400,7 @@
       if (!p.messagesAvailable && analyticsSeries === 'messages') analyticsSeries = 'voice';
       const seriesTabs = Object.entries(seriesDefs)
         .filter(([id]) => id !== 'messages' || p.messagesAvailable)
-        .map(([id, def]) => `<button type="button" data-series="${id}" class="${analyticsSeries === id ? 'active' : ''}">${def.name.replace(/^./, c => c.toUpperCase())}</button>`).join('');
+        .map(([id, def]) => `<button type="button" data-series="${id}" aria-pressed="${analyticsSeries === id}" class="${analyticsSeries === id ? 'active' : ''}">${def.name.replace(/^./, c => c.toUpperCase())}</button>`).join('');
       const hours = analyticsSeries === 'messages' ? p.hourlyMessages : p.hourlyVoice;
       const maxHour = Math.max(...hours, 0);
       const peakIndex = hours.indexOf(maxHour);
@@ -3424,7 +3424,7 @@
       body.innerHTML = `
         ${group(`Activity · ${escapeHTML(p.label)}`, `
           <div class="ub-group-card glass an-chart-card">
-            <div class="an-chart-head"><div class="segmented an-series">${seriesTabs}</div></div>
+            <div class="an-chart-head"><div class="segmented an-series" role="group" aria-label="Chart series">${seriesTabs}</div></div>
             ${anColumnChart(p.buckets, [seriesDefs[analyticsSeries]], { height: 170 })}
             <div class="an-chart-head" style="margin-top:6px;"><span class="ub-row-title">By hour of day</span>${maxHour ? `<span class="ub-row-desc">Peak around ${hourLabel(peakIndex)}</span>` : ''}</div>
             ${maxHour ? anColumnChart(
@@ -3488,7 +3488,8 @@
             <span class="ub-item-text"><span class="ub-item-title">${escapeHTML(item.title)}</span><span class="ub-item-sub">${escapeHTML(item.body)}</span></span>
           </div>`).join('')}</div>`) : ''}
       `;
-      body.querySelectorAll('[data-series]').forEach(btn => btn.addEventListener('click', () => { analyticsSeries = btn.dataset.series; renderAnalyticsView(); }));
+      if (body.querySelector('.an-series')) bindChoiceKeys(body.querySelector('.an-series'));
+      body.querySelectorAll('[data-series]').forEach(btn => btn.addEventListener('click', () => { analyticsSeries = btn.dataset.series; renderAnalyticsView(); body.querySelector('[data-series].active')?.focus({ preventScroll: true }); }));
       body.querySelectorAll('[data-open-view]').forEach(btn => btn.addEventListener('click', () => selectView(btn.dataset.openView)));
       refreshIcons();
     }
@@ -3757,7 +3758,7 @@
       `;
 
       body.querySelector('#rwPlay')?.addEventListener('click', () => openReplayStory(r));
-      body.querySelector('#rwPost')?.addEventListener('click', () => guildRecap?.channelID ? confirmPostReplay(r, guildRecap) : body.querySelector('#rwDrops')?.scrollIntoView({ behavior: 'smooth', block: 'center' }));
+      body.querySelector('#rwPost')?.addEventListener('click', () => guildRecap?.channelID ? confirmPostReplay(r, guildRecap) : body.querySelector('#rwDrops')?.scrollIntoView({ behavior: prefersReducedMotion() ? 'instant' : 'smooth', block: 'center' }));
       body.querySelectorAll('[data-member]').forEach(row => {
         const open = () => openPersonalReplay(row.dataset.member);
         row.addEventListener('click', open);
@@ -3823,7 +3824,7 @@
     function rwRecapDropsHTML(g) {
       if (!g) return '';
       const recaps = rewindState.recaps || {};
-      const sw = (id, on, disabled) => `<label class="switch"><input id="${id}" type="checkbox" ${on ? 'checked' : ''} ${disabled ? 'disabled' : ''}><span class="switch-track"><span class="switch-knob"></span></span></label>`;
+      const sw = (id, label, on, disabled) => `<label class="switch"><input id="${id}" aria-label="${label}" type="checkbox" ${on ? 'checked' : ''} ${disabled ? 'disabled' : ''}><span class="switch-track"><span class="switch-knob"></span></span></label>`;
       const now = new Date();
       const nextMonthly = new Date(now.getFullYear(), now.getMonth() + 1, 1).toLocaleDateString(undefined, { day: 'numeric', month: 'long' });
       const scheduled = g.monthly || g.yearly;
@@ -3836,11 +3837,11 @@
           <div class="ub-group-card glass">
             <div class="ub-row">
               <div class="ub-row-text"><div class="ub-row-title">Monthly Replay</div><div class="ub-row-desc">Last month’s recap on the 1st at 9am${g.monthly ? ` · next on ${nextMonthly}` : ''}.</div></div>
-              ${sw('rwDropMonthly', g.monthly)}
+              ${sw('rwDropMonthly', 'Monthly Replay', g.monthly)}
             </div>
             <div class="ub-row">
               <div class="ub-row-text"><div class="ub-row-title">Year Replay</div><div class="ub-row-desc">The whole year’s recap on 1 January at 9am.</div></div>
-              ${sw('rwDropYearly', g.yearly)}
+              ${sw('rwDropYearly', 'Year Replay', g.yearly)}
             </div>
             <div class="ub-row${scheduled ? '' : ' is-dimmed'}">
               <div class="ub-row-text"><div class="ub-row-title">Post the server Replay in</div><div class="ub-row-desc">The server-wide recap everyone sees.</div></div>
@@ -3851,14 +3852,14 @@
                 <div class="ub-row-title">DM members their own Replay</div>
                 <div class="ub-row-desc">Eligible members get a personal recap: their messages, voice time, rank and how they compare with the period before. Each DM has a “Stop sending me Replays” button${recaps.dmOptOutCount ? ` · ${recaps.dmOptOutCount} ${recaps.dmOptOutCount === 1 ? 'member has' : 'members have'} turned them off` : ''}.</div>
               </div>
-              ${sw('rwDropDMs', g.personalDMs)}
+              ${sw('rwDropDMs', 'DM members their own Replay', g.personalDMs)}
             </div>
             <div class="ub-row">
               <div class="ub-row-text">
                 <div class="ub-row-title">Only DM active members</div>
                 <div class="ub-row-desc">Require at least 10 messages across 3 days in the last 30 days in this server, plus participation in the recap period. Voice alone doesn’t qualify. Applies to scheduled and manual sends. When off, anyone who posted or spent at least a minute in voice during the recap period can receive a DM.</div>
               </div>
-              ${sw('rwDropActiveOnly', g.onlyDMActiveMembers !== false)}
+              ${sw('rwDropActiveOnly', 'Only DM active members', g.onlyDMActiveMembers !== false)}
             </div>
             ${scheduled && !deliveries ? '<div class="ub-row"><div class="ub-row-text"><div class="ub-row-desc rw-warn">Choose a channel or turn on DMs, or nothing will be sent.</div></div></div>' : ''}
             <div class="ub-row">
@@ -4444,11 +4445,19 @@
     }
 
     async function loadCommandsCatalog() {
-      const response = await fetch('/api/commands');
-      if (!response.ok) throw new Error('Commands catalog unavailable');
-      const data = await response.json();
-      commandsCatalog = data;
-      return data;
+      const host = document.getElementById('commandsCatalog');
+      readNotice(host, 'commands');
+      try {
+        commandsCatalog = await SwiftBotAPI.getJSON('/api/commands', { channel: 'commands' });
+        readNotice(host);
+        if (currentView === 'commands') renderCommandsView();
+        return commandsCatalog;
+      } catch (error) {
+        if (!error.stale) readNotice(host, 'commands', {
+          stale: !!commandsCatalog, retry: () => loadCommandsCatalog().catch(() => {})
+        });
+        throw error;
+      }
     }
 
     // loadActions removed — automations editor lives in the macOS app now.
@@ -4649,6 +4658,21 @@
           })();
       automationData[category] = data;
       return data;
+    }
+
+    async function refreshRuleList(category) {
+      const host = document.getElementById(category === 'automation' ? 'automationsRules' : 'moderationRules');
+      if (automationData[category]) renderAutomationsView(category);
+      readNotice(host, 'rules');
+      try {
+        await loadAutomations(category);
+        readNotice(host);
+        renderAutomationsView(category);
+      } catch (error) {
+        if (!error.stale) readNotice(host, 'rules', {
+          stale: !!automationData[category], retry: () => refreshRuleList(category)
+        });
+      }
     }
 
     function renderAutomationsView(category) {
@@ -5047,13 +5071,13 @@
           r.category = automationEditorState.category;
           const payload = await postJSON('/api/automations/validate', { rule: r });
           if (payload.error) {
-            feedback.innerHTML = `<span style="color:#ef4444; display:flex; align-items:center; gap:4px;"><i class="lucide" data-lucide="alert-circle" style="width:16px;height:16px;"></i> ${escapeHTML(payload.message || 'Validation failed')}</span>`;
+            feedback.innerHTML = `<span class="inline-result is-error"><i class="lucide" data-lucide="alert-circle"></i> ${escapeHTML(payload.message || 'Validation failed')}</span>`;
           } else {
-            feedback.innerHTML = `<span style="color:#22c55e; display:flex; align-items:center; gap:4px;"><i class="lucide" data-lucide="check-circle" style="width:16px;height:16px;"></i> Valid!</span>`;
+            feedback.innerHTML = `<span class="inline-result is-ok"><i class="lucide" data-lucide="check-circle"></i> Valid</span>`;
           }
           refreshIcons();
         } catch (e) {
-          feedback.innerHTML = `<span style="color:#ef4444; display:flex; align-items:center; gap:4px;"><i class="lucide" data-lucide="alert-circle" style="width:16px;height:16px;"></i> ${escapeHTML(e.message || 'Error occurred')}</span>`;
+          feedback.innerHTML = `<span class="inline-result is-error"><i class="lucide" data-lucide="alert-circle"></i> ${escapeHTML(e.message || 'Validation could not run')}</span>`;
           refreshIcons();
         } finally {
           if (btn) btn.disabled = false;
@@ -5067,7 +5091,7 @@
       const host = document.getElementById('automationSimulator');
       if (!host) return;
       if (host.childElementCount) {
-        host.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        host.scrollIntoView({ behavior: prefersReducedMotion() ? 'instant' : 'smooth', block: 'start' });
         return;
       }
       const ctx = automationData[automationEditorState.category]?.serverContext || { textChannels: [], voiceChannels: [] };
@@ -5086,10 +5110,10 @@
           <div class="section-actions" style="margin-top:10px;">
             <button id="simRun" class="primary-action" type="button"><i class="lucide" data-lucide="play"></i> Run simulation</button>
           </div>
-          <div id="simResult" aria-live="polite" style="margin-top:12px;"></div>
+          <div id="simResult" role="status" aria-live="polite" style="margin-top:12px;"></div>
         </div>`;
       refreshIcons();
-      host.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      host.scrollIntoView({ behavior: prefersReducedMotion() ? 'instant' : 'smooth', block: 'start' });
       document.getElementById('simRun').addEventListener('click', runAutomationSimulation);
     }
 
@@ -5116,7 +5140,7 @@
         out.innerHTML = `<div class="ac-note"><i class="lucide" data-lucide="triangle-alert"></i> ${escapeHTML(requestErrorText(error, 'Couldn’t run the simulation.'))}</div>`;
       } finally {
         button.disabled = false;
-        applyBrokenImageFallbacks(node);
+        applyBrokenImageFallbacks(out);
         refreshIcons();
       }
     }
@@ -5313,11 +5337,11 @@
         <div class="automation-editor-section">
           <h3><i class="lucide" data-lucide="tag"></i> Name</h3>
           <div class="automation-editor-row">
-            <label>Name</label>
+            <label for="autoName">Name</label>
             <input id="autoName" class="field-input" value="${escapeHTML(rule.name)}">
           </div>
           ${category === 'events' ? '' : `<div class="automation-editor-row">
-            <label>Enabled</label>
+            <label for="autoEnabled">Enabled</label>
             <input id="autoEnabled" type="checkbox" ${rule.enabled ? 'checked' : ''}>
           </div>`}
         </div>
@@ -5325,7 +5349,7 @@
         <div class="automation-editor-section">
           <h3><i class="lucide" data-lucide="zap"></i> WHEN this happens</h3>
           <div class="automation-editor-row">
-            <label>When</label>
+            <label for="autoTrigger">When</label>
             <select id="autoTrigger" class="field-select">
               ${Object.entries(AUTO_TRIGGER_LABELS).filter(([k]) => category === 'events' ? k === 'scheduledEvent' : k !== 'scheduledEvent').map(([k, label]) =>
                 `<option value="${k}" ${rule.trigger.kind === k ? 'selected' : ''}>${label}</option>`).join('')}
@@ -5361,9 +5385,9 @@
           </button>
         </div>
         <div class="automation-editor-section"><h3>Execution</h3>
-          <div class="automation-editor-row"><label>On failure</label><select id="autoFailure" class="field-select"><option value="continueOnError" ${rule.failurePolicy !== 'stopOnError' ? 'selected' : ''}>Continue and report</option><option value="stopOnError" ${rule.failurePolicy === 'stopOnError' ? 'selected' : ''}>Stop remaining steps</option></select></div>
-          <div class="automation-editor-row"><label>Cooldown (seconds)</label><input id="autoCooldown" type="number" min="0" max="2592000" class="field-input" value="${rule.cooldown?.seconds || 0}"><span class="ub-help">0 disables</span></div>
-          <div class="automation-editor-row"><label>Cooldown scope</label><select id="autoCooldownScope" class="field-select">${automationScopes(rule.cooldown?.scope || (['schedule','scheduledEvent'].includes(rule.trigger.kind)?'rule':'user'))}</select></div>
+          <div class="automation-editor-row"><label for="autoFailure">On failure</label><select id="autoFailure" class="field-select"><option value="continueOnError" ${rule.failurePolicy !== 'stopOnError' ? 'selected' : ''}>Continue and report</option><option value="stopOnError" ${rule.failurePolicy === 'stopOnError' ? 'selected' : ''}>Stop remaining steps</option></select></div>
+          <div class="automation-editor-row"><label for="autoCooldown">Cooldown (seconds)</label><input id="autoCooldown" type="number" min="0" max="2592000" class="field-input" value="${rule.cooldown?.seconds || 0}"><span class="ub-help">0 disables</span></div>
+          <div class="automation-editor-row"><label for="autoCooldownScope">Cooldown scope</label><select id="autoCooldownScope" class="field-select">${automationScopes(rule.cooldown?.scope || (['schedule','scheduledEvent'].includes(rule.trigger.kind)?'rule':'user'))}</select></div>
         </div>
       `;
 
@@ -5552,7 +5576,7 @@
           </div>
           <div class="automation-editor-row">
             <label>Action</label>
-            <select class="field-select auto-step-kind" data-step-index="${i}">
+            <select aria-label="Step ${i + 1} action" class="field-select auto-step-kind" data-step-index="${i}">
               ${Object.entries(AUTO_STEP_LABELS).filter(([k])=>!['schedule','scheduledEvent'].includes(rule.trigger.kind)||!['modifyMember','modifyMessage'].includes(k)).map(([k, label]) =>
                 `<option value="${k}" ${s.kind === k ? 'selected' : ''}>${label}</option>`).join('')}
             </select>
@@ -5637,7 +5661,7 @@
           const effectiveTarget = (s.sendTarget && allowedSet.has(s.sendTarget)) ? s.sendTarget : defaultSendTargetForTrigger(trigKind);
           if (s.sendTarget !== effectiveTarget) s.sendTarget = effectiveTarget;
           return [
-            row('Send to', `<select class="field-select auto-step-field" data-field="sendTarget" data-step-index="${idx}">
+            row('Send to', `<select class="field-select auto-step-field" aria-label="Send to, step ${idx + 1}" data-field="sendTarget" data-step-index="${idx}">
               ${targetOpts.map(([val, label]) => `<option value="${val}" ${effectiveTarget === val ? 'selected' : ''}>${label}</option>`).join('')}
             </select>`),
             (effectiveTarget === 'specificChannel' ? row('Channel <span class="req-mark" aria-hidden="true">*</span>',
@@ -5802,9 +5826,9 @@
       }
       if (trigger.kind !== 'scheduledEvent') return '';
       const events = (data.scheduledEvents||[]).filter(e => e.guild_id === trigger.guildId);
-      return `<div class="automation-editor-row"><label>Server</label><select id="autoEventGuild" class="field-select"><option value="">Choose a server</option>${(data.servers||[]).map(g=>`<option value="${escapeHTML(g.id)}" ${g.id===trigger.guildId?'selected':''}>${escapeHTML(g.name)}</option>`).join('')}</select></div>
-        <div class="automation-editor-row"><label>Discord event</label><select id="autoEventID" class="field-select"><option value="">Choose an event</option>${events.map(e=>`<option value="${escapeHTML(e.id)}" ${e.id===trigger.eventId?'selected':''}>${escapeHTML(e.name)}</option>`).join('')}</select></div>
-        <div class="automation-editor-row"><label>Announce</label><select id="autoEventTiming" class="field-select"><option value="start" ${!trigger.eventCustomTime&&!trigger.eventOffsetSeconds?'selected':''}>At scheduled start</option><option value="offset" ${!trigger.eventCustomTime&&trigger.eventOffsetSeconds?'selected':''}>Before or after start</option><option value="custom" ${trigger.eventCustomTime?'selected':''}>Custom date and time</option></select></div>
+      return `<div class="automation-editor-row"><label for="autoEventGuild">Server</label><select id="autoEventGuild" class="field-select"><option value="">Choose a server</option>${(data.servers||[]).map(g=>`<option value="${escapeHTML(g.id)}" ${g.id===trigger.guildId?'selected':''}>${escapeHTML(g.name)}</option>`).join('')}</select></div>
+        <div class="automation-editor-row"><label for="autoEventID">Discord event</label><select id="autoEventID" class="field-select"><option value="">Choose an event</option>${events.map(e=>`<option value="${escapeHTML(e.id)}" ${e.id===trigger.eventId?'selected':''}>${escapeHTML(e.name)}</option>`).join('')}</select></div>
+        <div class="automation-editor-row"><label for="autoEventTiming">Announce</label><select id="autoEventTiming" class="field-select"><option value="start" ${!trigger.eventCustomTime&&!trigger.eventOffsetSeconds?'selected':''}>At scheduled start</option><option value="offset" ${!trigger.eventCustomTime&&trigger.eventOffsetSeconds?'selected':''}>Before or after start</option><option value="custom" ${trigger.eventCustomTime?'selected':''}>Custom date and time</option></select></div>
         ${trigger.eventCustomTime?`<div class="automation-editor-row"><label>Custom time</label><input id="autoEventCustom" type="datetime-local" class="field-input" value="${automationLocalDate(trigger.eventCustomTime)}"></div><p class="ub-help">Time zone: ${escapeHTML(Intl.DateTimeFormat().resolvedOptions().timeZone)}</p>`:trigger.eventOffsetSeconds?`<div class="automation-editor-row"><label>Offset (minutes)</label><input id="autoEventOffset" type="number" class="field-input" value="${trigger.eventOffsetSeconds/60}"><span class="ub-help">Negative = before; positive = after</span></div>`:''}
         <p class="ub-help">Start-relative timing follows event edits. Cancelled or removed events do not send. More than five minutes late is skipped.</p>`;
     }
@@ -5826,9 +5850,9 @@
     }
     function renderAutomationEmbedFields(step, i) {
       const e = step.embed;
-      return `<div class="automation-editor-row"><label>Embed</label><input type="checkbox" data-embed-toggle data-step-index="${i}" ${e?'checked':''}></div>` + (e ? [
+      return `<div class="automation-editor-row"><label>Embed</label><input type="checkbox" aria-label="Embed, step ${i + 1}" data-embed-toggle data-step-index="${i}" ${e?'checked':''}></div>` + (e ? [
         ['title','Title',256],['description','Description',4096],['imageURL','Image URL',2048],['thumbnailURL','Thumbnail URL',2048],['footer','Footer',2048]
-      ].map(([field,label,max])=>`<div class="automation-editor-row"><label>${label}</label><textarea class="field-input" data-embed-field="${field}" data-step-index="${i}" maxlength="${max}" rows="${field==='description'?3:1}">${escapeHTML(e[field]||'')}</textarea></div>`).join('') + `<div class="automation-editor-row"><label>Color (decimal)</label><input type="number" min="0" max="16777215" class="field-input" data-embed-field="color" data-step-index="${i}" value="${e.color??''}"></div><div data-embed-preview="${i}">${automationEmbedPreview(e)}</div><p class="ub-help">Event variables resolve at send time. Embed messages do not ping roles or users.</p>` : '');
+      ].map(([field,label,max])=>`<div class="automation-editor-row"><label>${label}</label><textarea class="field-input" aria-label="${label}, step ${i + 1}" data-embed-field="${field}" data-step-index="${i}" maxlength="${max}" rows="${field==='description'?3:1}">${escapeHTML(e[field]||'')}</textarea></div>`).join('') + `<div class="automation-editor-row"><label>Color (decimal)</label><input type="number" min="0" max="16777215" class="field-input" aria-label="Color (decimal), step ${i + 1}" data-embed-field="color" data-step-index="${i}" value="${e.color??''}"></div><div data-embed-preview="${i}">${automationEmbedPreview(e)}</div><p class="ub-help">Event variables resolve at send time. Embed messages do not ping roles or users.</p>` : '');
     }
     function renderAutomationConditionBuilder(host, owner, filterKey, logicKey, ctx) {
       if (!host) return;
@@ -5846,7 +5870,7 @@
         const group=id?owner.conditionGroups.find(g=>g.id===id):null;
         const list=group?group.filters:owner[filterKey];
         const children=owner.conditionGroups.filter(g=>(g.parentId||'')===(id||''));
-        return `<div style="${id?'padding:12px;margin:8px 0;border-left:2px solid var(--border);':''}"><div class="automation-editor-row"><label>${id?'Group':'Match'}</label><select class="field-select" data-condition-logic="${id||''}">${logicOptions(group?group.logic:owner[logicKey])}</select>${id?`<button class="mini-btn" type="button" data-group-remove="${id}">Remove group</button>`:''}</div>${list.map(f=>leaf(f,list)).join('')}${children.map(g=>tree(g.id,depth+1)).join('')}<div class="automation-editor-row"><select class="field-select" data-condition-add="${id||''}"><option value="">Add condition…</option>${allowed.map(k=>`<option value="${k}">${escapeHTML(AUTO_FILTER_LABELS[k])}</option>`).join('')}</select><button class="mini-btn" type="button" data-group-add="${id||''}">Add group</button></div></div>`;
+        return `<div style="${id?'padding:12px;margin:8px 0;border-left:2px solid var(--border);':''}"><div class="automation-editor-row"><label>${id?'Group':'Match'}</label><select class="field-select" aria-label="${id ? 'Group' : 'Match'} conditions" data-condition-logic="${id||''}">${logicOptions(group?group.logic:owner[logicKey])}</select>${id?`<button class="mini-btn" type="button" data-group-remove="${id}">Remove group</button>`:''}</div>${list.map(f=>leaf(f,list)).join('')}${children.map(g=>tree(g.id,depth+1)).join('')}<div class="automation-editor-row"><select class="field-select" aria-label="Add condition" data-condition-add="${id||''}"><option value="">Add condition…</option>${allowed.map(k=>`<option value="${k}">${escapeHTML(AUTO_FILTER_LABELS[k])}</option>`).join('')}</select><button class="mini-btn" type="button" data-group-add="${id||''}">Add group</button></div></div>`;
       };
       host.innerHTML=tree(null);
       host.querySelectorAll('[data-condition-logic]').forEach(el=>el.addEventListener('change',()=>{const id=el.dataset.conditionLogic;if(id)owner.conditionGroups.find(g=>g.id===id).logic=el.value;else owner[logicKey]=el.value;}));
@@ -5883,7 +5907,7 @@
       const staleBanner = staleError
         ? `<div class="connection-lost-banner" role="alert" style="margin-bottom:14px;"><span><strong>Showing previously loaded events.</strong> ${escapeHTML(staleError)}</span></div>`
         : '';
-      host.innerHTML=`${staleBanner}<section class="ub-group"><div class="ub-group-head"><h2>Server events · ${events.length}</h2></div>${Object.entries(data.eventErrors||{}).map(([guild,error])=>`<div class="ac-note">${escapeHTML(servers.find(s=>s.id===guild)?.name||'Server')}: ${escapeHTML(error)}</div>`).join('')}<div class="ub-list glass">${events.map(e=>{const statusLabel=['','Scheduled','Active','Completed','Cancelled'][e.status]||'Unknown';return `<div class="ub-item"><div class="ub-item-main" style="cursor:default;"><span class="ub-item-icon" style="--brand:#0a84ff;"><i class="lucide" data-lucide="calendar-days"></i></span><span class="ub-item-text"><span class="ub-item-title">${escapeHTML(e.name)} <span class="badge">${escapeHTML(statusLabel)}</span></span><span class="ub-item-sub" title="${escapeHTML(new Date(e.scheduled_start_time).toLocaleString())}">${escapeHTML(servers.find(g=>g.id===e.guild_id)?.name||'Server')} · ${escapeHTML(formatShortDateTime(e.scheduled_start_time))}${e.description ? ` · ${escapeHTML(e.description)}` : ''}</span></span></div><button class="secondary-action auto-inline-action" type="button" data-event-announce="${escapeHTML(e.id)}" ${[1,2].includes(e.status)?'':'disabled'}>Add announcement</button></div>`;}).join('')||'<div class="placeholder">No Discord events found. Create an event in your server, then refresh.</div>'}</div></section>`;
+      host.innerHTML=`${staleBanner}<section class="ub-group"><div class="ub-group-head"><h2>Server events · ${events.length}</h2></div>${Object.entries(data.eventErrors||{}).map(([guild,error])=>`<div class="ac-note">${escapeHTML(servers.find(s=>s.id===guild)?.name||'Server')}: ${escapeHTML(error)}</div>`).join('')}<div class="ub-list glass">${events.map(e=>{const statusLabel=['','Scheduled','Active','Completed','Cancelled'][e.status]||'Unknown';return `<div class="ub-item"><div class="ub-item-main" style="cursor:default;"><span class="ub-item-icon" style="--brand:#0a84ff;"><i class="lucide" data-lucide="calendar-days"></i></span><span class="ub-item-text"><span class="ub-item-title">${escapeHTML(e.name)} <span class="badge">${escapeHTML(statusLabel)}</span></span><span class="ub-item-sub" title="${escapeHTML(new Date(e.scheduled_start_time).toLocaleString())}">${escapeHTML(servers.find(g=>g.id===e.guild_id)?.name||'Server')} · ${escapeHTML(formatShortDateTime(e.scheduled_start_time))}${e.description ? ` · ${escapeHTML(e.description)}` : ''}</span></span></div><button class="mini-btn auto-inline-action" type="button" data-event-announce="${escapeHTML(e.id)}" ${[1,2].includes(e.status)?'':'disabled'}>Add announcement</button></div>`;}).join('')||'<div class="placeholder">No Discord events found. Create an event in your server, then refresh.</div>'}</div></section>`;
       host.querySelectorAll('[data-event-announce]').forEach(btn=>btn.addEventListener('click',()=>{const event=data.scheduledEvents.find(e=>e.id===btn.dataset.eventAnnounce);openAutomationEditor({id:autoNewID(),name:event.name+' announcement',enabled:true,category:'events',trigger:{kind:'scheduledEvent',guildId:event.guild_id,eventId:event.id,eventOffsetSeconds:0},filterLogic:'all',filters:[],failurePolicy:'stopOnError',steps:[{id:autoNewID(),kind:'sendMessage',sendTarget:'specificChannel',channelId:'',content:'',embed:{title:event.name+' is now live!',description:'{eventDescription}\n\n[View event]({eventURL})',imageURL:event.image?`https://cdn.discordapp.com/guild-events/${event.id}/${event.image}.png`:null}}]},'events',true);}));
       document.getElementById('eventsRefresh').onclick=async()=>{
         try{
@@ -5937,9 +5961,7 @@
     const WELCOME_TOKENS = ['{userMention}', '{username}', '{server}', '{memberCount}'];
 
     async function loadWelcomeFlow() {
-      const response = await fetch('/api/welcome-flow');
-      if (!response.ok) throw new Error('Welcome Flow unavailable');
-      welcomeData = await response.json();
+      welcomeData = await SwiftBotAPI.getJSON('/api/welcome-flow', { channel: 'welcome' });
       return welcomeData;
     }
 
@@ -6027,7 +6049,7 @@
               </span>
               <i class="lucide ub-item-chevron" data-lucide="chevron-right"></i>
             </button>
-            ${canTestGreeting ? '<button id="welcomeTest" class="secondary-action auto-inline-action" type="button" title="Posts the saved greeting with SwiftBot as the new member."><i class="lucide" data-lucide="send"></i> Send test</button>' : ''}
+            ${canTestGreeting ? '<button id="welcomeTest" class="mini-btn auto-inline-action" type="button" title="Posts the saved greeting with SwiftBot as the new member."><i class="lucide" data-lucide="send"></i> Send test</button>' : ''}
             <label class="switch" title="${enabled ? 'On' : 'Off'}">
               <input class="welcome-rule-enabled" type="checkbox" ${enabled ? 'checked' : ''} aria-label="${escapeHTML(t.title)} on">
               <span class="switch-track"><span class="switch-knob"></span></span>
@@ -6281,7 +6303,7 @@
         const age = s.minAccountAgeDays || 0;
         html = section('shield', 'Checks',
           toggle('wfSkipBots', !!s.skipBots, 'Skip bots', 'Bots that join get no welcome, DM or roles.') +
-          `<div class="automation-editor-row"><label>New accounts</label><div class="patchy-interval"><input id="wfMinAge" type="number" min="0" max="365" class="field-input" value="${age}"><span>days minimum</span></div></div>` +
+          `<div class="automation-editor-row"><label>New accounts</label><div class="patchy-interval"><input id="wfMinAge" aria-label="New accounts minimum age in days" type="number" min="0" max="365" class="field-input" value="${age}"><span>days minimum</span></div></div>` +
           '<div class="ub-help">Discord accounts younger than this are treated as suspicious. Set to 0 to allow everyone.</div>' +
           (age > 0 ? row('When one joins', `<select id="wfAgeAction" class="field-select"><option value="skipWelcome" ${s.accountAgeAction !== 'alertModerators' ? 'selected' : ''}>Skip the welcome quietly</option><option value="alertModerators" ${s.accountAgeAction === 'alertModerators' ? 'selected' : ''}>Skip it and alert moderators</option></select>`) : '') +
           (age > 0 && s.accountAgeAction === 'alertModerators' ? row('Alert channel', channelSelect('wfModAlertChannel', s.modAlertChannelId)) : ''));
@@ -7223,11 +7245,9 @@
           const on = gamePlayers.filter(p => p.isEnabled).length;
           return `
             <section class="ub-group gt-game" data-game="${escapeHTML(gameID)}">
-              <div class="ub-group-head gt-game-head">
-                <span class="ub-item-icon" style="--brand:#ef4444;"><i class="lucide" data-lucide="${game?.symbolName ? sfSymbolToLucide(game.symbolName) : 'gamepad-2'}"></i></span>
-                <h2>${escapeHTML(name)}</h2>
-                <span class="gt-game-count">${on === gamePlayers.length ? `${gamePlayers.length} ${gamePlayers.length === 1 ? 'player' : 'players'}` : `${on} of ${gamePlayers.length} on`}</span>
-                ${readOnly ? '' : `<button class="gt-game-add" type="button" data-add-game="${escapeHTML(gameID)}" title="Add a ${escapeHTML(name)} player"><i class="lucide" data-lucide="plus"></i> Add</button>`}
+              <div class="ub-group-head">
+                <h2>${escapeHTML(name)} · ${on === gamePlayers.length ? `${gamePlayers.length} ${gamePlayers.length === 1 ? 'player' : 'players'}` : `${on} of ${gamePlayers.length} on`}</h2>
+                ${readOnly ? '' : `<button class="mini-btn" type="button" data-add-game="${escapeHTML(gameID)}" title="Add a ${escapeHTML(name)} player"><i class="lucide" data-lucide="plus"></i> Add</button>`}
               </div>
               <div class="ub-list glass">${gamePlayers.map(playerRow).join('')}</div>
             </section>`;
@@ -7260,7 +7280,7 @@
                 <div class="ub-row-title">Daily ranked check</div>
                 <div class="ub-row-desc">A missed check catches up when SwiftBot next starts. First results and new seasons set a silent baseline.</div>
               </div>
-              <label class="switch"><input id="gtDaily" type="checkbox" ${data.dailyCheckEnabled ? 'checked' : ''} ${off}><span class="switch-track"><span class="switch-knob"></span></span></label>
+              <label class="switch"><input id="gtDaily" aria-label="Daily ranked check" type="checkbox" ${data.dailyCheckEnabled ? 'checked' : ''} ${off}><span class="switch-track"><span class="switch-knob"></span></span></label>
             </div>
             <div class="ub-row${data.dailyCheckEnabled ? '' : ' is-dimmed'}">
               <div class="ub-row-text">
@@ -7275,7 +7295,7 @@
                 <div class="ub-row-desc">Detected from Discord rich presence. Sessions must last ${data.sessionMinimumMinutes ?? 5} min and end ${data.sessionGraceMinutes ?? 3} min after the game closes.
                   ${data.sessionTrackingEnabled && !linked ? '<br><span class="gt-warn">No players are linked to a Discord account yet.</span>' : (linked ? `<br>${linked} linked player${linked === 1 ? '' : 's'}.` : '')}</div>
               </div>
-              <label class="switch"><input id="gtSessions" type="checkbox" ${data.sessionTrackingEnabled ? 'checked' : ''} ${off}><span class="switch-track"><span class="switch-knob"></span></span></label>
+              <label class="switch"><input id="gtSessions" aria-label="Play session announcements" type="checkbox" ${data.sessionTrackingEnabled ? 'checked' : ''} ${off}><span class="switch-track"><span class="switch-knob"></span></span></label>
             </div>
             <div class="ub-row">
               <div class="ub-row-text">
@@ -7286,7 +7306,7 @@
                   ${club.lastSyncedAt ? `<br>${escapeHTML(club.clubName || 'Club')} · synced ${escapeHTML(relativeTime(club.lastSyncedAt))}${club.lastSyncNote ? ` · ${escapeHTML(club.lastSyncNote)}` : ''}` : ''}
                   ${club.syncedPlayerCount ? `<br>${club.syncedPlayerCount} synced player${club.syncedPlayerCount === 1 ? '' : 's'}${club.pausedPlayerCount ? `, ${club.pausedPlayerCount} paused` : ''}.` : ''}</div>
               </div>
-              <label class="switch"><input id="gtClubSync" type="checkbox" ${club.enabled ? 'checked' : ''} ${off}><span class="switch-track"><span class="switch-knob"></span></span></label>
+              <label class="switch"><input id="gtClubSync" aria-label="Sync finals.id club" type="checkbox" ${club.enabled ? 'checked' : ''} ${off}><span class="switch-track"><span class="switch-knob"></span></span></label>
             </div>
             <div class="ub-row${club.enabled ? '' : ' is-dimmed'}">
               <div class="ub-row-text">
@@ -7299,7 +7319,7 @@
                 <div class="ub-row-title">Include leaderboard names</div>
                 <div class="ub-row-desc">Club members finals.id only knows from the top-10,000 leaderboard. Opted-out "Anonymous" members are never added.</div>
               </div>
-              <label class="switch"><input id="gtClubLeaderboard" type="checkbox" ${club.includeLeaderboardMembers !== false ? 'checked' : ''} ${off}><span class="switch-track"><span class="switch-knob"></span></span></label>
+              <label class="switch"><input id="gtClubLeaderboard" aria-label="Include leaderboard names" type="checkbox" ${club.includeLeaderboardMembers !== false ? 'checked' : ''} ${off}><span class="switch-track"><span class="switch-knob"></span></span></label>
             </div>
             <div class="ub-row">
               <div class="ub-row-text">
@@ -7309,7 +7329,7 @@
                   ${recap.enabled && !recap.destinationChannelID ? '<br><span class="gt-warn">Choose a channel for the recap.</span>' : ''}
                   ${recap.lastPostedAt ? `<br>Last posted ${escapeHTML(relativeTime(recap.lastPostedAt))}.` : ''}</div>
               </div>
-              <label class="switch"><input id="gtRecap" type="checkbox" ${recap.enabled ? 'checked' : ''} ${off}><span class="switch-track"><span class="switch-knob"></span></span></label>
+              <label class="switch"><input id="gtRecap" aria-label="Weekly club recap" type="checkbox" ${recap.enabled ? 'checked' : ''} ${off}><span class="switch-track"><span class="switch-knob"></span></span></label>
             </div>
             <div class="ub-row${recap.enabled ? '' : ' is-dimmed'}">
               <div class="ub-row-text">
@@ -7989,9 +8009,9 @@
                 <span class="sweep-fact"><i class="lucide" data-lucide="clock"></i>${escapeHTML(sweepScheduleLabel(s.proposedSchedule))}</span>
               </div>
               <div class="sweep-suggestion-actions">
-                <button class="cmd-row-link sweep-dismiss" type="button" data-suggestion-dismiss>Dismiss</button>
-                ${report ? '<button class="secondary-action" type="button" data-suggestion-preview><i class="lucide" data-lucide="eye"></i> Preview</button>' : ''}
-                <button class="primary-action" type="button" data-suggestion-review>Review</button>
+                <button class="tertiary-action" type="button" data-suggestion-dismiss>Dismiss</button>
+                ${report ? '<button class="mini-btn" type="button" data-suggestion-preview><i class="lucide" data-lucide="eye"></i> Preview</button>' : ''}
+                <button class="mini-btn" type="button" data-suggestion-review>Review</button>
               </div>
             </div>`;
           }).join('')}</div>
@@ -8302,7 +8322,7 @@
       const toggle = (id, on, title, desc) => `
         <label class="ac-toggle"><input id="${id}" type="checkbox" ${on ? 'checked' : ''}>
           <span class="ac-toggle-text"><span class="ac-toggle-title">${title}</span>${desc ? `<span class="ac-toggle-desc">${desc}</span>` : ''}</span></label>`;
-      const number = (id, value, min, max, unit) => `<div class="patchy-interval"><input id="${id}" class="field-input" type="number" min="${min}" max="${max}" value="${escapeHTML(String(value))}"><span>${unit}</span></div>`;
+      const number = (id, value, min, max, unit) => `<div class="patchy-interval"><input id="${id}" aria-label="${({ seInterval: 'Every', seMax: 'Max per run', seMinAge: 'Skip newer than' })[id]} (${unit})" class="field-input" type="number" min="${min}" max="${max}" value="${escapeHTML(String(value))}"><span>${unit}</span></div>`;
 
       const servers = sweepData.servers || [];
       const channels = sweepData.textChannelsByServer?.[draft.guildID] || [];
@@ -8315,7 +8335,7 @@
           <div class="sweep-task" data-task-index="${i}">
             <div class="sweep-task-head">
               <span class="ub-item-icon" style="--brand:${strategy.kind === 'clearAll' ? '#ef4444' : '#0a84ff'};"><i class="lucide" data-lucide="${kind.icon}"></i></span>
-              <select class="field-select se-task-kind" data-index="${i}">${Object.entries(SWEEP_KINDS).map(([value, k]) => `<option value="${value}" ${value === strategy.kind ? 'selected' : ''}>${k.label}</option>`).join('')}</select>
+              <select aria-label="Task ${i + 1} type" class="field-select se-task-kind" data-index="${i}">${Object.entries(SWEEP_KINDS).map(([value, k]) => `<option value="${value}" ${value === strategy.kind ? 'selected' : ''}>${k.label}</option>`).join('')}</select>
               ${(draft.strategies || []).length > 1 ? `<button class="icon-btn we-remove" type="button" data-remove-task="${i}" aria-label="Remove task"><i class="lucide" data-lucide="x"></i></button>` : ''}
             </div>
             <div class="ub-help">${kind.blurb}</div>
@@ -8334,7 +8354,7 @@
 
       root.innerHTML = `
         ${section('hash', 'Channel',
-          row('Server', `<select id="seGuild" class="field-select">${servers.map(s => `<option value="${escapeHTML(s.id)}" ${s.id === draft.guildID ? 'selected' : ''}>${escapeHTML(s.name)}</option>`).join('')}</select>`)
+          row('Server', `<select id="seGuild" aria-label="Server" class="field-select">${servers.map(s => `<option value="${escapeHTML(s.id)}" ${s.id === draft.guildID ? 'selected' : ''}>${escapeHTML(s.name)}</option>`).join('')}</select>`)
           + row('Channel', `<select id="seChannel" class="field-select" data-channel-picker><option value="">Select a channel</option>${
               voiceChannels.length ? `<optgroup label="Text channels">` : ''}${channels.map(c => `<option value="${escapeHTML(c.id)}" ${c.id === draft.channelID ? 'selected' : ''}>#${escapeHTML(c.name)}</option>`).join('')}${
               voiceChannels.length ? `</optgroup><optgroup label="Voice channel chats">${voiceChannels.map(c => `<option value="${escapeHTML(c.id)}" ${c.id === draft.channelID ? 'selected' : ''}>🔊 ${escapeHTML(c.name)}</option>`).join('')}</optgroup>` : ''}</select>`)
@@ -9276,7 +9296,7 @@
       `;
 
       const select = (id, options, selected) => `
-        <select id="${id}" class="field-select">
+        <select id="${id}" class="field-select" aria-label="${({ acPreferredVoice: 'Reading voice', acConnectionMinutes: 'Duration', acConnectionMode: 'Connection mode', acEmptyGrace: 'Empty-channel grace' })[id]}">
           ${options.map(o => `<option value="${escapeHTML(String(o.value))}" ${String(o.value) === String(selected) ? 'selected' : ''}>${escapeHTML(o.label)}</option>`).join('')}
         </select>
       `;
@@ -9501,7 +9521,7 @@
       const duplicate = patchyDuplicateReason(target);
       return `
         <div class="ub-item${target.isEnabled ? '' : ' is-off'}" data-patchy-id="${escapeHTML(target.id)}">
-          <button class="ub-item-main" type="button" data-patchy-edit aria-label="Edit ${escapeHTML(patchySourceTitle(target, meta))}">
+          <button class="ub-item-main" type="button" data-patchy-edit aria-label="${escapeHTML(patchySourceTitle(target, meta))}">
             <span class="ub-item-icon" style="--brand:${meta.color};">${patchySourceIconHTML(meta)}</span>
             <span class="ub-item-text">
               <span class="ub-item-title">
@@ -9518,7 +9538,7 @@
             <i class="lucide ub-item-chevron" data-lucide="chevron-right"></i>
           </button>
           <label class="switch" title="${target.isEnabled ? 'Enabled' : 'Disabled'}">
-            <input class="patchy-enabled" type="checkbox" ${target.isEnabled ? 'checked' : ''} ${readOnly ? 'disabled' : ''} aria-label="Enable target">
+            <input class="patchy-enabled" type="checkbox" ${target.isEnabled ? 'checked' : ''} ${readOnly ? 'disabled' : ''} aria-label="Enable ${escapeHTML(patchySourceTitle(target, meta))}">
             <span class="switch-track"><span class="switch-knob"></span></span>
           </label>
         </div>`;
@@ -9552,7 +9572,7 @@
           </div>` : ''}
         <div class="ub-status-cell">
           <span class="ub-status-label">Monitoring</span>
-          <label class="switch"><input id="patchyMonitoring" type="checkbox" ${patchyData.monitoringEnabled ? 'checked' : ''} ${readOnly ? 'disabled' : ''}><span class="switch-track"><span class="switch-knob"></span></span></label>
+          <label class="switch"><input id="patchyMonitoring" aria-label="Patchy monitoring" type="checkbox" ${patchyData.monitoringEnabled ? 'checked' : ''} ${readOnly ? 'disabled' : ''}><span class="switch-track"><span class="switch-knob"></span></span></label>
         </div>
         <div class="ub-status-cell ub-status-health">
           <span class="ops-dot" data-state="${healthState}"></span>
@@ -9944,14 +9964,14 @@
           <input id="peAccentCustom" type="color" class="patchy-accent-custom" value="${escapeHTML(draft.embedColorHex || '#5865F2')}" title="Custom colour" ${off}>
         </div>`;
 
-      const delivery = row('Server', `<select id="peServer" class="field-select" ${off}>${asOptions(servers, draft.serverId)}</select>`)
+      const delivery = row('Server', `<select id="peServer" aria-label="Server" class="field-select" ${off}>${asOptions(servers, draft.serverId)}</select>`)
         + row('Channel', channels.length
           ? `<select id="peChannel" class="field-select" data-channel-picker ${off}>${asOptions(channels, draft.channelId)}</select>`
           : '<div class="ub-help">No text channels found for this server.</div>')
         + row('Mention roles', rolesHTML)
         + (draft.source === 'SwiftMiner'
           ? row('Posts', '<div class="ub-help" style="padding-top:8px;">When SwiftMiner finds a new Drops campaign.</div>')
-          : row('Check every', `<div class="patchy-interval">${input('peInterval', String(draft.pollingIntervalMinutes || 15), '', 'type="number" min="5" max="1440"')}<span>minutes</span></div>`))
+          : row('Check every', `<div class="patchy-interval">${input('peInterval', String(draft.pollingIntervalMinutes || 15), '', 'aria-label="Check every (minutes)" type="number" min="5" max="1440"')}<span>minutes</span></div>`))
         + row('Accent colour', accentHTML)
         + (draft.source === 'SwiftMiner' ? '' : toggle('peAI', draft.summarizeWithAppleIntelligence, 'Summarise with Apple Intelligence', 'Shorten long patch notes before posting.'));
 
@@ -9966,7 +9986,7 @@
       // New targets chose their source in step one; editing can still switch it.
       const sourceSection = isNew
         ? (sourceFields ? section('radar', 'Source', sourceFields) : '')
-        : section('radar', 'Source', row('Watch', `<select id="peSource" class="field-select" ${off}>${sourceOptions}</select>`) + sourceFields);
+        : section('radar', 'Source', row('Watch', `<select id="peSource" aria-label="Watch" class="field-select" ${off}>${sourceOptions}</select>`) + sourceFields);
 
       const duplicate = isNew ? '' : patchyDuplicateReason(draft);
       root.innerHTML = `
@@ -10212,7 +10232,7 @@
       top.innerHTML = `
         <div class="ub-status-cell">
           <span class="ub-status-label">Lookup</span>
-          <label class="switch"><input id="wikiEnabled" type="checkbox" ${wikiBridgeData.enabled ? 'checked' : ''}><span class="switch-track"><span class="switch-knob"></span></span></label>
+          <label class="switch"><input id="wikiEnabled" aria-label="Enable Lookup" type="checkbox" ${wikiBridgeData.enabled ? 'checked' : ''}><span class="switch-track"><span class="switch-knob"></span></span></label>
         </div>
         <div class="ub-status-cell ub-status-health">
           <span class="ops-dot" data-state="${state}"></span>
@@ -10259,7 +10279,7 @@
                   <div class="ub-row-title">Answer questions in chat</div>
                   <div class="ub-row-desc">When someone asks SwiftBot about an item, it looks it up before answering.</div>
                 </div>
-                <label class="switch"><input id="wikiAnswers" type="checkbox" ${wikiBridgeData.answersQuestions !== false ? 'checked' : ''}><span class="switch-track"><span class="switch-knob"></span></span></label>
+                <label class="switch"><input id="wikiAnswers" aria-label="Answer questions" type="checkbox" ${wikiBridgeData.answersQuestions !== false ? 'checked' : ''}><span class="switch-track"><span class="switch-knob"></span></span></label>
               </div>
             </div>
           </section>`;
@@ -10669,7 +10689,7 @@
             <div class="ub-row-title">Server members</div>
             <div class="ub-row-desc">Anyone in a connected server can sign in with Discord to see their own Replay. They can’t see or change anything else.</div>
           </div>
-          <label class="switch"><input id="setMemberAccess" type="checkbox" ${accessData.memberAccessEnabled ? 'checked' : ''}><span class="switch-track"><span class="switch-knob"></span></span></label>
+          <label class="switch"><input id="setMemberAccess" aria-label="Member access" type="checkbox" ${accessData.memberAccessEnabled ? 'checked' : ''}><span class="switch-track"><span class="switch-knob"></span></span></label>
         </div>
         ${accessData.localFallbackEnabled ? `
         <div class="ub-row">
@@ -10799,14 +10819,6 @@
       if (!panels) return;
       const cfg = dashboardConfig;
 
-      const switchRow = (id, title, desc, on, extra = '') => `
-        <div class="ub-row">
-          <div class="ub-row-text">
-            <div class="ub-row-title">${title}</div>
-            ${desc ? `<div class="ub-row-desc">${desc}</div>` : ''}
-          </div>
-          <label class="switch"><input id="${id}" type="checkbox" ${on ? 'checked' : ''} ${extra}><span class="switch-track"><span class="switch-knob"></span></span></label>
-        </div>`;
       const linkRow = (view, icon, title, value) => `
         <button class="ub-row ub-row-link" type="button" data-settings-link="${view}">
           <span class="ub-row-icon" style="${homeGradientStyle(view)}"><i class="lucide" data-lucide="${icon}"></i></span>
@@ -11313,17 +11325,21 @@
         <button id="aiMemoryClearAll" class="secondary-action is-destructive" type="button"><i class="lucide" data-lucide="trash-2"></i> Clear All</button>
         <button class="primary-action" type="button" data-action="hideModal">Done</button>
       `);
-      // Clearing takes two clicks: the first turns the button into "Confirm".
-      const armed = new Set();
-      const clear = async (body) => {
+      let clearing = false;
+      const clear = async (body, title) => {
+        if (clearing || !await confirmDialog({
+          title, message: 'Remembered messages will be permanently cleared. Discord messages stay in place.',
+          confirmLabel: 'Clear memory', destructive: true
+        })) return;
+        clearing = true;
         try {
           await postJSON('/api/aibots/memory/clear', body);
           await loadAIBots();
         } catch {
           setMessage('Couldn’t clear memory.', 'error');
         }
-        armed.clear();
-        render();
+        clearing = false;
+        if (document.getElementById('aiMemoryBody')) render();
         if (currentView === 'settings') renderSettingsView();
       };
       const render = () => {
@@ -11342,24 +11358,21 @@
                     <span class="ub-item-title">${escapeHTML(item.title)}</span>
                     <span class="ub-item-sub">${item.messageCount.toLocaleString()} ${item.messageCount === 1 ? 'message' : 'messages'}</span>
                   </span>
-                  <button class="secondary-action${armed.has(key) ? ' is-destructive' : ''}" type="button" data-memory-clear="${escapeHTML(key)}">${armed.has(key) ? 'Confirm' : 'Clear'}</button>
+                  <button class="mini-btn is-destructive" type="button" data-memory-clear="${escapeHTML(key)}" aria-label="Clear memory for ${escapeHTML(item.title)}">Clear</button>
                 </div>`;
             }).join('')}
           </div>` : '<div class="placeholder">Nothing remembered yet. Conversations appear here after SwiftBot replies in them.</div>';
         const all = document.getElementById('aiMemoryClearAll');
         all.disabled = !conversations.length;
-        all.innerHTML = armed.has('*') ? '<i class="lucide" data-lucide="trash-2"></i> Confirm Clear All' : '<i class="lucide" data-lucide="trash-2"></i> Clear All';
         document.querySelectorAll('[data-memory-clear]').forEach(btn => btn.addEventListener('click', () => {
           const key = btn.dataset.memoryClear;
-          if (!armed.has(key)) { armed.clear(); armed.add(key); render(); return; }
           const item = conversations.find(c => `${c.scopeType}:${c.scopeID}` === key);
-          if (item) clear({ scopeID: item.scopeID, scopeType: item.scopeType });
+          if (item) clear({ scopeID: item.scopeID, scopeType: item.scopeType }, `Clear memory for ${item.title}?`);
         }));
         refreshIcons();
       };
       document.getElementById('aiMemoryClearAll').addEventListener('click', () => {
-        if (!armed.has('*')) { armed.clear(); armed.add('*'); render(); return; }
-        clear({});
+        clear({}, 'Clear memory for all conversations?');
       });
       render();
     }
@@ -11597,7 +11610,7 @@
         selectedMediaItemID = item.id;
         renderRecordingsView();
         panels.querySelector('#mediaPlayer')?.focus({ preventScroll: true });
-        document.querySelector('#appShell .content')?.scrollTo({ top: 0, behavior: 'smooth' });
+        document.querySelector('#appShell .content')?.scrollTo({ top: 0, behavior: prefersReducedMotion() ? 'instant' : 'smooth' });
       }));
       bindRecordingSuggestionDurations(panels, others);
       refreshIcons();
@@ -11711,10 +11724,12 @@
       const existingPlayer = panels.querySelector('#mediaPlayer');
       if (mediaViewMode === 'player' && existingPlayer?.dataset.itemID === selectedMediaItemID) return;
       releaseVideos(panels);
+      const controls = document.getElementById('mediaControls');
+      controls.replaceChildren();
       // Nothing loaded yet (Recordings was off, or the first load failed):
       // load it now instead of leaving the page blank.
       if (!mediaLibraryData) {
-        header.innerHTML = '<div class="media-library-head"><div class="section-mini-title"><i class="lucide" data-lucide="film"></i> Recordings</div></div>';
+        header.innerHTML = '<div class="media-library-head"><h1 class="section-mini-title" tabindex="-1"><i class="lucide" data-lucide="film"></i> Recordings</h1></div>';
         if (mediaLibraryLoading) return;
         mediaLibraryLoading = true;
         panels.innerHTML = '<div class="placeholder">Loading recordings…</div>';
@@ -11747,18 +11762,11 @@
         header.innerHTML = `
           <div class="media-watch-header"><div class="media-player-title">
             <button id="mediaBackToLibrary" class="secondary-action" type="button"><i class="lucide" data-lucide="chevron-left"></i> Library</button>
-            <div class="section-mini-title">${escapeHTML(selected ? (selected.gameName || 'Recording') : 'Recordings')}</div>
+            <h1 class="section-mini-title" tabindex="-1">${escapeHTML(selected ? (selected.gameName || 'Recording') : 'Recordings')}</h1>
             ${selected ? `<span class="media-subtle">${escapeHTML(relativeTime(selected.modifiedAt))}</span>` : ''}
-          </div><label class="search-field media-watch-search"><i class="lucide" data-lucide="search"></i><input type="search" id="mediaSuggestionSearch" placeholder="Search recordings…" aria-label="Search recordings" value="${escapeHTML(mediaSuggestionSearch)}" maxlength="200"></label></div>
+          </div></div>
         `;
         mediaWatchItem = selected;
-        header.querySelector('#mediaSuggestionSearch')?.addEventListener('input', event => {
-          mediaSuggestionSearch = event.target.value;
-          mediaSuggestionRequest?.abort();
-          clearTimeout(mediaSuggestionSearchTimer);
-          if (selected) mediaSuggestionSearchTimer = setTimeout(() => loadRecordingSuggestions(mediaWatchItem), 250);
-        });
-
         panels.innerHTML = `
           <div class="media-player">
             <div class="media-watch-main">
@@ -11773,11 +11781,19 @@
               ` : '<div class="placeholder">Select a recording from the library to play it.</div>'}
             </div>
             <aside class="media-suggestions" aria-label="Suggested recordings">
-              <div class="media-suggestions-head"><h2>More recordings</h2><button class="media-filter-clear" type="button" data-media-view-all>View all <i class="lucide" data-lucide="arrow-right"></i></button></div>
+              <div class="media-suggestions-head"><h2>More recordings</h2><button class="tertiary-action" type="button" data-media-view-all>View all <i class="lucide" data-lucide="arrow-right"></i></button></div>
+              <label class="search-field media-watch-search"><i class="lucide" data-lucide="search"></i><input type="search" id="mediaSuggestionSearch" placeholder="Search recordings…" aria-label="Search recordings" value="${escapeHTML(mediaSuggestionSearch)}" maxlength="200"></label>
               <div class="media-suggestions-list"></div>
             </aside>
           </div>
         `;
+
+        panels.querySelector('#mediaSuggestionSearch')?.addEventListener('input', event => {
+          mediaSuggestionSearch = event.target.value;
+          mediaSuggestionRequest?.abort();
+          clearTimeout(mediaSuggestionSearchTimer);
+          if (selected) mediaSuggestionSearchTimer = setTimeout(() => loadRecordingSuggestions(mediaWatchItem), 250);
+        });
 
         panels.querySelector('[data-media-view-all]')?.addEventListener('click', async () => {
           flushActiveMediaPlayback(panels.querySelector('#mediaPlayer'), 'progress');
@@ -11884,21 +11900,25 @@
         : `${mediaLibraryData.totalItems || 0} ${(mediaLibraryData.totalItems || 0) === 1 ? 'recording' : 'recordings'}`;
       header.innerHTML = `
         <div class="media-library-head">
-          <div class="section-mini-title"><i class="lucide" data-lucide="film"></i> Recordings</div>
+          <h1 class="section-mini-title" tabindex="-1"><i class="lucide" data-lucide="film"></i> Recordings</h1>
           <span class="media-subtle">${countLabel}</span>
           ${mediaLibraryData.coordinationStatus ? `<span class="media-subtle">${escapeHTML(mediaLibraryData.coordinationStatus)}</span>` : ''}
         </div>
-        <div class="media-filters">
-          <div class="segmented media-layout-toggle" role="tablist" aria-label="Library view">
-            <button type="button" data-layout="recent" class="${mediaLibraryLayout === 'recent' ? 'active' : ''}" aria-selected="${mediaLibraryLayout === 'recent'}"><i class="lucide" data-lucide="calendar-days"></i> Recent</button>
-            <button type="button" data-layout="games" class="${mediaLibraryLayout === 'games' ? 'active' : ''}" aria-selected="${mediaLibraryLayout === 'games'}"><i class="lucide" data-lucide="library"></i> Games</button>
+      `;
+      controls.innerHTML = `
+        <div class="page-toolbar">
+          <div class="segmented media-layout-toggle" role="group" aria-label="Library view">
+            <button type="button" data-layout="recent" class="${mediaLibraryLayout === 'recent' ? 'active' : ''}" aria-pressed="${mediaLibraryLayout === 'recent'}"><i class="lucide" data-lucide="calendar-days"></i> Recent</button>
+            <button type="button" data-layout="games" class="${mediaLibraryLayout === 'games' ? 'active' : ''}" aria-pressed="${mediaLibraryLayout === 'games'}"><i class="lucide" data-lucide="library"></i> Games</button>
           </div>
-          ${mediaLibraryLayout === 'games' ? '' : `<label class="media-filter"><i class="lucide" data-lucide="gamepad-2"></i><select id="mediaGameFilter" aria-label="Game">${gameOptions}</select></label>`}
-          <label class="media-filter"><i class="lucide" data-lucide="calendar"></i><select id="mediaDateFilter" aria-label="Date">${dateOptions}</select></label>
-          ${peopleMembers.length ? `<label class="media-filter"><i class="lucide" data-lucide="user-round"></i><select id="mediaPersonFilter" aria-label="Who was there">${personOptions}</select></label>` : ''}
-          ${sources.length > 1 || mediaFilterState.source ? `<label class="media-filter"><i class="lucide" data-lucide="hard-drive"></i><select id="mediaSourceFilter" aria-label="Source">${sourceOptions}</select></label>` : ''}
-          ${filtered ? '<button id="mediaApplyFilters" class="media-filter-clear" type="button"><i class="lucide" data-lucide="x"></i> Clear</button>' : ''}
-          ${sources.length ? '<button id="mediaWhoRecords" class="media-filter-clear" type="button"><i class="lucide" data-lucide="users"></i> Who records</button>' : ''}
+        </div>
+        <div class="page-filters">
+          ${mediaLibraryLayout === 'games' ? '' : `<select class="field-select" id="mediaGameFilter" aria-label="Game">${gameOptions}</select>`}
+          <select class="field-select" id="mediaDateFilter" aria-label="Date">${dateOptions}</select>
+          ${peopleMembers.length ? `<select class="field-select" id="mediaPersonFilter" aria-label="Who was there">${personOptions}</select>` : ''}
+          ${sources.length > 1 || mediaFilterState.source ? `<select class="field-select" id="mediaSourceFilter" aria-label="Source">${sourceOptions}</select>` : ''}
+          ${filtered ? '<button id="mediaApplyFilters" class="tertiary-action" type="button"><i class="lucide" data-lucide="x"></i> Clear</button>' : ''}
+          ${sources.length ? '<button id="mediaWhoRecords" class="tertiary-action" type="button"><i class="lucide" data-lucide="users"></i> Who records</button>' : ''}
         </div>
       `;
 
@@ -12055,7 +12075,8 @@
       };
       bindGameHero(panels.querySelector('.game-hero'), () => playItem(items[0]));
       panels.querySelectorAll('[data-latest-index]').forEach(btn => btn.addEventListener('click', () => playItem(items[Number(btn.dataset.latestIndex)])));
-      header.querySelectorAll('[data-layout]').forEach(btn => btn.addEventListener('click', async () => {
+      bindChoiceKeys(controls.querySelector('.media-layout-toggle'));
+      controls.querySelectorAll('[data-layout]').forEach(btn => btn.addEventListener('click', async () => {
         if (btn.dataset.layout === mediaLibraryLayout) return;
         mediaLibraryLayout = btn.dataset.layout;
         try { localStorage.setItem('swiftbot.media.layout', mediaLibraryLayout); } catch {}
@@ -12065,6 +12086,7 @@
         } else {
           renderRecordingsView();
         }
+        controls.querySelector('[data-layout].active')?.focus({ preventScroll: true });
       }));
 
       panels.querySelectorAll('[data-media-id]').forEach(node => {
@@ -12096,19 +12118,19 @@
         });
       });
       const applyMediaFilters = async () => {
-        mediaFilterState.source = header.querySelector('#mediaSourceFilter')?.value || '';
-        const gameSelect = header.querySelector('#mediaGameFilter');
+        mediaFilterState.source = controls.querySelector('#mediaSourceFilter')?.value || '';
+        const gameSelect = controls.querySelector('#mediaGameFilter');
         if (gameSelect) mediaFilterState.game = gameSelect.value;
-        mediaFilterState.dateRange = header.querySelector('#mediaDateFilter')?.value || 'all';
-        mediaFilterState.person = header.querySelector('#mediaPersonFilter')?.value || '';
+        mediaFilterState.dateRange = controls.querySelector('#mediaDateFilter')?.value || 'all';
+        mediaFilterState.person = controls.querySelector('#mediaPersonFilter')?.value || '';
         mediaFilterState.page = 1;
         await loadMediaData();
         renderRecordingsView();
       };
-      header.querySelectorAll('.media-filter select').forEach(select => select.addEventListener('change', applyMediaFilters));
-      header.querySelector('#mediaWhoRecords')?.addEventListener('click', () => openWhoRecords(sources, peopleMembers));
-      header.querySelector('#mediaApplyFilters')?.addEventListener('click', async () => {
-        header.querySelectorAll('.media-filter select').forEach(select => { select.value = select.id === 'mediaDateFilter' ? 'all' : ''; });
+      controls.querySelectorAll('.page-filters select').forEach(select => select.addEventListener('change', applyMediaFilters));
+      controls.querySelector('#mediaWhoRecords')?.addEventListener('click', () => openWhoRecords(sources, peopleMembers));
+      controls.querySelector('#mediaApplyFilters')?.addEventListener('click', async () => {
+        controls.querySelectorAll('.page-filters select').forEach(select => { select.value = select.id === 'mediaDateFilter' ? 'all' : ''; });
         await applyMediaFilters();
       });
       panels.querySelector('#mediaPrevPage')?.addEventListener('click', async () => {
@@ -12461,7 +12483,7 @@
 
     // Views reachable from the address bar: every sidebar page plus Preferences.
     function navigableViews() {
-      return new Set([...document.querySelectorAll('#sidebar .nav-link[data-view]')].map(link => link.dataset.view).concat('userprefs'));
+      return new Set([...document.querySelectorAll('#sidebar .nav-link[data-view]')].map(link => link.dataset.view).concat('userprefs', 'moderation', 'welcome', 'events'));
     }
 
     function viewFromHash() {
@@ -12480,7 +12502,8 @@
       }
       const name = view === 'userprefs'
         ? 'Preferences'
-        : document.querySelector(`#sidebar .nav-link[data-view="${view}"]`)?.textContent.trim();
+        : document.querySelector(`#automationsHubTabs [data-auto-tab="${view}"]`)?.textContent.trim()
+          || document.querySelector(`#sidebar .nav-link[data-view="${view}"]`)?.textContent.trim();
       const botName = getCachedBotName?.() || 'SwiftBot';
       document.title = view === 'overview' || !name ? botName : `${name} · ${botName}`;
     }
@@ -12514,6 +12537,8 @@
       const navView = ['automations', 'moderation', 'welcome', 'events'].includes(view) ? 'automations' : view;
       document.querySelectorAll('.nav-link').forEach(link => {
         link.classList.toggle('active', link.dataset.view === navView);
+        if (link.dataset.view === navView) link.setAttribute('aria-current', 'page');
+        else link.removeAttribute('aria-current');
       });
       const overview = document.getElementById('overviewView');
       const commands = document.getElementById('commandsView');
@@ -12635,20 +12660,13 @@
       } else if (view === 'automations') {
         automations?.classList.remove('hidden');
         syncAutomationsHubShell(automationsHubMode === 'all' ? 'all' : 'rules');
-        (async () => {
-          try { await loadAutomations('automation'); } catch (e) { console.error(e); }
-          renderAutomationsView('automation');
-          if (automationsHubMode === 'all') renderAutomationsAllTab();
-        })();
+        if (automationsHubMode !== 'all') refreshRuleList('automation');
         if (mobileSubtitle) mobileSubtitle.textContent = 'Automations';
         setMessage('', '');
       } else if (view === 'moderation') {
         automations?.classList.remove('hidden');
         syncAutomationsHubShell('moderation');
-        (async () => {
-          try { await loadAutomations('moderation'); } catch (e) { console.error(e); }
-          renderAutomationsView('moderation');
-        })();
+        refreshRuleList('moderation');
         if (mobileSubtitle) mobileSubtitle.textContent = 'Automations · Moderation';
         setMessage('', '');
       } else if (view === 'welcome') {
@@ -12820,7 +12838,9 @@
         localStorage.setItem(lastKey, view);
       }
 
-      setSidebarOpen(false);
+      const fromDrawer = document.getElementById('sidebar').classList.contains('open');
+      setSidebarOpen(false, false);
+      if (fromDrawer) focusPageTitle();
       // Views render their own markup; make sure every icon in it is drawn.
       refreshIcons();
     }
@@ -13029,7 +13049,7 @@
       const target = event.target.closest('[data-vital-view], [data-vital-scroll]');
       if (!target) return;
       if (target.dataset.vitalView) selectView(target.dataset.vitalView);
-      else document.getElementById(target.dataset.vitalScroll)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      else document.getElementById(target.dataset.vitalScroll)?.scrollIntoView({ behavior: prefersReducedMotion() ? 'instant' : 'smooth', block: 'center' });
     });
 
     // ---- Sidebar attention dots ----
@@ -13352,7 +13372,8 @@
       // allSettled: one unavailable feature must not keep the whole dashboard
       // from opening. Analytics takes seconds to build, so it loads behind the
       // first page instead of in front of it.
-      await Promise.allSettled([loadOverview(), loadSettings(), loadStatus(), loadConfig(), loadCommandsCatalog(), loadActions(), loadPatchy(), loadSweep(), loadWikiBridge(), loadAIBots(), loadMediaData(), loadAnnouncer()]);
+      loadCommandsCatalog().catch(() => {});
+      await Promise.allSettled([loadOverview(), loadSettings(), loadStatus(), loadConfig(), loadActions(), loadPatchy(), loadSweep(), loadWikiBridge(), loadAIBots(), loadMediaData(), loadAnnouncer()]);
       loadAnalytics().catch(() => {});
       let remembered = 'overview';
       try {
@@ -13377,18 +13398,39 @@
 
     // Narrow layouts: the sidebar is a drawer over the content. It covers the
     // menu button, so it also closes from its ✕, the backdrop, or Escape.
-    function setSidebarOpen(open) {
-      document.getElementById('sidebar').classList.toggle('open', open);
-      document.getElementById('mobileMenu')?.setAttribute('aria-expanded', String(open));
+    function focusPageTitle() {
+      const view = document.querySelector('.content > .view:not(.hidden)');
+      const title = view?.querySelector('.home-greeting') || view?.querySelector('h1, .section-mini-title') || view;
+      if (!title) return;
+      title.tabIndex = -1;
+      title.focus({ preventScroll: true });
     }
 
+    const drawerWidth = matchMedia('(max-width: 880px)');
+    function setSidebarOpen(open, restore = true) {
+      const drawer = document.getElementById('sidebar');
+      const trigger = document.getElementById('mobileMenu');
+      const wasOpen = drawer.classList.contains('open');
+      open = open && drawerWidth.matches;
+      drawer.inert = drawerWidth.matches && !open;
+      drawer.classList.toggle('open', open);
+      document.querySelector('#appShell > .content').inert = open;
+      trigger.setAttribute('aria-expanded', String(open));
+      if (open) (drawer.querySelector('.nav-link.active') || document.getElementById('sidebarClose')).focus();
+      else if (restore && wasOpen && drawerWidth.matches) trigger.focus();
+    }
+    drawerWidth.addEventListener('change', () => setSidebarOpen(false));
+    setSidebarOpen(false);
     document.getElementById('mobileMenu').addEventListener('click', () => {
       setSidebarOpen(!document.getElementById('sidebar').classList.contains('open'));
     });
     document.getElementById('sidebarClose')?.addEventListener('click', () => setSidebarOpen(false));
     document.getElementById('sidebarBackdrop')?.addEventListener('click', () => setSidebarOpen(false));
     document.addEventListener('keydown', (event) => {
-      if (event.key === 'Escape' && document.getElementById('sidebar').classList.contains('open')) {
+      const drawer = document.getElementById('sidebar');
+      if (!drawer.classList.contains('open') || document.querySelector('.modal-overlay.active')) return;
+      if (event.key === 'Tab') trapFocus(event, drawer, true);
+      if (event.key === 'Escape') {
         setSidebarOpen(false);
       }
     });
@@ -13688,7 +13730,7 @@
       const highlights = overviewWeeklyHighlights(period);
       metrics.style.setProperty('--weekly-columns', String(Math.max(1, highlights.length)));
       setHTMLIfChanged(metrics, highlights.length ? highlights.map(item => `<button type="button" class="weekly-metric" ${item.view ? `data-weekly-view="${item.view}"` : `data-weekly-series="${item.series}"`}>
-        <span class="weekly-label">${escapeHTML(item.label)} ↗</span><strong class="weekly-value">${escapeHTML(item.value)}</strong><span class="weekly-detail">${escapeHTML(item.detail)}</span></button>`).join('')
+        <span class="weekly-label">${escapeHTML(item.label)}<i class="lucide" data-lucide="chevron-right" aria-hidden="true"></i></span><strong class="weekly-value">${escapeHTML(item.value)}</strong><span class="weekly-detail">${escapeHTML(item.detail)}</span></button>`).join('')
         : `<div class="weekly-steady"><strong>No activity recorded this week</strong><span class="weekly-detail">Highlights appear here as features are used.</span></div>`);
       insights.innerHTML = '';
 

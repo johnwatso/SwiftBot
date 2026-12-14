@@ -384,13 +384,13 @@
             if (h.scheduledAt && !h.isActive) {
               primaryBtn = '<button id="meshHeaderCancelTest" class="secondary-action" type="button">Cancel Test</button>';
             } else if (!h.isActive) {
-              primaryBtn = `<button id="meshHeaderRunTest" class="primary-action" type="button" ${h.canRun ? '' : 'disabled'}><i class="lucide" data-lucide="repeat"></i> Run Failover Test</button>`;
+              primaryBtn = `<button id="meshHeaderRunTest" class="primary-action" type="button" ${h.canRun ? '' : 'disabled title="Needs a Fail Over node connected"'}><i class="lucide" data-lucide="repeat"></i> Run Failover Test</button>`;
             }
           } else if (isStandby && !h.isActive && mesh.runtimeMode !== 'Leader') {
             primaryBtn = '<button id="meshHeaderPromote" class="primary-action" type="button"><i class="lucide" data-lucide="arrow-up-circle"></i> Promote</button>';
           }
           headerActions.innerHTML = `
-            <button id="meshRefresh" class="secondary-action" type="button"><i class="lucide" data-lucide="refresh-cw"></i> Refresh</button>
+            <button id="meshRefresh" class="icon-btn" aria-label="Refresh SwiftMesh" data-tooltip="Refresh" type="button"><i class="lucide" data-lucide="refresh-cw"></i></button>
             ${primaryBtn}`;
         }
       }
@@ -617,10 +617,10 @@
             control = '<button id="meshCancelTest" class="secondary-action" type="button">Cancel</button>';
           } else {
             desc = h.lastRunAt
-              ? `Last run ${escapeHTML(relativeTime(h.lastRunAt))}: <span class="${h.lastRunOK ? 'mesh-ok' : 'mesh-bad'}">${h.lastRunOK ? 'handed over and back' : 'did not complete'}</span>.`
+              ? `Last run ${escapeHTML(relativeTime(h.lastRunAt))}: <span class="inline-result ${h.lastRunOK ? 'is-ok' : 'is-error'}">${h.lastRunOK ? 'handed over and back' : 'did not complete'}</span>.`
               : 'Hands Primary to the Fail Over for 60 seconds, then takes it back to verify failover end-to-end.';
             if (!h.canRun) desc += ' <span class="mesh-muted">Needs a Fail Over node connected.</span>';
-            control = `<button id="meshRunTest" class="secondary-action" type="button" ${h.canRun ? '' : 'disabled'}><i class="lucide" data-lucide="repeat"></i> Run test</button>`;
+            control = `<button id="meshRunTest" class="secondary-action" type="button" ${h.canRun ? '' : 'disabled'}><i class="lucide" data-lucide="repeat"></i> Run Failover Test</button>`;
           }
           primaryActionRow = row('Failover test', desc, control);
         } else if (isStandby) {
@@ -697,11 +697,12 @@
         swiftMeshDiagnosticsOpen = Boolean(diagDetails.open);
       });
 
-      const act = async (action, extra = {}) => {
+      const act = async (action, extra = {}, inline = false) => {
         try {
           await postJSON('/api/swiftmesh/action', { action, ...extra });
           return true;
         } catch (e) {
+          if (inline) throw e;
           let message = 'That didn’t work.';
           try { message = JSON.parse(e.message).error || message; } catch {}
           setMessage(message, 'error');
@@ -712,15 +713,8 @@
         }
       };
 
-      const confirmThen = (title, body, label, onYes) => {
-        showModal(title, `<p class="ub-help" style="margin-top:0;">${body}</p>`, `
-          <button class="secondary-action" type="button" data-action="hideModal">Cancel</button>
-          <button id="meshConfirm" class="primary-action" type="button">${label}</button>`);
-        document.getElementById('meshConfirm').addEventListener('click', async (e) => {
-          e.currentTarget.disabled = true;
-          hideModal();
-          await onYes();
-        });
+      const confirmThen = async (title, message, confirmLabel, onYes) => {
+        if (await confirmDialog({ title, message, confirmLabel })) await onYes();
       };
 
       const openRuruConnectModal = () => {
@@ -762,8 +756,8 @@
       headerActions?.querySelector('#meshHeaderCancelTest')?.addEventListener('click', () => act('cancelHandoverTest'));
       panels.querySelector('#meshPromote')?.addEventListener('click', runPromotePrompt);
       headerActions?.querySelector('#meshHeaderPromote')?.addEventListener('click', runPromotePrompt);
-      panels.querySelectorAll('[data-mesh-forget]').forEach(btn => btn.addEventListener('click', () => confirmThen(`Forget ${btn.dataset.meshForget}?`,
-        'It’s removed from the map until it connects again.', 'Forget', () => act('forget', { node: btn.dataset.meshForget }))));
+      panels.querySelectorAll('[data-mesh-forget]').forEach(btn => btn.addEventListener('click', () => confirmDestructive(`Forget ${btn.dataset.meshForget}?`,
+        'It’s removed from the map until it connects again.', 'Forget', () => act('forget', { node: btn.dataset.meshForget }, true))));
       panels.querySelector('#meshRuruCancel')?.addEventListener('click', () => act('ruruPairCancel'));
       headerActions?.querySelector('#meshHeaderRuruCancel')?.addEventListener('click', () => act('ruruPairCancel'));
       panels.querySelector('#meshRuruConnect')?.addEventListener('click', openRuruConnectModal);

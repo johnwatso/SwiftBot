@@ -523,17 +523,13 @@ extension AppModel {
         if op == "addToCollection" {
             let uuids = (request.collectionIDs ?? []).compactMap { UUID(uuidString: $0) }
             for itemID in ids {
-                let existing = await expressionVaultStore.flags(kind: kind, discordID: itemID).collectionIDs
-                let merged = Array(Set(existing + uuids))
-                await expressionVaultStore.setCollections(kind: kind, targetID: itemID, collectionIDs: merged)
+                await expressionVaultStore.addToCollections(kind: kind, targetID: itemID, collectionIDs: uuids)
             }
             return nil
         }
         if op == "deleteVault" {
-            for rawID in ids {
-                if let uuid = UUID(uuidString: rawID) {
-                    _ = await expressionVaultStore.delete(id: uuid)
-                }
+            guard await expressionVaultStore.deleteSelection(kind: kind, itemIDs: ids) else {
+                return "The Vault selection has changed. Refresh and review the backups before deleting."
             }
             return nil
         }

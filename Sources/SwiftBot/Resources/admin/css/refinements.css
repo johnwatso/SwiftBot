@@ -1,18 +1,5 @@
     /* ---- WebUI Design System Refinements (Documentation/WEBUI_DESIGN.md) ---- */
     .bg-stream { display: none !important; }
-    :is(#modalOverlay, #confirmOverlay) .modal {
-      background: var(--dlg-bg, #ffffff) !important;
-      backdrop-filter: none !important;
-      -webkit-backdrop-filter: none !important;
-    }
-    :root[data-theme="dark"] :is(#modalOverlay, #confirmOverlay) .modal {
-      background: var(--dlg-bg, #1c1c1e) !important;
-    }
-    @media (prefers-color-scheme: dark) {
-      :root:not([data-theme="light"]) :is(#modalOverlay, #confirmOverlay) .modal {
-        background: var(--dlg-bg, #1c1c1e) !important;
-      }
-    }
     #appShell .sidebar-brand {
       container-type: normal !important;
       animation: none !important;
@@ -36,12 +23,15 @@
     .req-mark { color: #ff453a; margin-left: 2px; font-weight: 700; }
 
     /* Overview contextual attention strip & flat diagnostic rows (no nested cards) */
-    .ops-attention-inline { display: grid; gap: 8px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--glass-stroke); }
+    .ops-attention-inline { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--glass-stroke); }
     .ops-extra-grid {
       display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
       gap: 6px 18px; margin-top: 10px; padding: 10px 12px;
       border-radius: 12px; background: rgba(128, 128, 128, 0.06);
     }
+    .ops-attention-inline .ops-attention { flex-wrap: wrap; }
+    .ops-attention-inline .ops-attention > div { min-width: 0; flex: 1 1 140px; }
+    .ops-tile-value { overflow-wrap: anywhere; }
     .ops-extra-row { display: grid; grid-template-columns: auto auto; gap: 2px 10px; align-items: baseline; padding: 4px 0; }
     .ops-extra-key { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--muted); }
     .ops-extra-val { justify-self: end; font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
@@ -64,7 +54,8 @@
     #appShell #automationsView .auto-sticky-header #automationsHubActions { justify-self: end; }
     @media (max-width: 1080px) {
       #appShell #automationsView .auto-sticky-header {
-        grid-template-columns: 1fr auto;
+        grid-template-columns: minmax(0, 1fr) auto;
+        grid-template-rows: minmax(var(--control-height), auto) auto;
         height: auto !important;
         min-height: var(--page-header-height) !important;
         row-gap: 10px;
@@ -74,12 +65,6 @@
         order: 3;
         justify-self: start;
       }
-    }
-    .auto-icon-btn {
-      width: var(--control-height);
-      min-width: var(--control-height);
-      padding: 0;
-      justify-content: center;
     }
     .auto-template-disclosure {
       margin-top: 16px;
@@ -101,7 +86,6 @@
     .auto-template-disclosure summary .lucide { width: 15px; height: 15px; color: var(--accent, #0a84ff); }
     .auto-tab-panel.hidden { display: none !important; }
     .auto-inline-action {
-      min-height: var(--control-compact); padding: var(--space-1) 10px; font-size: var(--text-sm);
       margin-right: var(--space-1); flex-shrink: 0;
     }
     #automationsView .ub-item-main:focus-visible {
@@ -200,10 +184,6 @@
     /* Unified Automations hub vertical rhythm across all 5 tabs */
     #automationsView .ub-status {
       margin-bottom: var(--page-region-gap);
-    }
-    #automationsView .auto-toolbar {
-      margin: 0 0 var(--page-region-gap);
-      flex-wrap: wrap;
     }
     #automationsView .ub-group-sub {
       font-weight: 400;

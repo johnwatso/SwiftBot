@@ -23,8 +23,8 @@ Use the platform system font stack (`-apple-system, BlinkMacSystemFont, "SF Pro 
 | Role | Size / Weight | Line Height | Usage |
 |---|---|---|---|
 | **Hero / Greeting** | `28–30px` / `700` | `1.15` | Overview greeting, Standby status title |
-| **Page Title** | `20–22px` / `650` | `1.25` | Sticky section header (`section-mini-title`) |
-| **Section Heading** | `14–15px` / `600` | `1.35` | Group headings (`ub-group-head h2`) |
+| **Page Title** | `21px` / `650` (`19px` at `≤ 880px`, token `--text-title`) | `1.2` | Page header `h1.section-mini-title` (a real heading, `tabindex="-1"` so navigation can focus it) |
+| **Section Heading** | `13px` / `600`, muted | `1.35` | Group headings (`ub-group-head h2`, `Title · Count`) |
 | **Row / Card Title** | `14px` / `600` | `1.35` | List rows, rule titles, modal section titles |
 | **Body / Description** | `13px` / `400` | `1.45` | Subtitles, operational copy, helper text |
 | **Metric Value** | `22–26px` / `650` | `1.15` | KPI values (`tabular-nums`, thousands-formatted) |
@@ -53,7 +53,7 @@ Use the platform system font stack (`-apple-system, BlinkMacSystemFont, "SF Pro 
 - Inputs, selects, buttons: `10px`
 - Inset tiles & rows: `10–12px`
 - Section panels & cards: `16–18px`
-- Dialogs / modals: `20–22px`
+- Dialogs / modals: `18px` (`--dialog-radius`)
 - Dividers: `1px solid var(--glass-stroke)` (hairline, never heavy opaque borders)
 
 ---
@@ -107,7 +107,7 @@ Every service, rule, target, and cluster surface **must** use the six canonical 
 
 ### Sidebar Structure
 - **MONITOR:** Overview, Activity, Analytics
-- **DISCORD:** Commands, Automations, Announcer
+- **DISCORD:** Commands, Automations, Announcer, Expressions
 - **SERVICES:** Game Tracker, Patchy, Sweep, Lookup
 - **MEDIA:** Recordings, Rewind
 - **SYSTEM:** SwiftMesh *(shown permanently when multi-node or Ruru is configured; discoverable via Settings when Standalone)*, Settings
@@ -116,25 +116,27 @@ Every service, rule, target, and cluster surface **must** use the six canonical 
 ### Sidebar & Mobile Behaviour
 - Navigation rows use compact, consistent height (`36–38px`), subtle uppercase section labels (`11px`), and aligned `16px` icons.
 - The navigation list scrolls independently of the main content and pinned footer, with subtle scroll-fade affordances when overflowing.
-- On mobile (`≤ 880px`), every available destination is accessible in the slide-over drawer.
-- Existing URL hashes (`#welcome`, `#moderation`, `#events`, `#automations`, etc.) remain functional and route directly to the corresponding Automations hub tab.
+- On mobile (`≤ 880px`), every available destination is accessible in the slide-over drawer. The closed drawer is `inert` (no tab stops); the open drawer contains focus, makes the page `inert`, closes on Escape and returns focus to the menu button, or to the new page's `h1` after navigating.
+- Existing URL hashes (`#welcome`, `#moderation`, `#events`, `#automations`, etc.) remain functional and route directly to the corresponding Automations hub tab. `navigableViews()` registers the three specialist routes, so reload, palette, Back and Forward all agree on the active tab, title and sidebar parent. All and Rules share `#automations`.
+- The `⌘K` palette is a modal dialog: Tab stays inside it, Escape closes it and returns focus to the opener, and choosing a destination focuses that page's `h1`.
 
 ### Standard Page Anatomy (6 Regions)
 Every WebUI destination follows a shared 6-region vertical composition defined in `css/design-system.css` (`--page-header-height: 44px`, `--page-region-gap: 16px`, `--page-section-gap: 20px`). Omit regions a page does not need—never render empty placeholder blocks solely to pad alignment:
 
-1. **Page Header (`.section-sticky` → `.section-sticky-row`):** Identical `44px` minimum height, `16px` bottom margin, `36×36px` feature icon tile (`10px` radius), `21px / 650` title (`10px` icon-to-title gap), optional `.scope-pill`, and right-aligned **page-level actions only** (`.section-actions`: primary CTA, global refresh/export/clear, or server scope picker). Never place content search fields inside the Page Header.
-2. **Page Toolbar (`.page-toolbar`, optional):** View-level mode switcher directly beneath the header (e.g. Expressions `Emojis | Soundboard` `.segmented` control).
+1. **Page Header (`.section-sticky` → `.section-sticky-row`):** Despite the historical class name the header scrolls with the page (computed `position: static`); do not make it sticky without separate focus and viewport testing. Identical `44px` minimum height, `16px` bottom margin, `36×36px` feature icon tile (`10px` radius), `h1.section-mini-title` at `21px / 650` (`19px` at `≤ 880px`, `10px` icon-to-title gap), optional `.scope-pill`, and right-aligned **page-level actions only** (`.section-actions`: primary CTA, global refresh/export/clear, or server scope picker). Never place content search fields inside the Page Header.
+2. **Page Toolbar (`.page-toolbar`, optional):** View-level mode switcher directly beneath the header (Expressions `Emojis | Soundboard`, Analytics period, Recordings `Recent | Games`). One mode switch per level. Filters never share this row.
 3. **Page Summary (`.ub-status` / `.page-summary`, optional):** Compact KPI strip with uniform `16px` bottom margin. Pages whose first region after the header is Page Summary align at the exact same vertical offset across destinations.
 4. **Page Navigation & Content Filters (`.page-filters` / `.page-filters-stack`, optional):** Search field (`.search-field`), sort/filter dropdowns, sub-tabs (`.tab-strip`), and `.filter-chip` rows directly above Main Content.
 5. **Main Content (`.gt-shell` / `.settings-shell` / `.wiki-shell`):** Uniform section headings (`.ub-group-head h2` and `.ub-group-label`: `13px / 600`, `color: var(--muted)`, `Title · Count` grammar) above `.ub-group-card` / `.ub-list` surfaces.
 6. **Contextual Drawers, Dialogs & Footer Actions (optional):** Opaque `--dlg-bg` modals (`#modalOverlay`, `#confirmOverlay`) and contextual sync/footer bars.
 
 ### Automations Hub
-- Consolidates **All | Rules | Moderation | Welcome Flow | Events** inside a **single unified `#automationsView` page shell** with one stationary sticky header and one compact, content-width segmented control (`display: inline-flex; width: fit-content; max-width: 100%`) supporting `ArrowLeft` / `ArrowRight` / `Home` / `End` keyboard navigation.
-- **Stationary page identity (Apple macOS HIG toolbar pattern):** All five tabs share a 3-column grid header (`grid-template-columns: 1fr auto 1fr`, `48px` height): orange **Automations** title on the left, the compact segmented control mathematically centered in the middle (`All | Rules | Moderation | Welcome Flow | Events`), and contextual actions on the right (`+ New Rule`, `Refresh`). On narrow viewports (`≤ 1080px`), the segmented control drops cleanly onto a left-aligned second row. Switching tabs produces `0.0px` shift on the header, segmented control, and 3-column `.ub-status` summary strip.
+- Consolidates **All | Rules | Moderation | Welcome Flow | Events** inside a **single unified `#automationsView` page shell** with one stationary header and one compact, content-width segmented control (`display: inline-flex; width: fit-content; max-width: 100%`) supporting `ArrowLeft` / `ArrowRight` / `Home` / `End` keyboard navigation.
+- **Stationary page identity (Apple macOS HIG toolbar pattern):** All five tabs share a 3-column grid header (`grid-template-columns: 1fr auto 1fr`, `44px` minimum height): orange **Automations** title on the left, the compact segmented control mathematically centered in the middle (`All | Rules | Moderation | Welcome Flow | Events`), and contextual actions on the right (`+ New Rule`, `Refresh`). On narrow viewports (`≤ 1080px`), the segmented control drops cleanly onto a left-aligned second row. Switching tabs produces `0.0px` shift on the header, segmented control, and 3-column `.ub-status` summary strip.
 - **Unified visual grammar across all five tabs:** Modeled on the `All` tab—every tab opens with a 3-column `.ub-status` summary strip, uses `Title · Count` section headings, and renders uniform `36×36` icon tiles with `[Title] [Badge]` inline metadata (`Rule`, `Voice`, `Message`, `Moderation`, `Step 1`–`4`, `On leave`, `Scheduled`) and quiet single-line empty states.
 - **Shared automation row grammar:** All tabs use consistent `36×36` semantic leading icon tiles (matching each automation's icon across `All` and its specialised tab, including blue calendar tiles on Server Events), uniform row padding and typography, crisp `:focus-visible` outlines, concise locale-aware timestamps (`14 Dec · 10:52 am` via `formatShortDateTime`), and readable disabled states (`>= 4.5:1` WCAG AA contrast—never blanket low opacity on titles or descriptions).
-- **Specialised workflows preserved:** Welcome Flow retains ordered join/leave steps with `Send test` anchored inline on the `Public greeting` row; Moderation retains enforcement overview, templates, and activity; Events retains Discord server events and announcements; Rules retains the `WHEN → IF → THEN` builder and Simulator.
+- **Search stays mounted:** All, Rules and Moderation update their results and counts in place. Never rebuild a panel that contains the focused search field (audit H2): replace the result list only, so caret, selection and focus survive typing.
+- **Specialised workflows preserved:** Welcome Flow retains ordered join/leave steps with `Send test` (`.mini-btn.auto-inline-action`) anchored inline on the `Public greeting` row, wrapping onto its own line below `640px` instead of colliding with the step badge; Moderation retains enforcement overview, templates, and activity; Events retains Discord server events and announcements; Rules retains the `WHEN → IF → THEN` builder and Simulator.
 
 ---
 
@@ -160,19 +162,27 @@ All controls are owned authoritatively by `Sources/SwiftBot/Resources/admin/css/
 - **Search Fields:** `<label class="search-field"><i class="lucide" data-lucide="search"></i><input type="search" ...></label>` (`38px` single-bordered wrapper with borderless inner `<input>`).
 - **Segmented Controls:** `.segmented` (`38px` height, `10px` radius, supports text-only and icon+text buttons with identical geometry).
 - **Secondary Tab Strips:** `.tab-strip` + `.tab-strip-btn` (`32px` height, tinted active state).
-- **Filter Chips:** `.filter-chip` + `.filter-chip-count` (`30px` capsule toggle pills with active accent state).
+- **Filter Chips:** `.filter-chip` + `.filter-chip-count` (`30px` capsule toggle pills with active accent state and `aria-pressed`). Chips are predicates only: commands such as Import or Suggest renames are buttons outside the chip group.
 - **Badges & Status:** `.op-status-badge` (6 canonical operational states) and `.badge` (`.is-accent`, `.is-warn`, `.is-danger`).
 - **Tooltips:** `[data-tooltip]` (default top placement; add `data-tooltip-pos="bottom"` on header/top-edge controls).
 - **Empty States:** `.ub-empty` with optional `.ub-empty-icon`, `.ub-empty-title`, `.ub-empty-sub`, and `.ub-empty-actions`.
-- **Tables & Grouped Rows:** `.data-table`, `.ub-group-card`, `.ub-item` / `.ub-item-main` (including WCAG-AA readable `.is-off` state).
+- **Tables & Grouped Rows:** `.data-table`, `.ub-group-card`, `.ub-item` / `.ub-item-main` (including WCAG-AA readable `.is-off` state). Row outcomes (`.ub-item-status-text`) stay visible as text on phones; a hover `title` cannot carry status on touch.
+- **Row menus:** `.action-popover` + `.action-popover-item` (`.is-danger`) with `bindActionPopover(trigger)` from `js/components/dialogs.js`. Native `popover`, opaque `--dlg-bg` surface in both themes, viewport-clamped, flips above near the bottom, Escape returns focus to the trigger. Use a plain disclosure of buttons and links, not `role="menu"`.
+- **Settings switch rows:** `switchRow(id, title, desc, on, extra)` from `js/utils.js`. The visible title names the native checkbox (`aria-labelledby`) and the description describes it. Never hand-write an unnamed `.switch`.
+- **Inline outcomes:** `.inline-result.is-ok` / `.is-error` (icon + text, status tokens) for local checks such as Validate or the last failover test. Not operational health; use `.op-status-badge` for that.
+- **Read failures:** `readNotice(host, name, { retry, stale })` from `js/utils.js` shows a local loading state, then a persistent error with a Retry that repeats only the failed GET, marking retained rows as possibly out of date. Never show "none" while a read is pending or failed.
 
 ### Development Component Gallery
 Preview all shared components, variants, and interactive states in Light, Dark, and System appearances at `http://127.0.0.1:4179/components` when running `node Tools/AdminPreview/server.js`. The gallery (`Tools/AdminPreview/components.html`) lives outside `Resources/admin` and is **never** exposed by `AdminWebServer.swift` in production.
+
+The gallery loads the production `utils.js`, `status.js` and `dialogs.js` and uses the production ancestor chain (`#appShell` → `.section-sticky` → `.section-sticky-row`), so its specimens compute the same styles as live pages. Specimens built by a production helper (`switchRow`, `readNotice`, `bindActionPopover`, `confirmDialog`, `confirmDestructive`, `operationalStatusBadge`) must call that helper, not copy its markup. When you add or change a shared primitive, add or update its specimen in the same change; `regression/gallery.test.cjs` checks the gallery's geometry, keyboard paths and accessible names.
 
 ### Forms, Controls & Feedback
 - **Selects:** Always apply `appearance: none; -webkit-appearance: none;` consistently with a single custom chevron—never double chevrons.
 - **Booleans:** Use toggle switches for immediate on/off states and a single custom-styled checkbox for multi-select form options.
 - **Save feedback:** Auto-saving toggles (e.g., Settings) must show a quiet, brief `"Saved"` confirmation toast/indicator. Multi-field forms and modals use explicit `Cancel` and `Save`.
+- **Confirmation by consequence:** `confirmDestructive(title, bodyHTML, label, onConfirm)` for a standalone irreversible operation: it focuses Cancel first, disables the commit only while in flight, and keeps the dialog open with the server's error on failure. `confirmDialog({ destructive: true, ... })` for a second layer that must keep an editor draft open. Name the object, scope, count and consequence ("Live copies stay on Discord", "assets stay") and use the real verb. No two-click "armed" buttons.
+- **Selection safety:** A bulk action acts only on the selection the confirmation names. Show selected versus hidden counts, offer a visible-only choice, clear selection on any server, library, kind or collection change, preserve it on failure and clear it on success.
 - **Large pickers:** Pickers backed by hundreds of Discord channels or roles must support search, indicate when results are capped, and distinguish already-selected items from no-match queries.
 - **Required fields & validation:** Mark required fields clearly and validate trigger/action compatibility before reporting success.
 
@@ -189,7 +199,12 @@ Preview all shared components, variants, and interactive states in Light, Dark, 
 ### Accessibility
 - Expose **at most one visible `<main>` landmark** at a time.
 - Every open modal must carry `role="dialog"` (or `role="alertdialog"`) and `aria-modal="true"`; hidden palettes must not expose active dialog semantics.
-- Every toggle, icon button, and select must have an accessible name (`aria-label` or associated `<label>`).
+- Every toggle, icon button, and select must have an accessible name (`aria-label` or associated `<label>`). Repeated editor fields get step-specific names ("Send to, step 2").
+- Real tabs (`role="tab"`) need a named `tabpanel` and arrow/Home/End roving focus (`bindChoiceKeys`). Period, layout and series choices are `role="group"` with `aria-pressed`; exclusive preferences are `role="radiogroup"`.
+- Text meets `4.5:1` (large `3:1`) in both appearances, including over glass. Never lower a whole row's opacity to show "off" or "disconnected"; say it in text.
+- Interactive targets are at least `24×24px` (checkboxes, compact links).
+- Respect `prefers-reduced-motion` in scripted scrolling (`prefersReducedMotion() ? 'instant' : 'smooth'`).
+- No horizontal scrolling of `.content` or `#memberHome` at `320px`. Grid tracks that hold text use `minmax(0, 1fr)`.
 
 ### Standby WebUI (`standby.html`)
 - Remains intentionally calm and read-only with no admin sidebar or mutation controls.
@@ -206,22 +221,27 @@ The Admin WebUI uses vanilla HTML, CSS, and JavaScript (no external frontend fra
 Sources/SwiftBot/Resources/admin/
 ├── index.html                   # Application shell, views markup, and remaining legacy view controllers
 ├── standby.html                 # Restrained read-only Standby / Worker status page
-├── css/
-│   ├── base.css                 # Tokens, themes, Aurora wallpaper, base layout
-│   ├── components.css           # Controls, fields, dialogs, modals, shared cards
-│   └── refinements.css          # Operational status badges, Automations hub tabs, scope pills, responsive overrides
+├── css/                         # Loaded in this order; only these five stylesheets exist
+│   ├── base.css                 # Shell, themes, Aurora wallpaper, sidebar, base layout, legacy feature rules
+│   ├── design-system.css        # Single source of tokens and shared primitives (buttons, fields, search,
+│   │                            #   segmented, tabs, chips, badges, status, rows, menus, inline results)
+│   ├── components.css           # Feature layout (Overview, Analytics, Game Tracker, Recordings…) and dialogs
+│   ├── refinements.css          # Automations hub shell and a few historical overrides (do not grow)
+│   └── expressions.css          # Expressions hub layout, table, waveform and Swap dialog
 ├── js/
 │   ├── state.js                 # Controlled application state store (SwiftBotStore) & stale-response sequence tokens
 │   ├── api.js                   # Shared API layer (SwiftBotAPI): safe JSON parsing, 401 hook, no mutation retries
 │   ├── lifecycle.js             # Feature view lifecycle manager (SwiftBotLifecycle): activate/deactivate & timer cleanup
-│   ├── utils.js                 # Formatting, media URLs, image fallbacks, save-status pill, edit guards, trigger helpers
+│   ├── utils.js                 # Formatting, media URLs, save status, readNotice(), switchRow(), bindChoiceKeys()
 │   ├── status.js                # Six-state operational status taxonomy & Overview health labels
 │   ├── components/
-│   │   ├── dialogs.js           # Shared modal & confirmation dialog lifecycle (Tab trap, Escape, focus restoration)
-│   │   └── palette.js           # Command Palette (⌘K / Ctrl+K) with keyword aliases & dialog semantics
+│   │   ├── dialogs.js           # showModal, confirmDialog, confirmDestructive, trapFocus, bindActionPopover
+│   │   ├── feature-icons.js     # Feature glyphs and gradients shared by sidebar, headers and palette
+│   │   └── palette.js           # Command Palette (⌘K / Ctrl+K): contained focus, Escape, focus return
 │   └── views/
 │       ├── automations-hub.js   # Consolidated Automations hub (All | Rules | Moderation | Welcome Flow | Events)
 │       ├── activity.js          # Unified Activity feed, filters, search, export, and lifecycle-managed refresh
+│       ├── expressions.js       # Emojis & Soundboard: server, Vault, Collections, bulk actions, Swap
 │       ├── swiftmesh.js         # SwiftMesh cluster map, nodes, Ruru ownership, handover test, lifecycle polling
 │       └── preferences.js       # User Preferences (theme, wallpaper, accent, density, motion, passkeys)
 └── assets/                      # Static icons, Lucide, HLS.js, node-role.js
@@ -236,7 +256,40 @@ Sources/SwiftBot/Resources/admin/
 1. **Locate the module:** Edit an existing view in `Resources/admin/js/views/<feature>.js` (or create a new `js/views/<feature>.js` and register `<script src="/js/views/<feature>.js"></script>` in `index.html`).
 2. **State & API:** Keep feature-specific state private inside the module. Use `SwiftBotAPI.getJSON(url, { channel: '<feature>' })` to prevent stale out-of-order responses, and `SwiftBotAPI.postJSON(...)` for mutations (never auto-retry mutations). Show save confirmation via `showSaveStatus('saved', 'Saved')` only after backend confirmation.
 3. **Lifecycle:** Register cleanup hooks with `SwiftBotLifecycle.registerView('<feature>', { deactivate() { ... } })` and use `SwiftBotLifecycle.setViewInterval` / `setViewTimeout` so timers stop automatically when navigating away.
-4. **UI & Status:** Reuse `operationalStatusBadge(...)`, `showModal(...)`, `confirmDestructive(...)`, and `.scope-pill`. Add new styles to `css/components.css` or `css/refinements.css`—never add inline `<style>` blocks to `index.html`.
-5. **Verify:** Run `node --test Tools/AdminPreview/webui_unit_tests.mjs`, `xcodebuild test -only-testing:SwiftBotTests/AdminWebCopyTests` (asserts `Bundle.main` resource packaging), and inspect desktop + mobile + Standby via `node Tools/AdminPreview/server.js`.
+4. **UI & Status:** Reuse `operationalStatusBadge(...)`, `showModal(...)`, `confirmDestructive(...)`, `switchRow(...)`, `readNotice(...)`, `bindActionPopover(...)` and `.scope-pill`. Put feature layout in the feature's existing stylesheet (`components.css` or `expressions.css`), shared values and primitives only in `design-system.css`. Never add inline `<style>` blocks, a new stylesheet, or `!important` (see §11).
+5. **Verify:** Run `node --test Tools/AdminPreview/webui_unit_tests.mjs` (includes the drift guard), the browser suite in `Tools/AdminPreview/regression` (`npm test`), `xcodebuild test -only-testing:SwiftBotTests/AdminWebCopyTests` (asserts `Bundle.main` resource packaging), and inspect desktop + mobile + Standby via `node Tools/AdminPreview/server.js`. For shared changes, capture before and after screenshots (§11).
 
+---
 
+## 11. Enforcement & Change Workflow
+
+The [WebUI audit](WebUI-Audit/README.md) and its [remediation checklist](WebUI-Audit/REMEDIATION.md) are the history behind these rules. Each decision has exactly one reference:
+
+| Decision | Single reference |
+|---|---|
+| Intent, contracts and examples | This document |
+| Shared values and primitives | `css/design-system.css` |
+| Specimens | `Tools/AdminPreview/components.html` (`/components`) |
+| Feature layout | The feature's existing stylesheet and `js/views/` module |
+| Shell, wallpaper and themes | `css/base.css` |
+
+### Before editing
+1. Name a **peer page** with the same layout archetype (dashboard, collection, configuration, detail, workflow) and match its regions and controls.
+2. Reuse the existing class or helper. If a control looks or behaves differently from its peer, fix the shared primitive or the page, not both separately.
+3. A genuinely new visual variant needs a written justification: the user task that requires it, the peer it departs from, and a screenshot. Record it in `Tools/AdminPreview/regression/exceptions.json` (see below) and in this document.
+
+### Automated guards
+- **Contract tests** (`node --test Tools/AdminPreview/webui_unit_tests.mjs`): one definition of `.action-popover`, one `switchRow`, confirmed bulk deletion, registered hub routes, no armed second clicks, no literal outcome colours, and the existing token and anatomy checks.
+- **Drift guard** (`npm run drift` in `Tools/AdminPreview/regression`, also run by the contract tests once `npm ci` has been run there): parses every changed stylesheet and markup file and compares it with `main`. It rejects new rules outside `design-system.css` that restyle a shared primitive or any `*-btn`, `*-pill`, `*-chip`, `*-segmented`, `*-switch`, `*-badge`, `*-tab`, `*-input` or `*-select` variant; ID-scoped field overrides; literal semantic colours; redefined control tokens; new `!important`; new layout `style=` attributes; and any new stylesheet. Existing debt is the baseline, so moving an unchanged rule costs nothing.
+- **Exceptions** live in `regression/exceptions.json` as `{ "match": "<exact drift line>", "reason": "<task-specific reason, 30+ characters>", "evidence": "<repo path to a screenshot or doc>" }`. The guard refuses entries without all three. Documented chart variables, provider artwork, wallpaper choices and scoped previews are acceptable reasons; "looks nicer here" is not.
+- **Browser regression suite** (`npm test` in `Tools/AdminPreview/regression`): Playwright with Chrome and WebKit against a private fixture server on a random loopback port, fixed clock and time zone, reduced motion, and every non-GET request intercepted and answered locally. Nothing reaches a real SwiftBot. It covers C1/H9 selection safety, menu bounds and contrast, row collisions, deep links and history, drawer and palette focus, mid-query typing, accessible names, read failures and Retry, simulation, lifecycle cleanup, 320px reflow, member layouts, the gallery and Standby.
+
+### Visual review for shared changes
+```sh
+cd Tools/AdminPreview/regression
+npm ci
+CAPTURES=/tmp/swiftbot-before node --test visual.cjs   # on main (or a worktree of it)
+CAPTURES=/tmp/swiftbot-after  node --test visual.cjs   # on your branch
+node compare.cjs /tmp/swiftbot-before /tmp/swiftbot-after /tmp/swiftbot-compare
+```
+`visual.cjs` captures the touched families (Commands, Expressions and its menu and Vault, the Automations tabs, Activity, Patchy, SwiftMesh, Recordings, the gallery) at 1440 and 390 in Light and Dark. `compare.cjs` writes one side-by-side image per page and width. Captures go to temporary folders, never to `Website/` (`screenshots.mjs` owns the published showcase images). A human reviews changed images; today's broken states are never accepted as reference images. Probe both sides of 820, 880 and 1080px when responsive rules change.

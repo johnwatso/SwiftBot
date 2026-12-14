@@ -31,7 +31,7 @@
   --text-base: 13px;
   --text-md: 14.5px;
   --text-lg: 17px;
-  --text-title: 20px;
+  --text-title: 21px;
 
   /* Feature iconography */
   --feature-glyph: 19px;
@@ -655,6 +655,19 @@ select:not([multiple], [size]) {
   color: var(--status-info);
 }
 
+/* Inline outcome of a local check (Validate, last test run). Not operational
+   health: use .op-status-badge for that. Always pair the tone with text. */
+.inline-result {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-weight: 600;
+}
+.inline-result .lucide,
+.inline-result svg { width: 16px; height: 16px; flex: none; }
+.inline-result.is-ok { color: var(--status-healthy); }
+.inline-result.is-error { color: var(--status-failed); }
+
 /* Chips and small badges: sentence-case pills */
 #appShell .chip,
 #appShell .ai-status-chip,
@@ -731,7 +744,7 @@ select:not([multiple], [size]) {
   display: inline-flex;
   align-items: center;
   gap: 10px;
-  font-size: 21px;
+  font-size: var(--text-title);
   font-weight: 650;
   line-height: 1.2;
   letter-spacing: -0.02em;
@@ -809,6 +822,12 @@ select:not([multiple], [size]) {
   }
 }
 
+.page-filters > .field-select,
+.page-filters-row > .field-select { width: auto; min-width: 0; max-width: 100%; }
+@media (max-width: 720px) {
+  .page-filters > .field-select, .page-filters-row > .field-select { flex: 1 1 auto; }
+}
+
 /* Region 5: Consistent Section Headings across all pages */
 .ub-group-label {
   padding: 14px 0 4px;
@@ -877,6 +896,8 @@ select:not([multiple], [size]) {
 }
 .ub-item-title {
   display: flex;
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
   align-items: center;
   gap: var(--space-2);
   font-size: var(--text-md);
@@ -967,3 +988,61 @@ select:not([multiple], [size]) {
   margin-top: 18px;
   text-align: left;
 }
+
+/* Paired opaque surfaces for menus and dialogs in explicit and system themes. */
+:root { --dlg-bg: #1d1e23; }
+html[data-theme="light"] { --dlg-bg: #fcfcfd; }
+@media (prefers-color-scheme: light) {
+  html:not([data-theme]) { --dlg-bg: #fcfcfd; }
+}
+.action-popover {
+  transition-property: none;
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  width: min(212px, 100vw - 16px);
+  overflow: auto;
+  color: var(--text);
+  padding: 5px;
+  border-radius: 12px;
+  background: var(--dlg-bg);
+  border: 1px solid var(--glass-stroke);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.18);
+  display: none;
+  gap: 2px;
+}
+.action-popover:popover-open { display: grid; }
+.action-popover-item {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+  text-align: left;
+  width: 100%;
+}
+.action-popover-item svg { width: 14px; height: 14px; color: var(--muted); flex: 0 0 auto; }
+.action-popover-item:hover { background: rgba(128, 128, 128, 0.10); }
+.action-popover-item.is-danger { color: var(--danger-ink); }
+.action-popover-item.is-danger svg { color: var(--danger-ink); }
+.action-popover-sep { height: 1px; background: var(--glass-stroke); margin: 3px 6px; }
+
+
+@media (max-width: 640px) {
+  .ub-item:has(> .auto-inline-action) { flex-wrap: wrap; gap: var(--space-1); padding-block-end: var(--space-2); }
+  .ub-item:has(> .auto-inline-action) .ub-item-main { flex-basis: 100%; }
+  .ub-item > .auto-inline-action { margin-inline-start: auto; }
+  .ub-item-main:has(.ub-item-status) { flex-wrap: wrap; row-gap: var(--space-1); }
+  .ub-item-status { order: 1; flex: 1 0 100%; flex-wrap: wrap; max-width: 100%; }
+  .ub-item-status-text { white-space: normal; overflow-wrap: anywhere; }
+}
+
+h1.section-mini-title { margin: 0; }

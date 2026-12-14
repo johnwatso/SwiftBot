@@ -222,5 +222,38 @@ test('Standard 6-region page anatomy and uniform page headers remain intact', ()
   assert.match(html, /<section id="userPrefsView"[\s\S]{0,160}<div class="section-sticky-row">/, 'userPrefsView must use .section-sticky-row');
 
   // Recordings must include its feature icon in .section-mini-title
-  assert.ok(html.includes('<div class="section-mini-title"><i class="lucide" data-lucide="film"></i> Recordings</div>'), 'recordingsView header must include its feature icon');
+  assert.ok(html.includes('<h1 class="section-mini-title" tabindex="-1"><i class="lucide" data-lucide="film"></i> Recordings</h1>'), 'recordingsView header must include its feature icon');
+});
+
+test('Audit contracts: one implementation per shared control (C1, H1, H2, H5, M4, M7)', () => {
+  const read = rel => readFileSync(path.join(ADMIN_DIR, rel), 'utf8');
+  const html = read('index.html');
+  const css = ['base', 'design-system', 'components', 'refinements', 'expressions'].map(n => read(`css/${n}.css`));
+  const expressions = read('js/views/expressions.js');
+  const utils = read('js/utils.js');
+  // H1: the disclosure menu is a shared primitive, defined once in design-system.css.
+  assert.equal(css.filter(c => /\.action-popover\s*\{/.test(c)).length, 1, '.action-popover must be defined once');
+  assert.ok(/\.action-popover\s*\{/.test(css[1]), '.action-popover belongs in design-system.css');
+  assert.ok(!/\.expr-menu\s*\{/.test(css.join('\n')), 'Retired .expr-menu must not return');
+  // C1 / H9: bulk Vault deletion and collection removal always confirm first.
+  assert.match(expressions, /data-bulk[\s\S]{0,1800}confirmDestructive\(deleting \? 'Delete from Vault\?'/, 'Bulk Vault deletion must go through confirmDestructive');
+  assert.match(expressions, /\[data-del-col\][\s\S]{0,400}confirmDestructive\('Delete collection\?'/, 'Collection removal must confirm');
+  // H5: one switch row helper with a visible-title accessible name.
+  assert.equal((utils.match(/function switchRow\(/g) || []).length, 1);
+  assert.ok(!/const switchRow\s*=/.test(html), 'Use the shared switchRow helper from js/utils.js');
+  // H2: specialist Automations routes stay navigable.
+  assert.match(html, /concat\('userprefs', 'moderation', 'welcome', 'events'\)/);
+  // M4: no two-click "armed" confirmations.
+  assert.ok(!/armed\.has\(/.test(html), 'Use confirmDialog/confirmDestructive instead of armed second clicks');
+  // M7: semantic outcome colours come from tokens, not literals.
+  assert.ok(!/style="color:#(?:22c55e|ef4444)/.test(html), 'Use .inline-result for validation outcomes');
+});
+
+test('Design drift guard: no new control variants, literal colours, field overrides or stylesheets', { skip: !existsSync(path.join(__dirname, 'regression/node_modules/postcss')) && 'run npm ci in Tools/AdminPreview/regression first' }, async () => {
+  const { execFileSync } = await import('node:child_process');
+  try {
+    execFileSync(process.execPath, [path.join(__dirname, 'regression/drift.cjs')], { encoding: 'utf8', stdio: 'pipe' });
+  } catch (error) {
+    assert.fail('New design drift. Reuse the shared primitive, or add a justified entry to regression/exceptions.json:\n' + error.stderr);
+  }
 });

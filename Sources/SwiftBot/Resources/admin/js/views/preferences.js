@@ -26,7 +26,7 @@
           ${note ? `<p class="ub-help prefs-note">${note}</p>` : ''}
         </section>`;
       const segmented = (id, value, options) => `
-        <div class="segmented prefs-seg" id="${id}" role="radiogroup">
+        <div class="segmented prefs-seg" id="${id}" role="radiogroup" aria-label="${id === 'prefsMotion' ? 'Reduce motion' : 'Density'}" >
           ${options.map(([v, label]) => `<button type="button" role="radio" data-value="${v}" class="${v === value ? 'active' : ''}" aria-checked="${v === value}">${label}</button>`).join('')}
         </div>`;
       const pages = [...document.querySelectorAll('#sidebar .nav-link[data-view]')]
@@ -86,7 +86,7 @@
             </div>
             <div class="ub-row">
               <div class="ub-row-text"><div class="ub-row-title">Accent colour</div><div class="ub-row-desc">Buttons and the selected page in the sidebar.</div></div>
-              <div class="prefs-accents" role="radiogroup">
+              <div class="prefs-accents" role="group" aria-label="Accent colour">
                 ${Object.entries(PREF_ACCENTS).map(([id, a]) => `<button class="prefs-accent${userPrefs.accent === id ? ' is-selected' : ''}" type="button" data-accent="${id}" style="--swatch:${a.color};" title="${a.name}" aria-label="${a.name}" aria-pressed="${userPrefs.accent === id}"></button>`).join('')}
               </div>
             </div>
@@ -106,7 +106,7 @@
           ${group('Start page', `
             <div class="ub-row">
               <div class="ub-row-text"><div class="ub-row-title">When you sign in, open</div></div>
-              <select id="prefsStartPage" class="field-select prefs-control">
+              <select id="prefsStartPage" aria-label="Start page" class="field-select prefs-control">
                 <option value="last" ${userPrefs.startPage === 'last' ? 'selected' : ''}>Where I left off</option>
                 ${pages.map(([view, label]) => `<option value="${escapeHTML(view)}" ${userPrefs.startPage === view ? 'selected' : ''}>${escapeHTML(label)}</option>`).join('')}
               </select>
@@ -117,11 +117,15 @@
 
       panels.querySelector('#prefsManagePasskeys')?.addEventListener('click', openPasskeyPreferences);
 
+      panels.querySelectorAll('.prefs-seg, .prefs-accents').forEach(bindChoiceKeys);
       const update = (change) => {
+        const active = document.activeElement;
+        const group = active?.closest('.prefs-seg, .prefs-accents');
         Object.assign(userPrefs, change);
         saveUserPrefs();
         applyUserPrefs();
         renderUserPrefsView();
+        if (group) panels.querySelector(group.id ? '#' + group.id + ' [aria-checked=true]' : '.prefs-accents [aria-pressed=true]')?.focus({ preventScroll: true });
       };
       panels.querySelectorAll('[data-theme-choice]').forEach(b => b.addEventListener('click', () => update({ theme: b.dataset.themeChoice })));
       prefsRevealWallpaper = false;

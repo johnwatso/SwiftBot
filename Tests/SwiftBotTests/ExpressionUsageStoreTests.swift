@@ -117,6 +117,35 @@ final class ExpressionUsageStoreTests: XCTestCase {
         XCTAssertFalse(saved.contentHash.isEmpty)
     }
 
+    func testVaultSelectionAndAdditiveMembership() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let vault = ExpressionVaultStore(folderURL: folder)
+        let backup = try await vault.save(kind: .emoji, guildID: "guild", originalID: "123",
+                                          name: "crown", animated: false, mimeType: "image/png", mediaData: Data([1]))
+        let first = try await vault.createCollection(name: "First")
+        let second = try await vault.createCollection(name: "Second")
+        let id = backup.id.uuidString
+        await vault.addToCollections(kind: .emoji, targetID: "123", collectionIDs: [first.id])
+        await vault.addToCollections(kind: .emoji, targetID: id, collectionIDs: [second.id])
+        let memberships = await vault.item(id: backup.id)?.collectionIDs
+        XCTAssertEqual(Set(memberships ?? []), [first.id, second.id])
+        for invalid in [[id, "123"], [id, UUID().uuidString], [id, id], []] {
+            let accepted = await vault.deleteSelection(kind: .emoji, itemIDs: invalid)
+            XCTAssertFalse(accepted)
+        }
+        let wrongKind = await vault.deleteSelection(kind: .sound, itemIDs: [id])
+        XCTAssertFalse(wrongKind)
+        let removed = await vault.deleteCollection(id: first.id)
+        XCTAssertTrue(removed)
+        let stored = await vault.item(id: backup.id)
+        XCTAssertEqual(stored?.collectionIDs, [second.id])
+        let accepted = await vault.deleteSelection(kind: .emoji, itemIDs: [id])
+        XCTAssertTrue(accepted)
+        let remaining = await vault.allItems()
+        XCTAssertTrue(remaining.isEmpty)
+    }
+
     func testUsageContinuityMergesStatsAcrossRestoredDiscordIDs() async {
         let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: tempDir) }

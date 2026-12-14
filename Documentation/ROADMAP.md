@@ -9,6 +9,14 @@
 
 ## Recent Engineering Log
 
+### 2026-12-14 — WebUI audit remediation
+
+- Implemented the audit's roadmap on `webui/design-system-remediation`, starting with Vault selection safety (C1) and collections (H9). Each issue's status, files, tests, limitations and before/after evidence: [remediation checklist](WebUI-Audit/REMEDIATION.md). Added a Chrome and WebKit regression suite and a declaration-level drift guard (`Tools/AdminPreview/regression`). Updated `WEBUI_DESIGN.md`, `AI_CONTEXT.md` and `AGENTS.md`.
+
+### 2026-12-14 — WebUI design system audit
+
+- Reviewed `7d99c0e` in Chrome and WebKit. The [audit and screenshot evidence](WebUI-Audit/README.md) prioritize Vault selection safety, readable menus, keyboard access and shared layout rules. No production changes.
+
 ### 2026-12-11 — Independent Security Audit Remediation & Release Prep
 
 - Completed repository-level security remediation (`SECURITY_REMEDIATION.md`, `AUD-01`–`AUD-22`): restricted `POST /v1/tunnel/hostnames` to loopback + configured domain + approved companion ports and persisted `additionalTunnelHostnames` only after Cloudflare tunnel/DNS success; added reusable `OutboundURLValidator` (IPv4/IPv6/DNS/no-redirect SSRF defense) across WikiBridge, Automation webhooks, and `MeshWitnessClient`, replacing `NSAllowsArbitraryLoads` with `NSAllowsLocalNetworking`; added interactive `NSAlert` confirmation for `swiftbot://swiftminer-pair` deep links and required HMAC on `/v1/users` and `/v1/users/:id/dm/test`; enforced peer-IP checks and per-IP rate limiting on `/auth/local/login`; locked down `/assets/games/*`; added NIO TLS connection cap, request deadline, and strict CL/TE framing; required CSRF on `/auth/logout`; escaped `gamePillHTML`; moved test helpers into `#if DEBUG`; added ReDoS guard + regex cache to `AutomationService`; set `0600`/`0700` on TLS/ACME private keys; switched `KeychainHelper` to in-place `SecItemUpdate` + `*ThisDeviceOnly` and immediate plaintext scrubbing; removed unverified Homebrew `cloudflared` fallback; authenticated SwiftMesh query strings, sealed resync/wiki-cache/sweep-policies responses, and hardened handback/leader-changed control plane.
