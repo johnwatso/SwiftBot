@@ -4,7 +4,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, existsSync } from 'node:fs';
+import { readFileSync, existsSync, readdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import vm from 'node:vm';
 import path from 'node:path';
@@ -253,6 +253,9 @@ test('Audit contracts: one implementation per shared control (C1, H1, H2, H5, M4
   const css = ['base', 'design-system', 'components', 'refinements', 'expressions'].map(n => read(`css/${n}.css`));
   const expressions = read('js/views/expressions.js');
   const utils = read('js/utils.js');
+  // Code moves from index.html into js/ modules, so the "must not return" checks read everything shipped.
+  const scripts = ['js', 'js/components', 'js/views'].flatMap(dir => readdirSync(path.join(ADMIN_DIR, dir)).filter(f => f.endsWith('.js')).map(f => read(`${dir}/${f}`)));
+  const shipped = [html, ...scripts].join('\n');
   // H1: the disclosure menu is a shared primitive, defined once in design-system.css.
   assert.equal(css.filter(c => /\.action-popover\s*\{/.test(c)).length, 1, '.action-popover must be defined once');
   assert.ok(/\.action-popover\s*\{/.test(css[1]), '.action-popover belongs in design-system.css');
@@ -262,13 +265,15 @@ test('Audit contracts: one implementation per shared control (C1, H1, H2, H5, M4
   assert.match(expressions, /\[data-del-col\][\s\S]{0,400}confirmDestructive\('Delete collection\?'/, 'Collection removal must confirm');
   // H5: one switch row helper with a visible-title accessible name.
   assert.equal((utils.match(/function switchRow\(/g) || []).length, 1);
-  assert.ok(!/const switchRow\s*=/.test(html), 'Use the shared switchRow helper from js/utils.js');
+  assert.ok(!/const switchRow\s*=/.test(shipped), 'Use the shared switchRow helper from js/utils.js');
   // H2: specialist Automations routes stay navigable.
   assert.match(html, /concat\('userprefs', 'moderation', 'welcome', 'events'\)/);
   // M4: no two-click "armed" confirmations.
-  assert.ok(!/armed\.has\(/.test(html), 'Use confirmDialog/confirmDestructive instead of armed second clicks');
+  assert.ok(!/armed\.has\(/.test(shipped), 'Use confirmDialog/confirmDestructive instead of armed second clicks');
   // M7: semantic outcome colours come from tokens, not literals.
-  assert.ok(!/style="color:#(?:22c55e|ef4444)/.test(html), 'Use .inline-result for validation outcomes');
+  assert.ok(!/style="color:#(?:22c55e|ef4444)/.test(shipped), 'Use .inline-result for validation outcomes');
+  // #modalBody outlives every dialog: a listener added to it on open keeps running in every later dialog.
+  assert.ok(!/getElementById\('modalBody'\)\.addEventListener/.test(shipped), 'Listen on the dialog content, not the shared #modalBody');
 });
 
 test('Design drift guard: no new control variants, literal colours, field overrides or stylesheets', { skip: !existsSync(path.join(__dirname, 'regression/node_modules/postcss')) && 'run npm ci in Tools/AdminPreview/regression first' }, async () => {

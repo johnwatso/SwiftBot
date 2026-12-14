@@ -5187,7 +5187,8 @@
         accept.textContent = n && wantsSweep() ? `Add ${n} & set up Sweep` : n ? `Add ${n} ${n === 1 ? 'rule' : 'rules'}` : wantsSweep() ? 'Set up Sweep' : 'Add';
         accept.disabled = !n && !wantsSweep();
       };
-      document.getElementById('modalBody').addEventListener('change', update);
+      // #modalBody outlives this dialog, so listen on the dialog's own checkboxes.
+      document.querySelectorAll('#modalBody input[id^="followUp"]').forEach(box => box.addEventListener('change', update));
       update();
 
       accept.addEventListener('click', async () => {
