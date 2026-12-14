@@ -100,6 +100,8 @@ A focused second pass on top of the remediated baseline (`b76749a`). Not a redes
 | `b3e5e49` | Picker test: pointer moved off the list before key checks (hover race) | — |
 | `ebdec4d` | Sweep moved verbatim to `js/views/sweep.js` | none |
 | `ab452c1` | Rule follow-up dialog no longer leaks a listener onto `#modalBody`; contract test forbids it and its negative checks read every module | none |
+| `c54bcc3` | Drift guard: dropping members from a top-level selector list is a removal, not a new record (tested, including the cases it must still flag) | — |
+| `e2276f0` | Removed 23 more unused classes (33 rules, 5 lists narrowed) and the unread `--bg-grid-dot` token | none (120/120 identical) |
 
 ### Source metrics
 
@@ -136,14 +138,15 @@ Every removed declaration, class, keyframe and token was searched for in every H
 - `visual.cjs`, 120 captures (every page, editor, member home, Light and Dark, 1440 and 390) against `b76749a`: 109 identical; the 11 that differ are the reviewed M7 changes
 - No authentication, permission, role or backend code changed. Every fixture write was intercepted locally.
 
+The Sweep digest's collapsed line breaks, listed as an open question earlier, are not a defect: the server asks the model for two or three sentences of plain prose, so there are no line breaks to keep, and `pre-wrap` would only show stray whitespace. No change.
+
 ### Remaining debt
 
 | Item | Why it remains | Further work justified? |
 |---|---|---|
 | `index.html` still holds about 11,900 lines of controllers (Recordings, Game Tracker, Automations editor, Patchy, Lookup, Announcer, Welcome, Analytics/Rewind, Settings, member home, shell) | Each move needs its layout `style=` converted first (Game Tracker 8, Automations editor 13, Lookup 7, Announcer 5, Patchy 3, Welcome 2) and its source assertions repointed. Sweep and the picker show the method (`WEBUI_DESIGN.md` §10). | Yes, one view per change when that view is next edited; Patchy and Welcome are cheapest. |
 | Oversized functions: `renderRecordingsView` (432 lines), `selectView` (319), `renderGameTrackerView` (292), `renderWikiSourceEditor` (207), `attachRecordingPlayer` (206), `renderAnnouncerEditor` (206) | Splitting them without a behaviour test per branch risks regressions for little gain; they are long rather than tangled. | Only alongside feature work in those views. |
-| Five CSS selector lists still name a dead class (`.event-title strong, .event-user`; `.event-title code, .event-command`; the `.label`/`.stat-card h3` list; two `.analytics-pulse.glass` lists) and one `:is()` list naming `.settings-panel`/`.analytics-panel` | Narrowing a list changes the drift guard's record key, so the guard reports the narrower list as a new control or colour record. Removing them needs an `exceptions.json` entry or a guard that treats pure removals of list members as safe. | Yes, small: decide whether the guard should ignore narrowed lists (it currently errs on the safe side). |
-| Sweep digest line breaks collapse | The digest asked for `white-space: pre-wrap`, but `.sweep-wrap { white-space: normal !important }` always won. Kept as rendered. | Needs a product decision: show the digest's line breaks? |
+| One `:is()` list still names `.settings-panel` and `.analytics-panel`, which nothing renders | The guard now accepts narrowed top-level lists (`c54bcc3`), and the other five lists were narrowed. Narrowing inside `:is()` can change specificity, so the guard still flags it. | No: harmless, and an exception would cost more than it saves. |
 | `--success` / `--error` legacy tokens (`#34c759`, `#ff3b30`, no Light values) | They colour Overview's status fills and some text together; aliasing them to `--status-*` would darken Overview's dots and tiles in Light. | Yes, with a design review of Overview in Light. |
 | Status fills (switch on, dots, expression bars, live chip, sign-in online dot) use bright literals | Intentional brightness in both themes; tokens are tuned for text. | Only if a fill token is designed. |
 | `.badge.patchy-dup` colour literal | A colour change on a `.badge` selector is a control record to the drift guard. | Low value. |
