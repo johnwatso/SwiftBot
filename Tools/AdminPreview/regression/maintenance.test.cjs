@@ -85,7 +85,21 @@ for (const engine of [undefined, webkit]) {
       p.on('request', r => { if (r.method() === 'GET') reads.push(new URL(r.url()).pathname); });
       const count = path => reads.filter(url => url === '/api/' + path).length;
       if (route === 'login') await p.route('**/api/me', r => r.fulfill({ status: 401, json: {} }));
+      if (route === 'overview') {
+        // Deliver feature failures after the faster dashboard response.
+        for (const service of ['patchy', 'sweep']) {
+          await p.route('**/api/' + service, async request => {
+            await p.waitForSelector('#opsAttentionInline [data-review-view=activity]');
+            await request.fallback();
+          }, { times: 1 });
+        }
+      }
       await p.goto('/#' + route, { waitUntil: 'networkidle' });
+      if (route === 'overview') {
+        for (const service of ['patchy', 'sweep']) {
+          assert.ok(await p.isVisible('#opsAttentionInline [data-review-view=' + service + ']'), service + ' failure');
+        }
+      }
       assert.equal(count('auth/options'), 1, route + ' sign-in options');
       assert.equal(count('overview'), route === 'login' ? 0 : 1, route + ' overview');
       assert.equal(count('analytics'), ['overview', 'analytics'].includes(route) ? 1 : 0, route + ' analytics');

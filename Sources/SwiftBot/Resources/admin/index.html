@@ -8744,6 +8744,8 @@
       // from opening. Only Overview and Analytics request usage data, on entry.
       loadCommandsCatalog().catch(() => {});
       await Promise.allSettled([loadOverview(), loadSettings(), loadStatus(), loadConfig(), loadPatchy(), loadSweep(), loadWikiBridge(), loadAIBots(), loadMediaData(), loadAnnouncer()]);
+      // Patchy and Sweep can arrive after Overview. Include their alerts without a second GET.
+      if (dashboardOverview && !overviewRefreshFailed) renderOverviewHealth(dashboardOverview.health);
       let remembered = 'overview';
       try {
         remembered = userPrefs.startPage === 'last'
