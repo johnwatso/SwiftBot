@@ -134,6 +134,27 @@ function readNotice(host, name, { retry, stale = false } = {}) {
   host.before(notice);
 }
 
+// Run a view's GET with a local loading notice, a persistent failure with
+// Retry, and a re-render when it succeeds (audit H6). `read` must be a GET.
+async function readWithNotice(hostID, name, read, { hasData = () => false, rerender } = {}) {
+  const host = document.getElementById(hostID);
+  if (host && !hasData()) readNotice(host, name);
+  try {
+    const data = await read();
+    if (host) readNotice(host);
+    rerender?.();
+    return data;
+  } catch (error) {
+    // A newer read of the same channel superseded this one and will render.
+    if (error?.stale) return undefined;
+    if (host) readNotice(host, name, {
+      stale: hasData(),
+      retry: () => readWithNotice(hostID, name, read, { hasData, rerender }).catch(() => {})
+    });
+    throw error;
+  }
+}
+
 // Roving focus for exclusive controls. Panels are wired by their owning view.
 function bindChoiceKeys(group) {
   const choices = [...group.querySelectorAll('button:not(:disabled)')];

@@ -3039,8 +3039,6 @@ actor AdminWebServer {
             return serveAsset(named: "lucide.min", ext: "js")
         case ("GET", "/assets/hls.min.js"):
             return serveAsset(named: "hls.min", ext: "js")
-        case ("GET", "/assets/tabler-icons.js"):
-            return serveAsset(named: "tabler-icons", ext: "js")
         case ("GET", "/assets/node-role.js"):
             return serveAsset(named: "node-role", ext: "js")
         case ("GET", let path) where path.hasPrefix("/css/"):

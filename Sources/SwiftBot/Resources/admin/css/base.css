@@ -983,9 +983,9 @@
       border: 1px solid var(--glass-stroke);
       background: var(--glass-bottom);
       color: var(--text);
-      font-size: 20px;
       cursor: pointer;
     }
+    .mobile-menu .lucide { width: 20px; height: 20px; }
 
     .overview-header {
       display: flex;
@@ -1762,7 +1762,6 @@
     @keyframes ai-pulse { 50% { opacity: 0.45; } }
 
     /* SwiftMesh page */
-    #appShell #swiftmeshPanels { display: grid; grid-template-columns: minmax(0, 1fr); gap: 22px; }
     .mesh-banner { display: flex; align-items: center; gap: 14px; padding: 14px 18px; border-radius: 18px; }
     .mesh-banner .ub-row-desc strong { font-variant-numeric: tabular-nums; color: var(--text); }
     .mesh-muted { color: var(--muted); }
@@ -3297,7 +3296,8 @@
     }
     .automation-editor-row > .field-input,
     .automation-editor-row > .field-select,
-    .automation-editor-row > textarea {
+    .automation-editor-row > textarea,
+    .automation-editor-row > label + div:not([class]) {
       flex: 1; min-width: 0;
     }
     .automation-editor-row > .auto-ai-prompt-field {
@@ -3906,12 +3906,6 @@
       color: #fff;
       background: var(--app-grad);
       box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.30), 0 2px 6px rgba(0, 0, 0, 0.16);
-    }
-    #appShell .sidebar .nav-icon.home-nav-icon .tabler {
-      width: 15px;
-      height: 15px;
-      stroke-width: 2.1px;
-      color: #fff;
     }
     #appShell .sidebar .nav-icon.home-nav-icon .lucide {
       color: #fff;

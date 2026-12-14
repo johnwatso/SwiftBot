@@ -40,7 +40,8 @@ Use the platform system font stack (`-apple-system, BlinkMacSystemFont, "SF Pro 
 - `8px` (`sm`) — inline control gaps, compact row spacing
 - `12px` (`md`) — standard padding inside inset rows and tiles
 - `16px` (`lg`) — card internal padding, grid gutters
-- `20–24px` (`xl`) — vertical rhythm between major page sections
+- `16px` (`--page-region-gap`) — after a summary strip or filter row, before the first section
+- `20px` (`--page-section-gap`) — between sections. Peer pages use `.gt-shell` (grid gap) or `.page-section` (top margin) for a section that follows another region in the same flow; never an inline margin
 
 ### Surface Hierarchy
 1. **Canvas / Wallpaper:** Aurora (default) or user-selected wallpaper in Light or Dark appearance.
@@ -66,7 +67,8 @@ Support **System**, **Light**, and **Dark** appearances seamlessly alongside the
 |---|---|---|---|
 | **Primary Text** | `#1d1d1f` | `rgba(255,255,255,0.94)` | Primary labels, values, headings |
 | **Secondary / Muted** | `rgba(0,0,0,0.58)` | `rgba(255,255,255,0.64)` | Descriptions, metadata, timestamps |
-| **Accent** | `#007aff` (or user accent) | `#0a84ff` (or user accent) | Primary actions, active nav, focus rings |
+| **Accent** | `#007aff` (or user accent) | `#0a84ff` (or user accent) | Primary actions, active nav, focus rings, tints |
+| **Accent ink** (`--accent-ink`) | accent at OKLCH lightness ≤ 0.40 | accent at lightness ≥ 0.82, chroma ≤ 0.14 | Accent-coloured *text*: active tabs and chips, accent badges, in-app links. Raw `var(--accent)` text fails 4.5:1 on dark glass and on accent tints |
 | **Healthy** | `#248a3d` / `#30d158` | `#30d158` | Enabled and operating normally |
 | **Degraded** | `#b25000` / `#ff9f0a` | `#ff9f0a` | Operating with reduced functionality / warning |
 | **Failed** | `#d70015` / `#ff453a` | `#ff453a` | Unable to perform expected operation |
@@ -98,7 +100,8 @@ Every service, rule, target, and cluster surface **must** use the six canonical 
 
 - **Single library standard:** Use **Lucide** icons (`data-lucide`) consistently across the sidebar, sticky page headers, cards, buttons, and modals.
 - **1:1 navigation parity:** Every navigation destination must use the **same icon** in the sidebar, page header, mobile drawer, and `⌘K` command palette.
-- **No misleading affordances:** Reserve `arrow-up-right` (`↗`) strictly for links that open an external site or new tab; never use it for in-app navigation (such as Preferences).
+- **No misleading affordances:** Reserve `arrow-up-right` (`↗`) strictly for links that open an external site or new tab; never use it for in-app navigation (such as Preferences). In-app links end in a Lucide `chevron-right`.
+- **No text glyphs as icons:** menu, reorder, remove and arrow controls use Lucide (`menu`, `arrow-up`, `arrow-down`, `x`, `chevron-right`) with `aria-hidden` and a named control, never `☰ ↑ ↓ × → ↗` characters. Lucide is the only icon renderer; the Tabler subset was removed.
 - **Discord channel conventions:** Use `#` for text channels and a speaker icon (`volume-2`) for voice channels—never `#` for voice channels.
 
 ---
@@ -170,7 +173,10 @@ All controls are owned authoritatively by `Sources/SwiftBot/Resources/admin/css/
 - **Row menus:** `.action-popover` + `.action-popover-item` (`.is-danger`) with `bindActionPopover(trigger)` from `js/components/dialogs.js`. Native `popover`, opaque `--dlg-bg` surface in both themes, viewport-clamped, flips above near the bottom, Escape returns focus to the trigger. Use a plain disclosure of buttons and links, not `role="menu"`.
 - **Settings switch rows:** `switchRow(id, title, desc, on, extra)` from `js/utils.js`. The visible title names the native checkbox (`aria-labelledby`) and the description describes it. Never hand-write an unnamed `.switch`.
 - **Inline outcomes:** `.inline-result.is-ok` / `.is-error` (icon + text, status tokens) for local checks such as Validate or the last failover test. Not operational health; use `.op-status-badge` for that.
-- **Read failures:** `readNotice(host, name, { retry, stale })` from `js/utils.js` shows a local loading state, then a persistent error with a Retry that repeats only the failed GET, marking retained rows as possibly out of date. Never show "none" while a read is pending or failed.
+- **Read failures:** `readNotice(host, name, { retry, stale })` from `js/utils.js` shows a local loading state, then a persistent error with a Retry that repeats only the failed GET, marking retained rows as possibly out of date. Never show "none" while a read is pending or failed. A view loader wraps its GET in `readWithNotice(hostID, name, read, { hasData, rerender })`, which does this, ignores superseded responses and re-renders on success.
+- **Filtered empty vs nothing yet:** when a search or filter hides every row, say how many are hidden and offer *Clear search and filter* in place (`filteredEmptyHTML` in Rules and Moderation). Reserve "No … yet" for lists that are really empty.
+- **Help text spacing:** `.ub-help` that opens its container or follows a heading sits flush by rule; do not add `style="margin-top:0"`.
+- **Screen-reader-only text:** `.visually-hidden` for the action a visible label implies ("John 12m, actions").
 
 ### Development Component Gallery
 Preview all shared components, variants, and interactive states in Light, Dark, and System appearances at `http://127.0.0.1:4179/components` when running `node Tools/AdminPreview/server.js`. The gallery (`Tools/AdminPreview/components.html`) lives outside `Resources/admin` and is **never** exposed by `AdminWebServer.swift` in production.
@@ -200,10 +206,11 @@ The gallery loads the production `utils.js`, `status.js` and `dialogs.js` and us
 - Expose **at most one visible `<main>` landmark** at a time.
 - Every open modal must carry `role="dialog"` (or `role="alertdialog"`) and `aria-modal="true"`; hidden palettes must not expose active dialog semantics.
 - Every toggle, icon button, and select must have an accessible name (`aria-label` or associated `<label>`). Repeated editor fields get step-specific names ("Send to, step 2").
+- **Label in name:** a control with visible text is named by that text. Do not put an `aria-label` on a row button or text button that replaces or omits its visible title; add context with `.visually-hidden` text or `aria-describedby` instead. Visually hide (do not `display:none`) a label that is the only name on phones.
 - Real tabs (`role="tab"`) need a named `tabpanel` and arrow/Home/End roving focus (`bindChoiceKeys`). Period, layout and series choices are `role="group"` with `aria-pressed`; exclusive preferences are `role="radiogroup"`.
 - Text meets `4.5:1` (large `3:1`) in both appearances, including over glass. Never lower a whole row's opacity to show "off" or "disconnected"; say it in text.
-- Interactive targets are at least `24×24px` (checkboxes, compact links).
-- Respect `prefers-reduced-motion` in scripted scrolling (`prefersReducedMotion() ? 'instant' : 'smooth'`).
+- Interactive targets are at least `24×24px` (checkboxes, compact links, disclosure summaries). Inline links inside a sentence are the only exception.
+- Respect the resolved motion preference (`prefersReducedMotion()`, which reads `data-motion`) in all scripted motion: scrolling (`'instant'`), count-ups (skip), and anything timed such as Replay's auto-advance (off: the reader steps through). CSS motion is suppressed globally by the `data-motion="reduce"` rule.
 - No horizontal scrolling of `.content` or `#memberHome` at `320px`. Grid tracks that hold text use `minmax(0, 1fr)`.
 
 ### Standby WebUI (`standby.html`)
@@ -232,7 +239,7 @@ Sources/SwiftBot/Resources/admin/
 │   ├── state.js                 # Controlled application state store (SwiftBotStore) & stale-response sequence tokens
 │   ├── api.js                   # Shared API layer (SwiftBotAPI): safe JSON parsing, 401 hook, no mutation retries
 │   ├── lifecycle.js             # Feature view lifecycle manager (SwiftBotLifecycle): activate/deactivate & timer cleanup
-│   ├── utils.js                 # Formatting, media URLs, save status, readNotice(), switchRow(), bindChoiceKeys()
+│   ├── utils.js                 # Formatting, media URLs, save status, readNotice(), readWithNotice(), switchRow(), bindChoiceKeys()
 │   ├── status.js                # Six-state operational status taxonomy & Overview health labels
 │   ├── components/
 │   │   ├── dialogs.js           # showModal, confirmDialog, confirmDestructive, trapFocus, bindActionPopover
@@ -282,7 +289,8 @@ The [WebUI audit](WebUI-Audit/README.md) and its [remediation checklist](WebUI-A
 - **Contract tests** (`node --test Tools/AdminPreview/webui_unit_tests.mjs`): one definition of `.action-popover`, one `switchRow`, confirmed bulk deletion, registered hub routes, no armed second clicks, no literal outcome colours, and the existing token and anatomy checks.
 - **Drift guard** (`npm run drift` in `Tools/AdminPreview/regression`, also run by the contract tests once `npm ci` has been run there): parses every changed stylesheet and markup file and compares it with `main`. It rejects new rules outside `design-system.css` that restyle a shared primitive or any `*-btn`, `*-pill`, `*-chip`, `*-segmented`, `*-switch`, `*-badge`, `*-tab`, `*-input` or `*-select` variant; ID-scoped field overrides; literal semantic colours; redefined control tokens; new `!important`; new layout `style=` attributes; and any new stylesheet. Existing debt is the baseline, so moving an unchanged rule costs nothing.
 - **Exceptions** live in `regression/exceptions.json` as `{ "match": "<exact drift line>", "reason": "<task-specific reason, 30+ characters>", "evidence": "<repo path to a screenshot or doc>" }`. The guard refuses entries without all three. Documented chart variables, provider artwork, wallpaper choices and scoped previews are acceptable reasons; "looks nicer here" is not.
-- **Browser regression suite** (`npm test` in `Tools/AdminPreview/regression`): Playwright with Chrome and WebKit against a private fixture server on a random loopback port, fixed clock and time zone, reduced motion, and every non-GET request intercepted and answered locally. Nothing reaches a real SwiftBot. It covers C1/H9 selection safety, menu bounds and contrast, row collisions, deep links and history, drawer and palette focus, mid-query typing, accessible names, read failures and Retry, simulation, lifecycle cleanup, 320px reflow, member layouts, the gallery and Standby.
+- **Browser regression suite** (`npm test` in `Tools/AdminPreview/regression`): Playwright with Chrome and WebKit against a private fixture server on a random loopback port, fixed clock and time zone, reduced motion, and every non-GET request intercepted and answered locally. Nothing reaches a real SwiftBot. It covers C1/H9 selection safety, menu bounds and contrast (including accent text for every accent), row collisions, deep links and history, drawer, palette and Replay focus, tab node stability, mid-query typing, accessible names and label-in-name, read failures and Retry, filtered-empty states, simulation, lifecycle cleanup, 320px reflow, one search width, 24px targets, section rhythm, reduced motion, one glyph per destination, member layouts, the gallery and Standby.
+- **CI** (`.github/workflows/webui.yml`): on pull requests and pushes to `main` that touch `Resources/admin/` or `Tools/AdminPreview/`, a macOS runner runs the drift guard against the merge base (or the pushed range), the contract tests and the browser suite.
 
 ### Visual review for shared changes
 ```sh

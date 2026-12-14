@@ -11,7 +11,8 @@
 
 ### 2026-12-14 — WebUI audit remediation
 
-- Implemented the audit's roadmap on `webui/design-system-remediation`, starting with Vault selection safety (C1) and collections (H9). Each issue's status, files, tests, limitations and before/after evidence: [remediation checklist](WebUI-Audit/REMEDIATION.md). Added a Chrome and WebKit regression suite and a declaration-level drift guard (`Tools/AdminPreview/regression`). Updated `WEBUI_DESIGN.md`, `AI_CONTEXT.md` and `AGENTS.md`.
+- Implemented the audit's roadmap, starting with Vault selection safety (C1) and collections (H9). Each issue's status, files, tests, limitations and before/after evidence: [remediation checklist](WebUI-Audit/REMEDIATION.md). Added a Chrome and WebKit regression suite and a declaration-level drift guard (`Tools/AdminPreview/regression`). Updated `WEBUI_DESIGN.md`, `AI_CONTEXT.md` and `AGENTS.md`.
+- Batch 2 closed the remaining items except M7's historic debt: every view read uses one loading/error/Retry contract and filtered-empty states are distinct (H6); one search width, 24px targets, one section rhythm, label-in-name, mounted tabs, reduced-motion Replay and count-ups (M1, M5, M8–M11); readable accent text for every accent (`--accent-ink`, H8); Lucide-only glyphs and removal of the unused Tabler asset and route (L2, L3). Added `.github/workflows/webui.yml` to run the guard and browser suite in CI.
 
 ### 2026-12-14 — WebUI design system audit
 

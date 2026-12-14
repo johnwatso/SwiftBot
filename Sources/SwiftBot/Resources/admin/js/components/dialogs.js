@@ -134,7 +134,7 @@
     // A destructive confirmation dialog. `onConfirm` runs the action; a
     // thrown error keeps the dialog open with the server's explanation.
     function confirmDestructive(title, bodyHTML, label, onConfirm) {
-      showModal(title, `<p class="ub-help" style="margin-top:0;">${bodyHTML}</p>`, `
+      showModal(title, `<p class="ub-help">${bodyHTML}</p>`, `
         <span id="confirmHint" role="alert" class="modal-hint"></span>
         <button class="secondary-action" type="button" data-action="hideModal">Cancel</button>
         <button id="confirmDestructive" class="primary-action is-destructive" type="button">${escapeHTML(label)}</button>

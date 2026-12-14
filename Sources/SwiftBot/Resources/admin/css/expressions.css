@@ -200,7 +200,7 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  color: var(--accent, #0a84ff);
+  color: var(--accent-ink);
   font-weight: 500;
   cursor: pointer;
   background: none;
@@ -425,7 +425,7 @@
 .expr-rename-pick:hover,
 .expr-rename-pick.is-selected {
   border-color: var(--accent, #0a84ff);
-  color: var(--accent, #0a84ff);
+  color: var(--accent-ink);
   background: color-mix(in srgb, var(--accent, #0a84ff) 10%, transparent);
 }
 
@@ -436,7 +436,8 @@
   }
 }
 .expr-table-card { container-type: inline-size; }
-.expr-row-check, #exprSelectAll { inline-size: 24px; block-size: 24px; }
+/* Outranks the #appShell 17px checkbox default (audit M10: 24px targets). */
+#appShell :is(.expr-row-check, #exprSelectAll) { inline-size: 24px; block-size: 24px; }
 .expr-rename-hint { min-height: 24px; }
 .expr-collection-card { position: relative; }
 .expr-collection-name::after { content: ""; position: absolute; inset: 0; }

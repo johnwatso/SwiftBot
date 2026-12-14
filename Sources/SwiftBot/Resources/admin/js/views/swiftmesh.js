@@ -266,10 +266,17 @@
     };
 
     async function loadSwiftMesh() {
-      const response = await fetch('/api/swiftmesh');
-      if (!response.ok) throw new Error('SwiftMesh unavailable');
-      swiftMeshData = await response.json();
-      return swiftMeshData;
+      return readWithNotice('swiftmeshPanels', 'SwiftMesh status', async () => {
+        swiftMeshData = await SwiftBotAPI.getJSON('/api/swiftmesh', { channel: 'swiftmesh' });
+        return swiftMeshData;
+      }, {
+        hasData: () => !!swiftMeshData,
+        // Don't redraw under an open dialog or while someone is typing.
+        rerender: () => {
+          if (currentView !== 'swiftmesh' || document.getElementById('modalOverlay')?.classList.contains('active')) return;
+          if (!isUserEditingModalOrInput('swiftmeshView')) renderSwiftMeshView();
+        }
+      });
     }
 
     function meshCountdown(target) {
@@ -308,10 +315,7 @@
         if (currentView !== 'swiftmesh') { clearInterval(swiftMeshPollTimer); return; }
         // Don't redraw under an open dialog.
         if (document.getElementById('modalOverlay')?.classList.contains('active')) return;
-        try {
-          await loadSwiftMesh();
-          if (currentView === 'swiftmesh' && !isUserEditingModalOrInput('swiftmeshView')) renderSwiftMeshView();
-        } catch {}
+        await loadSwiftMesh().catch(() => {});
       }, 10000);
       swiftMeshTickTimer = setInterval(() => {
         if (currentView !== 'swiftmesh') { clearInterval(swiftMeshTickTimer); return; }
@@ -345,9 +349,8 @@
       if (!mesh) {
         if (headerActions) headerActions.innerHTML = '';
         top.innerHTML = '';
-        panels.innerHTML = '<div class="placeholder">Loading SwiftMesh…</div>';
-        loadSwiftMesh().then(() => { if (currentView === 'swiftmesh') { renderSwiftMeshView(); startSwiftMeshPolling(); } })
-          .catch(() => { panels.innerHTML = '<div class="placeholder">SwiftMesh status isn’t available right now.</div>'; });
+        panels.innerHTML = '';
+        loadSwiftMesh().catch(() => {});
         return;
       }
       if (!swiftMeshPollTimer) startSwiftMeshPolling();
@@ -719,7 +722,7 @@
 
       const openRuruConnectModal = () => {
         showModal('Connect Ruru', `
-          <p class="ub-help" style="margin-top:0;">In Ruru, open the SwiftBot service and choose <strong>Pair a Server → Create Code</strong>. Copy the line it shows and paste it here. You’ll approve this Mac in Ruru; no token is copied.</p>
+          <p class="ub-help">In Ruru, open the SwiftBot service and choose <strong>Pair a Server → Create Code</strong>. Copy the line it shows and paste it here. You’ll approve this Mac in Ruru; no token is copied.</p>
           <label class="mesh-field"><span class="field-label">Pairing code</span><input id="meshRuruCode" class="field-input" placeholder="ruru.example.com 7KQ4-M2XP" autocomplete="off" spellcheck="false"></label>`, `
           <span id="meshRuruHint" class="modal-hint"></span>
           <button class="secondary-action" type="button" data-action="hideModal">Cancel</button>
@@ -806,7 +809,7 @@
     // Pick who gets alerts for one SwiftMesh node.
     function openNodeIcon(node, options) {
       showModal(`Icon for ${node.displayName}`, `
-        <p class="ub-help" style="margin-top:0;">Shown for this node here and in the SwiftBot app. Auto-detect picks one from the Mac’s model.</p>
+        <p class="ub-help">Shown for this node here and in the SwiftBot app. Auto-detect picks one from the Mac’s model.</p>
         <select id="nodeIconSelect" class="field-select" aria-label="Icon">
           <option value="">Auto-detect</option>
           ${options.map(o => `<option value="${escapeHTML(o.symbol)}" ${o.symbol === node.iconOverride ? 'selected' : ''}>${escapeHTML(o.label)}</option>`).join('')}
@@ -833,7 +836,7 @@
     function openNodeOperator(nodeName, currentID) {
       const members = (operatorsData?.members || []).slice().sort((a, b) => a.name.localeCompare(b.name));
       showModal(`Operator for ${nodeName}`, `
-        <p class="ub-help" style="margin-top:0;">They get a Discord DM when something needs a look on ${escapeHTML(nodeName)}: it goes offline, can’t reach Discord, loses its recordings folder, or changes role. Which alerts go out is set in Settings → Operator.</p>
+        <p class="ub-help">They get a Discord DM when something needs a look on ${escapeHTML(nodeName)}: it goes offline, can’t reach Discord, loses its recordings folder, or changes role. Which alerts go out is set in Settings → Operator.</p>
         <select id="nodeOperatorSelect" class="field-select" aria-label="Operator">
           <option value="">Nobody</option>
           ${members.map(m => `<option value="${escapeHTML(m.id)}" ${m.id === currentID ? 'selected' : ''}>${escapeHTML(m.name)}</option>`).join('')}

@@ -9,7 +9,7 @@ test('visual review', async t => {
   const { open } = await fixture(t);
   const views = {
     commands: '#commandsView .ub-item, #commandsView .ub-list, #commandsView .ub-group-head',
-    expressions: '.expr-row', welcome: '#welcomeView .ub-item', events: '#eventsView .ub-item',
+    expressions: '.expr-row', welcome: '#welcomeView .ub-item', events: '#eventsView .ub-item', moderation: '#moderationView .ub-item',
     automations: '#automationsView .ub-item', activity: '#activityView .ub-group-head',
     patchy: '#patchyView .ub-item', swiftmesh: '#swiftmeshView .ub-group-head',
     recordings: '#recordingsView .section-mini-title', components: '#specimens',
@@ -24,9 +24,9 @@ test('visual review', async t => {
     }
     for (const [view, ready] of Object.entries(views)) {
       await page.goto('about:blank');
-      await page.goto(view === 'components' ? '/components' : '/#' + (['events','welcome'].includes(view) ? 'automations' : view));
+      await page.goto(view === 'components' ? '/components' : '/#' + (['events','welcome','moderation'].includes(view) ? 'automations' : view));
       if (view === 'components') await page.click('[data-theme-pick=' + theme + ']');
-      if (['events','welcome'].includes(view)) await page.click('[data-auto-tab=' + view + ']');
+      if (['events','welcome','moderation'].includes(view)) await page.click('[data-auto-tab=' + view + ']');
       console.log(width, theme, view);
       await page.locator(ready).first().waitFor();
       await capture(view);

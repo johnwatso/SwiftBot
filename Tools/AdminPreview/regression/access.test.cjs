@@ -80,7 +80,7 @@ test('H5 accessible names in landing views and open editors', async t => {
     await p.addScriptTag({ path: require.resolve('axe-core/axe.min.js') });
     const check = async selector => {
       const issues = await p.evaluate(async selector => {
-        const result = await axe.run(document.querySelector(selector), { runOnly: { type: 'rule', values: ['button-name','select-name','label','aria-input-field-name','link-name','aria-toggle-field-name','aria-valid-attr-value'] } });
+        const result = await axe.run(document.querySelector(selector), { runOnly: { type: 'rule', values: ['button-name','select-name','label','aria-input-field-name','link-name','aria-toggle-field-name','aria-valid-attr-value','label-content-name-mismatch'] } });
         return result.violations.flatMap(v => v.nodes.map(n => [v.id,n.target]));
       }, selector);
       if (issues.length) failures.push([view,selector,issues]);
@@ -94,4 +94,66 @@ test('H5 accessible names in landing views and open editors', async t => {
     }
   }
   assert.deepEqual(failures, []);
+});
+
+test('M8 Expressions tabs stay mounted and keep focus', async t => {
+  const { open } = await fixture(t);
+  const p = await open();
+  await p.goto('/#expressions');
+  const vault = p.locator('#expr-vault');
+  await vault.waitFor();
+  await p.evaluate(() => { window.__vaultTab = document.getElementById('expr-vault'); });
+  await vault.focus();
+  await p.keyboard.press('Enter');
+  await p.waitForSelector('#expr-vault[aria-selected=true]');
+  assert.ok(await p.evaluate(() => document.getElementById('expr-vault') === window.__vaultTab), 'tab node was replaced');
+  assert.equal(await p.evaluate(() => document.activeElement?.id), 'expr-vault');
+  await p.keyboard.press('ArrowRight');
+  assert.equal(await p.evaluate(() => document.activeElement?.id), 'expr-collections');
+  await p.evaluate(() => { window.__kindTab = document.getElementById('expr-soundboard'); });
+  await p.click('#expr-soundboard');
+  await p.waitForSelector('#expr-soundboard[aria-selected=true]');
+  assert.ok(await p.evaluate(() => document.getElementById('expr-soundboard') === window.__kindTab));
+  assert.equal(await p.getAttribute('#expr-server', 'aria-selected'), 'true');
+});
+
+test('M9 visible labels are part of every accessible name', async t => {
+  const { open } = await fixture(t);
+  for (const width of [1440, 390]) {
+    const p = await open(width);
+    await p.goto('/');
+    await p.locator('#sidebar .nav-link[data-view]').first().waitFor({ state: 'attached' });
+    const views = await p.evaluate(() => [...document.querySelectorAll('#sidebar .nav-link[data-view]')].map(l => l.dataset.view).concat('userprefs', 'moderation', 'welcome', 'events'));
+    for (const view of views) {
+      await p.goto('/#' + view);
+      await p.waitForTimeout(300);
+      await p.addScriptTag({ path: require.resolve('axe-core/axe.min.js') });
+      const flagged = await p.evaluate(async () => (await axe.run(document, { runOnly: ['label-content-name-mismatch'] })).violations.flatMap(v => v.nodes.map(n => n.html.slice(0, 120))));
+      assert.deepEqual(flagged, [], `${view} at ${width}px`);
+    }
+    // The launcher's label is visually hidden on phones but still names it.
+    await p.goto('/#overview');
+    assert.equal(await p.getByRole('button', { name: 'Jump to a section', exact: true }).count(), 1, `launcher name at ${width}px`);
+  }
+});
+
+test('L2 L3 one Lucide glyph per destination and no text-glyph controls', async t => {
+  const { open } = await fixture(t);
+  const p = await open(1440);
+  await p.goto('/');
+  await p.locator('#sidebar .nav-link[data-view] svg.lucide').first().waitFor({ state: 'attached' });
+  const nav = await p.evaluate(() => [...document.querySelectorAll('#sidebar .nav-link[data-view]')].map(l => [l.dataset.view, [...(l.querySelector('svg.lucide')?.classList || [])].find(c => c.startsWith('lucide-'))]));
+  for (const [view, glyph] of nav) {
+    assert.ok(glyph, `${view} sidebar icon`);
+    await p.goto('/#' + view);
+    // Overview's title is visually replaced by its greeting but stays in the DOM.
+    const title = p.locator('.view:not(.hidden) h1.section-mini-title').first();
+    await title.waitFor({ state: 'attached' });
+    assert.ok(await title.locator('svg.' + glyph).count(), `${view} title uses ${glyph}`);
+  }
+  await p.goto('/#overview');
+  await p.waitForTimeout(300);
+  const glyphControls = await p.evaluate(() => [...document.querySelectorAll('button, a[href]')].filter(e => /^[☰↑↓×✕⋯]$|[→↗]\s*$/.test(e.textContent.trim())).map(e => e.outerHTML.slice(0, 80)));
+  assert.deepEqual(glyphControls, []);
+  assert.equal(await p.evaluate(() => !!document.querySelector('script[src*="tabler"], [data-tabler]')), false);
 });

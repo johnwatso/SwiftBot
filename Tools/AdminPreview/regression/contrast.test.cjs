@@ -35,3 +35,41 @@ test('H8 contrast for mesh roles, status pills and menus in light and dark', asy
   }
   assert.deepEqual(failures, []);
 });
+
+// axe files text over tints and gradients as "incomplete", so measure the
+// rendered background behind accent text directly.
+test('H8 accent text is readable with every accent in light and dark', async t => {
+  const sharp = require('sharp');
+  const lum = rgb => rgb.map(c => { c /= 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; }).reduce((s, c, i) => s + c * [0.2126, 0.7152, 0.0722][i], 0);
+  const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((m, n) => n - m); return (x + 0.05) / (y + 0.05); };
+  const accents = ['#2563eb', '#8b5cf6', '#ec4899', '#f97316', '#16a34a', '#0d9488', '#4b5563'];
+  const { open } = await fixture(t);
+  for (const theme of ['light', 'dark']) {
+    const p = await open(1440, theme);
+    for (const [view, selector] of [['overview', '.ops-review'], ['activity', '.filter-chip[aria-pressed="true"]'], ['expressions', '.tab-strip-btn[aria-selected="true"]']]) {
+      await p.goto('about:blank');
+      await p.goto('/#' + view);
+      const el = p.locator(selector).first();
+      await el.waitFor();
+      await p.waitForTimeout(300);
+      for (const accent of accents) {
+        await p.evaluate(a => document.documentElement.style.setProperty('--accent', a), accent);
+        // Resolve any colour syntax (oklch, color-mix) to sRGB through a canvas.
+        const fg = await el.evaluate(e => {
+          const ctx = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d');
+          ctx.fillStyle = getComputedStyle(e).color;
+          ctx.fillRect(0, 0, 1, 1);
+          return [...ctx.getImageData(0, 0, 1, 1).data.slice(0, 3)];
+        });
+        await el.evaluate(e => { e.style.setProperty('color', 'transparent', 'important'); e.querySelectorAll('*').forEach(c => c.style.setProperty('visibility', 'hidden', 'important')); });
+        const { data, info } = await sharp(await el.screenshot()).raw().toBuffer({ resolveWithObject: true });
+        await el.evaluate(e => { e.style.removeProperty('color'); e.querySelectorAll('*').forEach(c => c.style.removeProperty('visibility')); });
+        const sum = [0, 0, 0];
+        for (let i = 0; i < data.length; i += info.channels) for (let c = 0; c < 3; c++) sum[c] += data[i + c];
+        const bg = sum.map(v => v / (data.length / info.channels));
+        const r = ratio(fg, bg);
+        assert.ok(r >= 4.5, `${theme} ${view} ${selector} with ${accent}: ${r.toFixed(2)}:1`);
+      }
+    }
+  }
+});

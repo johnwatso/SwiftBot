@@ -135,6 +135,8 @@
     .ub-tile-title { font-size: 14px; font-weight: 600; }
     .ub-tile-sub { font-size: 12px; color: var(--muted); }
     .ub-help { margin-top: 6px; font-size: 12.5px; color: var(--muted); line-height: 1.4; }
+    /* Help that opens its container or follows its heading sits flush (M7). */
+    .ub-help:first-child, :is(h2, h3, summary) + .ub-help { margin-top: 0; }
     .ub-help strong { color: var(--text); }
     #modalOverlay .patchy-accent-auto {
       display: grid;
@@ -293,7 +295,7 @@
 
     .ub-row-actions { justify-content: flex-end; }
     .mesh-join-actions { display: flex; gap: 8px; flex: 0 0 auto; }
-    #appShell #swiftmeshPanels { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; }
+    #appShell #swiftmeshPanels { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--page-section-gap); }
     .mesh-notice {
       display: flex; align-items: center; gap: 14px; padding: 14px 18px; border-radius: 16px;
       border: 1px solid color-mix(in srgb, #ff9f0a 35%, var(--glass-stroke));
@@ -452,7 +454,7 @@
     #appShell .prefs-accent.is-selected { box-shadow: 0 0 0 2px var(--glass-top, #fff), 0 0 0 4px var(--swatch); }
     .prefs-seg { flex: 0 0 auto; }
     .prefs-note { margin: 8px 4px 0; }
-    #appShell .ub-inline-link { appearance: none; border: 0; background: none; padding: 0; font: inherit; color: var(--accent, #2563eb); cursor: pointer; text-decoration: underline; }
+    #appShell .ub-inline-link { appearance: none; border: 0; background: none; padding: 0; min-height: 24px; font: inherit; color: var(--accent-ink); cursor: pointer; text-decoration: underline; }
     @media (max-width: 640px) {
       .prefs-profile { flex-wrap: wrap; }
       .prefs-profile > .secondary-action { width: 100%; }
@@ -481,11 +483,12 @@
     .gt-key-field input { flex: 1; min-width: 0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
     #appShell .gt-notices { display: grid; gap: 10px; margin-bottom: 18px; }
     .ub-notice { display: flex; align-items: flex-start; gap: 12px; padding: 12px 16px; font-size: 13px; line-height: 1.45; }
+    :is(#modalOverlay, #confirmOverlay) .ub-notice:not(:last-child) { margin-bottom: 14px; }
     .ub-notice > svg { width: 18px; height: 18px; flex: 0 0 auto; margin-top: 1px; color: var(--notice); }
     .gt-score { display: grid; justify-items: end; gap: 2px; flex: 0 0 auto; }
     #gametrackerPlayers { display: flex; flex-direction: column; gap: 22px; }
     /* Commands */
-    .cmd-groups { display: flex; flex-direction: column; gap: 22px; transition: opacity 160ms ease; }
+    .cmd-groups { display: flex; flex-direction: column; gap: var(--page-section-gap); transition: opacity 160ms ease; }
     .cmd-groups.is-dimmed, #musicWatchChannels.is-dimmed { opacity: 0.5; }
     .cmd-row-link {
       all: unset; display: inline-flex; align-items: center; gap: 2px; flex: none; cursor: pointer;
@@ -710,7 +713,7 @@
     .sweep-group-head { display: flex; gap: 12px; align-items: center; }
     .sweep-group-text { min-width: 0; flex: 1; }
     .sweep-group-bar { height: 4px; border-radius: 999px; background: rgba(127,127,127,0.15); margin: 10px 0 0 40px; overflow: hidden; }
-    .sweep-group-bar span { display: block; height: 100%; border-radius: inherit; opacity: 0.8; }
+    .sweep-group-bar span { display: block; width: var(--share, 0); height: 100%; border-radius: inherit; background: var(--ops-color, var(--muted)); opacity: 0.8; }
     .sweep-group-examples { margin: 8px 0 0 40px; font-size: 12.5px; color: var(--muted); }
     .sweep-group-examples summary { cursor: pointer; width: fit-content; }
     .sweep-group-examples div { margin-top: 4px; }
@@ -952,7 +955,7 @@
     }
 
     /* Events stacks three blocks (Discord events, announcements, runs); keep them apart. */
-    #eventsView > #discordEvents:not(:empty) { margin-bottom: 24px; }
+    #eventsView > #discordEvents:not(:empty) { margin-bottom: var(--page-section-gap); }
 
     /* ---- Command palette ---- */
     .home-palette {
@@ -1025,8 +1028,9 @@
     .home-palette-empty { padding: 18px; text-align: center; font-size: 13px; color: var(--home-text-soft); }
 
     @media (max-width: 720px) {
-      .home-hero-search .home-hero-search-label,
       .home-hero-search .home-kbd { display: none; }
+      /* Hidden visually but kept as the button's name (M9). */
+      .home-hero-search .home-hero-search-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
     }
     @media (prefers-reduced-motion: reduce) {
       .home-palette, .home-palette-panel { animation: none !important; transition: none !important; }
@@ -1292,7 +1296,7 @@
     .overview-summary-row { display:flex; flex-wrap:wrap; align-items:center; gap:8px 16px; margin:-6px 0 14px; }
     .overview-summary-row .home-vitals { flex:1 1 auto; margin:0; }
     .overview-freshness-row { display:flex; align-items:center; gap:10px; margin-left:auto; font-size:12px; color:var(--muted); }
-    #overviewLiveRow .ops-head a { font-size:12px; color:var(--accent); text-decoration:none; }
+    #overviewLiveRow .ops-head a { display:inline-flex; align-items:center; gap:2px; min-height:24px; font-size:12px; color:var(--accent-ink); text-decoration:none; }
     .ops-diagnostics { margin-top:12px; font-size:13px; color:var(--muted); }
     .ops-diagnostics summary { cursor:pointer; width:fit-content; padding:6px 0; }
     .ops-diagnostics[open] summary { margin-bottom:8px; }
@@ -1343,7 +1347,7 @@
     /* Compact weekly context and actionable attention rows. */
     #appShell #overviewPanelUsage { min-height:0; padding:16px; }
     #overviewPanelUsage .ops-head .panel-title { padding:0; margin-bottom:4px; font-size:14px; }
-    .weekly-link { border:0; background:transparent; color:var(--accent); font:inherit; font-size:12px; cursor:pointer; white-space:nowrap; padding:4px 0; }
+    .weekly-link { display:inline-flex; align-items:center; gap:2px; border:0; background:transparent; color:var(--accent-ink); font:inherit; font-size:12px; cursor:pointer; white-space:nowrap; min-height:24px; padding:4px 0; }
     .weekly-link:hover { text-decoration:underline; }
     .weekly-metrics { display:grid; grid-template-columns:repeat(var(--weekly-columns,1),minmax(0,1fr)); }
     .weekly-metric { display:flex; flex-direction:column; align-items:flex-start; gap:5px; text-align:left; min-width:0; padding:8px 16px; background:transparent; border:0; border-right:1px solid var(--home-tile-stroke); color:var(--text); font:inherit; cursor:pointer; border-radius:0; }
@@ -1351,7 +1355,8 @@
     .weekly-metric:last-child { border-right:0; }
     .weekly-metric:hover .weekly-label { color:var(--accent); }
     .weekly-label { display:inline-flex; align-items:center; gap:2px; font-size:12px; color:var(--muted); }
-    .weekly-label svg { width:13px; height:13px; }
+    /* In-app links end in a Lucide chevron, not a text arrow (L3). */
+    :is(.weekly-label, .weekly-link, .ops-review, #overviewLiveRow .ops-head a, .expr-rename-hint) svg { width:13px; height:13px; }
     .weekly-value { font-size:22px; font-weight:650; font-variant-numeric:tabular-nums; }
     .weekly-detail { font-size:12px; color:var(--muted); line-height:1.45; }
     .weekly-steady { display:flex; flex-direction:column; gap:6px; padding:4px 0; font-size:14px; }
@@ -1361,7 +1366,7 @@
     #opsAttention .ops-attention { align-items:center; padding:10px 14px; border-radius:12px; }
     #opsAttention .ops-attention > div { flex:1; min-width:0; }
     #opsAttention .ops-attention > svg { margin-top:0; }
-    .ops-review { border:0; background:transparent; color:var(--accent); font:inherit; font-size:12px; font-weight:600; white-space:nowrap; cursor:pointer; padding:6px 0 6px 8px; }
+    .ops-review { display:inline-flex; align-items:center; gap:2px; border:0; background:transparent; color:var(--accent-ink); font:inherit; font-size:12px; font-weight:600; white-space:nowrap; cursor:pointer; padding:6px 0 6px 8px; }
     .ops-review:hover { text-decoration:underline; }
     @media (max-width:760px) {
       .weekly-metrics { grid-template-columns:1fr; gap:12px 0; }
@@ -1956,6 +1961,7 @@
     :is(#modalOverlay, #confirmOverlay) .ac-field-label { font-size: 13.5px; font-weight: 500; color: var(--dlg-text-2); }
     :is(#modalOverlay, #confirmOverlay) :is(.ub-help, .ac-toggle-desc) { font-size: 12.5px; line-height: 1.45; color: var(--dlg-text-3); }
     :is(#modalOverlay, #confirmOverlay) .ub-help { margin-top: 6px; }
+    :is(#modalOverlay, #confirmOverlay) :is(.ub-help:first-child, :is(h2, h3, summary) + .ub-help) { margin-top: 0; }
     :is(#modalOverlay, #confirmOverlay) .ub-help strong { color: var(--dlg-text); font-weight: 600; }
     :is(#modalOverlay, #confirmOverlay) .ac-divider { margin: 16px -18px; background: var(--dlg-divider); }
     :is(#modalOverlay, #confirmOverlay) :is(.ac-note, .wiki-quickstart) {

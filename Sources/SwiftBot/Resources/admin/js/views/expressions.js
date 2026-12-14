@@ -297,7 +297,7 @@
                   </label>`;
               }).join('')}
             </div>
-            ${hiddenCount > 0 ? `<button id="exprSwapShowAll" class="expr-rename-hint" type="button" style="margin-top:8px;">Other options (${hiddenCount} more) →</button>` : ''}
+            ${hiddenCount > 0 ? `<button id="exprSwapShowAll" class="expr-rename-hint" type="button" style="margin-top:8px;">Other options (${hiddenCount} more) <i class="lucide" data-lucide="chevron-right" aria-hidden="true"></i></button>` : ''}
           ` : `<div class="ub-empty" style="padding:14px;"><div class="ub-empty-sub">${q ? 'No matching items found.' : `No compatible ${isEmoji ? (anchor.animated ? 'animated ' : 'static ') : ''}${noun}s available to swap.`}</div></div>`}
         </div>
 
@@ -363,7 +363,7 @@
   function openRenameModal(kind, item, isVault) {
     const isEmoji = kind === 'emoji';
     showModal(`Rename ${isEmoji ? `:${item.name}:` : item.name}`, `
-      <p class="ub-help" style="margin-top:0;">${isEmoji ? 'Emoji names must be 2–32 letters, numbers, or underscores.' : 'Sound names must be 2–32 characters.'}</p>
+      <p class="ub-help">${isEmoji ? 'Emoji names must be 2–32 letters, numbers, or underscores.' : 'Sound names must be 2–32 characters.'}</p>
       <label class="mesh-field"><span class="field-label">Name</span>
         <input id="exprRenameInput" class="field-input" value="${escapeHTML(item.name)}" minlength="2" maxlength="32" autocomplete="off" spellcheck="false">
       </label>
@@ -441,7 +441,7 @@
   function openCreateCollectionModal() {
     const kind = destination === 'soundboard' ? 'sound' : 'emoji';
     showModal('New collection', `
-      <p class="ub-help" style="margin-top:0;">Group related ${destination === 'soundboard' ? 'soundboard clips' : 'emojis'} without duplicating stored assets.</p>
+      <p class="ub-help">Group related ${destination === 'soundboard' ? 'soundboard clips' : 'emojis'} without duplicating stored assets.</p>
       <label class="mesh-field"><span class="field-label">Collection name</span>
         <input id="exprColNameInput" class="field-input" placeholder="e.g. THE FINALS, Memes, Christmas" maxlength="40" autocomplete="off">
       </label>`, `
@@ -459,7 +459,7 @@
 
   function openImportSoundModal() {
     showModal('Import sound to Vault', `
-      <p class="ub-help" style="margin-top:0;">Add an MP3 or OGG audio clip (max 512 KB) directly to your local Vault without publishing it to Discord yet.</p>
+      <p class="ub-help">Add an MP3 or OGG audio clip (max 512 KB) directly to your local Vault without publishing it to Discord yet.</p>
       <label class="mesh-field"><span class="field-label">Audio file (MP3 or OGG, ≤ 512 KB)</span>
         <input id="exprImportFile" class="field-input" type="file" accept="audio/mpeg,audio/ogg,.mp3,.ogg">
       </label>
@@ -521,18 +521,18 @@
   async function openRenameSuggestionsModal() {
     const kind = destination === 'soundboard' ? 'sound' : 'emoji';
     showModal('Review suggested renames', `
-      <p class="ub-help" style="margin-top:0;">Analysing unclear ${kind === 'emoji' ? 'emoji' : 'soundboard'} names using <strong>${escapeHTML(data?.aiProviderLabel || 'Apple Intelligence (On-Device)')}</strong>…</p>`, `
+      <p class="ub-help">Analysing unclear ${kind === 'emoji' ? 'emoji' : 'soundboard'} names using <strong>${escapeHTML(data?.aiProviderLabel || 'Apple Intelligence (On-Device)')}</strong>…</p>`, `
       <button class="secondary-action" type="button" data-action="hideModal">Close</button>`);
     try {
       const res = await postJSON('/api/expressions/analyze-names', { guildID: selectedGuildID, kind });
       const suggestions = res?.suggestions || [];
       if (!suggestions.length) {
-        showModal('Review suggested renames', `<p class="ub-help" style="margin-top:0;">All ${kind === 'emoji' ? 'emoji' : 'soundboard'} names look clear. Nothing needs renaming.</p>`,
+        showModal('Review suggested renames', `<p class="ub-help">All ${kind === 'emoji' ? 'emoji' : 'soundboard'} names look clear. Nothing needs renaming.</p>`,
           `<button class="primary-action" type="button" data-action="hideModal">Done</button>`);
         return;
       }
       showModal('Review suggested renames', `
-        <p class="ub-help" style="margin-top:0;">Analysed on-device via <strong>${escapeHTML(res.aiProviderLabel || 'Apple Intelligence (On-Device)')}</strong>. Nothing is renamed without your approval.</p>
+        <p class="ub-help">Analysed on-device via <strong>${escapeHTML(res.aiProviderLabel || 'Apple Intelligence (On-Device)')}</strong>. Nothing is renamed without your approval.</p>
         <div class="expr-rename-list">
           ${suggestions.map((s) => `
             <div class="expr-rename-card" data-sug-id="${escapeHTML(s.targetID)}" data-sug-cur="${escapeHTML(s.currentName)}">
@@ -580,7 +580,7 @@
         });
       });
     } catch {
-      showModal('Review suggested renames', `<p class="ub-help" style="margin-top:0;">Could not run name analysis right now. Core expression management continues to work normally.</p>`,
+      showModal('Review suggested renames', `<p class="ub-help">Could not run name analysis right now. Core expression management continues to work normally.</p>`,
         `<button class="primary-action" type="button" data-action="hideModal">Close</button>`);
     }
   }
@@ -964,6 +964,8 @@
     if (filtering) {
       workspace.querySelector('#exprResults').innerHTML = contentHTML;
     } else {
+        // Keep the mounted tablists (and the focused tab) across re-renders.
+        const mountedTabs = [...workspace.querySelectorAll('[role=tablist]')];
         workspace.innerHTML = `
         <div class="expr-main">
           <div class="page-toolbar">
@@ -1013,6 +1015,18 @@
           </div>
         </div>`;
 
+      workspace.querySelectorAll('[role=tablist]').forEach(fresh => {
+        const old = mountedTabs.find(group => group.getAttribute('aria-label') === fresh.getAttribute('aria-label'));
+        const oldTabs = old ? [...old.querySelectorAll('[role=tab]')] : [];
+        const freshTabs = [...fresh.querySelectorAll('[role=tab]')];
+        if (!old || oldTabs.length !== freshTabs.length) return;
+        freshTabs.forEach((tab, i) => {
+          oldTabs[i].className = tab.className;
+          oldTabs[i].setAttribute('aria-selected', tab.getAttribute('aria-selected'));
+          if (oldTabs[i].textContent !== tab.textContent) oldTabs[i].innerHTML = tab.innerHTML;
+        });
+        fresh.replaceWith(old);
+      });
       workspace.querySelectorAll('[role=tablist]').forEach(group => {
         const panel = workspace.querySelector(group.matches('.segmented') ? '#exprKindPanel' : '#exprResults');
         group.querySelectorAll('[role=tab]').forEach(tab => {
@@ -1026,11 +1040,13 @@
         chip.setAttribute('aria-pressed', String(chip.classList.contains('is-active')));
       });
       // ---- Bind events ----
-      workspace.querySelectorAll('[data-dest]').forEach(btn => btn.addEventListener('click', () => {
-        destination = btn.dataset.dest;
-        changeLibrary('server', '');
-        document.getElementById(btn.id)?.focus({ preventScroll: true });
-      }));
+      workspace.querySelectorAll('[data-dest]').forEach(btn => {
+        btn.onclick = () => {
+          if (destination === btn.dataset.dest) return;
+          destination = btn.dataset.dest;
+          changeLibrary('server', '');
+        };
+      });
       workspace.querySelector('#exprCardVault')?.addEventListener('click', () => { changeLibrary('vault'); });
       workspace.querySelector('#exprCardInsights')?.addEventListener('click', () => openInsightsModal(insights));
       workspace.querySelector('#exprChipRenames')?.addEventListener('click', () => openRenameSuggestionsModal());

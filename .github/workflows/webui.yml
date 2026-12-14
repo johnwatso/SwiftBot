@@ -1,0 +1,67 @@
+name: WebUI checks
+
+# Design-system guards and browser regression tests for the admin WebUI
+# (Documentation/WEBUI_DESIGN.md §11). Every write request in the browser
+# suite is answered locally by the fixture; nothing reaches a real SwiftBot.
+
+on:
+  pull_request:
+    paths:
+      - "Sources/SwiftBot/Resources/admin/**"
+      - "Tools/AdminPreview/**"
+      - ".github/workflows/webui.yml"
+  push:
+    branches:
+      - main
+    paths:
+      - "Sources/SwiftBot/Resources/admin/**"
+      - "Tools/AdminPreview/**"
+      - ".github/workflows/webui.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: webui-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  webui:
+    # macOS matches the machines the suite is verified on (fonts, WebKit).
+    runs-on: macos-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: Tools/AdminPreview/regression
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: Tools/AdminPreview/regression/package-lock.json
+
+      - name: Install test dependencies
+        run: npm ci
+
+      - name: Install Chromium and WebKit
+        run: npx playwright-core install chromium webkit
+
+      - name: Design drift guard
+        env:
+          PR_BASE: ${{ github.base_ref }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          if [ -n "$PR_BASE" ]; then base="origin/$PR_BASE"; else base="$PUSH_BEFORE"; fi
+          if [ -z "$base" ] || ! git rev-parse --verify --quiet "$base^{commit}" >/dev/null; then base="HEAD^"; fi
+          node drift.cjs "$(git merge-base HEAD "$base")"
+
+      - name: Contract tests
+        run: node --test ../webui_unit_tests.mjs
+
+      - name: Browser regression (Chromium and WebKit)
+        run: npm test

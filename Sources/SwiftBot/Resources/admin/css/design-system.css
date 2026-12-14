@@ -73,6 +73,10 @@
   --status-failed-bg: rgba(255, 69, 58, 0.16);
   --status-info: #64d2ff;
   --status-info-bg: rgba(10, 132, 255, 0.15);
+  /* Accent as text: the chosen accent with its lightness clamped so labels
+     and links stay at 4.5:1 on glass and on accent tints (audit H8). Where
+     relative colour is unsupported, text falls back to the inherited ink. */
+  --accent-ink: oklch(from var(--accent, #0a84ff) max(l, 0.82) min(c, 0.14) h);
   --status-neutral: var(--muted);
   --status-neutral-bg: rgba(142, 142, 147, 0.16);
 
@@ -116,6 +120,7 @@
   --status-failed-bg: rgba(255, 69, 58, 0.14);
   --status-info: #0071e3;
   --status-info-bg: rgba(10, 132, 255, 0.13);
+  --accent-ink: oklch(from var(--accent, #0a84ff) min(l, 0.40) c h);
 
   --danger-fill: #c81e24;
   --danger-ink: #c00012;
@@ -150,6 +155,7 @@
     --status-failed-bg: rgba(255, 69, 58, 0.14);
     --status-info: #0071e3;
     --status-info-bg: rgba(10, 132, 255, 0.13);
+    --accent-ink: oklch(from var(--accent, #0a84ff) min(l, 0.40) c h);
 
     --danger-fill: #c81e24;
     --danger-ink: #c00012;
@@ -498,7 +504,7 @@ select:not([multiple], [size]) {
 }
 .tab-strip-btn.active,
 .tab-strip-btn[aria-selected="true"] {
-  color: var(--accent, #0a84ff);
+  color: var(--accent-ink);
   background: color-mix(in srgb, var(--accent, #0a84ff) 12%, transparent);
 }
 
@@ -537,12 +543,12 @@ select:not([multiple], [size]) {
   border-color: color-mix(in srgb, var(--accent, #0a84ff) 42%, var(--ub-stroke));
 }
 .filter-chip:is(.is-active, .is-on, [aria-pressed="true"]) {
-  color: var(--accent, #0a84ff);
+  color: var(--accent-ink);
   border-color: color-mix(in srgb, var(--accent, #0a84ff) 45%, var(--ub-stroke));
   background: color-mix(in srgb, var(--accent, #0a84ff) 12%, transparent);
 }
 .filter-chip:is(.is-active, .is-on, [aria-pressed="true"]) svg {
-  color: var(--accent, #0a84ff);
+  color: var(--accent-ink);
 }
 .filter-chip-count {
   font-size: 11px;
@@ -703,7 +709,7 @@ select:not([multiple], [size]) {
   flex: none;
 }
 .badge.is-accent {
-  color: var(--accent, #0a84ff);
+  color: var(--accent-ink);
   background: color-mix(in srgb, var(--accent, #0a84ff) 12%, transparent);
   border-color: color-mix(in srgb, var(--accent, #0a84ff) 28%, var(--ub-divider));
 }
@@ -784,6 +790,8 @@ select:not([multiple], [size]) {
   margin-top: 0;
   margin-bottom: var(--page-region-gap);
 }
+/* In a grid shell the summary's own margin is the gap; don't stack both (M5). */
+#appShell .settings-shell:has(> .ub-status) { gap: 0; }
 
 /* Region 4: Page Navigation & Content Filters (search, sort, chips, sub-tabs) */
 .page-filters {
@@ -793,6 +801,14 @@ select:not([multiple], [size]) {
   flex-wrap: wrap;
   margin: 0 0 var(--page-region-gap);
 }
+/* Text for assistive technology only, e.g. the action a visible label implies. */
+.visually-hidden {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0;
+}
+/* A section rendered after another region in the same flow, where the
+   parent is not a .gt-shell grid (audit M5). */
+.page-section { margin-top: var(--page-section-gap); }
 .page-filters-stack {
   display: grid;
   gap: 10px;

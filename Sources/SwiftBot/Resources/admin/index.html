@@ -20,7 +20,6 @@
   <link rel="icon" type="image/png" href="favicon.png">
   <!-- Self-hosted Lucide icons for maximum privacy and CSP compatibility. -->
   <script src="assets/lucide.min.js"></script>
-  <!-- Self-hosted Tabler subset (MIT) for the sidebar's section icons. -->
   <link rel="stylesheet" href="/css/base.css">
   <link rel="stylesheet" href="/css/design-system.css">
   <link rel="stylesheet" href="/css/components.css">
@@ -204,7 +203,7 @@
 
       <section class="content">
         <div class="mobile-topbar glass">
-          <button id="mobileMenu" class="mobile-menu" type="button" aria-label="Open menu" aria-controls="sidebar" aria-expanded="false">☰</button>
+          <button id="mobileMenu" class="mobile-menu" type="button" aria-label="Open menu" aria-controls="sidebar" aria-expanded="false"><i class="lucide" data-lucide="menu" aria-hidden="true"></i></button>
           <div>
             <div class="brand-title">SwiftBot</div>
             <div class="brand-subtitle">Overview</div>
@@ -229,10 +228,10 @@
               <h1 id="homeGreeting" class="home-greeting">Welcome back</h1>
               <div id="homeDate" class="home-date"></div>
             </div>
-            <button id="homeSearch" class="home-hero-search" type="button" aria-label="Jump to a section">
+            <button id="homeSearch" class="home-hero-search" type="button" aria-keyshortcuts="Meta+K Control+K">
               <i class="lucide" data-lucide="search"></i>
-              <span class="home-hero-search-label">Jump to…</span>
-              <kbd class="home-kbd">⌘K</kbd>
+              <span class="home-hero-search-label">Jump to a section</span>
+              <kbd class="home-kbd" aria-hidden="true">⌘K</kbd>
             </button>
           </div>
 
@@ -259,7 +258,7 @@
               <div id="activeVoiceList" class="event-list"></div>
             </article>
             <article class="diagnostics-panel overview-panel glass">
-              <div class="ops-head"><div class="panel-title"><i class="lucide" data-lucide="radio"></i> Recent Activity</div><a href="#" data-action="selectView" data-view="activity">View Activity →</a></div>
+              <div class="ops-head"><div class="panel-title"><i class="lucide" data-lucide="radio"></i> Recent Activity</div><a href="#" data-action="selectView" data-view="activity">View Activity <i class="lucide" data-lucide="chevron-right" aria-hidden="true"></i></a></div>
               <div id="overviewActivityFilters" class="overview-activity-filters" role="group" aria-label="Filter recent activity">
                 <button type="button" data-activity-filter="all" aria-pressed="true">All</button>
                 <button type="button" data-activity-filter="voice" aria-pressed="false">Voice</button>
@@ -277,7 +276,7 @@
             <article id="overviewPanelUsage" class="diagnostics-panel overview-panel glass">
               <div class="ops-head">
                 <div><div class="panel-title"><i class="lucide" data-lucide="chart-no-axes-combined"></i> This week</div><div id="weeklyPeriod" class="ops-sub">Last 7 days · across connected servers</div></div>
-                <button class="weekly-link" type="button" data-weekly-series="voice">Explore Analytics →</button>
+                <button class="weekly-link" type="button" data-weekly-series="voice">Explore Analytics <i class="lucide" data-lucide="chevron-right" aria-hidden="true"></i></button>
               </div>
               <div id="weeklyMetrics" class="weekly-metrics"><div class="ops-sub">Loading weekly activity…</div></div>
               <div id="weeklyInsights" class="weekly-insights"></div>
@@ -548,7 +547,7 @@
               </select>
             </div>
             <div id="moderationRules"></div><div id="moderationHistory"></div>
-            <div id="moderationActivity" style="margin-top:24px;"></div>
+            <div id="moderationActivity" class="page-section"></div>
           </div>
 
           <div id="welcomeView" class="auto-tab-panel hidden" role="tabpanel">
@@ -2166,7 +2165,7 @@
         </div>`;
 
       showModal('Fix Match', `
-        <p class="ub-help" style="margin-top:0;">${wholeGame
+        <p class="ub-help">${wholeGame
           ? `Move every clip filed under <strong>${escapeHTML(item.gameName)}</strong> to the right game. New clips detected the same way follow.`
           : `Filed under <strong>${escapeHTML(item.gameName || 'Unknown game')}</strong>${item.gameMatch ? ` · the filename says <strong>${escapeHTML(detected)}</strong>` : ''}.`} Search for the right game, or type its name.</p>
         <input id="fixMatchSearch" class="field-input" type="search" placeholder="Search games" autocomplete="off" spellcheck="false" aria-label="Search games">
@@ -2305,7 +2304,7 @@
         members.map(m => `<option value="${escapeHTML(m.id)}" ${selected === m.id ? 'selected' : ''}>${escapeHTML(m.name)}</option>`)
       ).join('');
       showModal('Who records', `
-        <p class="ub-help" style="margin-top:0;">Pick who records into each folder. A clip’s people are whoever was in that person’s voice channel while it was recording. That’s also how members find the clips they’re in.</p>
+        <p class="ub-help">Pick who records into each folder. A clip’s people are whoever was in that person’s voice channel while it was recording. That’s also how members find the clips they’re in.</p>
         <div class="ub-list">
           ${sources.map(source => `
             <div class="ub-item">
@@ -2860,13 +2859,14 @@
           const name = member.username || 'Member';
           const initial = escapeHTML(name.trim().charAt(0).toUpperCase() || '?');
           return `
-          <button class="vc-member" type="button" data-voice-user="${escapeHTML(member.userId)}" data-voice-guild="${escapeHTML(member.guildId || '')}" aria-label="Actions for ${escapeHTML(name)}">
+          <button class="vc-member" type="button" data-voice-user="${escapeHTML(member.userId)}" data-voice-guild="${escapeHTML(member.guildId || '')}">
             <span class="vc-avatar" style="--vc-hue:${hueFor(member.userId)};" aria-hidden="true">
               ${member.avatarURL ? `<img src="${escapeHTML(member.avatarURL)}" alt="" data-fallback="next-sibling">` : ''}
               <span class="vc-avatar-fallback"${member.avatarURL ? '' : ' style="display:flex;"'}>${initial}</span>
             </span>
             <span class="vc-name" title="${escapeHTML(name)}">${escapeHTML(name)}</span>
             <span class="vc-time">${member.joinedAt ? `<span data-voice-joined="${escapeHTML(member.joinedAt)}">${voiceDuration(member.joinedAt)}</span>` : escapeHTML(member.joinedText)}</span>
+            <span class="visually-hidden">, actions</span>
             <i class="lucide vc-action-icon" data-lucide="ellipsis" aria-hidden="true"></i>
           </button>`;
         }).join('');
@@ -3088,7 +3088,7 @@
         </div>
         <div class="automation-editor-section" id="musicWatchChannels">
           <h3><i class="lucide" data-lucide="hash"></i> Channels</h3>
-          ${servers.length ? channelPicker : '<div class="ub-help" style="margin-top:0;">No text channels found. Connect SwiftBot to a server first.</div>'}
+          ${servers.length ? channelPicker : '<div class="ub-help">No text channels found. Connect SwiftBot to a server first.</div>'}
         </div>
         <div class="automation-editor-section">
           <h3><i class="lucide" data-lucide="eye"></i> Preview</h3>
@@ -3923,8 +3923,8 @@
         count = (await r.json()).count || 0;
       } catch {}
       document.getElementById('modalBody').innerHTML = count
-        ? `<p class="ub-help" style="margin-top:0;">SwiftBot will DM <strong>${count} ${count === 1 ? 'member' : 'members'}</strong> of ${escapeHTML(g.name)} their own <strong>${escapeHTML(label)}</strong> Replay. It sends one at a time, so a big server takes a few minutes. ${g.onlyDMActiveMembers !== false ? 'Only members with at least 10 messages across 3 days in the last 30 days qualify. ' : ''}Members who left the server or turned off Replay DMs are skipped, and each DM has a button to stop future ones.</p>`
-        : `<p class="ub-help" style="margin-top:0;">No eligible members${g.onlyDMActiveMembers !== false ? ' meet the recent chat activity requirement' : ' participated'} for ${escapeHTML(label)}, so there’s nothing to send.</p>`;
+        ? `<p class="ub-help">SwiftBot will DM <strong>${count} ${count === 1 ? 'member' : 'members'}</strong> of ${escapeHTML(g.name)} their own <strong>${escapeHTML(label)}</strong> Replay. It sends one at a time, so a big server takes a few minutes. ${g.onlyDMActiveMembers !== false ? 'Only members with at least 10 messages across 3 days in the last 30 days qualify. ' : ''}Members who left the server or turned off Replay DMs are skipped, and each DM has a button to stop future ones.</p>`
+        : `<p class="ub-help">No eligible members${g.onlyDMActiveMembers !== false ? ' meet the recent chat activity requirement' : ' participated'} for ${escapeHTML(label)}, so there’s nothing to send.</p>`;
       const confirm = document.getElementById('rwDMConfirm');
       confirm.disabled = !count;
       confirm.addEventListener('click', async () => {
@@ -3946,7 +3946,7 @@
     function confirmPostReplay(r, g) {
       const channel = g.channels.find(c => c.id === g.channelID)?.name || 'the recap channel';
       showModal('Post this Replay?', `
-        <p class="ub-help" style="margin-top:0;">SwiftBot will post the <strong>${escapeHTML(r.periodTitle)}</strong> Replay for ${escapeHTML(r.guildName)} to <strong>#${escapeHTML(channel)}</strong>${r.isComplete ? '' : `. ${escapeHTML(r.periodTitle)} isn’t over yet, so it’s a recap so far`}. Everyone in that channel will see it.</p>
+        <p class="ub-help">SwiftBot will post the <strong>${escapeHTML(r.periodTitle)}</strong> Replay for ${escapeHTML(r.guildName)} to <strong>#${escapeHTML(channel)}</strong>${r.isComplete ? '' : `. ${escapeHTML(r.periodTitle)} isn’t over yet, so it’s a recap so far`}. Everyone in that channel will see it.</p>
         <div class="rw-post-preview">
           <div class="wf-preview"><div class="wf-preview-where">#${escapeHTML(channel)}</div>
             <div class="wf-message"><span class="wf-avatar is-bot"><i class="lucide" data-lucide="bot"></i></span>
@@ -4076,11 +4076,17 @@
 
     function playReplayStory(cards, label) {
       let index = 0, timer = null;
+      // Reduced motion: no timed advance; the reader steps through (audit M11).
+      const autoAdvance = !prefersReducedMotion();
+      const schedule = () => { clearTimeout(timer); if (autoAdvance) timer = setTimeout(() => go(1), 7000); };
+      const opener = document.activeElement;
       const overlay = document.createElement('div');
       overlay.className = 'rs-overlay';
       overlay.setAttribute('role', 'dialog');
+      overlay.setAttribute('aria-modal', 'true');
       overlay.setAttribute('aria-label', label);
       const render = () => {
+        const focused = overlay.contains(document.activeElement) ? document.activeElement.className.split(' ').find(c => /^rs-(prev|next|close)$/.test(c)) : null;
         const card = cards[index];
         overlay.innerHTML = `
           <div class="rs-card rs-${card.tone}">
@@ -4094,8 +4100,12 @@
         overlay.querySelector('.rs-prev').onclick = () => go(-1);
         overlay.querySelector('.rs-next').onclick = () => go(1);
         refreshIcons();
-        clearTimeout(timer);
-        timer = setTimeout(() => go(1), 7000);
+        // Rebuilding the card replaces its buttons: keep focus on the same one.
+        if (focused) {
+          const again = overlay.querySelector('.' + focused);
+          (again && !again.disabled ? again : overlay.querySelector('.rs-next')).focus();
+        }
+        schedule();
       };
       const go = (step) => {
         const next = index + step;
@@ -4104,6 +4114,7 @@
         render();
       };
       const onKey = (e) => {
+        if (e.key === 'Tab') return trapFocus(e, overlay);
         if (e.key === 'Escape') close();
         else if (e.key === 'ArrowRight' || e.key === ' ') { e.preventDefault(); go(1); }
         else if (e.key === 'ArrowLeft') go(-1);
@@ -4117,11 +4128,12 @@
         touchX = null;
       });
       overlay.addEventListener('mouseenter', () => clearTimeout(timer));
-      overlay.addEventListener('mouseleave', () => { clearTimeout(timer); timer = setTimeout(() => go(1), 7000); });
+      overlay.addEventListener('mouseleave', schedule);
       function close() {
         clearTimeout(timer);
         document.removeEventListener('keydown', onKey);
         overlay.remove();
+        if (opener?.isConnected) opener.focus({ preventScroll: true });
       }
       document.addEventListener('keydown', onKey);
       document.body.appendChild(overlay);
@@ -4464,19 +4476,17 @@
     async function loadActions() { /* no-op */ }
 
     async function loadPatchy() {
-      const response = await fetch('/api/patchy');
-      if (!response.ok) throw new Error('Patchy unavailable');
-      const data = await response.json();
-      patchyData = data;
-      return data;
+      return readWithNotice('patchyTargets', 'Patchy targets', async () => {
+        patchyData = await SwiftBotAPI.getJSON('/api/patchy', { channel: 'patchy' });
+        return patchyData;
+      }, { hasData: () => !!patchyData, rerender: () => { if (currentView === 'patchy') renderPatchyView(); } });
     }
 
     async function loadWikiBridge() {
-      const response = await fetch('/api/wikibridge');
-      if (!response.ok) throw new Error('Lookup unavailable');
-      const data = await response.json();
-      wikiBridgeData = data;
-      return data;
+      return readWithNotice('wikiSources', 'Lookup sources', async () => {
+        wikiBridgeData = await SwiftBotAPI.getJSON('/api/wikibridge', { channel: 'wikibridge' });
+        return wikiBridgeData;
+      }, { hasData: () => !!wikiBridgeData, rerender: () => { if (currentView === 'wikibridge') renderWikiBridgeView(); } });
     }
 
     async function loadAIBots() {
@@ -4488,19 +4498,17 @@
     }
 
     async function loadSweep() {
-      const response = await fetch('/api/sweep');
-      if (!response.ok) throw new Error('Sweep unavailable');
-      const data = await response.json();
-      sweepData = data;
-      return data;
+      return readWithNotice('sweepRulesList', 'Sweep rules', async () => {
+        sweepData = await SwiftBotAPI.getJSON('/api/sweep', { channel: 'sweep' });
+        return sweepData;
+      }, { hasData: () => !!sweepData, rerender: () => { if (currentView === 'sweep') renderSweepView(); } });
     }
 
     async function loadGameTracker() {
-      const response = await fetch('/api/gametracker');
-      if (!response.ok) throw new Error('Game Tracker unavailable');
-      const data = await response.json();
-      gameTrackerData = data;
-      return data;
+      return readWithNotice('gametrackerPlayers', 'Game Tracker', async () => {
+        gameTrackerData = await SwiftBotAPI.getJSON('/api/gametracker', { channel: 'gametracker' });
+        return gameTrackerData;
+      }, { hasData: () => !!gameTrackerData, rerender: () => { if (currentView === 'gametracker') renderGameTrackerView(); } });
     }
 
     async function loadAnnouncer() {
@@ -4686,6 +4694,14 @@
       refreshIcons();
     }
 
+    // Filtered-empty is not "nothing configured": say how much is hidden and
+    // offer the reset in place (audit H6 / Empty state contract).
+    function filteredEmptyHTML(total, noun) {
+      return `<div class="ub-empty glass"><div class="ub-empty-title">No ${noun} match</div>
+        <div class="ub-empty-sub">${total} ${total === 1 ? noun.replace(/s$/, '') : noun} hidden by your search or filter.</div>
+        <div class="ub-empty-actions"><button class="tertiary-action" type="button" data-clear-filters>Clear search and filter</button></div></div>`;
+    }
+
     function rulesMatching(rules) {
       const query = (document.getElementById('rulesSearch')?.value || '').trim().toLowerCase();
       const state = document.getElementById('rulesRuleState')?.value || 'all';
@@ -4761,7 +4777,7 @@
           <div class="ub-group-head"><h2>Recent moderation activity</h2></div>
           ${recent.length ? `<div class="ub-list glass">${recent.map(entry => `
             <div class="ub-item activity-row is-${escapeHTML(entry.level)}">
-              <span class="ub-item-icon" style="--brand:${entry.level === 'error' ? '#ff453a' : (entry.level === 'warning' ? '#ff9f0a' : '#30d158')};"><i class="lucide" data-lucide="${entry.level === 'error' ? 'circle-alert' : (entry.level === 'warning' ? 'alert-triangle' : 'shield-check')}"></i></span>
+              <span class="ub-item-icon" style="--brand:var(--status-${entry.level === 'error' ? 'failed' : (entry.level === 'warning' ? 'degraded' : 'healthy')});"><i class="lucide" data-lucide="${entry.level === 'error' ? 'circle-alert' : (entry.level === 'warning' ? 'alert-triangle' : 'shield-check')}"></i></span>
               <span class="ub-item-text"><span class="ub-item-title">${escapeHTML(entry.action)}</span>
                 <span class="ub-item-sub">${escapeHTML(entry.actor)}${entry.detail ? ` · ${escapeHTML(entry.detail)}` : ''}</span></span>
               <span class="ub-item-time" title="${escapeHTML(formatTime(entry.time))}">${escapeHTML(formatShortDateTime(entry.time))}</span>
@@ -4835,14 +4851,26 @@
       if (category === 'automation' && totalRules) {
         rules = rulesMatching(rules);
         if (!rules.length) {
-          root.innerHTML = '<div class="ub-list glass"><div class="placeholder">No matching rules. Try another search or choose All rules.</div></div>';
+          root.innerHTML = filteredEmptyHTML(totalRules, 'rules');
+          root.querySelector('[data-clear-filters]').addEventListener('click', () => {
+            document.getElementById('rulesSearch').value = '';
+            document.getElementById('rulesRuleState').value = 'all';
+            renderAutomationsView('automation');
+            document.getElementById('rulesSearch').focus();
+          });
           return;
         }
       }
       if (category === 'moderation' && totalRules) {
         rules = moderationRulesMatching(rules);
         if (!rules.length) {
-          root.innerHTML = '<div class="ub-list glass"><div class="placeholder">No matching moderation rules. Try another search or choose All rules.</div></div>';
+          root.innerHTML = filteredEmptyHTML(totalRules, 'moderation rules');
+          root.querySelector('[data-clear-filters]').addEventListener('click', () => {
+            document.getElementById('moderationSearch').value = '';
+            document.getElementById('moderationRuleState').value = 'all';
+            renderAutomationsView('moderation');
+            document.getElementById('moderationSearch').focus();
+          });
           return;
         }
       }
@@ -4850,7 +4878,7 @@
       if (!rules.length) {
         if (category === 'events') {
           root.innerHTML = `
-            <section class="ub-group" style="margin-top:24px;">
+            <section class="ub-group page-section">
               <div class="ub-group-head"><h2>Announcements · 0</h2></div>
               <div class="ub-list glass"><div class="placeholder">No announcements scheduled yet. Choose a server event above to schedule one.</div></div>
             </section>`;
@@ -4892,7 +4920,7 @@
             ${rules.map(rule => {
               return `
                 <div class="ub-item${rule.enabled ? '' : ' is-off'}" data-rule-id="${escapeHTML(rule.id)}">
-                  <button class="ub-item-main" type="button" data-rule-edit aria-label="Edit ${escapeHTML(rule.name || 'rule')}">
+                  <button class="ub-item-main" type="button" data-rule-edit>
                     <span class="ub-item-icon" style="--brand:${category === 'moderation' ? '#ef4444' : '#f59e0b'};"><i class="lucide" data-lucide="${AUTO_TRIGGER_ICONS[rule.trigger?.kind] || 'zap'}"></i></span>
                     <span class="ub-item-text">
                       <span class="ub-item-title">${escapeHTML(rule.name || 'Untitled')} <span class="badge">${escapeHTML(ruleBadgeLabel(rule))}</span></span>
@@ -5098,7 +5126,7 @@
       host.innerHTML = `
         <div class="automation-editor-section">
           <h3><i class="lucide" data-lucide="play-circle"></i> Simulate</h3>
-          <p class="ub-help" style="margin-top:0;">Tests the rule as it is now, saved or not, against a sample event. Nothing is sent to Discord. Leave a field blank to use a value that suits the rule.</p>
+          <p class="ub-help">Tests the rule as it is now, saved or not, against a sample event. Nothing is sent to Discord. Leave a field blank to use a value that suits the rule.</p>
           <div class="automation-editor-row"><label>Username</label><input id="simUsername" class="field-input" placeholder="From the rule"></div>
           <div class="automation-editor-row"><label>Channel</label><select id="simChannel" class="field-select" data-channel-picker>
             <option value="">From the rule</option>
@@ -5150,7 +5178,7 @@
       const ran = r.triggerMatched && r.filtersMatched;
       const line = (ok, title, detail) => `
         <div class="ub-row">
-          <span class="ub-item-icon" style="--brand:${ok ? '#22c55e' : 'var(--muted)'};"><i class="lucide" data-lucide="${ok ? 'check' : 'x'}"></i></span>
+          <span class="ub-item-icon" style="--brand:var(--status-${ok ? 'healthy' : 'neutral'});"><i class="lucide" data-lucide="${ok ? 'check' : 'x'}"></i></span>
           <div class="ub-row-text"><div class="ub-row-title">${escapeHTML(title)}</div>${detail ? `<div class="ub-row-desc" style="white-space:pre-wrap;">${escapeHTML(detail)}</div>` : ''}</div>
         </div>`;
       const coolingDown = (r.diagnostics||[]).some(d=>d.startsWith('Cooldown:')&&!d.includes('ready'));
@@ -5274,7 +5302,7 @@
         ${companions.length ? `
           <div class="automation-editor-section">
             <h3><i class="lucide" data-lucide="layers"></i> Also add</h3>
-            <p class="ub-help" style="margin-top:0;"><strong>${escapeHTML(rule.name || 'This rule')}</strong> only runs when someone ${escapeHTML(covers)}.</p>
+            <p class="ub-help"><strong>${escapeHTML(rule.name || 'This rule')}</strong> only runs when someone ${escapeHTML(covers)}.</p>
             ${companions.map(t => toggle(`followUp-${t.id}`, escapeHTML(t.title), escapeHTML(t.subtitle))).join('')}
           </div>` : ''}
         ${sweep ? `
@@ -5571,7 +5599,7 @@
         <div class="automation-step-card" data-step-index="${i}">
           <div class="automation-step-header">
             <span>Step ${i + 1}</span>
-            <button class="mini-btn auto-step-up" type="button" ${i === 0 ? 'disabled' : ''} aria-label="Move step up">↑</button><button class="mini-btn auto-step-down" type="button" ${i === rule.steps.length-1 ? 'disabled' : ''} aria-label="Move step down">↓</button><button class="mini-btn auto-step-insert" type="button">Add after</button>
+            <button class="mini-btn auto-step-up" type="button" ${i === 0 ? 'disabled' : ''} aria-label="Move step up"><i class="lucide" data-lucide="arrow-up" aria-hidden="true"></i></button><button class="mini-btn auto-step-down" type="button" ${i === rule.steps.length-1 ? 'disabled' : ''} aria-label="Move step down"><i class="lucide" data-lucide="arrow-down" aria-hidden="true"></i></button><button class="mini-btn auto-step-insert" type="button">Add after</button>
             ${rule.steps.length > 1 ? `<button class="mini-btn auto-step-remove" type="button"><i class="lucide" data-lucide="x"></i></button>` : ''}
           </div>
           <div class="automation-editor-row">
@@ -5666,7 +5694,7 @@
             </select>`),
             (effectiveTarget === 'specificChannel' ? row('Channel <span class="req-mark" aria-hidden="true">*</span>',
               `<select class="field-select auto-step-field" data-channel-picker data-field="channelId" data-step-index="${idx}">${channelOpts(ctx.textChannels, s.channelId)}</select>`) : ''),
-            row('Message', `<div style="flex:1;min-width:0;"><textarea class="field-input auto-step-field" data-field="content" data-step-index="${idx}" rows="3" placeholder="Hey {username}!">${escapeHTML(s.content || '')}</textarea>${automationVariableChips('content', idx)}</div>`),
+            row('Message', `<div><textarea class="field-input auto-step-field" data-field="content" data-step-index="${idx}" rows="3" placeholder="Hey {username}!">${escapeHTML(s.content || '')}</textarea>${automationVariableChips('content', idx)}</div>`),
             renderAutomationAIPromptRow(s, idx),
             renderAutomationEmbedFields(s, idx)
           ].join('');
@@ -5684,10 +5712,10 @@
               ? row('Seconds', `<input type="number" min="1" max="2419200" class="field-input auto-step-field" data-field="timeoutSeconds" data-step-index="${idx}" value="${s.timeoutSeconds ?? 60}"><span class="ub-help">1 second to 28 days</span>`)
               : '',
             (s.memberOp === 'kick' || s.memberOp === 'ban')
-              ? row('Reason', `<div style="flex:1;min-width:0;"><input class="field-input auto-step-field" data-field="kickReason" data-step-index="${idx}" maxlength="512" value="${escapeHTML(s.kickReason || '')}">${automationVariableChips('kickReason', idx)}</div>`)
+              ? row('Reason', `<div><input class="field-input auto-step-field" data-field="kickReason" data-step-index="${idx}" maxlength="512" value="${escapeHTML(s.kickReason || '')}">${automationVariableChips('kickReason', idx)}</div>`)
               : '',
             (s.memberOp === 'ban')
-              ? row('Remove messages', `<div style="flex:1;min-width:0;"><input type="number" min="0" max="604800" class="field-input auto-step-field" data-field="banDeleteMessageSeconds" data-step-index="${idx}" value="${s.banDeleteMessageSeconds ?? 0}"><p class="ub-help">Seconds of recent messages to delete. 0 preserves history; maximum 604800 (7 days). Requires Ban Members and a higher bot role than the member.</p></div>`)
+              ? row('Remove messages', `<div><input type="number" min="0" max="604800" class="field-input auto-step-field" data-field="banDeleteMessageSeconds" data-step-index="${idx}" value="${s.banDeleteMessageSeconds ?? 0}"><p class="ub-help">Seconds of recent messages to delete. 0 preserves history; maximum 604800 (7 days). Requires Ban Members and a higher bot role than the member.</p></div>`)
               : '',
             (s.memberOp === 'removeTimeout')
               ? '<p class="ub-help">Clears the triggering member’s timeout. Requires Moderate Members.</p>'
@@ -5707,12 +5735,12 @@
               : ''
           ].join('');
         case 'log':
-          return row('Log text', `<div style="flex:1;min-width:0;"><textarea class="field-input auto-step-field" data-field="logText" data-step-index="${idx}" rows="2">${escapeHTML(s.logText || '')}</textarea>${automationVariableChips('logText', idx)}</div>`);
+          return row('Log text', `<div><textarea class="field-input auto-step-field" data-field="logText" data-step-index="${idx}" rows="2">${escapeHTML(s.logText || '')}</textarea>${automationVariableChips('logText', idx)}</div>`);
         case 'webhook':
           // Saved URLs stay on the Mac (they usually contain the webhook's token):
           // the page only learns one exists, and a blank field keeps it.
           return row('URL', `<input class="field-input auto-step-field" data-field="webhookUrl" data-step-index="${idx}" value="${escapeHTML(s.webhookUrl || '')}" placeholder="${s.webhookCredentialId ? 'Saved. Enter a new URL to replace it' : 'https://...'}" autocomplete="off">`) +
-                 row('Body', `<div style="flex:1;min-width:0;"><textarea class="field-input auto-step-field" data-field="webhookContent" data-step-index="${idx}" rows="3">${escapeHTML(s.webhookContent || '')}</textarea>${automationVariableChips('webhookContent', idx)}</div>`);
+                 row('Body', `<div><textarea class="field-input auto-step-field" data-field="webhookContent" data-step-index="${idx}" rows="3">${escapeHTML(s.webhookContent || '')}</textarea>${automationVariableChips('webhookContent', idx)}</div>`);
         case 'delay':
           return row('Seconds', `<input type="number" class="field-input auto-step-field" data-field="delaySeconds" data-step-index="${idx}" value="${s.delaySeconds ?? 5}">`);
         case 'aiTransform':
@@ -5863,7 +5891,7 @@
       const leaf = (filter, list) => {
         const i=refs.push({filter,list})-1;
         const memory = ['counterAtLeast','counterBelow'].includes(filter.kind);
-        return `<div class="automation-filter-card" data-condition-ref="${i}"><div class="automation-filter-header"><span>${escapeHTML(AUTO_FILTER_LABELS[filter.kind]||filter.kind)}</span><button type="button" class="mini-btn" data-condition-remove="${i}" aria-label="Remove condition">×</button></div>${memory?`<div class="automation-editor-row"><label>Counter name</label><input class="field-input" data-counter-field="counterName" data-condition-ref="${i}" value="${escapeHTML(filter.counterName||'')}"></div><div class="automation-editor-row"><label>Scope</label><select class="field-select" data-counter-field="counterScope" data-condition-ref="${i}">${automationScopes(filter.counterScope||'user')}</select></div><div class="automation-editor-row"><label>Threshold</label><input type="number" min="0" class="field-input" data-counter-field="intValue" data-condition-ref="${i}" value="${filter.intValue??1}"></div>`:renderAutomationFilterFields(filter,i,ctx)}</div>`;
+        return `<div class="automation-filter-card" data-condition-ref="${i}"><div class="automation-filter-header"><span>${escapeHTML(AUTO_FILTER_LABELS[filter.kind]||filter.kind)}</span><button type="button" class="mini-btn" data-condition-remove="${i}" aria-label="Remove condition"><i class="lucide" data-lucide="x" aria-hidden="true"></i></button></div>${memory?`<div class="automation-editor-row"><label>Counter name</label><input class="field-input" data-counter-field="counterName" data-condition-ref="${i}" value="${escapeHTML(filter.counterName||'')}"></div><div class="automation-editor-row"><label>Scope</label><select class="field-select" data-counter-field="counterScope" data-condition-ref="${i}">${automationScopes(filter.counterScope||'user')}</select></div><div class="automation-editor-row"><label>Threshold</label><input type="number" min="0" class="field-input" data-counter-field="intValue" data-condition-ref="${i}" value="${filter.intValue??1}"></div>`:renderAutomationFilterFields(filter,i,ctx)}</div>`;
       };
       const tree = (id,depth=0) => {
         if(depth>32)return '';
@@ -5943,7 +5971,7 @@
         : category === 'moderation'
           ? 'No rule execution traces yet. Live enforcement actions appear under Recent moderation activity below.'
           : 'No runs yet. Runs appear here after a rule triggers, or test one with Simulate in the editor.';
-      host.innerHTML=`<section class="ub-group" style="margin-top:24px;"><div class="ub-group-head"><h2>Recent runs</h2></div><div class="ub-list glass">${records.map(r=>`<details class="ub-row" style="display:block;"><summary title="${escapeHTML(new Date(r.updatedAt).toLocaleString())}">${escapeHTML(r.ruleName)} · ${escapeHTML(r.status)} · ${escapeHTML(formatShortDateTime(r.updatedAt))}</summary><div style="padding-top:12px;">${(r.traces||[]).map((t,i)=>`<p>${i+1}. ${escapeHTML(AUTO_STEP_LABELS[t.kind]||t.kind)}: ${escapeHTML(t.detail)}</p>`).join('')}${(r.errors||[]).map(e=>`<p class="rw-warn">${escapeHTML(e)}</p>`).join('')}</div></details>`).join('')||`<div class="placeholder">${emptyCopy}</div>`}</div>${(data.history||[]).filter(r=>r.status.startsWith('Skipped')).slice(0,10).map(r=>`<p class="ub-help">${escapeHTML(r.ruleName)}: ${escapeHTML(r.status)}</p>`).join('')}</section>`;
+      host.innerHTML=`<section class="ub-group page-section"><div class="ub-group-head"><h2>Recent runs</h2></div><div class="ub-list glass">${records.map(r=>`<details class="ub-row" style="display:block;"><summary title="${escapeHTML(new Date(r.updatedAt).toLocaleString())}">${escapeHTML(r.ruleName)} · ${escapeHTML(r.status)} · ${escapeHTML(formatShortDateTime(r.updatedAt))}</summary><div style="padding-top:12px;">${(r.traces||[]).map((t,i)=>`<p>${i+1}. ${escapeHTML(AUTO_STEP_LABELS[t.kind]||t.kind)}: ${escapeHTML(t.detail)}</p>`).join('')}${(r.errors||[]).map(e=>`<p class="rw-warn">${escapeHTML(e)}</p>`).join('')}</div></details>`).join('')||`<div class="placeholder">${emptyCopy}</div>`}</div>${(data.history||[]).filter(r=>r.status.startsWith('Skipped')).slice(0,10).map(r=>`<p class="ub-help">${escapeHTML(r.ruleName)}: ${escapeHTML(r.status)}</p>`).join('')}</section>`;
     }
 
     // ===== Welcome Flow ================================================
@@ -6041,7 +6069,7 @@
         const badgeLabel = index ? `Step ${index}` : 'On leave';
         return `
           <div class="ub-item${enabled ? '' : ' is-off'}" data-welcome-rule="${t.id}">
-            <button class="ub-item-main" type="button" data-welcome-edit aria-label="Edit ${escapeHTML(t.title)}">
+            <button class="ub-item-main" type="button" data-welcome-edit>
               <span class="ub-item-icon" style="--brand:${tints[t.tint] || '#3b82f6'};"><i class="lucide" data-lucide="${sfSymbolToLucide(t.symbol)}"></i></span>
               <span class="ub-item-text">
                 <span class="ub-item-title">${escapeHTML(t.title)} <span class="badge">${badgeLabel}</span></span>
@@ -6068,7 +6096,7 @@
           <div class="ub-group-head"><h2>When someone joins · ${join.length} <span class="ub-group-sub">· in order</span></h2></div>
           <div class="ub-list glass">${join.map((t, i) => item(t, i + 1)).join('')}</div>
         </section>
-        <section class="ub-group" style="margin-top:24px;">
+        <section class="ub-group page-section">
           <div class="ub-group-head"><h2>When someone leaves · ${leave.length}</h2></div>
           <div class="ub-list glass">${leave.map(t => item(t, 0)).join('')}</div>
         </section>`;
@@ -6235,7 +6263,7 @@
       const s = welcomeSettings();
       const ctx = welcomeContext();
       const section = (icon, title, body, extra = '') => `<div class="automation-editor-section"${extra}><h3><i class="lucide" data-lucide="${icon}"></i> ${title}</h3>${body}</div>`;
-      const row = (label, html) => `<div class="automation-editor-row"><label>${label}</label><div style="flex:1;min-width:0;">${html}</div></div>`;
+      const row = (label, html) => `<div class="automation-editor-row"><label>${label}</label><div>${html}</div></div>`;
       const toggle = (id, checked, title, desc = '') => `
         <label class="ac-toggle"><input id="${id}" type="checkbox" ${checked ? 'checked' : ''}>
           <span class="ac-toggle-text"><span class="ac-toggle-title">${title}</span>${desc ? `<span class="ac-toggle-desc">${desc}</span>` : ''}</span></label>`;
@@ -6267,7 +6295,7 @@
             (g ? '' : `
               <details class="wiki-advanced"${pool.length ? ' open' : ''}>
                 <summary><i class="lucide" data-lucide="shuffle"></i> Random variations${pool.length ? ` · ${pool.length}` : ''}</summary>
-                <div class="ub-help" style="margin-top:0;">One message per line. SwiftBot picks one at random, alongside the message above, so welcomes don’t repeat.</div>
+                <div class="ub-help">One message per line. SwiftBot picks one at random, alongside the message above, so welcomes don’t repeat.</div>
                 <textarea id="wfPool" class="field-input wf-template" rows="3" placeholder="Welcome aboard, {userMention}!">${escapeHTML(pool.join('\n'))}</textarea>
               </details>`)) +
           (isEmbed ? section('panel-top', 'Embed',
@@ -7051,7 +7079,7 @@
     function openProviderKeyEditor(p) {
       const label = p.credentialLabel || 'API Key';
       showModal(`${p.hasCredential ? 'Replace' : 'Connect'} ${p.displayName}`, `
-        <p class="ub-help" style="margin-top:0;">Paste the ${escapeHTML(label)} from ${escapeHTML(p.displayName)}. SwiftBot tries it with ${escapeHTML(p.displayName)} first and only saves it if it works${p.hasCredential ? ', replacing the current one' : ''}.</p>
+        <p class="ub-help">Paste the ${escapeHTML(label)} from ${escapeHTML(p.displayName)}. SwiftBot tries it with ${escapeHTML(p.displayName)} first and only saves it if it works${p.hasCredential ? ', replacing the current one' : ''}.</p>
         <div class="gt-key-field">
           <input id="gtKeyInput" class="field-input" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${escapeHTML(label)}" aria-label="${escapeHTML(label)}">
           <button id="gtKeyReveal" class="secondary-action" type="button" title="Show"><i class="lucide" data-lucide="eye"></i></button>
@@ -7085,7 +7113,7 @@
 
     function confirmRemoveProviderKey(p) {
       showModal(`Remove the ${p.displayName} key?`, `
-        <p class="ub-help" style="margin-top:0;">${p.team
+        <p class="ub-help">${p.team
           ? 'Team members go back to rank only, read from the club roster with the personal key. Play-session stats for them stop. Tracked players and their history stay.'
           : `Game Tracker stops checking ${escapeHTML(p.displayName)} ranks until a new ${escapeHTML(p.credentialLabel || 'API Key')} is added. Tracked players and their history stay.`}</p>
       `, `
@@ -7216,7 +7244,7 @@
           const initial = escapeHTML((name || '?').trim().charAt(0).toUpperCase());
           return `
             <div class="ub-item${player.isEnabled ? '' : ' is-off'}" data-player-id="${escapeHTML(player.id)}">
-              <button class="ub-item-main" type="button" data-player-edit aria-label="Edit ${escapeHTML(name)}">
+              <button class="ub-item-main" type="button" data-player-edit>
                 <span class="gt-avatar" aria-hidden="true">${player.avatarURL
                   ? `<img src="${escapeHTML(player.avatarURL)}" alt="" loading="lazy" data-fallback="next-sibling"><span class="gt-avatar-initial" style="display:none;">${initial}</span>`
                   : initial}</span>
@@ -7391,7 +7419,7 @@
           <div class="ub-group-head"><h2>Recent activity</h2></div>
           ${history.length ? `<div class="ub-list glass">${history.map(entry => `
             <div class="ub-item gt-history">
-              <span class="ub-item-icon" style="--brand:${({ healthy: '#22c55e', info: '#3b82f6', critical: '#ef4444' })[GAME_TRACKER_HISTORY_TONES[entry.kind]] || '#8e8e93'};"><i class="lucide" data-lucide="${GAME_TRACKER_HISTORY_ICONS[entry.kind] || 'circle'}"></i></span>
+              <span class="ub-item-icon" style="--brand:var(--status-${({ healthy: 'healthy', info: 'info', critical: 'failed' })[GAME_TRACKER_HISTORY_TONES[entry.kind]] || 'neutral'});"><i class="lucide" data-lucide="${GAME_TRACKER_HISTORY_ICONS[entry.kind] || 'circle'}"></i></span>
               <span class="ub-item-text">
                 <span class="ub-item-title">${escapeHTML(entry.title)}</span>
                 <span class="ub-item-sub">${escapeHTML(entry.detail)}</span>
@@ -7636,7 +7664,7 @@
         <div class="segmented prefs-seg" data-seg="${name}" role="radiogroup">
           ${Object.entries(options).map(([v, label]) => `<button type="button" role="radio" data-value="${v}" class="${v === value ? 'active' : ''}" aria-checked="${v === value}" ${locked}>${label}</button>`).join('')}
         </div>`;
-      const row = (label, html) => `<div class="automation-editor-row"><label>${label}</label><div style="flex:1;min-width:0;">${html}</div></div>`;
+      const row = (label, html) => `<div class="automation-editor-row"><label>${label}</label><div>${html}</div></div>`;
       const section = (icon, title, inner) => `<div class="automation-editor-section"><h3><i class="lucide" data-lucide="${icon}"></i> ${title}</h3>${inner}</div>`;
       const chip = (key, label, show = true) => show ? `<label class="patchy-role-chip"><input type="checkbox" data-flag="${key}" ${draft[key] ? 'checked' : ''} ${off}><span>${label}</span></label>` : '';
       const statChips = (list, key) => `<div class="patchy-role-list">${list.map(m => `
@@ -7855,7 +7883,7 @@
         document.getElementById('gtEditorHint').textContent = message;
       };
       const render = () => {
-        const row = (label, html) => `<div class="automation-editor-row"><label>${label}</label><div style="flex:1;min-width:0;">${html}</div></div>`;
+        const row = (label, html) => `<div class="automation-editor-row"><label>${label}</label><div>${html}</div></div>`;
         const section = (icon, title, body) => `<div class="automation-editor-section"><h3><i class="lucide" data-lucide="${icon}"></i> ${title}</h3>${body}</div>`;
         const provider = catalog.providers.find(p => p.id === draft.provider);
         document.getElementById('gtEditorBody').innerHTML = `
@@ -7983,7 +8011,7 @@
             <button id="sweepScan" class="secondary-action" type="button" ${scanning ? 'disabled' : ''}><i class="lucide" data-lucide="sparkles"></i> Scan channels</button>
           </div>
           ${suggestionsStale ? `
-          <div class="ub-notice glass" style="--notice:#ff9f0a;"><i class="lucide" data-lucide="history"></i>
+          <div class="ub-notice glass" style="--notice:var(--status-degraded);"><i class="lucide" data-lucide="history"></i>
             <span><strong>These suggestions are from ${escapeHTML(relativeTime(sweepData.lastSuggestionScanAt))}.</strong><br>The channels have probably changed since. Scan again before applying one.</span>
           </div>` : ''}
           ${suggestions.length ? `<div class="sweep-suggestions">${suggestions.slice(0, sweepShowAllSuggestions ? suggestions.length : SWEEP_SUGGESTION_LIMIT).map(s => {
@@ -8050,7 +8078,7 @@
                 : (lastRunTime ? `ran ${relativeTime(lastRunTime)}` : 'never run');
               return `
                 <div class="ub-item${p.isEnabled ? '' : ' is-off'}" data-policy-id="${escapeHTML(p.id)}">
-                  <button class="ub-item-main" type="button" data-policy-edit aria-label="Edit ${escapeHTML(p.name)}">
+                  <button class="ub-item-main" type="button" data-policy-edit>
                     <span class="ub-item-icon" style="--brand:${p.strategies?.some(s => s.kind === 'clearAll') ? '#ef4444' : '#0a84ff'};"><i class="lucide" data-lucide="${kind.icon || 'layers'}"></i></span>
                     <span class="ub-item-text">
                       <span class="ub-item-title">${escapeHTML(p.name)}${p.safety?.dryRunOnly ? ' <span class="badge">Dry run</span>' : ''}</span>
@@ -8084,7 +8112,7 @@
           ${reports.length ? `<div class="ub-list glass">${reports.map(r => `
             <div class="ub-item">
               <button class="ub-item-main" type="button" data-report-id="${escapeHTML(r.id)}">
-                <span class="ub-item-icon" style="--brand:${r.error ? '#ef4444' : (r.dryRun ? '#8e8e93' : '#22c55e')};"><i class="lucide" data-lucide="${r.error ? 'triangle-alert' : (r.dryRun ? 'eye' : 'check')}"></i></span>
+                <span class="ub-item-icon" style="--brand:var(--status-${r.error ? 'failed' : (r.dryRun ? 'neutral' : 'healthy')});"><i class="lucide" data-lucide="${r.error ? 'triangle-alert' : (r.dryRun ? 'eye' : 'check')}"></i></span>
                 <span class="ub-item-text">
                   <span class="ub-item-title">${escapeHTML(r.policyName)}${r.dryRun ? ' <span class="badge">Dry run</span>' : ''}</span>
                   <span class="ub-item-sub">${r.error ? escapeHTML(r.error) : `${r.dryRun ? r.matched : r.executed} tidied · ${r.suppressed} protected · ${r.scanned} scanned`}</span>
@@ -8317,7 +8345,7 @@
       const root = document.getElementById('sweepEditorBody');
       if (!root) return;
       const rerender = () => { readSweepEditorInto(draft); renderSweepEditor(draft); };
-      const row = (label, html) => `<div class="automation-editor-row"><label>${label}</label><div style="flex:1;min-width:0;">${html}</div></div>`;
+      const row = (label, html) => `<div class="automation-editor-row"><label>${label}</label><div>${html}</div></div>`;
       const section = (icon, title, body) => `<div class="automation-editor-section"><h3><i class="lucide" data-lucide="${icon}"></i> ${title}</h3>${body}</div>`;
       const toggle = (id, on, title, desc) => `
         <label class="ac-toggle"><input id="${id}" type="checkbox" ${on ? 'checked' : ''}>
@@ -8512,15 +8540,15 @@
           : '';
         const share = report.scanned ? Math.max(2, Math.round(g.count / report.scanned * 100)) : 0;
         return `
-          <div class="sweep-group">
+          <div class="sweep-group" style="--ops-color:var(--status-${({ warning: 'degraded', healthy: 'healthy', info: 'info' })[meta.state] || 'neutral'});">
             <div class="sweep-group-head">
-              <span class="ops-chip" data-state="${meta.state}" style="--ops-color:${({ warning: '#ff9f0a', healthy: 'var(--success)', info: '#0a84ff' })[meta.state] || 'var(--muted)'};"><i class="lucide" data-lucide="${meta.icon}"></i></span>
+              <span class="ops-chip" data-state="${meta.state}"><i class="lucide" data-lucide="${meta.icon}"></i></span>
               <div class="sweep-group-text">
                 <div class="ub-item-title">${escapeHTML(verb)} ${plural(g.count, 'message')}</div>
                 <div class="ub-item-sub">${escapeHTML(g.reason)}${who ? ` · ${who}` : ''}</div>
               </div>
             </div>
-            <div class="sweep-group-bar"><span style="width:${share}%;background:${({ warning: '#ff9f0a', healthy: 'var(--success)', info: '#0a84ff' })[meta.state] || 'var(--muted)'};"></span></div>
+            <div class="sweep-group-bar"><span style="--share:${share}%;"></span></div>
             ${g.examples?.length ? `<details class="sweep-group-examples"><summary>Examples</summary>${g.examples.map(e => `<div class="sweep-wrap">${escapeHTML(e)}</div>`).join('')}</details>` : ''}
           </div>`;
       };
@@ -8609,7 +8637,7 @@
                 const feeds = (config.textChannels || []).map(ch => `#${ch}`).join(', ') || 'No text channels';
                 return `
                   <div class="ub-item${config.enabled ? '' : ' is-off'}" data-config-id="${escapeHTML(config.id)}">
-                    <button class="ub-item-main" type="button" data-config-edit aria-label="Edit ${escapeHTML(config.name)}">
+                    <button class="ub-item-main" type="button" data-config-edit>
                       <span class="ub-item-icon" style="--brand:${tintColor};"><i class="lucide" data-lucide="${announcerSymbolLucide(config.symbol)}"></i></span>
                       <span class="ub-item-text">
                         <span class="ub-item-title">${escapeHTML(config.name)}</span>
@@ -9275,7 +9303,7 @@
         ? escapeHTML(config.voiceChannelName)
         : 'this channel';
 
-      const row = (label, html) => `<div class="automation-editor-row"><label>${label}</label><div style="flex:1;min-width:0;">${html}</div></div>`;
+      const row = (label, html) => `<div class="automation-editor-row"><label>${label}</label><div>${html}</div></div>`;
 
       // Checkbox + title + explanation, mirroring the native sheet's toggle rows.
       const toggle = (id, key, title, description, indented) => `
@@ -9521,7 +9549,7 @@
       const duplicate = patchyDuplicateReason(target);
       return `
         <div class="ub-item${target.isEnabled ? '' : ' is-off'}" data-patchy-id="${escapeHTML(target.id)}">
-          <button class="ub-item-main" type="button" data-patchy-edit aria-label="${escapeHTML(patchySourceTitle(target, meta))}">
+          <button class="ub-item-main" type="button" data-patchy-edit>
             <span class="ub-item-icon" style="--brand:${meta.color};">${patchySourceIconHTML(meta)}</span>
             <span class="ub-item-text">
               <span class="ub-item-title">
@@ -9768,7 +9796,7 @@
         : !draft.isEnabled ? { label: 'Disabled' }
         : isFailing ? { label: 'Failed', tone: 'error' }
         : { label: 'Healthy', tone: 'success' };
-      showModal(title, `${isFailing ? `<div class="ub-notice glass" style="--notice:#ff453a;margin-bottom:14px;"><i class="lucide" data-lucide="circle-alert"></i><span><strong>Last check failed</strong><br>${escapeHTML(draft.lastStatus)}${draft.lastCheckedAt ? ` · ${escapeHTML(relativeTime(draft.lastCheckedAt))}` : ''}</span></div>` : ''}<div id="patchyEditorBody"></div>`, footer, {
+      showModal(title, `${isFailing ? `<div class="ub-notice glass" style="--notice:var(--status-failed);"><i class="lucide" data-lucide="circle-alert"></i><span><strong>Last check failed</strong><br>${escapeHTML(draft.lastStatus)}${draft.lastCheckedAt ? ` · ${escapeHTML(relativeTime(draft.lastCheckedAt))}` : ''}</span></div>` : ''}<div id="patchyEditorBody"></div>`, footer, {
         wide: true,
         icon: patchySourceIconHTML(meta),
         iconColor: meta.color,
@@ -9879,7 +9907,7 @@
         readPatchyEditorInto(draft);
         renderPatchyEditor(draft, readOnly, isNew);
       };
-      const row = (label, html) => `<div class="automation-editor-row"><label>${label}</label><div style="flex:1;min-width:0;">${html}</div></div>`;
+      const row = (label, html) => `<div class="automation-editor-row"><label>${label}</label><div>${html}</div></div>`;
       const section = (icon, title, body) => `
         <div class="automation-editor-section">
           <h3><i class="lucide" data-lucide="${icon}"></i> ${title}</h3>
@@ -10189,7 +10217,7 @@
       const used = relativeTime(source.lastLookupAt);
       return `
         <div class="ub-item${source.enabled ? '' : ' is-off'}" data-wiki-id="${escapeHTML(source.id)}">
-          <button class="ub-item-main" type="button" data-wiki-edit aria-label="Edit ${escapeHTML(source.name || 'source')}">
+          <button class="ub-item-main" type="button" data-wiki-edit>
             <span class="ub-item-icon" style="--brand:#0c8f73;"><i class="lucide" data-lucide="${source.isPrimary ? 'star' : 'book-open'}"></i></span>
             <span class="ub-item-text">
               <span class="ub-item-title">
@@ -10402,7 +10430,7 @@
         readWikiEditorInto(draft);
         renderWikiSourceEditor(draft, isNew);
       };
-      const row = (label, html) => `<div class="automation-editor-row"><label>${label}</label><div style="flex:1;min-width:0;">${html}</div></div>`;
+      const row = (label, html) => `<div class="automation-editor-row"><label>${label}</label><div>${html}</div></div>`;
       const section = (icon, title, body, extra = '') => `
         <div class="automation-editor-section">
           <h3><i class="lucide" data-lucide="${icon}"></i> ${title}${extra}</h3>
@@ -10999,7 +11027,7 @@
       };
       const render = () => {
         document.getElementById('tzBody').innerHTML = `
-          <p class="ub-help" style="margin-top:0;">Used by <code>/timestamp</code> to read times a member types in their own timezone.</p>
+          <p class="ub-help">Used by <code>/timestamp</code> to read times a member types in their own timezone.</p>
           ${rows.length ? `<div class="wiki-grid tz-grid">
             <span class="wiki-grid-head">Member</span><span class="wiki-grid-head">Timezone</span><span class="wiki-grid-head"></span>
             ${rows.map((r, i) => `
@@ -11346,7 +11374,7 @@
         const memory = aiBotsData?.memory || { totalMessages: 0, conversations: [] };
         const conversations = memory.conversations || [];
         document.getElementById('aiMemoryBody').innerHTML = conversations.length ? `
-          <p class="ub-help" style="margin-top:0;">SwiftBot keeps the latest messages from each conversation it has replied in, so its next reply follows on. Clearing one makes SwiftBot start that conversation fresh.</p>
+          <p class="ub-help">SwiftBot keeps the latest messages from each conversation it has replied in, so its next reply follows on. Clearing one makes SwiftBot start that conversation fresh.</p>
           <div class="ub-list">
             ${conversations.map(item => {
               const key = `${item.scopeType}:${item.scopeID}`;
@@ -11732,17 +11760,17 @@
         header.innerHTML = '<div class="media-library-head"><h1 class="section-mini-title" tabindex="-1"><i class="lucide" data-lucide="film"></i> Recordings</h1></div>';
         if (mediaLibraryLoading) return;
         mediaLibraryLoading = true;
-        panels.innerHTML = '<div class="placeholder">Loading recordings…</div>';
+        panels.innerHTML = '<div class="placeholder" role="status">Loading recordings…</div>';
         loadMediaData()
           .then(() => { mediaLibraryLoading = false; if (currentView === 'recordings') renderRecordingsView(); })
           .catch((error) => {
             mediaLibraryLoading = false;
             if (currentView !== 'recordings') return;
             panels.innerHTML = `
-              <div class="ub-empty glass">
+              <div class="ub-empty glass" role="alert">
                 <div class="ub-empty-title">Recordings didn’t load</div>
                 <div class="ub-empty-sub">${escapeHTML(error?.message || 'The library isn’t available right now.')} Check that a recordings folder is set up in the SwiftBot app on the Mac.</div>
-                <div style="margin-top:14px;"><button id="mediaRetry" class="secondary-action" type="button"><i class="lucide" data-lucide="refresh-cw"></i> Try again</button></div>
+                <div class="ub-empty-actions"><button id="mediaRetry" class="secondary-action" type="button"><i class="lucide" data-lucide="refresh-cw"></i> Try again</button></div>
               </div>`;
             panels.querySelector('#mediaRetry')?.addEventListener('click', renderRecordingsView);
             refreshIcons();
@@ -12637,10 +12665,8 @@
         setMessage('', '');
       } else if (view === 'gametracker') {
         gametracker?.classList.remove('hidden');
-        (async () => {
-          try { await loadGameTracker(); } catch (e) { console.error(e); }
-          renderGameTrackerView();
-        })();
+        renderGameTrackerView();
+        loadGameTracker().catch(() => {});
         if (mobileSubtitle) mobileSubtitle.textContent = 'Game Tracker';
         setMessage('', '');
       } else if (view === 'events') {
@@ -12876,9 +12902,7 @@
       return [...document.querySelectorAll('#sidebar .nav-link[data-view]')].map(link => ({
         view: link.dataset.view,
         label: link.querySelector('.nav-text')?.textContent.trim() || link.dataset.view,
-        icon: link.querySelector('[data-lucide]')?.getAttribute('data-lucide')
-          || link.querySelector('[data-tabler-name], [data-tabler]')?.getAttribute('data-tabler-name')
-          || 'layout-dashboard'
+        icon: link.querySelector('[data-lucide]')?.getAttribute('data-lucide') || 'layout-dashboard'
       }));
     }
 
@@ -13240,7 +13264,7 @@
               <div class="ops-attention-title">${escapeHTML(item.title)}</div>
               <div class="ops-attention-detail">${escapeHTML(item.detail)}</div>
             </div>
-            <button type="button" class="ops-review" data-review-view="${destination.view}" ${destination.filter ? `data-review-filter="${destination.filter}"` : ''}>${destination.label} →</button>
+            <button type="button" class="ops-review" data-review-view="${destination.view}" ${destination.filter ? `data-review-filter="${destination.filter}"` : ''}>${destination.label} <i class="lucide" data-lucide="chevron-right" aria-hidden="true"></i></button>
           </div>`; }).join('') : '';
       if (inlineAttention) {
         inlineAttention.classList.toggle('hidden', !attention.length);
@@ -13793,7 +13817,7 @@
       // active view. Idempotent — uses a data flag so we don't re-animate.
       function runCountUp(root) {
         const scope = root || document.getElementById('appShell');
-        if (!scope) return;
+        if (!scope || prefersReducedMotion()) return;
         const selectors = [
           '.stat-card .stat-value',
           '.stat-card .value',

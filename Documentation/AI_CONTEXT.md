@@ -192,10 +192,11 @@ All UI in SwiftBot **must** follow:
 The rules above are for native SwiftUI. The WebUI is vanilla HTML, CSS and JavaScript with its own reference, `Documentation/WEBUI_DESIGN.md`; read it before any WebUI change. In short:
 
 - Preserve Aurora, the five sidebar groups plus the Preferences footer, and the Automations hub tabs. No frontend framework, build step, new stylesheet or catch-all override file.
-- Name a peer page with the same layout archetype and reuse its regions and controls. Shared values and primitives live only in `css/design-system.css`; shared behaviour in `js/utils.js` (`switchRow`, `readNotice`, `bindChoiceKeys`) and `js/components/dialogs.js` (`confirmDestructive`, `confirmDialog`, `bindActionPopover`, `trapFocus`).
+- Name a peer page with the same layout archetype and reuse its regions and controls. Shared values and primitives live only in `css/design-system.css`; shared behaviour in `js/utils.js` (`switchRow`, `readNotice`, `readWithNotice`, `bindChoiceKeys`) and `js/components/dialogs.js` (`confirmDestructive`, `confirmDialog`, `bindActionPopover`, `trapFocus`).
 - Bulk and destructive actions confirm the exact selection (server, count, items, effect) with Cancel focused, and never act on hidden or out-of-scope items.
 - A new visual variant of an existing control needs a documented justification in `Tools/AdminPreview/regression/exceptions.json`; the drift guard fails otherwise.
-- Verify rendered behaviour, not just source: `node --test Tools/AdminPreview/webui_unit_tests.mjs`, `npm test` in `Tools/AdminPreview/regression` (Chrome and WebKit against an intercepted local fixture), and `AdminWebCopyTests`. Never point the preview or tests at a real SwiftBot.
+- Accent text uses `--accent-ink`, status colours `--status-*`, icons Lucide only. A control's visible text is its accessible name. Scripted motion (scrolling, count-ups, timed advance) follows `prefersReducedMotion()`.
+- Verify rendered behaviour, not just source: `node --test Tools/AdminPreview/webui_unit_tests.mjs`, `npm test` in `Tools/AdminPreview/regression` (Chrome and WebKit against an intercepted local fixture), and `AdminWebCopyTests`; CI runs the same checks (`.github/workflows/webui.yml`). Never point the preview or tests at a real SwiftBot.
 
 ---
 
