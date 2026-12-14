@@ -9,9 +9,13 @@
 
 ## Recent Engineering Log
 
+### 2026-12-15 — WebUI workflow audit
+
+- `5e49e24` addresses H01–H06 and M01–M04 with shared editor actions, distinct hub history, keyboard focus retention and dedicated Analytics and Rewind views. The [implementation report](WebUI-Audit/IMPLEMENTATION-2026-12-15.md) links the checks and 39 paired screenshots.
+
 ### 2026-12-15 — WebUI architecture and debt pass
 
-- Second, non-redesign pass on top of the remediation baseline; every change, measurement and remaining item is in the [remediation checklist](WebUI-Audit/REMEDIATION.md#architecture-and-debt-pass-2026-12-15). Removed verified-unused code, styles, tokens and `standby 2.html`; merged the Announcer's channel picker into the shared picker with a `.tertiary-action` Show more; routed every request through `SwiftBotAPI` (refused writes no longer show raw JSON); moved status text to `--status-*` tokens (M7); scoped Overview's timers to its lifecycle; fixed a `#modalBody` listener leak; moved the picker and Sweep into modules. `index.html` is 1,358 lines shorter and the CSS 672 declarations smaller. Not pushed.
+- Second, non-redesign pass on top of the remediation baseline; every change, measurement and remaining item is in the [remediation checklist](WebUI-Audit/REMEDIATION.md#architecture-and-debt-pass-2026-12-15). Removed verified-unused code, styles, tokens and `standby 2.html`; merged the Announcer's channel picker into the shared picker with a `.tertiary-action` Show more; routed every request through `SwiftBotAPI` (refused writes no longer show raw JSON); moved status text to `--status-*` tokens (M7); scoped Overview's timers to its lifecycle; fixed a `#modalBody` listener leak; moved the picker and Sweep into modules. `index.html` is 1,358 lines shorter and the CSS 672 declarations smaller. Included in `9d090ed`.
 
 ### 2026-12-14 — WebUI audit remediation
 

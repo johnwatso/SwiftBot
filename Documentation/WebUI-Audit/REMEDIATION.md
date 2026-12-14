@@ -1,5 +1,7 @@
 # WebUI audit remediation checklist
 
+[15 December workflow audit and implementation checklist, H01–H06 and M01–M04](IMPLEMENTATION-2026-12-15.md) includes the reasons for each change, regression coverage and paired screenshots. The original issue IDs below refer to the earlier design audit.
+
 **14–15 December 2026** · Batch 1 committed to `main` as `4909bae` (from [7d99c0e](https://github.com/johnwatso/SwiftBot/tree/7d99c0e)); batch 2 follows it · Plan: [audit](README.md) · Rules: [WEBUI_DESIGN.md](../WEBUI_DESIGN.md) §8–11
 
 Status meanings: **Verified** means the rendered interface or interaction was checked in a browser and a regression test now covers it. **Partial** means the main defect is fixed and verified but part of the audit's treatment is still open (see Limitations). **Open** means not started. No issue is marked Verified on a source change alone.

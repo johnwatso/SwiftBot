@@ -183,6 +183,14 @@ Preview all shared components, variants, and interactive states in Light, Dark, 
 
 The gallery loads the production `utils.js`, `status.js` and `dialogs.js` and uses the production ancestor chain (`#appShell` → `.section-sticky` → `.section-sticky-row`), so its specimens compute the same styles as live pages. Specimens built by a production helper (`switchRow`, `readNotice`, `bindActionPopover`, `confirmDialog`, `confirmDestructive`, `operationalStatusBadge`) must call that helper, not copy its markup. When you add or change a shared primitive, add or update its specimen in the same change; `regression/gallery.test.cjs` checks the gallery's geometry, keyboard paths and accessible names.
 
+### Navigation and editor ownership
+
+- Use `selectView` for page and Automations tab transitions. Rules uses `#automations` and All uses `#automations/all`. The shared scroller resets on a destination change. A filter update stays on its page. Back and Forward dismiss pending confirmations and cancel open drafts before moving focus to the destination title. A submitted request can still complete.
+- Build exclusive options with a named group, selected state and `bindChoiceKeys`. Restore focus if the editor rebuilds the group. Update independent toggle buttons in place, as Activity does.
+- Use `bindEditorDelete` for nested delete confirmations. Use `commitEditor(button, write, refresh)` for a modal save. Capture the button before awaiting anything. The write must reject on refusal. The refresh callback owns the accepted change and the read with Retry. Remove a deleted item from cached lists before requesting fresh data. Never retry the write on a read failure.
+- Use `editorFeedback(message, field)` for submit validation and `editorValidity(save, hint, message)` for live validation. Keep the draft and use the existing hint or inline result. The gallery editor simulates a refused first Save and a successful retry.
+- Keep read initiation separate from rendering. Commit Analytics period and data together. Rewind reads on entry, selection change, explicit Retry or a relevant write. Its progress timer belongs to `SwiftBotLifecycle`.
+
 ### Forms, Controls & Feedback
 - **Selects:** Always apply `appearance: none; -webkit-appearance: none;` consistently with a single custom chevron—never double chevrons.
 - **Booleans:** Use toggle switches for immediate on/off states and a single custom-styled checkbox for multi-select form options.
@@ -243,12 +251,14 @@ Sources/SwiftBot/Resources/admin/
 │   ├── utils.js                 # Formatting, media URLs, save status, readNotice(), readWithNotice(), switchRow(), bindChoiceKeys()
 │   ├── status.js                # Six-state operational status taxonomy & Overview health labels
 │   ├── components/
-│   │   ├── dialogs.js           # showModal, confirmDialog, confirmDestructive, trapFocus, bindActionPopover
+│   │   ├── dialogs.js           # Dialogs, editor writes and feedback, focus and row menus
 │   │   ├── feature-icons.js     # Feature glyphs and gradients shared by sidebar, headers and palette
 │   │   ├── palette.js           # Command Palette (⌘K / Ctrl+K): contained focus, Escape, focus return
 │   │   └── discord-picker.js    # Type-ahead for every <select data-channel-picker|data-role-picker>: chips, Show more
 │   └── views/
 │       ├── automations-hub.js   # Consolidated Automations hub (All | Rules | Moderation | Welcome Flow | Events)
+│       ├── analytics.js         # Committed period, request channel and charts
+│       ├── rewind.js            # Archive, Replay, story and recap progress
 │       ├── activity.js          # Unified Activity feed, filters, search, export, and lifecycle-managed refresh
 │       ├── expressions.js       # Emojis & Soundboard: server, Vault, Collections, bulk actions, Swap
 │       ├── swiftmesh.js         # SwiftMesh cluster map, nodes, Ruru ownership, handover test, lifecycle polling
