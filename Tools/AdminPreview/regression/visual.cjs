@@ -10,7 +10,7 @@ test('visual review', async t => {
   const views = {
     commands: '#commandsView .ub-item, #commandsView .ub-list, #commandsView .ub-group-head',
     expressions: '.expr-row', welcome: '#welcomeView .ub-item', events: '#eventsView .ub-item', moderation: '#moderationView .ub-item',
-    automations: '#automationsView .ub-item', activity: '#activityView .ub-group-head',
+    automations: '#automationsRules .ub-item-main', activity: '#activityView .ub-group-head',
     patchy: '#patchyView .ub-item', swiftmesh: '#swiftmeshView .ub-group-head',
     recordings: '#recordingsView .section-mini-title', components: '#specimens',
     overview: '.weekly-metric, .weekly-steady', analytics: '#analyticsBody .an-chart-card',
@@ -25,6 +25,8 @@ test('visual review', async t => {
   };
   for (const width of [1440, 390]) for (const theme of ['light','dark']) {
     const page = await open(width, theme);
+    // Allow for cold editors and host contention during the full capture run.
+    page.setDefaultTimeout(15000);
     async function capture(name) {
       await page.evaluate(async () => {
         await document.fonts.ready;
@@ -67,6 +69,38 @@ test('visual review', async t => {
         await capture('vault');
       }
     }
+    // Exercise the transitions themselves. Use the same ready signals on the
+    // base revision, where Rules may have no rows and the menu may be offscreen.
+    await page.goto('about:blank');
+    await page.goto('/#events');
+    await page.click('#hub-all');
+    await page.waitForSelector('#autoAllSearch');
+    await page.click('#hub-rules');
+    await page.waitForSelector('#automationsRulesPanel');
+    await page.waitForLoadState('networkidle');
+    await capture('rules-return');
+
+    await page.goto('about:blank');
+    const moderation = '**/api/automations?category=moderation';
+    await page.route(moderation, r => r.fulfill({ status: 503, json: { error: 'Fixture' } }));
+    await page.goto('/#automations');
+    await page.waitForSelector('#automationsRules .ub-item-main');
+    await page.click('#hub-all');
+    await page.getByText(/Could not load all automations/).waitFor();
+    await page.click('#hub-rules');
+    await page.waitForSelector('#automationsRules .ub-item-main');
+    await capture('rules-recovery');
+    await page.unroute(moderation);
+
+    await page.goto('about:blank');
+    const viewport = page.viewportSize();
+    await page.setViewportSize(width === 390 ? { width: 1440, height: 940 } : { width: 390, height: 844 });
+    await page.goto('/#expressions');
+    await page.locator('[data-menu-toggle]').first().click();
+    await page.waitForSelector('.action-popover:popover-open');
+    await page.setViewportSize(viewport);
+    await capture('menu-resize');
+
     // A signed-in server member sees the member home, not the admin shell.
     await page.goto('/auth/discord/login?as=member');
     await page.locator('#memberContent button').first().waitFor();

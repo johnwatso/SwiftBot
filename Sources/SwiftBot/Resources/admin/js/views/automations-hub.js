@@ -47,11 +47,13 @@ function syncAutomationsHubShell(activeTab) {
     renderAutomationsAllTab();
   } else if (activeTab === 'rules') {
     automationsHubMode = 'rules';
+    refreshRuleList('automation');
   }
 }
 
 async function renderAutomationsAllTab() {
-  const panel = document.getElementById('automationsAllPanel');
+  // Keep readNotice and its retry inside this tab, even for late responses.
+  const panel = document.getElementById('automationsAllContent');
   if (!panel) return;
   if (!panel.children.length) panel.innerHTML = '<div role="status" class="placeholder">Loading automations…</div>';
   const reads = await Promise.allSettled([

@@ -97,3 +97,48 @@ test('Failed commands read red in Activity in light and dark', async t => {
     await p.close();
   }
 });
+
+test('M7 bright fills and adaptive status ink in Settings, Expressions and Patchy', async t => {
+  const { open } = await fixture(t);
+  const sharp = require('sharp');
+  for (const [width, theme] of [[1440, 'light'], [390, 'dark'], [390, 'light'], [1440, 'dark']]) {
+    const p = await open(width, theme);
+    await p.goto('/#settings');
+    const badge = p.locator('#settingsPanels .op-status-badge[data-op-status=healthy]').filter({ hasText: /^Ready$/ });
+    await badge.waitFor();
+    await p.waitForLoadState('networkidle');
+    async function checkInk(indicator) {
+      const fg = await indicator.evaluate(el => getComputedStyle(el).color.match(/\d+/g).map(Number));
+      const png = await indicator.screenshot({ animations: 'disabled' });
+      const { data, info } = await sharp(png).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+      const offset = (Math.floor(info.height / 2) * info.width + 4) * 3;
+      const bg = Array.from(data.subarray(offset, offset + 3));
+      const contrast = [fg, bg].map(rgb => rgb.map(n => n / 255).map(c => c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)
+        .reduce((sum, c, i) => sum + c * [0.2126, 0.7152, 0.0722][i], 0.05)).sort((a, b) => b - a);
+      assert.ok(contrast[0] / contrast[1] >= 4.5, JSON.stringify({ width, theme, fg, bg }));
+    }
+    await checkInk(badge);
+    const track = p.locator('#settingsPanels .switch input:checked + .switch-track').first();
+    assert.deepEqual(await track.evaluate(el => [el.offsetWidth, el.offsetHeight, getComputedStyle(el).backgroundColor]),
+      [42, 25, 'rgb(48, 209, 88)']);
+    await p.goto('/#expressions');
+    await p.waitForSelector('.expr-row');
+    assert.equal(await p.locator('.expr-bar-fill.is-static').first().evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(48, 209, 88)');
+    const patchy = new URL('/api/patchy', p.url()).href;
+    await p.goto('about:blank');
+    await p.route(patchy, async route => {
+      if (route.request().method() !== 'GET') return route.fallback();
+      const response = await route.fetch();
+      const json = await response.json();
+      const target = json.targets.find(row => row.source === 'NVIDIA');
+      json.targets.push({ ...target, id: 'fixture-duplicate' });
+      await route.fulfill({ response, json });
+    });
+    await p.goto('/#patchy');
+    const duplicate = p.locator('#patchyView .badge.is-danger').filter({ hasText: 'Duplicate' });
+    await duplicate.first().waitFor();
+    assert.equal(await duplicate.count(), 2);
+    await checkInk(duplicate.first());
+    await p.close();
+  }
+});

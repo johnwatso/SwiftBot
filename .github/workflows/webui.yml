@@ -29,7 +29,7 @@ concurrency:
 jobs:
   webui:
     # macOS matches the machines the suite is verified on (fonts, WebKit).
-    runs-on: macos-latest
+    runs-on: macos-15
     timeout-minutes: 30
     defaults:
       run:
@@ -65,3 +65,28 @@ jobs:
 
       - name: Browser regression (Chromium and WebKit)
         run: npm test
+
+      - name: Compare PR with its base using one browser and capture script
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          STRICT_VISUAL: '1'
+        run: |
+          root="$RUNNER_TEMP/webui"
+          mkdir -p "$root/base"
+          git -C "$GITHUB_WORKSPACE" archive "$BASE_SHA" Sources/SwiftBot Tools/AdminPreview | tar -x -C "$root/base"
+          suite="$root/base/Tools/AdminPreview/regression"
+          mkdir -p "$suite"
+          cp visual.cjs fixture.cjs preview.cjs "$suite/"
+          ln -s "$PWD/node_modules" "$suite/node_modules"
+          CAPTURES="$root/before" node --test "$suite/visual.cjs"
+          CAPTURES="$root/after" node --test visual.cjs
+          node compare.cjs "$root/before" "$root/after" "$root/review"
+
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'pull_request'
+        with:
+          name: webui-visual-review
+          path: ${{ runner.temp }}/webui/review/
+          if-no-files-found: error
+          retention-days: 14

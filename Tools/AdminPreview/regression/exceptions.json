@@ -1,1 +1,9 @@
-[]
+[
+  {
+    "match": "css/design-system.css new control class .is-failed",
+    "task": "Show failed command titles in red in Activity",
+    "peer": "Standard Activity error row",
+    "reason": "Failed commands need a distinct title while retaining the Error label. Other errors keep the standard title colour. The shared row uses the existing failure token.",
+    "evidence": "Documentation/WebUI-Audit/remediation/follow-up/activity-1440.webp"
+  }
+]

@@ -200,11 +200,13 @@ function bindActionPopover(trigger) {
   const menu = trigger.nextElementSibling;
   function position() {
     const rect = trigger.getBoundingClientRect();
-    const below = innerHeight - rect.bottom - 12;
-    const above = rect.top - 12;
+    // Reflow can leave the anchor outside the viewport while focus stays in the menu.
+    const below = Math.min(innerHeight - 16, innerHeight - rect.bottom - 12);
+    const above = Math.min(innerHeight - 16, rect.top - 12);
     const flip = below < menu.scrollHeight && above > below;
     menu.style.maxHeight = `${Math.max(40, flip ? above : below)}px`;
-    menu.style.top = `${flip ? rect.top - menu.offsetHeight - 4 : rect.bottom + 4}px`;
+    const top = flip ? rect.top - menu.offsetHeight - 4 : rect.bottom + 4;
+    menu.style.top = `${Math.max(8, Math.min(top, innerHeight - menu.offsetHeight - 8))}px`;
     menu.style.left = `${Math.max(8, Math.min(innerWidth - 8, rect.right) - menu.offsetWidth)}px`;
   }
   trigger.addEventListener('click', () => {
@@ -214,7 +216,10 @@ function bindActionPopover(trigger) {
     menu.querySelector('button, a')?.focus({ preventScroll: true });
   });
   menu.addEventListener('beforetoggle', event => {
-    trigger.setAttribute('aria-expanded', String(event.newState === 'open'));
+    const open = event.newState === 'open';
+    trigger.setAttribute('aria-expanded', String(open));
+    if (open) window.addEventListener('resize', position);
+    else window.removeEventListener('resize', position);
   });
   menu.addEventListener('keydown', event => {
     if (event.key !== 'Escape') return;

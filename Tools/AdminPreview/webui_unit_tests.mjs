@@ -272,6 +272,13 @@ test('Audit contracts: one implementation per shared control (C1, H1, H2, H5, M4
   assert.ok(!/armed\.has\(/.test(shipped), 'Use confirmDialog/confirmDestructive instead of armed second clicks');
   // M7: semantic outcome colours come from tokens, not literals.
   assert.ok(!/style="color:#(?:22c55e|ef4444)/.test(shipped), 'Use .inline-result for validation outcomes');
+  for (const token of ['healthy', 'degraded', 'failed', 'info']) {
+    assert.ok(css[1].includes('--status-' + token + '-fill:'));
+  }
+  assert.doesNotMatch([shipped, ...css].join('\n'), /var\(--(?:success|error)\)/);
+  assert.doesNotMatch(shipped, /style="(?:margin|padding|display|grid-template|font-size|flex:|text-align|white-space|color:#)/);
+  assert.equal(css.filter(c => /\.switch-track\s*\{/.test(c)).length, 1);
+  assert.match(css[1], /\.switch-track\s*\{/);
   // #modalBody outlives every dialog: a listener added to it on open keeps running in every later dialog.
   assert.ok(!/getElementById\('modalBody'\)\.addEventListener/.test(shipped), 'Listen on the dialog content, not the shared #modalBody');
 });
@@ -279,6 +286,15 @@ test('Audit contracts: one implementation per shared control (C1, H1, H2, H5, M4
 test('Drift guard treats a narrowed selector list as a removal, and still flags real additions', { skip: !existsSync(path.join(__dirname, 'regression/node_modules/postcss')) && 'run npm ci in Tools/AdminPreview/regression first' }, () => {
   const { additions } = require('./regression/drift.cjs');
   const flagged = (before, after) => additions('css/base.css', before, after);
+  for (const rule of ['.switch-track { border-radius: 0 }', '[role="switch"] { background: var(--accent) }',
+    '#commandsView input[type=search] { width: 42px }', '#appShell .field-input { max-inline-size: 4rem }']) {
+    assert.ok(flagged('', rule).length, rule);
+  }
+  assert.ok(additions('css/design-system.css', '.primary-action {}', '.primary-action.is-special { padding: 0 }').length);
+  assert.ok(additions('css/design-system.css', '', '.special-switch { background: var(--accent) }').length);
+  const button = '.primary-action { padding: 2px }';
+  assert.ok(flagged('@media(max-width:400px){' + button + '}', button).length);
+  assert.ok(flagged('@media print{@supports(display:grid){' + button + '}}', '@supports(display:grid){' + button + '}').length);
   const list = '.a .x,\n.a .dead { color: #fff; }';
   assert.deepEqual(flagged(list, '.a .x { color: #fff; }'), [], 'Dropping a list member adds nothing');
   assert.deepEqual(flagged('.a, .b, .c { color: #fff; }', '.a, .c { color: #fff; }'), []);

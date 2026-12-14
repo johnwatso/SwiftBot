@@ -287,7 +287,7 @@
 
           <!-- Hidden plumbing kept for code that still reads these
                (renderInfoRows for clusterInfo and swiftMeshButton wiring). -->
-          <div id="overviewHiddenPlumbing" style="display:none;">
+          <div id="overviewHiddenPlumbing" hidden>
             <div id="clusterInfo"></div>
             <button id="swiftMeshButton" type="button"></button>
           </div>
@@ -325,7 +325,7 @@
                 <span id="analyticsUpdated" class="command-desc">Live analytics</span>
           </div>
           <div id="analyticsPulse" class="an-stats"></div>
-          <div class="gt-shell" style="margin-top:22px;"><div id="analyticsBody" class="an-body"></div></div>
+          <div class="gt-shell"><div id="analyticsBody" class="an-body"></div></div>
         </section>
 
         <section id="rewindView" class="view hidden">
@@ -409,7 +409,7 @@
               <h1 class="section-mini-title" tabindex="-1"><i class="lucide" data-lucide="clipboard-list"></i> Activity <span class="scope-pill">This Mac · Runtime feed</span></h1>
               <div class="section-actions">
                 <button id="activityCopy" class="secondary-action" type="button" title="Copy the visible entries"><i class="lucide" data-lucide="copy"></i> Copy</button>
-                <a id="activityExport" class="secondary-action" href="/api/activity/export" download title="Download a diagnostic report with secrets removed" style="text-decoration:none;"><i class="lucide" data-lucide="download"></i> Export</a>
+                <a id="activityExport" class="secondary-action" href="/api/activity/export" download title="Download a diagnostic report with secrets removed"><i class="lucide" data-lucide="download"></i> Export</a>
                 <button id="activityClear" class="secondary-action is-destructive" type="button" title="Remove all activity"><i class="lucide" data-lucide="trash-2"></i> Clear log</button>
               </div>
             </div>
@@ -524,7 +524,7 @@
             </div>
           </div>
 
-          <div id="automationsAllPanel" class="auto-tab-panel hidden" role="tabpanel"></div>
+          <div id="automationsAllPanel" class="auto-tab-panel hidden" role="tabpanel"><div id="automationsAllContent"></div></div>
 
           <div id="automationsRulesPanel" class="auto-tab-panel" role="tabpanel">
             <div id="rulesTop" class="ub-status glass"></div>
@@ -570,7 +570,7 @@
             </div>
           </div>
 
-          <div class="glass" id="announcerLiveState" style="padding: 16px; margin-bottom: 20px;"></div>
+          <div class="glass" id="announcerLiveState"></div>
           <div id="announcerConfigsList"></div>
         </section>
 
@@ -584,7 +584,7 @@
               </p>
             </div>
           </header>
-          <section class="detail-grid" style="grid-template-columns: 1fr 1fr;">
+          <section class="detail-grid">
             <article class="detail-card glass">
               <h2 id="sectionPrimaryTitle">Status</h2>
               <div id="sectionPrimaryInfo" class="info-list"></div>
@@ -594,7 +594,7 @@
               <div id="sectionSecondaryInfo" class="info-list"></div>
             </article>
           </section>
-          <section class="detail-grid" style="grid-template-columns: 1fr;">
+          <section class="detail-grid">
             <article class="detail-card glass">
               <h2 id="sectionEventsTitle">Recent Activity</h2>
               <div id="sectionEvents" class="event-list"></div>
@@ -1096,8 +1096,8 @@
     function confirmForceRejoin(actions, guild, recheck) {
       const original = actions.innerHTML;
       actions.innerHTML = `
-        <p class="ub-help" style="margin:0 0 8px;">SwiftBot will leave ${escapeHTML(guild.name)} and lose its role there. Discord then opens so you can add it back with the right permissions.</p>
-        <div style="display:flex; gap:8px; justify-content:flex-end;">
+        <p class="ub-help rejoin-copy">SwiftBot will leave ${escapeHTML(guild.name)} and lose its role there. Discord then opens so you can add it back with the right permissions.</p>
+        <div class="rejoin-actions">
           <button class="secondary-action" type="button" data-rejoin-cancel>Cancel</button>
           <button class="primary-action is-destructive" type="button" data-rejoin-confirm>Kick &amp; re-invite</button>
         </div>`;
@@ -1130,10 +1130,10 @@
       if (data.error) return `<div class="ac-note"><i class="lucide" data-lucide="triangle-alert"></i> ${escapeHTML(data.error)}</div>`;
       if (!data.guilds?.length) return '<div class="placeholder">SwiftBot isn’t in any servers yet. Use Invite under General.</div>';
       const flagList = (title, flags) => flags.length ? `
-        <div class="ub-help" style="margin:10px 0 4px;"><strong>${title}</strong></div>
-        ${flags.map(f => `<div class="ub-help" style="margin:0 0 4px;">${escapeHTML(f.name)} — ${escapeHTML(f.detail)}</div>`).join('')}` : '';
+        <div class="ub-help permission-heading"><strong>${title}</strong></div>
+        ${flags.map(f => `<div class="ub-help permission-detail">${escapeHTML(f.name)} — ${escapeHTML(f.detail)}</div>`).join('')}` : '';
       return `
-        <p class="ub-help" style="margin-top:0;">Checked as ${escapeHTML(data.botUsername || 'SwiftBot')} ${timeAgoHTML(data.checkedAt)}. Re-invite opens Discord to grant what’s missing; check again afterwards.</p>
+        <p class="ub-help is-leading">Checked as ${escapeHTML(data.botUsername || 'SwiftBot')} ${timeAgoHTML(data.checkedAt)}. Re-invite opens Discord to grant what’s missing; check again afterwards.</p>
         ${data.guilds.map(g => {
           const problems = g.missingEssential.length + g.missingRecommended.length;
           const tone = g.missingEssential.length ? 'critical' : (g.missingRecommended.length ? 'warning' : 'healthy');
@@ -1144,15 +1144,15 @@
           return `
             <section class="ub-group">
               <div class="ub-group-head"><h2>${escapeHTML(g.name)}</h2></div>
-              <div class="ub-group-card glass" style="padding:12px 16px;">
+              <div class="ub-group-card glass permission-card">
                 ${ubStatusCell(escapeHTML(state), `${g.isOwner ? 'Owner' : 'Member'}${channels}`, tone)}
                 ${flagList('Essential', g.missingEssential)}
                 ${flagList('Recommended', g.missingRecommended)}
                 ${flagList('Optional', g.missingOptional)}
-                ${g.hasAdministrator ? '' : `<div class="section-actions" style="margin-top:12px;">
-                  ${problems && g.reinviteURL ? `<a class="primary-action" style="text-decoration:none;" href="${escapeHTML(g.reinviteURL)}" target="_blank" rel="noopener noreferrer"><i class="lucide" data-lucide="external-link"></i> Re-invite</a>` : ''}
+                ${g.hasAdministrator ? '' : `<div class="section-actions">
+                  ${problems && g.reinviteURL ? `<a class="primary-action" href="${escapeHTML(g.reinviteURL)}" target="_blank" rel="noopener noreferrer"><i class="lucide" data-lucide="external-link"></i> Re-invite</a>` : ''}
                   ${problems && g.reinviteURL ? `<button class="secondary-action is-destructive" type="button" data-force-rejoin="${escapeHTML(g.id)}" title="Discord can keep the old role’s permissions on a plain re-invite. This removes SwiftBot first."><i class="lucide" data-lucide="refresh-ccw"></i> Kick &amp; re-invite</button>` : ''}
-                  ${g.adminReinviteURL ? `<a class="secondary-action" style="text-decoration:none;" href="${escapeHTML(g.adminReinviteURL)}" target="_blank" rel="noopener noreferrer" title="Lets SwiftBot read every channel without adding its role to private ones"><i class="lucide" data-lucide="crown"></i> Re-invite as Admin</a>` : ''}
+                  ${g.adminReinviteURL ? `<a class="secondary-action" href="${escapeHTML(g.adminReinviteURL)}" target="_blank" rel="noopener noreferrer" title="Lets SwiftBot read every channel without adding its role to private ones"><i class="lucide" data-lucide="crown"></i> Re-invite as Admin</a>` : ''}
                 </div>`}
               </div>
             </section>`;
@@ -2826,7 +2826,7 @@
           <button class="vc-member" type="button" data-voice-user="${escapeHTML(member.userId)}" data-voice-guild="${escapeHTML(member.guildId || '')}">
             <span class="vc-avatar" style="--vc-hue:${hueFor(member.userId)};" aria-hidden="true">
               ${member.avatarURL ? `<img src="${escapeHTML(member.avatarURL)}" alt="" data-fallback="next-sibling">` : ''}
-              <span class="vc-avatar-fallback"${member.avatarURL ? '' : ' style="display:flex;"'}>${initial}</span>
+              <span class="vc-avatar-fallback">${initial}</span>
             </span>
             <span class="vc-name" title="${escapeHTML(name)}">${escapeHTML(name)}</span>
             <span class="vc-time">${member.joinedAt ? `<span data-voice-joined="${escapeHTML(member.joinedAt)}">${voiceDuration(member.joinedAt)}</span>` : escapeHTML(member.joinedText)}</span>
@@ -2861,7 +2861,7 @@
       const name = member.username || 'Member';
       const location = `${member.channelName || 'Voice channel'} · ${member.serverName || 'Server'}`;
       showModal(`${name} · Voice`, `
-        <div class="ub-item" style="padding:0; background:transparent; border:0;">
+        <div class="voice-member">
           <div class="ub-item-text">
             <div class="ub-item-title">${escapeHTML(name)}</div>
             <div class="ub-row-desc">Currently in ${escapeHTML(location)}.</div>
@@ -3306,7 +3306,7 @@
           <div class="ub-group-card glass an-chart-card">
             <div class="an-chart-head"><div class="segmented an-series" role="group" aria-label="Chart series">${seriesTabs}</div></div>
             ${anColumnChart(p.buckets, [seriesDefs[analyticsSeries]], { height: 170 })}
-            <div class="an-chart-head" style="margin-top:6px;"><span class="ub-row-title">By hour of day</span>${maxHour ? `<span class="ub-row-desc">Peak around ${hourLabel(peakIndex)}</span>` : ''}</div>
+            <div class="an-chart-head is-followup"><span class="ub-row-title">By hour of day</span>${maxHour ? `<span class="ub-row-desc">Peak around ${hourLabel(peakIndex)}</span>` : ''}</div>
             ${maxHour ? anColumnChart(
                 hours.map((count, h) => ({ label: hourLabel(h), count })),
                 [{ name: analyticsSeries === 'messages' ? 'messages' : 'voice sessions', color: seriesDefs[analyticsSeries].color, value: b => b.count }],
@@ -3664,7 +3664,7 @@
           <div class="ub-row-desc">First ${fmtDate(p.firstSeen)} · latest ${fmtDate(p.lastSeen)}${p.topChannel ? ` · mostly in ${escapeHTML(p.topChannel)}` : ''}</div>
         </div>
         ${rwPhraseChart(p.byMonth)}
-        <div class="ub-row-title" style="margin-top:6px;">Who says it most</div>
+        <div class="ub-row-title is-followup">Who says it most</div>
         <div class="rw-phrase-users">${p.byUser.map(u => `<div class="rw-phrase-user"><span>${escapeHTML(u.title)}</span><span class="an-bar"><span style="width:${Math.round(u.count / max * 100)}%;"></span></span><em>${u.count.toLocaleString()}</em></div>`).join('')}</div>`;
     }
 
@@ -3914,9 +3914,9 @@
       cards.push({ tone: 'violet', html: `<div class="rs-kicker">${escapeHTML(r.guildName)}</div><div class="rs-title">${escapeHTML(r.periodTitle)}<br>Replay</div><div class="rs-sub">${r.isComplete ? 'Let’s look back.' : 'So far, anyway.'}</div>` });
       if (r.messages) cards.push({ tone: 'blue', html: `<div class="rs-kicker">You all sent</div>${big(r.messages.toLocaleString())}<div class="rs-sub">messages, from ${r.chattingMembers} people, across ${r.activeDays} days.</div>` });
       if (r.busiestDay) cards.push({ tone: 'orange', html: `<div class="rs-kicker">The busiest day was</div><div class="rs-title">${escapeHTML(rwDay(r.busiestDay))}</div><div class="rs-sub">${r.busiestDayMessages.toLocaleString()} messages${r.peakHour != null ? `, and chat usually peaks around ${rwHour(r.peakHour)}` : ''}.</div>` });
-      if (r.topMembers?.length) cards.push({ tone: 'pink', html: `<div class="rs-kicker">Most talkative</div><div class="rs-title">${escapeHTML(r.topMembers[0].title)}</div><div class="rs-sub">${r.topMembers[0].count.toLocaleString()} messages</div><ol class="rs-list" style="counter-reset: rs 1;">${r.topMembers.slice(1, 5).map(m => `<li><span>${escapeHTML(m.title)}</span><em>${m.count.toLocaleString()}</em></li>`).join('')}</ol>` });
+      if (r.topMembers?.length) cards.push({ tone: 'pink', html: `<div class="rs-kicker">Most talkative</div><div class="rs-title">${escapeHTML(r.topMembers[0].title)}</div><div class="rs-sub">${r.topMembers[0].count.toLocaleString()} messages</div><ol class="rs-list" data-after-winner>${r.topMembers.slice(1, 5).map(m => `<li><span>${escapeHTML(m.title)}</span><em>${m.count.toLocaleString()}</em></li>`).join('')}</ol>` });
       if (r.voiceSeconds) cards.push({ tone: 'green', html: `<div class="rs-kicker">Time in voice</div>${big(rwDuration(r.voiceSeconds))}<div class="rs-sub">over ${r.voiceSessions.toLocaleString()} sessions${r.topVoiceMembers?.[0] ? `. <strong>${escapeHTML(r.topVoiceMembers[0].title)}</strong> was there the most, at ${rwDuration(r.topVoiceMembers[0].count)}` : ''}.</div>` });
-      if (r.topChannels?.length) cards.push({ tone: 'teal', html: `<div class="rs-kicker">Where it happened</div><div class="rs-title">${escapeHTML(r.topChannels[0].title)}</div><ol class="rs-list" style="counter-reset: rs 1;">${r.topChannels.slice(1, 4).map(c => `<li><span>${escapeHTML(c.title)}</span><em>${c.count.toLocaleString()}</em></li>`).join('')}</ol>` });
+      if (r.topChannels?.length) cards.push({ tone: 'teal', html: `<div class="rs-kicker">Where it happened</div><div class="rs-title">${escapeHTML(r.topChannels[0].title)}</div><ol class="rs-list" data-after-winner>${r.topChannels.slice(1, 4).map(c => `<li><span>${escapeHTML(c.title)}</span><em>${c.count.toLocaleString()}</em></li>`).join('')}</ol>` });
       if (r.topWords?.length) cards.push({ tone: 'indigo', html: `<div class="rs-kicker">Word of the ${r.isYear ? 'year' : 'month'}</div><div class="rs-title">“${escapeHTML(r.topWords[0].title)}”</div><div class="rs-sub">said ${r.topWords[0].count.toLocaleString()} times${r.topWords[0].note === 'new' ? ', and never before' : r.topWords[0].note ? `, ${escapeHTML(r.topWords[0].note.replace(' usual', ''))} as often as usual` : ''}</div>${r.topEmoji?.length ? `<div class="rs-emoji">${r.topEmoji.slice(0, 5).map(e => `<span>${escapeHTML(e.title)}</span>`).join('')}</div>` : ''}` });
       if (r.clipsByGame?.length || r.rankChanges?.length) cards.push({ tone: 'red', html: `<div class="rs-kicker">Games</div>${r.clipsByGame?.length ? `<div class="rs-title">${escapeHTML(r.clipsByGame[0].title)}</div><div class="rs-sub">${r.clipsByGame[0].count} clips recorded</div>` : ''}${r.rankChanges?.length ? `<ol class="rs-list">${r.rankChanges.slice(0, 3).map(c => `<li><span>${escapeHTML(c.name)}</span><em>${c.to - c.from >= 0 ? '+' : ''}${(c.to - c.from).toLocaleString()} SR</em></li>`).join('')}</ol>` : ''}` });
       if (r.joins) cards.push({ tone: 'blue', html: `<div class="rs-kicker">New faces</div>${big(`+${r.joins}`)}<div class="rs-sub">people joined the server.</div>` });
@@ -3934,7 +3934,7 @@
       if (p.rank) cards.push({ tone: 'pink', html: `<div class="rs-kicker">Most talkative</div>${big(`#${p.rank}`)}<div class="rs-sub">out of ${p.rankedMembers} people chatting.</div>` });
       if (p.signatureWords?.length) {
         const w = p.signatureWords[0];
-        cards.push({ tone: 'indigo', html: `<div class="rs-kicker">Your word</div><div class="rs-title">“${escapeHTML(w.title)}”</div><div class="rs-sub">${w.count.toLocaleString()} times${w.note === 'only you' ? ', and nobody else said it once' : w.note ? `, ${escapeHTML(w.note.replace(' everyone else', ''))} as often as everyone else` : ''}.</div>${p.signatureWords.length > 1 ? `<ol class="rs-list" style="counter-reset: rs 1;">${p.signatureWords.slice(1, 4).map(x => `<li><span>${escapeHTML(x.title)}</span><em>${x.count.toLocaleString()}</em></li>`).join('')}</ol>` : ''}` });
+        cards.push({ tone: 'indigo', html: `<div class="rs-kicker">Your word</div><div class="rs-title">“${escapeHTML(w.title)}”</div><div class="rs-sub">${w.count.toLocaleString()} times${w.note === 'only you' ? ', and nobody else said it once' : w.note ? `, ${escapeHTML(w.note.replace(' everyone else', ''))} as often as everyone else` : ''}.</div>${p.signatureWords.length > 1 ? `<ol class="rs-list" data-after-winner>${p.signatureWords.slice(1, 4).map(x => `<li><span>${escapeHTML(x.title)}</span><em>${x.count.toLocaleString()}</em></li>`).join('')}</ol>` : ''}` });
       }
       if (p.busiestDay) cards.push({ tone: 'orange', html: `<div class="rs-kicker">Your biggest day</div><div class="rs-title">${escapeHTML(rwDay(p.busiestDay))}</div><div class="rs-sub">${p.busiestDayMessages.toLocaleString()} messages in one day.</div>` });
       if (p.voiceSeconds) cards.push({ tone: 'green', html: `<div class="rs-kicker">You spent</div>${big(rwDuration(p.voiceSeconds))}<div class="rs-sub">in voice${p.favouriteVoiceChannel ? `, mostly in <strong>${escapeHTML(p.favouriteVoiceChannel)}</strong>` : ''}. Your longest session was ${rwDuration(p.longestSessionSeconds)}.</div>` });
@@ -4802,7 +4802,7 @@
         </section>`;
 
       if (category === 'moderation') {
-        root.insertAdjacentHTML('beforeend', `<details class="auto-template-disclosure glass"><summary><i class="lucide" data-lucide="sparkles"></i> Add a protection from a template</summary><div class="ub-tile-grid" style="margin-top:12px;">${autoTemplateTilesHTML(templates || [])}</div></details>`);
+        root.insertAdjacentHTML('beforeend', `<details class="auto-template-disclosure glass"><summary><i class="lucide" data-lucide="sparkles"></i> Add a protection from a template</summary><div class="ub-tile-grid">${autoTemplateTilesHTML(templates || [])}</div></details>`);
         root.querySelectorAll('[data-template-id]').forEach(tile => tile.addEventListener('click', () => {
           const template = templates.find(t => t.id === tile.dataset.templateId);
           if (template) openAutomationEditor(autoRuleFromTemplate(template, category), category, true);
@@ -4956,7 +4956,7 @@
         const feedback = document.getElementById('automationValidationFeedback');
         const btn = document.getElementById('automationEditorValidate');
         if (!feedback) return;
-        feedback.innerHTML = '<span style="color:var(--muted)">Checking...</span>';
+        feedback.innerHTML = '<span class="auto-checking">Checking...</span>';
         if (btn) btn.disabled = true;
         try {
           const r = automationEditorState.rule;
@@ -4999,10 +4999,10 @@
           </select></div>
           <div class="automation-editor-row"><label>Message</label><textarea id="simMessage" class="field-input" rows="2" placeholder="From the rule (message triggers)"></textarea></div>
           <div class="automation-editor-row"><label>Time in voice (seconds)</label><input id="simDuration" type="number" min="0" class="field-input" placeholder="From the rule (leave and move triggers)"></div>
-          <div class="section-actions" style="margin-top:10px;">
+          <div class="section-actions simulation-actions">
             <button id="simRun" class="primary-action" type="button"><i class="lucide" data-lucide="play"></i> Run simulation</button>
           </div>
-          <div id="simResult" role="status" aria-live="polite" style="margin-top:12px;"></div>
+          <div id="simResult" role="status" aria-live="polite"></div>
         </div>`;
       refreshIcons();
       host.scrollIntoView({ behavior: prefersReducedMotion() ? 'instant' : 'smooth', block: 'start' });
@@ -5043,7 +5043,7 @@
       const line = (ok, title, detail) => `
         <div class="ub-row">
           <span class="ub-item-icon" style="--brand:var(--status-${ok ? 'healthy' : 'neutral'});"><i class="lucide" data-lucide="${ok ? 'check' : 'x'}"></i></span>
-          <div class="ub-row-text"><div class="ub-row-title">${escapeHTML(title)}</div>${detail ? `<div class="ub-row-desc" style="white-space:pre-wrap;">${escapeHTML(detail)}</div>` : ''}</div>
+          <div class="ub-row-text"><div class="ub-row-title">${escapeHTML(title)}</div>${detail ? `<div class="ub-row-desc ub-preserve-lines">${escapeHTML(detail)}</div>` : ''}</div>
         </div>`;
       const coolingDown = (r.diagnostics||[]).some(d=>d.startsWith('Cooldown:')&&!d.includes('ready'));
       const summary = coolingDown ? 'The cooldown is still active, so no steps would run.' : !r.triggerMatched ? 'The trigger didn’t match this sample event, so nothing would run.'
@@ -5271,7 +5271,7 @@
           <h3><i class="lucide" data-lucide="git-branch"></i> THEN do these steps</h3>
           <div id="autoStepsBody"></div>
           <button class="mini-btn" id="autoAddBranch" type="button">Add If / Otherwise</button>
-          <button class="mini-btn" id="autoAddStep" type="button" style="margin-top:8px;">
+          <button class="mini-btn" id="autoAddStep" type="button">
             <i class="lucide" data-lucide="plus"></i> Add step
           </button>
         </div>
@@ -5586,15 +5586,15 @@
           <div class="auto-ai-prompt-popover hidden" data-step-index="${idx}">
             <h4>AI Prompt</h4>
             <div class="auto-ai-help-row">
-              <i class="lucide" data-lucide="message-square" style="color:#3b82f6;"></i>
+              <i class="lucide" data-lucide="message-square"></i>
               <div><div class="auto-ai-help-title">Message empty or static</div><div class="auto-ai-help-copy">If AI prompt is blank, SwiftBot sends the Message field exactly as written after replacing variables.</div></div>
             </div>
             <div class="auto-ai-help-row">
-              <i class="lucide" data-lucide="sparkles" style="color:#a855f7;"></i>
+              <i class="lucide" data-lucide="sparkles"></i>
               <div><div class="auto-ai-help-title">AI prompt set</div><div class="auto-ai-help-copy">If AI prompt has text, SwiftBot uses it to generate the message body at runtime. This takes priority over Message.</div></div>
             </div>
             <div class="auto-ai-help-row">
-              <i class="lucide" data-lucide="braces" style="color:#14b8a6;"></i>
+              <i class="lucide" data-lucide="braces"></i>
               <div><div class="auto-ai-help-title">Variables work here</div><div class="auto-ai-help-copy">Use variables like {username}, {guildName}, {message}, or {channelName} when the trigger supports them.</div></div>
             </div>
             <div class="auto-ai-help-example">Write a short friendly reply to {username} about: {message}</div>
@@ -5698,7 +5698,7 @@
     }
     function automationEmbedPreview(embed) {
       const color = embed.color == null ? 'var(--accent)' : '#' + Math.max(0, Math.min(16777215, Number(embed.color))).toString(16).padStart(6, '0');
-      return `<div class="ub-group-card glass" style="padding:14px;border-left:4px solid ${color};"><strong>${escapeHTML(embed.title||'Embed title')}</strong><p style="white-space:pre-wrap;">${escapeHTML(embed.description||'Embed description')}</p><small>${escapeHTML(embed.footer||'')}</small></div>`;
+      return `<div class="ub-group-card glass auto-embed-preview" style="--embed-color:${color};"><strong>${escapeHTML(embed.title||'Embed title')}</strong><p class="ub-preserve-lines">${escapeHTML(embed.description||'Embed description')}</p><small>${escapeHTML(embed.footer||'')}</small></div>`;
     }
     function renderAutomationEmbedFields(step, i) {
       const e = step.embed;
@@ -5722,7 +5722,7 @@
         const group=id?owner.conditionGroups.find(g=>g.id===id):null;
         const list=group?group.filters:owner[filterKey];
         const children=owner.conditionGroups.filter(g=>(g.parentId||'')===(id||''));
-        return `<div style="${id?'padding:12px;margin:8px 0;border-left:2px solid var(--border);':''}"><div class="automation-editor-row"><label>${id?'Group':'Match'}</label><select class="field-select" aria-label="${id ? 'Group' : 'Match'} conditions" data-condition-logic="${id||''}">${logicOptions(group?group.logic:owner[logicKey])}</select>${id?`<button class="mini-btn" type="button" data-group-remove="${id}">Remove group</button>`:''}</div>${list.map(f=>leaf(f,list)).join('')}${children.map(g=>tree(g.id,depth+1)).join('')}<div class="automation-editor-row"><select class="field-select" aria-label="Add condition" data-condition-add="${id||''}"><option value="">Add condition…</option>${allowed.map(k=>`<option value="${k}">${escapeHTML(AUTO_FILTER_LABELS[k])}</option>`).join('')}</select><button class="mini-btn" type="button" data-group-add="${id||''}">Add group</button></div></div>`;
+        return `<div class="${id?'auto-condition-group':''}"><div class="automation-editor-row"><label>${id?'Group':'Match'}</label><select class="field-select" aria-label="${id ? 'Group' : 'Match'} conditions" data-condition-logic="${id||''}">${logicOptions(group?group.logic:owner[logicKey])}</select>${id?`<button class="mini-btn" type="button" data-group-remove="${id}">Remove group</button>`:''}</div>${list.map(f=>leaf(f,list)).join('')}${children.map(g=>tree(g.id,depth+1)).join('')}<div class="automation-editor-row"><select class="field-select" aria-label="Add condition" data-condition-add="${id||''}"><option value="">Add condition…</option>${allowed.map(k=>`<option value="${k}">${escapeHTML(AUTO_FILTER_LABELS[k])}</option>`).join('')}</select><button class="mini-btn" type="button" data-group-add="${id||''}">Add group</button></div></div>`;
       };
       host.innerHTML=tree(null);
       host.querySelectorAll('[data-condition-logic]').forEach(el=>el.addEventListener('change',()=>{const id=el.dataset.conditionLogic;if(id)owner.conditionGroups.find(g=>g.id===id).logic=el.value;else owner[logicKey]=el.value;}));
@@ -5757,9 +5757,9 @@
       }
       const host=document.getElementById('discordEvents');if(!host)return;
       const staleBanner = staleError
-        ? `<div class="connection-lost-banner" role="alert" style="margin-bottom:14px;"><span><strong>Showing previously loaded events.</strong> ${escapeHTML(staleError)}</span></div>`
+        ? `<div class="connection-lost-banner" role="alert"><span><strong>Showing previously loaded events.</strong> ${escapeHTML(staleError)}</span></div>`
         : '';
-      host.innerHTML=`${staleBanner}<section class="ub-group"><div class="ub-group-head"><h2>Server events · ${events.length}</h2></div>${Object.entries(data.eventErrors||{}).map(([guild,error])=>`<div class="ac-note">${escapeHTML(servers.find(s=>s.id===guild)?.name||'Server')}: ${escapeHTML(error)}</div>`).join('')}<div class="ub-list glass">${events.map(e=>{const statusLabel=['','Scheduled','Active','Completed','Cancelled'][e.status]||'Unknown';return `<div class="ub-item"><div class="ub-item-main" style="cursor:default;"><span class="ub-item-icon" style="--brand:#0a84ff;"><i class="lucide" data-lucide="calendar-days"></i></span><span class="ub-item-text"><span class="ub-item-title">${escapeHTML(e.name)} <span class="badge">${escapeHTML(statusLabel)}</span></span><span class="ub-item-sub" title="${escapeHTML(new Date(e.scheduled_start_time).toLocaleString())}">${escapeHTML(servers.find(g=>g.id===e.guild_id)?.name||'Server')} · ${escapeHTML(formatShortDateTime(e.scheduled_start_time))}${e.description ? ` · ${escapeHTML(e.description)}` : ''}</span></span></div><button class="mini-btn auto-inline-action" type="button" data-event-announce="${escapeHTML(e.id)}" ${[1,2].includes(e.status)?'':'disabled'}>Add announcement</button></div>`;}).join('')||'<div class="placeholder">No Discord events found. Create an event in your server, then refresh.</div>'}</div></section>`;
+      host.innerHTML=`${staleBanner}<section class="ub-group"><div class="ub-group-head"><h2>Server events · ${events.length}</h2></div>${Object.entries(data.eventErrors||{}).map(([guild,error])=>`<div class="ac-note">${escapeHTML(servers.find(s=>s.id===guild)?.name||'Server')}: ${escapeHTML(error)}</div>`).join('')}<div class="ub-list glass">${events.map(e=>{const statusLabel=['','Scheduled','Active','Completed','Cancelled'][e.status]||'Unknown';return `<div class="ub-item"><div class="ub-item-main event-description"><span class="ub-item-icon" style="--brand:#0a84ff;"><i class="lucide" data-lucide="calendar-days"></i></span><span class="ub-item-text"><span class="ub-item-title">${escapeHTML(e.name)} <span class="badge">${escapeHTML(statusLabel)}</span></span><span class="ub-item-sub" title="${escapeHTML(new Date(e.scheduled_start_time).toLocaleString())}">${escapeHTML(servers.find(g=>g.id===e.guild_id)?.name||'Server')} · ${escapeHTML(formatShortDateTime(e.scheduled_start_time))}${e.description ? ` · ${escapeHTML(e.description)}` : ''}</span></span></div><button class="mini-btn auto-inline-action" type="button" data-event-announce="${escapeHTML(e.id)}" ${[1,2].includes(e.status)?'':'disabled'}>Add announcement</button></div>`;}).join('')||'<div class="placeholder">No Discord events found. Create an event in your server, then refresh.</div>'}</div></section>`;
       host.querySelectorAll('[data-event-announce]').forEach(btn=>btn.addEventListener('click',()=>{const event=data.scheduledEvents.find(e=>e.id===btn.dataset.eventAnnounce);openAutomationEditor({id:autoNewID(),name:event.name+' announcement',enabled:true,category:'events',trigger:{kind:'scheduledEvent',guildId:event.guild_id,eventId:event.id,eventOffsetSeconds:0},filterLogic:'all',filters:[],failurePolicy:'stopOnError',steps:[{id:autoNewID(),kind:'sendMessage',sendTarget:'specificChannel',channelId:'',content:'',embed:{title:event.name+' is now live!',description:'{eventDescription}\n\n[View event]({eventURL})',imageURL:event.image?`https://cdn.discordapp.com/guild-events/${event.id}/${event.image}.png`:null}}]},'events',true);}));
       document.getElementById('eventsRefresh').onclick=async()=>{
         try{
@@ -5795,7 +5795,7 @@
         : category === 'moderation'
           ? 'No rule execution traces yet. Live enforcement actions appear under Recent moderation activity below.'
           : 'No runs yet. Runs appear here after a rule triggers, or test one with Simulate in the editor.';
-      host.innerHTML=`<section class="ub-group page-section"><div class="ub-group-head"><h2>Recent runs</h2></div><div class="ub-list glass">${records.map(r=>`<details class="ub-row" style="display:block;"><summary title="${escapeHTML(new Date(r.updatedAt).toLocaleString())}">${escapeHTML(r.ruleName)} · ${escapeHTML(r.status)} · ${escapeHTML(formatShortDateTime(r.updatedAt))}</summary><div style="padding-top:12px;">${(r.traces||[]).map((t,i)=>`<p>${i+1}. ${escapeHTML(AUTO_STEP_LABELS[t.kind]||t.kind)}: ${escapeHTML(t.detail)}</p>`).join('')}${(r.errors||[]).map(e=>`<p class="rw-warn">${escapeHTML(e)}</p>`).join('')}</div></details>`).join('')||`<div class="placeholder">${emptyCopy}</div>`}</div>${(data.history||[]).filter(r=>r.status.startsWith('Skipped')).slice(0,10).map(r=>`<p class="ub-help">${escapeHTML(r.ruleName)}: ${escapeHTML(r.status)}</p>`).join('')}</section>`;
+      host.innerHTML=`<section class="ub-group page-section"><div class="ub-group-head"><h2>Recent runs</h2></div><div class="ub-list glass">${records.map(r=>`<details class="ub-row run-details"><summary title="${escapeHTML(new Date(r.updatedAt).toLocaleString())}">${escapeHTML(r.ruleName)} · ${escapeHTML(r.status)} · ${escapeHTML(formatShortDateTime(r.updatedAt))}</summary><div class="run-content">${(r.traces||[]).map((t,i)=>`<p>${i+1}. ${escapeHTML(AUTO_STEP_LABELS[t.kind]||t.kind)}: ${escapeHTML(t.detail)}</p>`).join('')}${(r.errors||[]).map(e=>`<p class="rw-warn">${escapeHTML(e)}</p>`).join('')}</div></details>`).join('')||`<div class="placeholder">${emptyCopy}</div>`}</div>${(data.history||[]).filter(r=>r.status.startsWith('Skipped')).slice(0,10).map(r=>`<p class="ub-help">${escapeHTML(r.ruleName)}: ${escapeHTML(r.status)}</p>`).join('')}</section>`;
     }
 
     // ===== Welcome Flow ================================================
@@ -6137,7 +6137,7 @@
       } else if (kind === 'inviteRoles') {
         const rules = s.nextStepRules || [];
         html = section('link', 'Rules',
-          '<div class="ub-help" style="margin-top:0;">Leave the invite code empty to give the role to everyone who joins.</div>' +
+          '<div class="ub-help is-leading">Leave the invite code empty to give the role to everyone who joins.</div>' +
           (rules.length ? `<div class="wf-invite-list">${rules.map((r, i) => `
             <div class="wf-invite-row${r.isEnabled ? '' : ' is-off'}" data-index="${i}">
               <input class="field-input wf-invite-code" data-index="${i}" value="${escapeHTML(r.inviteCode || '')}" placeholder="Any invite" aria-label="Invite code" list="wfInviteCodes" spellcheck="false">
@@ -6149,7 +6149,7 @@
           `<datalist id="wfInviteCodes">${(welcomeData.invites || []).map(inv => `<option value="${escapeHTML(inv.code)}">${escapeHTML([inv.channelName ? `#${inv.channelName}` : '', `${inv.uses} ${inv.uses === 1 ? 'use' : 'uses'}`].filter(Boolean).join(' · '))}</option>`).join('')}</datalist>` +
           `<div class="wiki-actions"><button class="secondary-action" id="wfInviteAdd" type="button"><i class="lucide" data-lucide="plus"></i> Add rule</button>
             <button class="secondary-action" id="wfInviteRefresh" type="button" title="Read the server’s current invites from Discord"><i class="lucide" data-lucide="refresh-cw"></i> Refresh invites</button>
-            <span id="wfInviteHint" class="ub-help" style="margin:0;">${(welcomeData.invites || []).length ? `${welcomeData.invites.length} ${welcomeData.invites.length === 1 ? 'invite' : 'invites'} to pick from` : ''}</span></div>`);
+            <span id="wfInviteHint" class="ub-help is-flush">${(welcomeData.invites || []).length ? `${welcomeData.invites.length} ${welcomeData.invites.length === 1 ? 'invite' : 'invites'} to pick from` : ''}</span></div>`);
       } else if (kind === 'safety') {
         const age = s.minAccountAgeDays || 0;
         html = section('shield', 'Checks',
@@ -6882,7 +6882,7 @@
             <div class="ub-item${player.isEnabled ? '' : ' is-off'}" data-player-id="${escapeHTML(player.id)}">
               <button class="ub-item-main" type="button" data-player-edit>
                 <span class="gt-avatar" aria-hidden="true">${player.avatarURL
-                  ? `<img src="${escapeHTML(player.avatarURL)}" alt="" loading="lazy" data-fallback="next-sibling"><span class="gt-avatar-initial" style="display:none;">${initial}</span>`
+                  ? `<img src="${escapeHTML(player.avatarURL)}" alt="" loading="lazy" data-fallback="next-sibling"><span class="gt-avatar-initial">${initial}</span>`
                   : initial}</span>
                 <span class="ub-item-text">
                   <span class="ub-item-title">${escapeHTML(name)}</span>
@@ -7078,7 +7078,7 @@
       html = html.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
       html = html.replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>');
       html = html.replace(/&lt;:(swiftbot_tf_[a-z0-9_]+):(\d{15,21})&gt;/g, (_, name, id) =>
-        `<img class="dc-rank-emoji" src="https://cdn.discordapp.com/emojis/${id}.png?size=32" alt=":${name}:" width="20" height="20" style="vertical-align:middle;object-fit:contain">`);
+        `<img class="dc-rank-emoji" src="https://cdn.discordapp.com/emojis/${id}.png?size=32" alt=":${name}:" width="20" height="20">`);
       html = html.replace(/&lt;@!?(\d+)&gt;/g, (_, id) => {
         const name = (members || []).find(m => m.id === id)?.name || 'member';
         return `<span class="dc-mention">@${escapeHTML(name)}</span>`;
@@ -7104,7 +7104,7 @@
           <div class="dc-reply"><span>${escapeHTML(sharedLink)}</span></div>
           <div class="dc-msg">
             <div class="dc-avatar" aria-hidden="true"><i class="lucide" data-lucide="bot"></i></div>
-            <div style="min-width:0;">
+            <div class="ub-shrink">
               <div class="dc-name">SwiftBot <span class="dc-app">App</span> <span class="dc-time">Today at ${escapeHTML(now)}</span></div>
               <div class="dc-embed" style="--dc-accent:${color};">
                 ${embed.author?.name ? `<div class="dc-embed-author">${escapeHTML(embed.author.name)}</div>` : ''}
@@ -7173,7 +7173,7 @@
         <div class="dc-chat" aria-label="Discord preview">
           <div class="dc-msg">
             <div class="dc-avatar" aria-hidden="true"><i class="lucide" data-lucide="bot"></i></div>
-            <div style="min-width:0;">
+            <div class="ub-shrink">
               <div class="dc-name">SwiftBot <span class="dc-app">App</span> <span class="dc-time">Today at ${escapeHTML(now)}</span></div>
               ${payload.content ? `<div class="dc-content">${discordMarkdown(payload.content, members)}</div>` : ''}
               ${embeds}
@@ -7218,8 +7218,8 @@
                 <i class="lucide ub-item-chevron" data-lucide="chevron-right"></i>
               </button>
             </div>
-            <div class="ub-item" style="padding:16px;display:flex;flex-wrap:wrap;gap:12px;align-items:center">
-              <div class="ub-item-text" style="flex:1 1 220px">
+            <div class="ub-item rank-install">
+              <div class="ub-item-text">
                 <div class="ub-item-title">THE FINALS rank badges</div>
                 <div class="ub-item-sub">Install 6 league badges using official rank artwork for inline player icons. Needs Create Expressions permission and free emoji slots. Existing SwiftBot badges are reused.</div>
                 <div class="ub-item-sub" role="status">${escapeHTML(data.rankEmojiStatus || '')}</div>
@@ -7227,7 +7227,7 @@
               <select id="gtEmojiServer" aria-label="Server for rank badges" ${readOnly ? 'disabled' : ''}>
                 ${(data.emojiServers || []).map(server => `<option value="${escapeHTML(server.id)}">${escapeHTML(server.name)}</option>`).join('')}
               </select>
-              <span id="gtEmojiAction" style="display:inline-flex;align-items:center;gap:8px;flex:0 0 auto"></span>
+              <span id="gtEmojiAction"></span>
             </div>
           </div>
         </section>`;
@@ -7361,7 +7361,7 @@
               + '<div class="ub-help">Checked daily. Totals like kills only ever go up, so they can’t trigger a post. Play-session posts are separate.</div>')}
             ${section('share-2', 'Share on posts',
               statChips(allStats, 'sharedStats')
-              + `<div class="patchy-role-list" style="margin-top:10px;">
+              + `<div class="patchy-role-list is-separated">
                 ${chip('showProgress', 'Progress bar', card)}
                 ${chip('showSeason', 'Season', !minimal)}
                 ${chip('mentionPlayer', 'Mention player')}
@@ -7381,7 +7381,7 @@
               <span class="gt-preview-note">Sample data · not live results</span>
             </div>
             ${seg('tab', tab, { rank: 'Rank update', session: 'Session' }, '')}
-            <p class="ub-help" style="margin:0;">Switching this preview does not turn posts on or off. Layout, accent and sharing apply to both post types. Posting is controlled separately under Automation.</p>
+            <p class="ub-help is-flush">Switching this preview does not turn posts on or off. Layout, accent and sharing apply to both post types. Posting is controlled separately under Automation.</p>
             ${tab === 'rank' ? seg('sample', sample, { single: 'One player', combined: 'Combined players' }, '') : ''}
             <div id="gtStylePreview">${previewHTML()}</div>
             ${testable.length > 1 ? `<select id="gtTestPlayer" class="field-select" aria-label="Send the test to">${testable.map(p => `<option value="${escapeHTML(p.id)}" ${p.id === selectedTestPlayer ? 'selected' : ''}>Test with ${escapeHTML(gameTrackerPlayerName(p))} → #${escapeHTML(p.destinationChannelName)}</option>`).join('')}</select>` : ''}
@@ -7647,7 +7647,6 @@
         return;
       }
 
-      const tone = state.isConnected ? '#10b981' : 'var(--muted)';
       const statusIcon = state.isConnected ? 'circle-check' : 'circle-pause';
 
       const row = (icon, label, value) => `
@@ -7668,14 +7667,14 @@
 
       node.innerHTML = `
         <div class="ac-state-head">
-          <div class="ac-state-icon" style="color:${tone};background:${state.isConnected ? 'rgba(16,185,129,0.12)' : 'rgba(255,255,255,0.05)'};">
+          <div class="ac-state-icon${state.isConnected ? ' is-online' : ''}">
             <i class="lucide" data-lucide="${statusIcon}"></i>
           </div>
-          <div style="min-width:0;">
+          <div class="ub-shrink">
             <div class="ac-state-title">${escapeHTML(state.connectionLabel)}</div>
             <div class="ac-state-phase">${escapeHTML(state.phaseLabel)}</div>
           </div>
-          <span style="flex:1;"></span>
+          <span class="ub-flex-fill"></span>
           <div class="section-actions">
             ${state.isConnected ? '<button id="announcerTest" class="secondary-action" type="button" title="Reads a short test line aloud in the voice channel"><i class="lucide" data-lucide="volume-2"></i> Test</button>' : ''}
             <button id="announcerReconnect" class="secondary-action" type="button"><i class="lucide" data-lucide="rotate-cw"></i> ${state.isConnected ? 'Reconnect' : 'Connect'}</button>
@@ -8193,7 +8192,7 @@
             <span class="ub-item-text">
               <span class="ub-item-title">
                 ${escapeHTML(patchySourceTitle(target, meta))}
-                ${duplicate ? `<span class="badge patchy-dup" title="${escapeHTML(duplicate)}">Duplicate</span>` : ''}
+                ${duplicate ? `<span class="badge is-danger" title="${escapeHTML(duplicate)}">Duplicate</span>` : ''}
               </span>
               <span class="ub-item-sub">${escapeHTML(patchyTargetSummary(target))}</span>
             </span>
@@ -8600,7 +8599,7 @@
             </select>`
           : '';
         const typed = typing
-          ? input('peSwiftMinerGame', current, 'The game’s name on Twitch, e.g. THE FINALS', `autocomplete="off" ${games.length ? 'style="margin-top:8px;"' : ''}`)
+          ? input('peSwiftMinerGame', current, 'The game’s name on Twitch, e.g. THE FINALS', 'autocomplete="off"')
             + '<div id="peSwiftMinerCheck" class="ub-help"></div>'
           : '';
         const latest = !typing && match
@@ -8636,7 +8635,7 @@
           : '<div class="ub-help">No text channels found for this server.</div>')
         + row('Mention roles', rolesHTML)
         + (draft.source === 'SwiftMiner'
-          ? row('Posts', '<div class="ub-help" style="padding-top:8px;">When SwiftMiner finds a new Drops campaign.</div>')
+          ? row('Posts', '<div class="ub-help wiki-instructions">When SwiftMiner finds a new Drops campaign.</div>')
           : row('Check every', `<div class="patchy-interval">${input('peInterval', String(draft.pollingIntervalMinutes || 15), '', 'aria-label="Check every (minutes)" type="number" min="5" max="1440"')}<span>minutes</span></div>`))
         + row('Accent colour', accentHTML)
         + (draft.source === 'SwiftMiner' ? '' : toggle('peAI', draft.summarizeWithAppleIntelligence, 'Summarise with Apple Intelligence', 'Shorten long patch notes before posting.'));
@@ -9110,14 +9109,14 @@
               <button class="icon-btn we-remove" type="button" data-remove-command="${i}" aria-label="Remove command"><i class="lucide" data-lucide="x"></i></button>
             `).join('')}
           </div>`
-        : '<div class="ub-help" style="margin-top:0;">No commands yet. Add one, or start from a preset.</div>';
+        : '<div class="ub-help is-leading">No commands yet. Add one, or start from a preset.</div>';
       const commandsSection = section('terminal', 'Commands', `
         ${commandRows}
-        <div class="ub-help" style="margin-top:8px;">Compare two things with <code>${escapeHTML((commands.find(c => c.enabled !== false)?.trigger) || '/lookup')} akm vs fcar</code>.</div>
+        <div class="ub-help is-separated">Compare two things with <code>${escapeHTML((commands.find(c => c.enabled !== false)?.trigger) || '/lookup')} akm vs fcar</code>.</div>
         <div class="wiki-actions">
           <button id="weAddCommand" class="secondary-action" type="button"><i class="lucide" data-lucide="plus"></i> Add command</button>
           <span class="wiki-actions-spacer"></span>
-          <span class="ub-help" style="margin:0;">Presets:</span>
+          <span class="ub-help is-flush">Presets:</span>
           <button id="wePresetStats" class="secondary-action" type="button">Gaming stats</button>
           <button id="wePresetSearch" class="secondary-action" type="button">Search only</button>
         </div>`);
@@ -9127,7 +9126,7 @@
       const preview = wikiPreview || {};
       const previewFields = preview.data?.fields || [];
       const fieldPicker = previewFields.length
-        ? `<div class="ac-field-label" style="margin-top:12px;">Fields</div>
+        ? `<div class="ac-field-label wiki-fields-heading">Fields</div>
           <div class="wiki-field-chips">
             ${previewFields.map(f => `
               <button type="button" class="wiki-field-chip${hidden.has(f.key) ? '' : ' is-on'}" data-field-key="${escapeHTML(f.key)}" aria-pressed="${!hidden.has(f.key)}" title="${escapeHTML(f.value)}">
@@ -9177,10 +9176,10 @@
       const aliasedKeys = new Set((draft.aliases || []).map(a => wikiAliasKey(a.from)));
       const misses = (wikiUsage(draft.id)?.recentMisses || []).filter(m => !aliasedKeys.has(wikiAliasKey(m)));
       const aliasesSection = section('replace', 'Aliases', `
-        ${aliasRows ? `<div class="wiki-grid wiki-grid-aliases">${aliasRows}</div>` : '<div class="ub-help" style="margin-top:0;">Nicknames people type, mapped to the page they mean.</div>'}
+        ${aliasRows ? `<div class="wiki-grid wiki-grid-aliases">${aliasRows}</div>` : '<div class="ub-help is-leading">Nicknames people type, mapped to the page they mean.</div>'}
         ${misses.length ? `
           <div class="wiki-misses">
-            <span class="ub-help" style="margin:0;">Recent misses:</span>
+            <span class="ub-help is-flush">Recent misses:</span>
             ${misses.map(m => `<button class="wiki-field-chip" type="button" data-alias-miss="${escapeHTML(m)}" title="Add an alias for this"><i class="lucide" data-lucide="plus"></i>${escapeHTML(m)}</button>`).join('')}
           </div>` : ''}
         <div class="wiki-actions"><button id="weAddAlias" class="secondary-action" type="button"><i class="lucide" data-lucide="plus"></i> Add alias</button></div>`);
@@ -9188,7 +9187,7 @@
       const usage = wikiUsage(draft.id);
       const topItems = (usage?.topItems || []).slice(0, 3).map(item => item.title).join(', ');
       const statusSection = isNew ? '' : section('activity', 'Status', `
-        <div class="ub-editor-stats" style="grid-template-columns: repeat(2, minmax(0, 1fr));">
+        <div class="ub-editor-stats is-pair">
           <div class="ub-editor-stat"><i class="lucide" data-lucide="clock"></i><span>Last lookup</span><strong title="${escapeHTML(formatTime(draft.lastLookupAt))}">${escapeHTML(relativeTime(draft.lastLookupAt) || 'Never')}</strong></div>
           <div class="ub-editor-stat"><i class="lucide" data-lucide="file-text"></i><span>Result</span><strong>${escapeHTML(draft.lastStatus || 'Never used')}</strong></div>
           <div class="ub-editor-stat"><i class="lucide" data-lucide="chart-column"></i><span>This week</span><strong>${usage?.lookupsThisWeek || 0} lookup${usage?.lookupsThisWeek === 1 ? '' : 's'}</strong></div>
@@ -9666,7 +9665,7 @@
           ${rows.length ? `<div class="wiki-grid tz-grid">
             <span class="wiki-grid-head">Member</span><span class="wiki-grid-head">Timezone</span><span class="wiki-grid-head"></span>
             ${rows.map((r, i) => `
-              <div class="tz-row" style="display:contents;">
+              <div class="tz-row">
                 <select class="field-select tz-user">
                   <option value="">Choose a member…</option>
                   ${r.userID && !members.some(m => m.id === r.userID) ? `<option value="${escapeHTML(r.userID)}" selected>${escapeHTML(discordMemberLabel(members, r.userID))}</option>` : ''}
@@ -9805,7 +9804,6 @@
       const online = !!data?.online;
       const memory = data?.memory || { totalMessages: 0, conversations: [] };
       const conversations = memory.conversations || [];
-      const statusColor = online ? 'var(--success)' : 'var(--muted)';
       const linkRow = (id, title, desc, value) => `
         <button id="${id}" class="ub-row ub-row-link" type="button" ${data ? '' : 'disabled'}>
           <div class="ub-row-text"><div class="ub-row-title">${title}</div><div class="ub-row-desc">${desc}</div></div>
@@ -9819,7 +9817,7 @@
             <div class="ub-row-title">${data ? (online ? 'Online' : 'Offline') : 'Checking…'}</div>
             <div class="ub-row-desc">${data ? (online ? escapeHTML(data.modelName || 'System model ready') : 'Not available on this Mac. Replies and summaries are skipped until Apple Intelligence is turned on in System Settings.') : ''}</div>
           </div>
-          ${data ? `<span class="ai-status-chip" style="color:${statusColor};background:color-mix(in srgb, ${statusColor} 16%, transparent);">${online ? 'Ready' : 'Off'}</span>` : ''}
+          ${data ? `<span class="op-status-badge" data-op-status="${online ? 'healthy' : 'disabled'}">${online ? 'Ready' : 'Off'}</span>` : ''}
         </div>
         ${switchRow('setAIMentions', 'Reply when mentioned', 'Answer when someone @mentions SwiftBot in a server channel.', ai.useAIInGuildChannels)}
         ${switchRow('setAIDMs', 'Reply to DMs', ai.allowDMs ? 'Chat with people who message SwiftBot directly.' : 'SwiftBot isn’t accepting DMs. Turn on Accept direct messages above first.', ai.localAIDMReplyEnabled, ai.allowDMs || ai.localAIDMReplyEnabled ? '' : 'disabled')}
@@ -10259,7 +10257,7 @@
           <button class="media-suggestion" type="button" data-media-switch="${escapeHTML(item.id)}" title="${escapeHTML(recordingLabel(item))}" ${item.available === false ? 'disabled' : ''}>
             <span class="media-thumb">
               ${item.thumbnailURL ? `<img src="${escapeHTML(item.thumbnailURL + mediaAccessQuery())}" alt="" loading="lazy" decoding="async" data-fallback="next-sibling">` : ''}
-              <span class="media-thumb-fallback"${item.thumbnailURL ? '' : ' style="display:flex;"'}><i class="lucide" data-lucide="film"></i></span>
+              <span class="media-thumb-fallback"><i class="lucide" data-lucide="film"></i></span>
               <span class="media-badge${duration ? '' : ' hidden'}" data-media-duration>${duration}</span>
             </span>
             <span class="media-suggestion-text"><span class="media-suggestion-title">${escapeHTML(recordingLabel(item).replace(/\.[a-z0-9]{2,5}$/i, ''))}</span><span class="media-subtle">${escapeHTML(item.gameName || 'Unknown game')}</span><span class="media-suggestion-meta"><span>${escapeHTML(date)}</span>${Number.isFinite(item.sizeBytes) ? `<span>${escapeHTML(formatFileSize(item.sizeBytes))}</span>` : ''}</span>${item.available === false ? '<span class="media-subtle">Source offline</span>' : ''}</span>
@@ -11077,7 +11075,7 @@
           secondaryRows = [{ label: 'Servers', value: String(status.connectedServerCount) }];
       }
 
-      document.getElementById('sectionLabel').innerHTML = `<i class="lucide" data-lucide="${selected.icon}" style="width:14px;height:14px;margin-right:6px;"></i>${selected.title}`;
+      document.getElementById('sectionLabel').innerHTML = `<i class="lucide" data-lucide="${selected.icon}"></i>${selected.title}`;
       document.getElementById('sectionTitle').textContent = selected.title;
       document.getElementById('sectionCopy').textContent = selected.copy;
       document.getElementById('sectionPrimaryTitle').textContent = selected.primaryTitle;
@@ -11321,7 +11319,6 @@
       } else if (view === 'automations') {
         automations?.classList.remove('hidden');
         syncAutomationsHubShell(automationsHubMode === 'all' ? 'all' : 'rules');
-        if (automationsHubMode !== 'all') refreshRuleList('automation');
         if (mobileSubtitle) mobileSubtitle.textContent = 'Automations';
         setMessage('', '');
       } else if (view === 'moderation') {

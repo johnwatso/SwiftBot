@@ -245,7 +245,7 @@
 
     const bodyHTML = `
       <div class="expr-swap-modal-body">
-        <p class="ub-help" style="margin:0;">${swapState.direction === 'in'
+        <p class="ub-help is-flush">${swapState.direction === 'in'
           ? `Add this ${noun} to <strong>${escapeHTML(currentServerName)}</strong> by swapping with an existing one.`
           : `Replace this active ${noun} with one stored in your Vault.`}</p>
 
@@ -276,7 +276,7 @@
             <span>${q ? `Matching ${swapState.direction === 'in' ? 'active' : 'Vault'} items (${filteredCandidates.length})` : 'Suggested swaps'}</span>
             <span>${swapState.direction === 'in' ? 'Sorted by least used' : 'Sorted by best fit'}</span>
           </div>
-          <input id="exprSwapSearch" class="field-input" type="search" value="${escapeHTML(swapState.search || '')}" placeholder="${swapState.direction === 'in' ? 'Search active server items…' : 'Search Vault archive…'}" aria-label="Search swap candidates" style="margin-bottom:8px;">
+          <input id="exprSwapSearch" class="field-input" type="search" value="${escapeHTML(swapState.search || '')}" placeholder="${swapState.direction === 'in' ? 'Search active server items…' : 'Search Vault archive…'}" aria-label="Search swap candidates">
           ${filteredCandidates.length ? `
             <div class="expr-swap-list">
               ${visibleCandidates.map((c, idx) => {
@@ -296,8 +296,8 @@
                   </label>`;
               }).join('')}
             </div>
-            ${hiddenCount > 0 ? `<button id="exprSwapShowAll" class="expr-rename-hint" type="button" style="margin-top:8px;">Other options (${hiddenCount} more) <i class="lucide" data-lucide="chevron-right" aria-hidden="true"></i></button>` : ''}
-          ` : `<div class="ub-empty" style="padding:14px;"><div class="ub-empty-sub">${q ? 'No matching items found.' : `No compatible ${isEmoji ? (anchor.animated ? 'animated ' : 'static ') : ''}${noun}s available to swap.`}</div></div>`}
+            ${hiddenCount > 0 ? `<button id="exprSwapShowAll" class="expr-rename-hint" type="button">Other options (${hiddenCount} more) <i class="lucide" data-lucide="chevron-right" aria-hidden="true"></i></button>` : ''}
+          ` : `<div class="ub-empty expr-swap-empty"><div class="ub-empty-sub">${q ? 'No matching items found.' : `No compatible ${isEmoji ? (anchor.animated ? 'animated ' : 'static ') : ''}${noun}s available to swap.`}</div></div>`}
         </div>
 
         <div class="expr-swap-safe">
@@ -367,9 +367,9 @@
         <input id="exprRenameInput" class="field-input" value="${escapeHTML(item.name)}" minlength="2" maxlength="32" autocomplete="off" spellcheck="false">
       </label>
       ${!isEmoji && !isVault ? `
-      <label class="mesh-field" style="margin-top:12px;">
+      <label class="mesh-field expr-volume-field">
         <span class="field-label">Volume (<span id="exprVolLbl">${Math.round(Number(item.volume ?? 1) * 100)}%</span>)</span>
-        <input id="exprVolInput" type="range" min="0" max="100" value="${Math.round(Number(item.volume ?? 1) * 100)}" style="width:100%;">
+        <input id="exprVolInput" type="range" min="0" max="100" value="${Math.round(Number(item.volume ?? 1) * 100)}" class="expr-volume">
       </label>` : ''}`, `
       <span id="exprModalHint" class="modal-hint"></span>
       <button class="secondary-action" type="button" data-action="hideModal">Cancel</button>
@@ -407,13 +407,13 @@
       ${collections.length ? `
         <div class="expr-rename-list">
           ${collections.map(c => `
-            <label class="expr-swap-option" style="cursor:pointer;">
+            <label class="expr-swap-option">
               <input type="checkbox" value="${escapeHTML(c.id)}"${current.has(c.id) ? ' checked' : ''}>
               <span class="expr-swap-opt-name">${escapeHTML(c.name)}</span>
             </label>`).join('')}
-        </div>` : '<p class="ub-help" style="margin-top:0;">No collections yet. Create one below.</p>'}
+        </div>` : '<p class="ub-help is-leading">No collections yet. Create one below.</p>'}
       ${bulk ? '' : `<div class="page-filters-row">
-        <input id="exprNewColInline" aria-label="New collection name"  class="field-input" placeholder="New collection name…" maxlength="40" style="flex:1;">
+        <input id="exprNewColInline" aria-label="New collection name"  class="field-input ub-flex-fill" placeholder="New collection name…" maxlength="40">
         <button id="exprAddColInline" class="secondary-action" type="button">Create</button>
       </div>`}`, `
       <button class="secondary-action" type="button" data-action="hideModal">Cancel</button>
@@ -462,15 +462,15 @@
       <label class="mesh-field"><span class="field-label">Audio file (MP3 or OGG, ≤ 512 KB)</span>
         <input id="exprImportFile" class="field-input" type="file" accept="audio/mpeg,audio/ogg,.mp3,.ogg">
       </label>
-      <label class="mesh-field" style="margin-top:10px;"><span class="field-label">Clip name</span>
+      <label class="mesh-field expr-import-field"><span class="field-label">Clip name</span>
         <input id="exprImportName" class="field-input" placeholder="e.g. Vine Boom" maxlength="32">
       </label>
-      <div style="display:flex;gap:10px;margin-top:10px;">
-        <label class="mesh-field" style="flex:1;"><span class="field-label">Emoji (optional)</span>
+      <div class="expr-import-fields">
+        <label class="mesh-field ub-flex-fill"><span class="field-label">Emoji (optional)</span>
           <input id="exprImportEmoji" class="field-input" placeholder="🔊" maxlength="8">
         </label>
-        <label class="mesh-field" style="flex:1;"><span class="field-label">Volume (<span id="exprImportVolLbl">100%</span>)</span>
-          <input id="exprImportVol" type="range" min="0" max="100" value="100" style="width:100%;">
+        <label class="mesh-field ub-flex-fill"><span class="field-label">Volume (<span id="exprImportVolLbl">100%</span>)</span>
+          <input id="exprImportVol" type="range" min="0" max="100" value="100" class="expr-volume">
         </label>
       </div>`, `
       <span id="exprModalHint" class="modal-hint"></span>
@@ -535,15 +535,15 @@
         <div class="expr-rename-list">
           ${suggestions.map((s) => `
             <div class="expr-rename-card" data-sug-id="${escapeHTML(s.targetID)}" data-sug-cur="${escapeHTML(s.currentName)}">
-              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+              <div class="expr-rename-head">
                 <strong>${kind === 'emoji' ? `:${escapeHTML(s.currentName)}:` : escapeHTML(s.currentName)}</strong>
                 <span class="expr-usage-sub">${escapeHTML(s.reason)}</span>
               </div>
               <div class="expr-rename-chips">
                 ${(s.suggestedNames || []).map((cand, idx) => `<button type="button" class="expr-rename-pick${idx === 0 ? ' is-selected' : ''}" data-pick="${escapeHTML(cand)}">${kind === 'emoji' ? `:${escapeHTML(cand)}:` : escapeHTML(cand)}</button>`).join('')}
               </div>
-              <div style="display:flex;gap:8px;align-items:center;">
-                <input class="field-input expr-rename-custom" value="${escapeHTML(s.suggestedNames?.[0] || '')}" maxlength="32" style="flex:1;">
+              <div class="expr-rename-edit">
+                <input class="field-input expr-rename-custom ub-flex-fill" value="${escapeHTML(s.suggestedNames?.[0] || '')}" maxlength="32">
                 <button type="button" class="secondary-action expr-rename-dismiss">Dismiss</button>
                 <button type="button" class="primary-action expr-rename-apply">Rename</button>
               </div>
@@ -590,15 +590,15 @@
         <div class="expr-rename-list">
           ${insights.map(ins => `
             <div class="expr-rename-card">
-              <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
+              <div class="expr-insight-head">
                 <div>
-                  <strong style="font-size:13.5px;">${escapeHTML(ins.title)}</strong>
-                  <div class="expr-usage-sub" style="margin-top:2px;">${escapeHTML(ins.detail)}</div>
+                  <strong class="expr-insight-title">${escapeHTML(ins.title)}</strong>
+                  <div class="expr-usage-sub expr-insight-detail">${escapeHTML(ins.detail)}</div>
                 </div>
                 <button class="secondary-action" type="button" data-insight-action="${escapeHTML(ins.actionType)}">${escapeHTML(ins.actionLabel)}</button>
               </div>
             </div>`).join('')}
-        </div>` : '<p class="ub-help" style="margin-top:0;">Everything looks healthy — no suggestions right now.</p>'}`, `
+        </div>` : '<p class="ub-help is-leading">Everything looks healthy — no suggestions right now.</p>'}`, `
       <button class="primary-action" type="button" data-action="hideModal">Done</button>`);
     document.querySelectorAll('[data-insight-action]').forEach((btn) => btn.addEventListener('click', async () => {
       const act = btn.dataset.insightAction;
@@ -612,14 +612,14 @@
 
   function confirmArchiveBotEmoji(kind, item) {
     showModal(`Move SwiftBot emoji :${item.name}: to Vault?`, `
-      <div class="expr-swap-warn" style="margin-bottom:10px;">
+      <div class="expr-swap-warn is-separated">
         <i class="lucide" data-lucide="triangle-alert"></i>
         <div>
           <strong>Used by SwiftBot</strong>
           This emoji was added by SwiftBot (such as a Game Tracker rank badge). Removing it from Discord may cause SwiftBot posts to fall back to plain text until you reinstall rank emojis.
         </div>
       </div>
-      <p class="ub-help" style="margin:0;">A backup copy will be saved in your Vault before removing it from Discord.</p>`, `
+      <p class="ub-help is-flush">A backup copy will be saved in your Vault before removing it from Discord.</p>`, `
       <button class="secondary-action" type="button" data-action="hideModal">Cancel</button>
       <button id="exprArchiveBotConfirm" class="primary-action is-destructive" type="button">Move to Vault anyway</button>`);
     refreshIcons();
@@ -770,7 +770,7 @@
       return `
         <div class="expr-summary-card glass">
           <div class="expr-summary-head"><span class="expr-summary-head-left"><i class="lucide" data-lucide="volume-2"></i> Server capacity</span></div>
-          <div class="expr-summary-value">${sc.used} <span style="font-size:14px;font-weight:500;color:var(--muted);">/ ${sc.limit}</span></div>
+          <div class="expr-summary-value">${sc.used} <span class="expr-summary-unit">/ ${sc.limit}</span></div>
           <div class="expr-bar-track"><div class="expr-bar-fill ${pct >= 100 ? 'is-full' : pct >= 85 ? 'is-warn' : 'is-animated'}" style="width:${pct}%"></div></div>
           <div class="expr-summary-sub">${avail} soundboard slot${avail === 1 ? '' : 's'} available</div>
         </div>`;
@@ -780,7 +780,7 @@
     const vaultBytes = vaultForKind.reduce((sum, v) => sum + (v.byteCount || 0), 0);
     const vaultCard = `
       <button type="button" class="expr-summary-card glass is-clickable" id="exprCardVault">
-        <span class="expr-summary-head"><span class="expr-summary-head-left"><i class="lucide" data-lucide="layers"></i> Vault library</span><i class="lucide" data-lucide="chevron-right" style="width:14px;height:14px;"></i></span>
+        <span class="expr-summary-head"><span class="expr-summary-head-left"><i class="lucide" data-lucide="layers"></i> Vault library</span><i class="lucide" data-lucide="chevron-right"></i></span>
         <span class="expr-summary-value">${vaultForKind.length}</span>
         <span class="expr-summary-sub">${archivedVault.length} archived off-server · ${formatBytesCompact(vaultBytes)}</span>
       </button>`;
@@ -789,8 +789,8 @@
     const uses30d = liveAll.reduce((sum, x) => sum + (x.uses30d || 0), 0);
     const insightsCard = `
       <button type="button" class="expr-summary-card glass is-clickable" id="exprCardInsights">
-        <span class="expr-summary-head"><span class="expr-summary-head-left"><i class="lucide" data-lucide="sparkles"></i> Suggestions &amp; activity</span><i class="lucide" data-lucide="chevron-right" style="width:14px;height:14px;"></i></span>
-        <span class="expr-summary-value">${insights.length ? `${insights.length} <span style="font-size:14px;font-weight:500;color:var(--muted);">suggestion${insights.length === 1 ? '' : 's'}</span>` : `${uses30d.toLocaleString()} <span style="font-size:14px;font-weight:500;color:var(--muted);">uses (30d)</span>`}</span>
+        <span class="expr-summary-head"><span class="expr-summary-head-left"><i class="lucide" data-lucide="sparkles"></i> Suggestions &amp; activity</span><i class="lucide" data-lucide="chevron-right"></i></span>
+        <span class="expr-summary-value">${insights.length ? `${insights.length} <span class="expr-summary-unit">suggestion${insights.length === 1 ? '' : 's'}</span>` : `${uses30d.toLocaleString()} <span class="expr-summary-unit">uses (30d)</span>`}</span>
         <span class="expr-summary-sub">${insights.length ? `${uses30d.toLocaleString()} ${isEmoji ? 'uses' : 'plays'} in 30d · Review cleanup &amp; renames` : (isEmoji ? 'Library looks tidy across all slots' : 'Tracked while SwiftBot is connected to voice')}</span>
       </button>`;
 
@@ -830,7 +830,7 @@
           </div>`;
       }).join('');
       contentHTML = `
-        <div style="display:flex;justify-content:space-between;align-items:center;">
+        <div class="expr-library-head">
           <div class="expr-summary-sub">Organise ${isEmoji ? 'emojis' : 'soundboard clips'} into reusable groups without duplicating stored assets.</div>
           ${!readOnly ? '<button id="exprNewColBtn" class="primary-action" type="button"><i class="lucide" data-lucide="folder-plus"></i> New collection</button>' : ''}
         </div>
@@ -852,7 +852,7 @@
         </div>` : '';
 
       const rowsHTML = !filtered.length
-        ? `<div class="ub-empty" style="padding:32px 16px;"><div class="ub-empty-title">No ${isEmoji ? 'emojis' : 'soundboard clips'} match</div><div class="ub-empty-sub">${sourceList.length ? 'Try clearing your search or filter.' : (isVaultTab ? 'Back up expressions from your server to store them here.' : 'None configured on this server yet.')}</div></div>`
+        ? `<div class="ub-empty expr-list-empty"><div class="ub-empty-title">No ${isEmoji ? 'emojis' : 'soundboard clips'} match</div><div class="ub-empty-sub">${sourceList.length ? 'Try clearing your search or filter.' : (isVaultTab ? 'Back up expressions from your server to store them here.' : 'None configured on this server yet.')}</div></div>`
         : filtered.map((item) => {
             const checked = selectedIDs.has(item.id);
             const canMutate = !readOnly && !item.managed;
@@ -862,7 +862,7 @@
               : `<button class="icon-btn expr-play-btn${playingSoundID === item.id ? ' is-playing' : ''}" type="button" data-expr-play="${escapeHTML(item.id)}" data-expr-url="${escapeHTML(mediaURL)}" data-expr-vol="${item.volume ?? 1}" aria-label="${playingSoundID === item.id ? 'Stop preview' : 'Play preview'}" ${mediaURL ? '' : 'disabled'}><i class="lucide" data-lucide="${playingSoundID === item.id ? 'square' : 'play'}"></i></button>`;
             const typeCol = isEmoji
               ? `<span class="badge">${item.animated ? 'Animated' : 'Static'}</span>`
-              : `<div style="display:grid;gap:3px;">${renderWaveform(item.waveformPeaks)}<span class="expr-usage-sub">${formatDuration(item.durationSeconds)} · ${Math.round(Number(item.volume ?? 1) * 100)}%</span></div>`;
+              : `<div class="expr-waveform-cell">${renderWaveform(item.waveformPeaks)}<span class="expr-usage-sub">${formatDuration(item.durationSeconds)} · ${Math.round(Number(item.volume ?? 1) * 100)}%</span></div>`;
             const pct = Math.round(((item.uses30d || 0) / maxUses) * 100);
             const usageCol = `
               <div class="expr-usage-cell" role="group" aria-label="Usage in 30 days">
@@ -913,7 +913,7 @@
                       ${item.isProtected ? '<i class="lucide expr-flag-icon is-protected" data-lucide="shield" title="Protected from rotation"></i>' : ''}
                     </div>
                     <div class="expr-sub-line">
-                      ${item.poorNameReason ? `<button class="expr-rename-hint" type="button" data-open-renames="1"><i class="lucide" data-lucide="sparkles" style="width:11px;height:11px;"></i> Suggest rename</button>` : ''}
+                      ${item.poorNameReason ? `<button class="expr-rename-hint" type="button" data-open-renames="1"><i class="lucide" data-lucide="sparkles"></i> Suggest rename</button>` : ''}
                       ${item.creatorName ? `<span>by ${escapeHTML(item.creatorName)}</span>` : ''}
                     </div>
                   </div>
@@ -946,7 +946,7 @@
             <span>${isEmoji ? 'Type' : 'Audio'}</span>
             <span>Usage (30 days)</span>
             <span>Status</span>
-            <span style="text-align:right;">Actions</span>
+            <span class="expr-actions-heading">Actions</span>
           </div>
           ${rowsHTML}
           <div class="expr-footer-bar">

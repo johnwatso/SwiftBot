@@ -166,12 +166,10 @@
       transition: opacity 160ms ease, transform 160ms ease;
     }
     .save-status-pill.is-visible { opacity: 1; transform: none; }
-    .save-status-pill[data-state="saved"] { background: rgba(36, 138, 61, 0.94); }
-    .save-status-pill[data-state="error"] { background: rgba(215, 0, 21, 0.94); }
     .connection-lost-banner {
       display: flex; align-items: center; justify-content: space-between; gap: 12px;
       margin: 0 0 14px; padding: 10px 14px; border-radius: 12px;
-      background: rgba(255, 159, 10, 0.14); border: 1px solid rgba(255, 159, 10, 0.32);
+      background: color-mix(in srgb, var(--status-degraded-fill) 14%, transparent); border: 1px solid color-mix(in srgb, var(--status-degraded-fill) 32%, transparent);
       color: var(--text); font-size: 13px;
     }
     .connection-lost-banner.hidden { display: none; }

@@ -92,10 +92,10 @@
   background: var(--accent, #0a84ff);
   transition: width 0.25s ease;
 }
-.expr-bar-fill.is-static { background: #30d158; }
-.expr-bar-fill.is-animated { background: #0a84ff; }
-.expr-bar-fill.is-warn { background: #ff9f0a; }
-.expr-bar-fill.is-full { background: #ff453a; }
+.expr-bar-fill.is-static { background: var(--status-healthy-fill); }
+.expr-bar-fill.is-animated { background: var(--status-info-fill); }
+.expr-bar-fill.is-warn { background: var(--status-degraded-fill); }
+.expr-bar-fill.is-full { background: var(--status-failed-fill); }
 
 #exprKindPanel { min-width: 0; }
 .expr-main .page-toolbar { margin-bottom: 0; }
@@ -183,8 +183,8 @@
   font-size: 12px;
   line-height: 1.45;
   color: var(--muted);
-  background: rgba(255, 159, 10, 0.10);
-  border: 1px solid rgba(255, 159, 10, 0.32);
+  background: color-mix(in srgb, var(--status-degraded-fill) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--status-degraded-fill) 32%, transparent);
 }
 .expr-swap-warn svg { width: 15px; height: 15px; color: var(--status-degraded); flex: 0 0 auto; margin-top: 1px; }
 .expr-swap-warn strong { color: var(--text); display: block; margin-bottom: 2px; }
@@ -459,3 +459,28 @@
 }
 
 #exprResults { display: grid; gap: var(--page-region-gap); min-width: 0; }
+
+/* Library summary and editor content */
+.expr-summary-unit { font-size: 14px; font-weight: 500; color: var(--muted); }
+.expr-summary-head > svg { width: 14px; height: 14px; }
+.expr-rename-hint svg { width: 11px; height: 11px; }
+.expr-actions-heading { text-align: right; }
+.expr-waveform-cell { display: grid; gap: 3px; }
+#exprSwapSearch { margin-bottom: var(--space-2); }
+#exprSwapShowAll { margin-top: var(--space-2); }
+.expr-swap-empty { padding: 14px; }
+#appShell .expr-list-empty { padding: 32px var(--space-4); }
+.expr-volume-field { margin-top: var(--space-3); }
+.expr-volume { width: 100%; }
+.expr-import-field, .expr-import-fields { margin-top: 10px; }
+.expr-import-fields { display: flex; gap: 10px; }
+.expr-insight-head, .expr-rename-head, .expr-library-head, .expr-rename-edit {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.expr-insight-head { gap: 10px; }
+.expr-insight-title { font-size: 13.5px; }
+.expr-insight-detail { margin-top: 2px; }
+.expr-swap-warn.is-separated { margin-bottom: 10px; }

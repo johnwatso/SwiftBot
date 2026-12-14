@@ -23,6 +23,16 @@ const label = (text, width) => Buffer.from(
 
 (async () => {
   const names = fs.readdirSync(after).filter(f => f.endsWith('.png'));
+  if (process.env.STRICT_VISUAL) {
+    const base = fs.readdirSync(before).filter(f => f.endsWith('.png'));
+    if (!names.length || names.sort().join('\n') !== base.sort().join('\n')) throw Error('Capture sets differ or are empty');
+    const changed = names.filter(file => !fs.readFileSync(path.join(before, file)).equals(fs.readFileSync(path.join(after, file))));
+    const report = ['## WebUI visual review', '', changed.length + ' of ' + names.length + ' captures changed.',
+      'Review the side-by-side artifact before approving. Left is base, right is PR. Light is above dark.', '',
+      ...changed.map(file => '- ' + file)].join('\n') + '\n';
+    fs.writeFileSync(path.join(out, 'review.md'), report);
+    if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, report);
+  }
   const pairs = new Map();
   for (const file of names) {
     const match = file.match(/^(.+)-(\d+)-(light|dark)\.png$/);
@@ -30,6 +40,7 @@ const label = (text, width) => Buffer.from(
     const key = match[1] + '-' + match[2];
     pairs.set(key, [...(pairs.get(key) || []), match[3]]);
   }
+  if (process.env.STRICT_VISUAL && pairs.size * 2 !== names.length) throw Error('Incomplete light/dark pairs');
   for (const [key, themes] of pairs) {
     const width = Number(key.split('-').pop());
     const column = width < 600 ? 390 : 720;

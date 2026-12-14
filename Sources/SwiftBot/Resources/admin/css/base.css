@@ -9,8 +9,6 @@
       --glass-stroke: rgba(255, 255, 255, 0.10);
       --shadow: 0 16px 40px rgba(0, 0, 0, 0.28);
       --blue-b: #208cff;
-      --success: #34c759;
-      --error: #ff3b30;
       --sidebar-width: 292px;
       --radius-xl: 20px;
       --radius-md: 14px;
@@ -458,7 +456,7 @@
     .clip-person:nth-child(4n+2) .clip-person-avatar { background: linear-gradient(145deg, #30d158, #0a84ff); }
     .clip-person:nth-child(4n+3) .clip-person-avatar { background: linear-gradient(145deg, #ff9f0a, #ff375f); }
     .clip-person:nth-child(4n+4) .clip-person-avatar { background: linear-gradient(145deg, #64d2ff, #5e5ce6); }
-    .clip-person-tag { font-size: 10.5px; font-weight: 700; color: #ff9f0a; background: color-mix(in srgb, #ff9f0a 15%, transparent); padding: 1px 7px; border-radius: 999px; }
+    .clip-person-tag { font-size: 10.5px; font-weight: 700; color: var(--status-degraded); background: color-mix(in srgb, var(--status-degraded-fill) 15%, transparent); padding: 1px 7px; border-radius: 999px; }
     @media (max-width: 640px) {
       .clip-details { grid-template-columns: minmax(0, 1fr); }
       .clip-people { grid-column: 1; grid-row: auto; }
@@ -511,11 +509,11 @@
     }
     .signin-status.hidden { display: none; }
     .signin-status-dot { width: 7px; height: 7px; border-radius: 50%; background: #8e8e93; }
-    .signin-status.is-online .signin-status-dot { background: #30d158; box-shadow: 0 0 0 3px rgba(48, 209, 88, 0.2); }
+    .signin-status.is-online .signin-status-dot { background: var(--status-healthy-fill); box-shadow: 0 0 0 3px color-mix(in srgb, var(--status-healthy-fill) 20%, transparent); }
     .signin-greeting { margin: 14px 0 20px; font-size: 14.5px; color: var(--home-text-soft); }
     .signin-notice {
       margin: -6px 0 16px; padding: 10px 12px; border-radius: 12px; font-size: 13px; line-height: 1.4;
-      color: var(--home-text); background: color-mix(in srgb, #ff9f0a 14%, transparent); border: 1px solid color-mix(in srgb, #ff9f0a 35%, transparent);
+      color: var(--home-text); background: color-mix(in srgb, var(--status-degraded-fill) 14%, transparent); border: 1px solid color-mix(in srgb, var(--status-degraded-fill) 35%, transparent);
     }
     .signin-notice.hidden { display: none; }
     .signin-discord, .signin-passkey {
@@ -1013,7 +1011,7 @@
       border-radius: 999px;
       border: 1px solid rgba(255,255,255,0.24);
       background: rgba(15,16,23,0.55);
-      color: #ff9a9a;
+      color: var(--danger-on-overlay);
       display: grid;
       place-items: center;
       cursor: pointer;
@@ -1055,49 +1053,6 @@
       font-weight: 600;
     }
 
-    .switch {
-      position: relative;
-      width: 38px;
-      height: 22px;
-      display: inline-block;
-    }
-
-    .switch input {
-      position: absolute;
-      opacity: 0;
-      pointer-events: none;
-    }
-
-    .switch-track {
-      position: absolute;
-      inset: 0;
-      border-radius: 999px;
-      background: rgba(255,255,255,0.12);
-      border: 1px solid rgba(255,255,255,0.1);
-      transition: background 120ms ease;
-    }
-
-    .switch-knob {
-      position: absolute;
-      top: 1px;
-      left: 1px;
-      width: 18px;
-      height: 18px;
-      border-radius: 999px;
-      background: #ffffff;
-      transition: transform 140ms cubic-bezier(0.4, 0, 0.2, 1);
-      box-shadow: 0 2px 4px rgba(0,0,0,0.2);
-    }
-
-    .switch input:checked + .switch-track {
-      background: #32d74b;
-      border-color: rgba(255,255,255,0.1);
-    }
-
-    .switch input:checked + .switch-track .switch-knob {
-      transform: translateX(18px);
-    }
-
     .command-desc {
       margin-top: 4px;
       font-size: 12px;
@@ -1117,11 +1072,6 @@
       text-transform: uppercase;
     }
 
-    .badge.admin {
-      color: #ff3b30;
-      border-color: rgba(255, 59, 48, 0.2);
-      background: rgba(255, 59, 48, 0.08);
-    }
 
     .patchy-shell,
     .wiki-shell {
@@ -1190,15 +1140,6 @@
     }
 
     /* Apple Intelligence (Settings): personality dialog and Try it. */
-    .ai-status-chip {
-      font-size: 10px;
-      font-weight: 700;
-      letter-spacing: 0.04em;
-      text-transform: uppercase;
-      padding: 2px 8px;
-      border-radius: 999px;
-      white-space: nowrap;
-    }
 
     .ai-presets { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-bottom: 16px; }
     .ai-try-suggestions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
@@ -1258,7 +1199,6 @@
 
     /* SwiftMesh page */
     .mesh-muted { color: var(--muted); }
-    .mesh-live-chip { font-size: 12px; font-weight: 650; color: #fff; background: #ff9f0a; padding: 4px 10px; border-radius: 999px; animation: ai-pulse 1.4s ease-in-out infinite; }
     .mesh-map-card { padding: 6px; border-radius: 18px; }
     .mesh-map-card .mesh-map-panel { margin-top: 0; border: 0; background: transparent; }
     .mesh-facts { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
@@ -1539,8 +1479,8 @@
     }
     .message:empty { display: none; }
 
-    .message.success { border-color: color-mix(in srgb, var(--success) 55%, transparent); }
-    .message.error { border-color: color-mix(in srgb, var(--error) 65%, transparent); color: var(--status-failed); }
+    .message.success { border-color: color-mix(in srgb, var(--status-healthy-dot) 55%, transparent); }
+    .message.error { border-color: color-mix(in srgb, var(--status-failed-dot) 65%, transparent); color: var(--status-failed); }
 
     body.compact-density .diagnostics-panel {
       padding: 8px;
@@ -2394,6 +2334,8 @@
       width: 34px; height: 34px; border-radius: 50%; flex: none;
       display: flex; align-items: center; justify-content: center;
     }
+    .ac-state-icon { color: var(--muted); background: var(--ub-fill); }
+    .ac-state-icon.is-online { color: var(--status-healthy); background: var(--status-healthy-bg); }
     .ac-state-icon .lucide { width: 17px; height: 17px; }
     .ac-state-title { font-size: 15px; font-weight: 600; color: var(--cv-text-strong); }
     .ac-state-phase { font-size: 11px; color: var(--muted); margin-top: 1px; }
@@ -2954,8 +2896,8 @@
       background: var(--ops-color);
       box-shadow: 0 0 0 2px var(--cv-sidebar-bg, rgba(0, 0, 0, 0.6));
     }
-    #appShell .sidebar .nav-link[data-alert="warn"] { --ops-color: #ff9f0a; }
-    #appShell .sidebar .nav-link[data-alert="error"] { --ops-color: var(--error); }
+    #appShell .sidebar .nav-link[data-alert="warn"] { --ops-color: var(--status-degraded-fill); }
+    #appShell .sidebar .nav-link[data-alert="error"] { --ops-color: var(--status-failed-dot); }
     #appShell .ops-panel { margin-bottom: 16px; }
     #appShell .ops-row { margin-bottom: 16px; }
     .ops-head {
@@ -2988,10 +2930,10 @@
       0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--ops-color, #888) 55%, transparent); }
       100% { box-shadow: 0 0 0 8px transparent; }
     }
-    :is(.ops-overall, .ops-tile, .ops-activity, .ops-attention, .ops-dot)[data-state="healthy"] { --ops-color: var(--success); --ops-ink: var(--status-healthy); }
-    :is(.ops-overall, .ops-tile, .ops-activity, .ops-attention, .ops-dot)[data-state="warning"] { --ops-color: #ff9f0a; --ops-ink: var(--status-degraded); }
-    :is(.ops-overall, .ops-tile, .ops-activity, .ops-attention, .ops-dot)[data-state="critical"] { --ops-color: var(--error); --ops-ink: var(--status-failed); }
-    :is(.ops-overall, .ops-tile, .ops-activity, .ops-attention, .ops-dot)[data-state="info"] { --ops-color: #0a84ff; }
+    :is(.ops-overall, .ops-tile, .ops-activity, .ops-attention, .ops-dot)[data-state="healthy"] { --ops-color: var(--status-healthy-dot); --ops-ink: var(--status-healthy); }
+    :is(.ops-overall, .ops-tile, .ops-activity, .ops-attention, .ops-dot)[data-state="warning"] { --ops-color: var(--status-degraded-fill); --ops-ink: var(--status-degraded); }
+    :is(.ops-overall, .ops-tile, .ops-activity, .ops-attention, .ops-dot)[data-state="critical"] { --ops-color: var(--status-failed-dot); --ops-ink: var(--status-failed); }
+    :is(.ops-overall, .ops-tile, .ops-activity, .ops-attention, .ops-dot)[data-state="info"] { --ops-color: var(--status-info-fill); --ops-ink: var(--status-info); }
     :is(.ops-overall, .ops-tile, .ops-activity, .ops-attention, .ops-dot)[data-state="neutral"] { --ops-color: var(--muted); }
     .ops-tiles {
       display: grid;
@@ -3014,16 +2956,7 @@
       min-width: 0;
     }
     .ops-tile-title { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .ops-chip {
-      width: 24px;
-      height: 24px;
-      border-radius: 7px;
-      display: grid;
-      place-items: center;
-      flex: 0 0 auto;
-      color: var(--ops-color);
-      background: color-mix(in srgb, var(--ops-color) 14%, transparent);
-    }
+    .ops-chip { width: 24px; height: 24px; border-radius: 7px; display: grid; place-items: center; flex: 0 0 auto; }
     .ops-chip svg { width: 14px; height: 14px; }
     .ops-dot { width: 7px; height: 7px; border-radius: 999px; flex: 0 0 auto; background: var(--ops-color); }
     .ops-tile-value {
