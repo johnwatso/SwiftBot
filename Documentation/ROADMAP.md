@@ -9,6 +9,10 @@
 
 ## Recent Engineering Log
 
+### 2026-12-15 — WebUI maintenance
+
+- Removed hidden dashboard artwork, consolidated editor choices, moved four controllers into view scripts and fixed duplicate reads, delayed alerts and retry handling. The [maintenance report](WebUI-Audit/MAINTENANCE-2026-12-15.md) records measurements, paired captures, Rewind verification and remaining work.
+
 ### 2026-12-15 — WebUI workflow audit
 
 - `5e49e24` addresses H01–H06 and M01–M04 with shared editor actions, distinct hub history, keyboard focus retention and dedicated Analytics and Rewind views. The [implementation report](WebUI-Audit/IMPLEMENTATION-2026-12-15.md) links the checks and 39 paired screenshots.

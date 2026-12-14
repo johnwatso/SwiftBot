@@ -153,6 +153,8 @@ The original reduced-motion test caught a focus loss while revisiting Rewind. A 
 
 The first full Xcode run passed. An intermediate run reported one failure in [RewindTests.testBackupExclusionChangesAreVisibleWithinOneActorTurn](../../Tests/SwiftBotTests/RewindTests.swift#L573). The last backup flag read true after being set to false. The complete rerun passed without changing that test or the native store. The same test passed 10 consecutive isolated iterations with `xcodebuild test-without-building`. The cause of the intermittent failure remains unconfirmed.
 
+Follow-up testing reproduced the backup flag issue. See the [maintenance report](MAINTENANCE-2026-12-15.md#native-backup-flag) for the fix, stress results and limitations.
+
 ### Limits
 
 Browser checks use emulated viewports and synthetic responses. They do not establish real-device or screen-reader compatibility, Discord delivery, server persistence or behaviour under live permissions. A lost response can leave a write outcome uncertain. The interface does not automatically resend such a request. The browser tests cover the named workflows and do not certify every modal or media transport in the app.
