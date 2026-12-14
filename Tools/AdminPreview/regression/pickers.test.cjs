@@ -54,4 +54,18 @@ for (const engine of [undefined, webkit]) test('Shared channel picker: Show more
     p.locator('#announcerEditorSave').click()
   ]);
   assert.deepEqual(upsert.postDataJSON().config.textChannels, ['announcements', added.replace(/^#/, '')]);
+  assert.equal(upsert.headers()['x-admin-csrf'], 'preview-csrf-token', 'Writes carry the session CSRF token');
+});
+
+// A refused write shows people words: the caller's fallback, or the server's own message, never the raw JSON body.
+for (const engine of [undefined, webkit]) test('Refused writes show a readable message ' + (engine ? 'WebKit' : 'Chrome'), async t => {
+  const { open } = await fixture(t, { engine });
+  const p = await open(1440);
+  await p.goto('/#sweep');
+  const scan = p.locator('#sweepScan');
+  await scan.waitFor();
+  p.writeStatus = 503;
+  await scan.click();
+  await p.waitForSelector('#message.error');
+  assert.equal(await p.innerText('#message'), 'Scan failed.');
 });

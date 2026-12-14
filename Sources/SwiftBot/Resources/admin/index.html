@@ -6319,24 +6319,10 @@
       await Promise.all([loadMediaLibrary(), loadMediaExportStatus(), loadMediaExportJobs()]);
     }
 
-    async function postJSON(path, payload) {
-      const response = await fetch(path, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Admin-CSRF': csrfToken || ''
-        },
-        body: JSON.stringify(payload || {})
-      });
-
-      if (!response.ok) {
-        const text = await response.text();
-        throw new Error(text || `Request failed: ${response.status}`);
-      }
-
-      const contentType = response.headers.get('content-type') || '';
-      if (contentType.includes('application/json')) return response.json();
-      return null;
+    // Mutations go through SwiftBotAPI with this session's CSRF token. A failure's message is the
+    // server's own explanation, or empty so the caller's fallback shows; requestErrorBody reads the code.
+    function postJSON(path, payload) {
+      return SwiftBotAPI.postJSON(path, payload || {}, { csrfToken, fallbackError: '' });
     }
 
     function createPlaybackSession(itemID) {
@@ -9947,7 +9933,7 @@
         wikiPreview.data = await postJSON('/api/wikibridge/source/preview', { source: sanitizeWikiSource(draft), query });
       } catch (error) {
         wikiPreview.data = null;
-        wikiPreview.error = /no_result/.test(error.message || '')
+        wikiPreview.error = requestErrorBody(error)?.error === 'no_result'
           ? `Nothing found for “${query}”. Try the exact page name.`
           : 'The wiki didn’t answer. Check the address, or the API path under Advanced.';
       }

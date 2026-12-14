@@ -21,7 +21,8 @@ const SwiftBotAPI = (() => {
 
   // `message` is written for people; `error` is a machine code (not_found, forbidden), kept on err.code.
   function buildError(response, payload, fallbackMessage) {
-    const msg = payload?.message || fallbackMessage || `Request failed (HTTP ${response.status})`;
+    // An explicit empty fallback leaves the message empty, so `error.message || 'Could not…'` still works.
+    const msg = payload?.message || (fallbackMessage ?? `Request failed (HTTP ${response.status})`);
     const err = new Error(msg);
     err.status = response.status;
     err.code = payload?.error || null;
@@ -90,9 +91,10 @@ const SwiftBotAPI = (() => {
   });
 })();
 
-// postJSON in index.html throws the response body as the error's message. These read the
-// server's JSON explanation back out of it.
+// The server's JSON answer to a failed request: SwiftBotAPI keeps it on error.payload; other
+// throwers may carry the raw body as the message.
 function requestErrorBody(error) {
+  if (error?.payload && typeof error.payload === 'object') return error.payload;
   try {
     const body = JSON.parse(error.message);
     return body && typeof body === 'object' ? body : null;
@@ -101,7 +103,7 @@ function requestErrorBody(error) {
   }
 }
 
-// The server's explanation from a failed postJSON, or a fallback.
+// The server's explanation from a failed request, or a fallback.
 function requestErrorText(error, fallback = 'That didn’t work.') {
   const body = requestErrorBody(error);
   return body?.message || body?.error || fallback;
