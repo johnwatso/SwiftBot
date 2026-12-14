@@ -103,7 +103,7 @@ A focused second pass on top of the remediated baseline (`b76749a`). Not a redes
 | `c54bcc3` | Drift guard: dropping members from a top-level selector list is a removal, not a new record (tested, including the cases it must still flag) | — |
 | `e2276f0` | Removed 23 more unused classes (33 rules, 5 lists narrowed) and the unread `--bg-grid-dot` token | none (120/120 identical) |
 | `c1a0bbf` | Overview status line and attention icons use `--ops-ink` (`--status-*`) while fills keep `--ops-color`; Wiki preview error and message bar text use `--status-failed` | Overview in Light: darker amber and red text and icons; Dark imperceptible |
-| (this commit) | Failed commands read red: new shared `.ub-item.is-failed` row state in `design-system.css` (title in `--status-failed`), used by Activity for failed commands, shown in the gallery and pinned by a browser test; the dead-screen `.event-item.error .event-title` rule raised to the specificity that applies | Activity: a failed command's title is red in Light and Dark; other errors keep their Error label only |
+| `0b3c12a` | Failed commands read red: new shared `.ub-item.is-failed` row state in `design-system.css` (title in `--status-failed`), used by Activity for failed commands, shown in the gallery and pinned by a browser test; the dead-screen `.event-item.error .event-title` rule raised to the specificity that applies | Activity: a failed command's title is red in Light and Dark; other errors keep their Error label only |
 
 ### Source metrics
 
