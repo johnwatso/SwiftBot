@@ -9,6 +9,10 @@
 
 ## Recent Engineering Log
 
+### 2026-12-15 — Voice startup and Rewind backup exclusion
+
+- `ca3728d6` configures the text watcher before the first message. `8410fe33` replaces timed backup retries with a synchronous directory marker and fresh Foundation verification. See [failure reproduction and repeat tests](WebUI-Audit/SURFACES-2026-12-15.md#native-follow-up).
+
 ### 2026-12-15 — Overview, authentication and member WebUI
 
 - Moved the three controllers out of the shell. Fixed weekly activity recovery, refused sign-out, passkey removal confirmation, launcher focus and stale member reads. See the [browser verification and paired screenshots](WebUI-Audit/SURFACES-2026-12-15.md).

@@ -1,6 +1,6 @@
 # WebUI audit remediation checklist
 
-[Overview, authentication and member follow-up](SURFACES-2026-12-15.md) covers H4, H6, M2, M4 and M7, with the controller changes, browser evidence and limits. It supersedes the earlier notes on inline ownership and sign-in behaviour. The report includes 36 before-and-after comparisons. The final runs passed 126 browser, 14 Node and 1,045 Xcode tests. Earlier intermittent voice and backup test failures remain open.
+[Overview, authentication and member follow-up](SURFACES-2026-12-15.md) covers H4, H6, M2, M4 and M7, with the controller changes, browser evidence and limits. It supersedes the earlier notes on inline ownership and sign-in behaviour. The report includes 36 before-and-after comparisons. The final runs passed 126 browser, 14 Node and 1,045 Xcode tests. The [native follow-up](SURFACES-2026-12-15.md#native-follow-up) covers the voice startup and Rewind backup fixes, with 90 voice and 300 backup test executions.
 
 [Shell and feature ownership](SHELL-2026-12-15.md) records the six verified batches, tests, remaining risks and paired screenshots for H2, H6, M11 and the follow-up audit’s M01, M02 and M04. The final suite passed all 106 browser, 14 Node and 1,045 Xcode tests. The report includes 42 before-and-after comparisons.
 

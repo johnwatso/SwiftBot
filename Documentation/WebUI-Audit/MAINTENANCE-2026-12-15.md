@@ -67,6 +67,8 @@ The comparison flagged 40 changed PNGs. Seventeen had no RGB channel change abov
 
 ## Native backup flag
 
+**Superseded.** The [native follow-up](SURFACES-2026-12-15.md#native-follow-up) replaced the timing workaround described below after a later readback failed.
+
 The backup exclusion flag in [RewindStore.swift](../../Sources/SwiftBot/Services/RewindStore.swift) sometimes read back incorrectly during rapid changes. A temporary-directory probe saw 238 mismatches in 8,000 writes with no thrown errors. Reading through a fresh URL alone still reproduced the discrepancy. The exact macOS cause remains unconfirmed.
 
 `b3248ff` began verifying writes and added two [Rewind tests](../../Tests/SwiftBotTests/RewindTests.swift). During a full run, the first retry limit was exhausted once. A longer retry window passed the suite but a separate stress test caught two reversions after an apparent success. `0a00582` requires two matching uncached reads separated in time. An error or exhausted retry budget produces a log entry and returns `false`.
