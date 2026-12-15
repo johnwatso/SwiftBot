@@ -12,7 +12,7 @@ test('visual review', async t => {
     expressions: '.expr-row', welcome: '#welcomeView .ub-item', events: '#eventsView .ub-item', moderation: '#moderationView .ub-item',
     automations: '#automationsRules .ub-item-main', activity: '#activityView .ub-group-head',
     patchy: '#patchyView .ub-item', swiftmesh: '#swiftmeshView .ub-group-head',
-    recordings: '#recordingsView .section-mini-title', components: '#specimens',
+    recordings: '#recordingsView [data-media-id]', components: '#specimens',
     overview: '.weekly-metric, .weekly-steady', analytics: '#analyticsBody .an-chart-card',
     settings: '#settingsPanels .ub-row', userprefs: '#userPrefsPanels .ub-row',
     sweep: '#sweepView .ub-item', wikibridge: '#wikibridgeView .ub-item', gametracker: '#gametrackerView .ub-item',
@@ -100,6 +100,53 @@ test('visual review', async t => {
     await page.waitForSelector('.action-popover:popover-open');
     await page.setViewportSize(viewport);
     await capture('menu-resize');
+
+    // Compare a filtered list, editor switches and the session-expiry destination.
+    await page.goto('about:blank');
+    await page.goto('/#commands', { waitUntil: 'networkidle' });
+    await page.fill('#commandsSearch', 'music');
+    await capture('commands-search');
+    await page.locator('.music-watch-link:visible').first().click();
+    await page.waitForSelector('#musicPreview > :not(.placeholder)');
+    await capture('music-watch');
+    await page.keyboard.press('Escape');
+    await page.goto('/#automations');
+    await page.waitForSelector('#automationsRules .ub-item-main');
+    await page.evaluate(() => offerAnnouncerFollowUps({
+      trigger: { kind: 'userJoinedVoice' }, steps: [{ kind: 'sendMessage' }]
+    }, 'rules'));
+    await page.waitForSelector('#followUpSweep');
+    await capture('follow-up');
+    await page.keyboard.press('Escape');
+    await page.route('**/api/check/expired', r => r.fulfill({ status: 401, json: { error: 'unauthorized' } }), { times: 1 });
+    await page.evaluate(() => SwiftBotAPI.getJSON('/api/check/expired').catch(() => {}));
+    await page.waitForSelector('#authNotice:has-text("Your session ended")');
+    await capture('expired');
+
+    await page.goto('about:blank');
+    await page.goto('/#recordings');
+    await page.locator('[data-media-id]').first().waitFor();
+    await page.route('**/api/media?*', r => r.fulfill({ status: 503, json: {} }), { times: 1 });
+    await page.selectOption('#mediaDateFilter', '7d');
+    await page.waitForSelector('#mediaControlsReadNotice[role=alert]');
+    await capture('library-error');
+
+    // Enable Check Now on the local fixture. All mutations stay intercepted.
+    await page.goto('about:blank');
+    await page.route('**/api/gametracker', async r => {
+      if (r.request().method() !== 'GET') return r.fallback();
+      const data = await (await r.fetch()).json();
+      await r.fulfill({ json: { ...data, isPollingRuntime: true } });
+    }, { times: 1 });
+    await page.goto('/#gametracker');
+    page.writeStatus = 503;
+    await page.click('#gametrackerCheckNow:enabled');
+    await page.waitForSelector('#message.error');
+    await page.locator('.gt-player-enabled').first().press('Space');
+    await page.waitForSelector('#saveStatusPill.is-visible[data-state=error]');
+    await page.evaluate(() => document.activeElement.blur());
+    await capture('game-refusal');
+    page.writeStatus = 0;
 
     // A signed-in server member sees the member home, not the admin shell.
     await page.goto('/auth/discord/login?as=member');
