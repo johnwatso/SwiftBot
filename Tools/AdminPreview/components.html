@@ -372,8 +372,8 @@
   document.querySelector('#openEditor').onclick = () => {
     showModal(
       'Edit command',
-      '<div class="automation-editor-row"><label for="sampleName">Command name</label><input id="sampleName" class="field-input" value="Welcome"></div>' +
-      '<div class="automation-editor-row"><label for="sampleTarget">Target server</label><select id="sampleTarget" class="field-select"><option>Preview server</option><option>Studio</option></select></div>',
+      editorRow('Command name', '<input id="sampleName" class="field-input" value="Welcome">', 'sampleName') +
+      editorRow('Target server', '<select id="sampleTarget" class="field-select"><option>Preview server</option><option>Studio</option></select>', 'sampleTarget'),
       '<button class="mini-btn is-destructive" id="sampleDelete">Delete</button><button class="secondary-action" data-action="hideModal">Cancel</button><button class="primary-action" id="sampleSave">Save changes</button>'
     );
     let first = true;

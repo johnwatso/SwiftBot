@@ -1,6 +1,22 @@
 // Shared modal & confirmation dialog component with Tab focus trapping,
 // Escape dismissal, and focus restoration.
 
+    // Editor labels and bodies are trusted templates. Escape dynamic values at the call site.
+    function editorRow(label, html, forID = '') {
+      return `<div class="automation-editor-row"><label${forID ? ` for="${forID}"` : ''}>${label}</label><div>${html}</div></div>`;
+    }
+
+    function editorSection(icon, title, body) {
+      return `<div class="automation-editor-section"><h3><i class="lucide" data-lucide="${icon}"></i> ${title}</h3>${body}</div>`;
+    }
+
+    function editorToggle(id, checked, title, description, { disabled = false, indented = false } = {}) {
+      return `<label class="ac-toggle${indented ? ' ac-toggle-indented' : ''}">
+        <input id="${id}" type="checkbox" ${checked ? 'checked' : ''} ${disabled ? 'disabled' : ''}>
+        <span class="ac-toggle-text"><span class="ac-toggle-title">${title}</span>${description ? `<span class="ac-toggle-desc">${description}</span>` : ''}</span>
+      </label>`;
+    }
+
     let modalDismissHandler = null;
 
     // Where focus returns when the dialog closes.

@@ -1531,116 +1531,118 @@
       const selected = items.find(item => item.id === selectedMediaItemID) || (mediaViewMode === 'player' && mediaWatchItem?.id === selectedMediaItemID ? mediaWatchItem : null) || items[0] || null;
       if (selected && selectedMediaItemID !== selected.id) selectedMediaItemID = selected.id;
 
-      // Player: the video, its details, and more recordings to jump to.
-      // Clip editing and exports are archived in Archive/WebUI.
-      if (mediaViewMode === 'player') {
-        header.innerHTML = `
-          <div class="media-watch-header"><div class="media-player-title">
-            <button id="mediaBackToLibrary" class="secondary-action" type="button"><i class="lucide" data-lucide="chevron-left"></i> Library</button>
-            <h1 class="section-mini-title" tabindex="-1">${escapeHTML(selected ? (selected.gameName || 'Recording') : 'Recordings')}</h1>
-            ${selected ? `<span class="media-subtle">${escapeHTML(relativeTime(selected.modifiedAt))}</span>` : ''}
-          </div></div>
-        `;
-        mediaWatchItem = selected;
-        panels.innerHTML = `
-          <div class="media-player">
-            <div class="media-watch-main">
-              ${selected ? `
-                <div class="media-stage">
-                  <video id="mediaPlayer" controls playsinline preload="metadata" tabindex="0" aria-label="${escapeHTML(recordingLabel(selected))}"></video>
-                  <button class="media-watch-play" type="button" aria-label="Play recording"><i class="lucide" data-lucide="play"></i></button>
-                  ${recordingPlayerControlsHTML()}
-                </div>
-                ${clipDetailsHTML(selected, { forWatch: true })}
-                ${recordingCommentsHTML()}
-              ` : '<div class="placeholder">Select a recording from the library to play it.</div>'}
-            </div>
-            <aside class="media-suggestions" aria-label="Suggested recordings">
-              <div class="media-suggestions-head"><h2>More recordings</h2><button class="tertiary-action" type="button" data-media-view-all>View all <i class="lucide" data-lucide="chevron-right" aria-hidden="true"></i></button></div>
-              <label class="search-field media-watch-search"><i class="lucide" data-lucide="search"></i><input type="search" id="mediaSuggestionSearch" placeholder="Search recordings…" aria-label="Search recordings" value="${escapeHTML(mediaSuggestionSearch)}" maxlength="200"></label>
-              <div class="media-suggestions-list"></div>
-            </aside>
+      if (mediaViewMode === 'player') return renderRecordingPlayer(header, panels, selected);
+      renderRecordingLibrary(header, panels, controls, items, sources);
+    }
+
+    function renderRecordingPlayer(header, panels, selected) {
+      header.innerHTML = `
+        <div class="media-watch-header"><div class="media-player-title">
+          <button id="mediaBackToLibrary" class="secondary-action" type="button"><i class="lucide" data-lucide="chevron-left"></i> Library</button>
+          <h1 class="section-mini-title" tabindex="-1">${escapeHTML(selected ? (selected.gameName || 'Recording') : 'Recordings')}</h1>
+          ${selected ? `<span class="media-subtle">${escapeHTML(relativeTime(selected.modifiedAt))}</span>` : ''}
+        </div></div>
+      `;
+      mediaWatchItem = selected;
+      panels.innerHTML = `
+        <div class="media-player">
+          <div class="media-watch-main">
+            ${selected ? `
+              <div class="media-stage">
+                <video id="mediaPlayer" controls playsinline preload="metadata" tabindex="0" aria-label="${escapeHTML(recordingLabel(selected))}"></video>
+                <button class="media-watch-play" type="button" aria-label="Play recording"><i class="lucide" data-lucide="play"></i></button>
+                ${recordingPlayerControlsHTML()}
+              </div>
+              ${clipDetailsHTML(selected, { forWatch: true })}
+              ${recordingCommentsHTML()}
+            ` : '<div class="placeholder">Select a recording from the library to play it.</div>'}
           </div>
-        `;
+          <aside class="media-suggestions" aria-label="Suggested recordings">
+            <div class="media-suggestions-head"><h2>More recordings</h2><button class="tertiary-action" type="button" data-media-view-all>View all <i class="lucide" data-lucide="chevron-right" aria-hidden="true"></i></button></div>
+            <label class="search-field media-watch-search"><i class="lucide" data-lucide="search"></i><input type="search" id="mediaSuggestionSearch" placeholder="Search recordings…" aria-label="Search recordings" value="${escapeHTML(mediaSuggestionSearch)}" maxlength="200"></label>
+            <div class="media-suggestions-list"></div>
+          </aside>
+        </div>
+      `;
 
-        panels.querySelector('#mediaSuggestionSearch')?.addEventListener('input', event => {
-          mediaSuggestionSearch = event.target.value;
-          mediaSuggestionRequest?.abort();
-          clearTimeout(mediaSuggestionSearchTimer);
-          if (selected) mediaSuggestionSearchTimer = setTimeout(() => loadRecordingSuggestions(mediaWatchItem), 250);
-        });
+      panels.querySelector('#mediaSuggestionSearch')?.addEventListener('input', event => {
+        mediaSuggestionSearch = event.target.value;
+        mediaSuggestionRequest?.abort();
+        clearTimeout(mediaSuggestionSearchTimer);
+        if (selected) mediaSuggestionSearchTimer = setTimeout(() => loadRecordingSuggestions(mediaWatchItem), 250);
+      });
 
-        panels.querySelector('[data-media-view-all]')?.addEventListener('click', async () => {
-          flushActiveMediaPlayback(panels.querySelector('#mediaPlayer'), 'progress');
+      panels.querySelector('[data-media-view-all]')?.addEventListener('click', async () => {
+        flushActiveMediaPlayback(panels.querySelector('#mediaPlayer'), 'progress');
+        mediaViewMode = 'library';
+        mediaFilterState = defaultMediaFilters();
+        renderRecordingsView();
+        document.querySelector('#appShell .content')?.scrollTo({ top: 0 });
+        await refreshMediaLibrary();
+      });
+      header.querySelector('#mediaBackToLibrary')?.addEventListener('click', () => {
+        flushActiveMediaPlayback(panels.querySelector('video'), 'progress');
+        mediaViewMode = 'library';
+        renderRecordingsView();
+      });
+
+      const primaryVideo = panels.querySelector('video');
+      if (primaryVideo && selected) {
+        primaryVideo.dataset.itemID = selected.id;
+        const playButton = panels.querySelector('.media-watch-play');
+        const updatePlayButton = () => playButton.classList.toggle('hidden', !primaryVideo.paused || primaryVideo.ended || !!primaryVideo.error);
+        playButton.addEventListener('click', () => primaryVideo.play().catch(() => setMessage('This recording isn’t ready to play yet. Try again shortly.', 'error')));
+        ['play', 'pause', 'ended', 'error', 'loadedmetadata', 'emptied'].forEach(event => primaryVideo.addEventListener(event, updatePlayButton));
+        bindRecordingPlayerControls(primaryVideo, selected);
+        bindRecordingWatchActions(panels, selected);
+        bindRecordingComments(panels, selected);
+        loadRecordingSuggestions(selected);
+        attachRecordingPlayer(primaryVideo, selected);
+        bindClipDetails(panels.querySelector('.clip-details'), primaryVideo, selected, async (game) => {
+          flushActiveMediaPlayback(primaryVideo, 'progress');
           mediaViewMode = 'library';
-          mediaFilterState = defaultMediaFilters();
+          mediaLibraryLayout = 'games';
           renderRecordingsView();
-          document.querySelector('#appShell .content')?.scrollTo({ top: 0 });
-          await refreshMediaLibrary();
-        });
-        header.querySelector('#mediaBackToLibrary')?.addEventListener('click', () => {
-          flushActiveMediaPlayback(panels.querySelector('video'), 'progress');
-          mediaViewMode = 'library';
-          renderRecordingsView();
+          await refreshMediaLibrary({ game, page: 1 }, { scroll: true });
         });
 
-        const primaryVideo = panels.querySelector('video');
-        if (primaryVideo && selected) {
-          primaryVideo.dataset.itemID = selected.id;
-          const playButton = panels.querySelector('.media-watch-play');
-          const updatePlayButton = () => playButton.classList.toggle('hidden', !primaryVideo.paused || primaryVideo.ended || !!primaryVideo.error);
-          playButton.addEventListener('click', () => primaryVideo.play().catch(() => setMessage('This recording isn’t ready to play yet. Try again shortly.', 'error')));
-          ['play', 'pause', 'ended', 'error', 'loadedmetadata', 'emptied'].forEach(event => primaryVideo.addEventListener(event, updatePlayButton));
-          bindRecordingPlayerControls(primaryVideo, selected);
-          bindRecordingWatchActions(panels, selected);
-          bindRecordingComments(panels, selected);
-          loadRecordingSuggestions(selected);
-          attachRecordingPlayer(primaryVideo, selected);
-          bindClipDetails(panels.querySelector('.clip-details'), primaryVideo, selected, async (game) => {
-            flushActiveMediaPlayback(primaryVideo, 'progress');
-            mediaViewMode = 'library';
-            mediaLibraryLayout = 'games';
-            renderRecordingsView();
-            await refreshMediaLibrary({ game, page: 1 }, { scroll: true });
+        // Watch progress, for the "watched" stats.
+        activeMediaPlayback.sessionID = createPlaybackSession(selected.id);
+        activeMediaPlayback.itemID = selected.id;
+        activeMediaPlayback.started = false;
+        activeMediaPlayback.completed = false;
+        activeMediaPlayback.lastSentSeconds = 0;
+        primaryVideo.addEventListener('play', () => {
+          if (activeMediaPlayback.started) return;
+          activeMediaPlayback.started = true;
+          sendMediaPlaybackEvent({
+            sessionID: activeMediaPlayback.sessionID,
+            itemID: activeMediaPlayback.itemID,
+            event: 'started',
+            watchedSeconds: Math.max(0, Math.floor(recordingPlaybackPosition(primaryVideo)))
           });
-
-          // Watch progress, for the "watched" stats.
-          activeMediaPlayback.sessionID = createPlaybackSession(selected.id);
-          activeMediaPlayback.itemID = selected.id;
-          activeMediaPlayback.started = false;
-          activeMediaPlayback.completed = false;
-          activeMediaPlayback.lastSentSeconds = 0;
-          primaryVideo.addEventListener('play', () => {
-            if (activeMediaPlayback.started) return;
-            activeMediaPlayback.started = true;
-            sendMediaPlaybackEvent({
-              sessionID: activeMediaPlayback.sessionID,
-              itemID: activeMediaPlayback.itemID,
-              event: 'started',
-              watchedSeconds: Math.max(0, Math.floor(recordingPlaybackPosition(primaryVideo)))
-            });
-          });
-          primaryVideo.addEventListener('timeupdate', () => {
-            const watchedSeconds = Math.max(0, Math.floor(recordingPlaybackPosition(primaryVideo)));
-            if (watchedSeconds - activeMediaPlayback.lastSentSeconds >= 15) flushActiveMediaPlayback(primaryVideo, 'progress');
-          });
-          primaryVideo.addEventListener('pause', () => flushActiveMediaPlayback(primaryVideo, 'progress'));
-          primaryVideo.addEventListener('ended', () => {
-            if (activeMediaPlayback.completed) return;
-            activeMediaPlayback.completed = true;
-            flushActiveMediaPlayback(primaryVideo, 'completed');
-          });
-        }
-        refreshIcons();
-        return;
+        });
+        primaryVideo.addEventListener('timeupdate', () => {
+          const watchedSeconds = Math.max(0, Math.floor(recordingPlaybackPosition(primaryVideo)));
+          if (watchedSeconds - activeMediaPlayback.lastSentSeconds >= 15) flushActiveMediaPlayback(primaryVideo, 'progress');
+        });
+        primaryVideo.addEventListener('pause', () => flushActiveMediaPlayback(primaryVideo, 'progress'));
+        primaryVideo.addEventListener('ended', () => {
+          if (activeMediaPlayback.completed) return;
+          activeMediaPlayback.completed = true;
+          flushActiveMediaPlayback(primaryVideo, 'completed');
+        });
       }
+      refreshIcons();
+    }
 
+    function renderRecordingLibrary(header, panels, controls, items, sources) {
       const sourceOptions = [`<option value="">All sources</option>`].concat(
         sources.map(source => `<option value="${escapeHTML(source.id)}" ${mediaFilterState.source === source.id ? 'selected' : ''}>${escapeHTML(source.nodeName)} · ${escapeHTML(source.sourceName)}</option>`)
       ).join('');
       const games = mediaLibraryData.games || [];
       const gameOptions = [`<option value="">All games</option>`].concat(
-        games.map(game => `<option value="${game}" ${mediaFilterState.game === game ? 'selected' : ''}>${game}</option>`)
+        games.map(game => `<option value="${escapeHTML(game)}" ${mediaFilterState.game === game ? 'selected' : ''}>${escapeHTML(game)}</option>`)
       ).join('');
       const peopleMap = new Map();
       (dashboardConfig?.userTimezones?.members || []).forEach(m => { if (m?.id) peopleMap.set(m.id, m.name || m.id); });
@@ -1827,6 +1829,12 @@
       `;
       }
 
+      bindRecordingLibrary(panels, controls, items, sources, peopleMembers);
+      refreshIcons();
+    }
+
+    function bindRecordingLibrary(panels, controls, items, sources, peopleMembers) {
+      const { page = 1, totalPages = 1 } = mediaLibraryData;
       const openGame = game => refreshMediaLibrary({ game, page: 1 }, { scroll: true });
       panels.querySelectorAll('[data-game-open]').forEach(btn => btn.addEventListener('click', () => openGame(btn.dataset.gameOpen)));
       panels.querySelector('#mediaBackToGames')?.addEventListener('click', () => openGame(''));
@@ -1901,5 +1909,4 @@
       panels.querySelector('#mediaNextPage')?.addEventListener('click', () => {
         if (page < totalPages) return refreshMediaLibrary({ page: page + 1 });
       });
-      refreshIcons();
     }

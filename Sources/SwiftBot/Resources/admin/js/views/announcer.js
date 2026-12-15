@@ -344,13 +344,6 @@
       const root = document.getElementById('announcerEditorBody');
       if (!root) return;
 
-      // Re-render in place when a choice changes what other fields are shown,
-      // matching how the native sheet reveals and swaps rows.
-      const rerender = () => {
-        readAnnouncerEditorInto(config);
-        renderAnnouncerEditor(config);
-      };
-
       const allVoiceChannels = [];
       Object.entries(announcerData.voiceChannelsByServer).forEach(([serverId, channels]) => {
         const serverName = announcerData.servers.find(s => s.id === serverId)?.name || 'Server';
@@ -365,25 +358,8 @@
         ? escapeHTML(config.voiceChannelName)
         : 'this channel';
 
-      const row = (label, html) => `<div class="automation-editor-row"><label>${label}</label><div>${html}</div></div>`;
-
-      // Checkbox + title + explanation, mirroring the native sheet's toggle rows.
-      const toggle = (id, key, title, description, indented) => `
-        <label class="ac-toggle${indented ? ' ac-toggle-indented' : ''}">
-          <input id="${id}" type="checkbox" ${config[key] ? 'checked' : ''}>
-          <span class="ac-toggle-text">
-            <span class="ac-toggle-title">${title}</span>
-            ${description ? `<span class="ac-toggle-desc">${description}</span>` : ''}
-          </span>
-        </label>
-      `;
-
-      const section = (icon, title, body) => `
-        <div class="automation-editor-section">
-          <h3><i class="lucide" data-lucide="${icon}"></i> ${title}</h3>
-          ${body}
-        </div>
-      `;
+      const toggle = (id, key, title, description, indented) =>
+        editorToggle(id, config[key], title, description, { indented });
 
       const select = (id, options, selected) => `
         <select id="${id}" class="field-select" aria-label="${({ acPreferredVoice: 'Reading voice', acConnectionMinutes: 'Duration', acConnectionMode: 'Connection mode', acEmptyGrace: 'Empty-channel grace' })[id]}">
@@ -424,32 +400,32 @@
 
       const voiceChannelBody = allVoiceChannels.length === 0
         ? '<div class="ac-note">No voice channels found. Connect the bot to Discord first.</div>'
-        : row('Voice Channel', `
+        : editorRow('Voice Channel', `
             <select id="acVoiceChannel" class="field-select" data-channel-picker>
               <option value="">— Pick a voice channel —</option>
               ${allVoiceChannels.map(vc => `<option value="${escapeHTML(vc.id)}" data-channel-name="${escapeHTML(vc.name)}" ${vc.id === config.voiceChannelID ? 'selected' : ''}>${escapeHTML(vc.label)}</option>`).join('')}
             </select>
           `) +
-          row('Reading Voice', select(
+          editorRow('Reading Voice', select(
             'acPreferredVoice',
             [{ value: '', label: 'Auto (best English voice)' }].concat(readingVoiceOptions),
             config.preferredVoiceIdentifier
           )) +
           '<div class="ac-note">Falls back to the global announcement voice when set to Auto.</div>';
 
-      const voiceChannelSection = section('volume-2', 'Voice Channel', voiceChannelBody);
+      const voiceChannelSection = editorSection('volume-2', 'Voice Channel', voiceChannelBody);
 
       // MARK: Connection
 
       const durationRow = config.connectionMode === 'fixed'
-        ? row('Duration', select('acConnectionMinutes', ANNOUNCER_CONNECTION_MINUTES.map(m => ({ value: m, label: announcerMinutesLabel(m) })), config.connectionMinutes))
-        : row('Empty-channel grace', select('acEmptyGrace', ANNOUNCER_GRACE_SECONDS.map(s => ({ value: s, label: `${s} sec` })), config.emptyChannelGraceSeconds));
+        ? editorRow('Duration', select('acConnectionMinutes', ANNOUNCER_CONNECTION_MINUTES.map(m => ({ value: m, label: announcerMinutesLabel(m) })), config.connectionMinutes))
+        : editorRow('Empty-channel grace', select('acEmptyGrace', ANNOUNCER_GRACE_SECONDS.map(s => ({ value: s, label: `${s} sec` })), config.emptyChannelGraceSeconds));
 
       const durationNote = config.connectionMode === 'fixed'
         ? `SwiftBot leaves after ${config.connectionMinutes} minutes of reading, even if users are still present.`
         : `SwiftBot pauses reads as soon as the room is empty, then leaves if nobody returns within ${config.emptyChannelGraceSeconds} seconds.`;
 
-      const connectionSection = section('zap', 'Connection',
+      const connectionSection = editorSection('zap', 'Connection',
         toggle('acAutoJoin', 'autoJoin', 'Auto-join when someone enters',
           `SwiftBot joins ${channelLabel} automatically whenever a member enters.`) +
         toggle('acIntroduceOnManualJoin', 'introduceOnManualJoin', 'Introduce on /announce join',
@@ -461,7 +437,7 @@
               'SwiftBot says &ldquo;I&rsquo;ll read notifications during the stream.&rdquo; when it joins for a stream.', true)
           : '') +
         '<div class="ac-divider"></div>' +
-        row('Stay connected', select('acConnectionMode', [
+        editorRow('Stay connected', select('acConnectionMode', [
           { value: 'fixed', label: 'Fixed time' },
           { value: 'untilEmpty', label: 'Until last person leaves' }
         ], config.connectionMode)) +
@@ -471,7 +447,7 @@
 
       // MARK: Reads From
 
-      const readsFromSection = section('message-square', 'Reads From',
+      const readsFromSection = editorSection('message-square', 'Reads From',
         toggle('acReadVoiceChat', 'readVoiceChannelChat', 'Read voice channel chat',
           "Reads the voice channel's built-in text chat — the chat viewers see beside a Go Live stream.") +
         toggle('acIgnoreWebhooks', 'ignoreWebhooks', 'Only read server members',
@@ -484,7 +460,7 @@
       // MARK: Behaviour
 
       const chip = (id, key, title) => `<label class="patchy-role-chip ac-behaviour-chip"><input id="${id}" type="checkbox" ${config[key] ? 'checked' : ''}><span>${title}</span></label>`;
-      const behaviourSection = section('sliders-horizontal', 'Behaviour',
+      const behaviourSection = editorSection('sliders-horizontal', 'Behaviour',
         '<div class="ac-behaviour-grid">' +
         chip('acSummariseLong', 'summariseLong', 'Shorten long messages') +
         chip('acIgnoreLinks', 'ignoreLinks', 'Ignore links') +
@@ -506,6 +482,17 @@
           <span class="ac-toggle-text"><span class="ac-toggle-title">Announcer is on</span><span class="ac-toggle-desc">Turn off to keep these settings without SwiftBot joining or reading.</span></span>
         </label>`;
       root.innerHTML = identitySection + voiceChannelSection + connectionSection + readsFromSection + behaviourSection + enabledRow;
+
+      bindAnnouncerEditor(root, config);
+    }
+
+    function bindAnnouncerEditor(root, config) {
+      // Re-render in place when a choice changes what other fields are shown,
+      // matching how the native sheet reveals and swaps rows.
+      const rerender = () => {
+        readAnnouncerEditorInto(config);
+        renderAnnouncerEditor(config);
+      };
 
       // Icon and colour choices update the hidden fields and the preview in
       // place, so typing in the name isn't lost to a re-render.

@@ -192,7 +192,8 @@
       const data = gameTrackerData;
       const readOnly = !!data.isFailoverManagedNode;
 
-      checkButton.disabled = !!data.checkInProgress || !data.isPollingRuntime;
+      const cannotCheck = () => !!gameTrackerData?.checkInProgress || !gameTrackerData?.isPollingRuntime;
+      checkButton.disabled = cannotCheck();
       checkButton.onclick = async () => {
         checkButton.disabled = true;
         try {
@@ -201,6 +202,8 @@
         } catch (e) {
           console.error(e);
           setMessage('Game Tracker check failed.', 'error');
+        } finally {
+          checkButton.disabled = cannotCheck();
         }
       };
       addButton.disabled = readOnly;
@@ -260,7 +263,33 @@
         }));
       }
 
-      // Players
+      renderGameTrackerPlayers(playersList, data, readOnly);
+      renderGameTrackerConnections(data, readOnly);
+
+      renderGameTrackerAutomation(automation, data, readOnly);
+      renderGameTrackerStyle(data, readOnly);
+
+      // Recent activity
+      const history = (data.history || []).slice(0, 10);
+      historyList.innerHTML = `
+        <section class="ub-group">
+          <div class="ub-group-head"><h2>Recent activity</h2></div>
+          ${history.length ? `<div class="ub-list glass">${history.map(entry => `
+            <div class="ub-item gt-history">
+              <span class="ub-item-icon" style="--brand:var(--status-${({ healthy: 'healthy', info: 'info', critical: 'failed' })[GAME_TRACKER_HISTORY_TONES[entry.kind]] || 'neutral'});"><i class="lucide" data-lucide="${GAME_TRACKER_HISTORY_ICONS[entry.kind] || 'circle'}"></i></span>
+              <span class="ub-item-text">
+                <span class="ub-item-title">${escapeHTML(entry.title)}</span>
+                <span class="ub-item-sub">${escapeHTML(entry.detail)}</span>
+              </span>
+              <span class="ub-item-time-only">${timeAgoHTML(entry.timestamp)}</span>
+            </div>`).join('')}</div>`
+          : '<div class="placeholder">Checks and Discord announcements will appear here.</div>'}
+        </section>`;
+
+      refreshIcons();
+    }
+
+    function renderGameTrackerPlayers(playersList, data, readOnly) {
       const players = data.players || [];
       if (!players.length) {
         playersList.innerHTML = `
@@ -325,15 +354,17 @@
         playersList.querySelectorAll('[data-player-id]').forEach(row => {
           const id = row.dataset.playerId;
           row.querySelector('[data-player-edit]')?.addEventListener('click', () => openGameTrackerPlayerEditor(id));
-          row.querySelector('.gt-player-enabled')?.addEventListener('change', (e) =>
-            postGameTrackerUpdate({ action: 'setPlayerEnabled', playerID: id, enabled: e.target.checked })
-              .catch(error => setMessage(error.message || 'Could not update player.', 'error')));
+          row.querySelector('.gt-player-enabled')?.addEventListener('change', e => {
+            const input = e.currentTarget;
+            saveSwitch(input, () => postJSON('/api/gametracker/update', {
+              action: 'setPlayerEnabled', playerID: id, enabled: input.checked
+            }), loadGameTracker);
+          });
         });
       }
+    }
 
-      renderGameTrackerConnections(data, readOnly);
-
-      // Automation
+    function renderGameTrackerAutomation(automation, data, readOnly) {
       const hourOptions = Array.from({ length: 24 }, (_, h) => `<option value="${h}" ${h === data.checkHour ? 'selected' : ''}>${gameTrackerHourLabel(h)}</option>`).join('');
       const linked = data.linkedPlayerCount || 0;
       const off = readOnly ? 'disabled' : '';
@@ -418,8 +449,11 @@
         </section>`;
       const saveSettings = (patch) => postGameTrackerUpdate({ action: 'updateSettings', ...patch })
         .catch(error => setMessage(error.message || 'Could not save Game Tracker settings.', 'error'));
-      automation.querySelector('#gtDaily')?.addEventListener('change', e => saveSettings({ dailyCheckEnabled: e.target.checked }));
-      automation.querySelector('#gtSessions')?.addEventListener('change', e => saveSettings({ sessionTrackingEnabled: e.target.checked }));
+      const saveToggle = (input, patch) => saveSwitch(input,
+        () => postJSON('/api/gametracker/update', { action: 'updateSettings', ...patch }), loadGameTracker);
+      for (const [id, key] of [['gtDaily', 'dailyCheckEnabled'], ['gtSessions', 'sessionTrackingEnabled'], ['gtClubLeaderboard', 'clubSyncIncludeLeaderboard']]) {
+        automation.querySelector('#' + id)?.addEventListener('change', e => saveToggle(e.target, { [key]: e.target.checked }));
+      }
       automation.querySelector('#gtHour')?.addEventListener('change', e => saveSettings({ checkHour: Number(e.target.value) }));
       automation.querySelector('#gtRecapChannel')?.addEventListener('change', e => saveSettings({ clubRecapChannelID: e.target.value }));
       automation.querySelector('#gtRecapDay')?.addEventListener('change', e => saveSettings({ clubRecapWeekday: Number(e.target.value) }));
@@ -430,16 +464,17 @@
           setMessage('Choose a channel for the recap first.', 'error');
           return;
         }
-        saveSettings({ clubRecapEnabled: e.target.checked, clubRecapChannelID: channel });
+        saveToggle(e.target, { clubRecapEnabled: e.target.checked, clubRecapChannelID: channel });
       });
       automation.querySelector('#gtRecapNow')?.addEventListener('click', (e) => {
-        e.currentTarget.disabled = true;
+        const button = e.currentTarget;
+        button.disabled = true;
         postGameTrackerUpdate({ action: 'postClubRecap' })
           .then(() => setMessage('Posting the club recap…', 'success'))
-          .catch(error => setMessage(error.message || 'Could not post the club recap.', 'error'));
+          .catch(error => setMessage(error.message || 'Could not post the club recap.', 'error'))
+          .finally(() => { if (button.isConnected) button.disabled = false; });
       });
       automation.querySelector('#gtClubChannel')?.addEventListener('change', e => saveSettings({ clubSyncChannelID: e.target.value }));
-      automation.querySelector('#gtClubLeaderboard')?.addEventListener('change', e => saveSettings({ clubSyncIncludeLeaderboard: e.target.checked }));
       automation.querySelector('#gtClubSync')?.addEventListener('change', e => {
         const channel = automation.querySelector('#gtClubChannel')?.value || '';
         if (e.target.checked && !channel) {
@@ -447,29 +482,8 @@
           setMessage('Choose a channel for new club members first.', 'error');
           return;
         }
-        saveSettings({ clubSyncEnabled: e.target.checked, clubSyncChannelID: channel });
+        saveToggle(e.target, { clubSyncEnabled: e.target.checked, clubSyncChannelID: channel });
       });
-
-      renderGameTrackerStyle(data, readOnly);
-
-      // Recent activity
-      const history = (data.history || []).slice(0, 10);
-      historyList.innerHTML = `
-        <section class="ub-group">
-          <div class="ub-group-head"><h2>Recent activity</h2></div>
-          ${history.length ? `<div class="ub-list glass">${history.map(entry => `
-            <div class="ub-item gt-history">
-              <span class="ub-item-icon" style="--brand:var(--status-${({ healthy: 'healthy', info: 'info', critical: 'failed' })[GAME_TRACKER_HISTORY_TONES[entry.kind]] || 'neutral'});"><i class="lucide" data-lucide="${GAME_TRACKER_HISTORY_ICONS[entry.kind] || 'circle'}"></i></span>
-              <span class="ub-item-text">
-                <span class="ub-item-title">${escapeHTML(entry.title)}</span>
-                <span class="ub-item-sub">${escapeHTML(entry.detail)}</span>
-              </span>
-              <span class="ub-item-time-only">${timeAgoHTML(entry.timestamp)}</span>
-            </div>`).join('')}</div>`
-          : '<div class="placeholder">Checks and Discord announcements will appear here.</div>'}
-        </section>`;
-
-      refreshIcons();
     }
 
     const GT_LAYOUTS = { card: 'Card', compact: 'Compact', minimal: 'Minimal' };
@@ -589,12 +603,10 @@
         <div class="segmented prefs-seg" data-seg="${name}" role="radiogroup" aria-label="${groupNames[name]}">
           ${Object.entries(options).map(([v, label]) => `<button type="button" role="radio" data-value="${v}" class="${v === value ? 'active' : ''}" aria-checked="${v === value}" ${locked}>${label}</button>`).join('')}
         </div>`;
-      const row = (label, html) => `<div class="automation-editor-row"><label>${label}</label><div>${html}</div></div>`;
-      const section = (icon, title, inner) => `<div class="automation-editor-section"><h3><i class="lucide" data-lucide="${icon}"></i> ${title}</h3>${inner}</div>`;
       const chip = (key, label, show = true) => show ? `<label class="patchy-role-chip"><input type="checkbox" data-flag="${key}" ${draft[key] ? 'checked' : ''} ${off}><span>${label}</span></label>` : '';
       const statChips = (list, key) => `<div class="patchy-role-list">${list.map(m => `
         <label class="patchy-role-chip"><input type="checkbox" data-stat-list="${key}" value="${escapeHTML(m.id)}" ${draft[key].includes(m.id) ? 'checked' : ''} ${off}><span>${escapeHTML(m.displayName)}</span></label>`).join('')}</div>`;
-      const textRow = (key, label, placeholder, vars) => row(label, `
+      const textRow = (key, label, placeholder, vars) => editorRow(label, `
         <input class="field-input" data-text="${key}" maxlength="200" value="${escapeHTML(draft[key] || '')}" placeholder="${escapeHTML(placeholder)}" ${off}>
         <div class="gt-vars" data-vars-for="${key}">${vars.map(v => `<button type="button" data-insert="{${v}}">{${v}}</button>`).join('')}</div>`);
 
@@ -637,18 +649,18 @@
         const card = draft.layout === 'card';
         body.innerHTML = `
           <div>
-            ${section('palette', 'Look',
-              row('Layout', seg('layout', draft.layout, GT_LAYOUTS)
+            ${editorSection('palette', 'Look',
+              editorRow('Layout', seg('layout', draft.layout, GT_LAYOUTS)
                 + `<div class="ub-help">${card
                   ? 'One ranked post with a concise section for each player and a progress bar.'
                   : minimal ? 'A short text update listing the players whose ranks changed.'
                   : 'One combined rank-update card listing all players whose ranks changed.'} Changes are grouped by game and channel within the same check; players do not need to have played together.</div>`)
-              + (minimal ? '' : row('Accent', `<div class="gt-color">${seg('accent', draft.accent, { rank: 'League', direction: 'Up / Down', custom: 'Custom' })}
+              + (minimal ? '' : editorRow('Accent', `<div class="gt-color">${seg('accent', draft.accent, { rank: 'League', direction: 'Up / Down', custom: 'Custom' })}
                   ${draft.accent === 'custom' ? `<input type="color" data-color value="${escapeHTML(draft.customColor)}" aria-label="Custom colour" ${off}>` : ''}</div>`)))}
-            ${section('bell-ring', 'Post when these change',
+            ${editorSection('bell-ring', 'Post when these change',
               statChips(allStats.filter(m => m.canTrigger), 'announceOn')
               + '<div class="ub-help">Checked daily. Totals like kills only ever go up, so they can’t trigger a post. Play-session posts are separate.</div>')}
-            ${section('share-2', 'Share on posts',
+            ${editorSection('share-2', 'Share on posts',
               statChips(allStats, 'sharedStats')
               + `<div class="patchy-role-list is-separated">
                 ${chip('showProgress', 'Progress bar', card)}
@@ -811,21 +823,19 @@
         editorValidity(save, document.getElementById('gtEditorHint'), message);
       };
       const render = () => {
-        const row = (label, html) => `<div class="automation-editor-row"><label>${label}</label><div>${html}</div></div>`;
-        const section = (icon, title, body) => `<div class="automation-editor-section"><h3><i class="lucide" data-lucide="${icon}"></i> ${title}</h3>${body}</div>`;
         const provider = catalog.providers.find(p => p.id === draft.provider);
         document.getElementById('gtEditorBody').innerHTML = `
-          ${section('user', 'Profile',
-            row('Game', `<select id="gtGame" class="field-select" ${off}>${catalog.games.map(g => `<option value="${escapeHTML(g.id)}" ${g.id === draft.game ? 'selected' : ''}>${escapeHTML(g.displayName)}</option>`).join('')}</select>`)
-            + row('Data provider', `<select id="gtProvider" class="field-select" ${off}>${providersFor(draft.game).map(p => `<option value="${escapeHTML(p.id)}" ${p.id === draft.provider ? 'selected' : ''}>${escapeHTML(p.displayName)}${p.isConfigured ? '' : ' (not connected)'}</option>`).join('')}</select>`
+          ${editorSection('user', 'Profile',
+            editorRow('Game', `<select id="gtGame" class="field-select" ${off}>${catalog.games.map(g => `<option value="${escapeHTML(g.id)}" ${g.id === draft.game ? 'selected' : ''}>${escapeHTML(g.displayName)}</option>`).join('')}</select>`)
+            + editorRow('Data provider', `<select id="gtProvider" class="field-select" ${off}>${providersFor(draft.game).map(p => `<option value="${escapeHTML(p.id)}" ${p.id === draft.provider ? 'selected' : ''}>${escapeHTML(p.displayName)}${p.isConfigured ? '' : ' (not connected)'}</option>`).join('')}</select>`
               + (provider && !provider.isConfigured ? '<div class="ub-help">Connect this provider in the macOS app under Settings › Integrations before checks can run.</div>' : ''))
-            + row('Display name', `<input id="gtName" class="field-input" value="${escapeHTML(draft.displayName)}" placeholder="Shown in announcements" ${off}>`)
-            + row('Player ID', `<input id="gtPlayerID" class="field-input" value="${escapeHTML(draft.playerID)}" placeholder="e.g. name#1234" spellcheck="false" ${off}>`))}
-          ${section('timer', 'Play sessions',
-            row('Discord member', gameTrackerMemberSelect(data.members || [], draft.discordUserID, off)
+            + editorRow('Display name', `<input id="gtName" class="field-input" value="${escapeHTML(draft.displayName)}" placeholder="Shown in announcements" ${off}>`)
+            + editorRow('Player ID', `<input id="gtPlayerID" class="field-input" value="${escapeHTML(draft.playerID)}" placeholder="e.g. name#1234" spellcheck="false" ${off}>`))}
+          ${editorSection('timer', 'Play sessions',
+            editorRow('Discord member', gameTrackerMemberSelect(data.members || [], draft.discordUserID, off)
               + '<div class="ub-help">Links this profile to a Discord account so SwiftBot can spot play sessions from rich presence and post a summary when one ends.</div>'))}
-          ${section('megaphone', 'Announcements',
-            row('Channel', `<select id="gtChannel" class="field-select" data-channel-picker ${off}><option value="">Select a channel</option>${(data.channels || []).map(c => `<option value="${escapeHTML(c.id)}" ${c.id === draft.destinationChannelID ? 'selected' : ''}>${escapeHTML(c.name)}</option>`).join('')}</select>`)
+          ${editorSection('megaphone', 'Announcements',
+            editorRow('Channel', `<select id="gtChannel" class="field-select" data-channel-picker ${off}><option value="">Select a channel</option>${(data.channels || []).map(c => `<option value="${escapeHTML(c.id)}" ${c.id === draft.destinationChannelID ? 'selected' : ''}>${escapeHTML(c.name)}</option>`).join('')}</select>`)
             + `<label class="ac-toggle"><input id="gtEnabled" type="checkbox" ${draft.isEnabled ? 'checked' : ''} ${off}><span class="ac-toggle-text"><span class="ac-toggle-title">Track this player</span></span></label>`
             + '<div class="ub-help">Every stat is recorded. What gets posted is set once for everyone under Announcements › Discord post style.</div>')}
         `;

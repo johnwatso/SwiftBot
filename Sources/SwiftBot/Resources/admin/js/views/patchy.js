@@ -439,20 +439,8 @@
         readPatchyEditorInto(draft);
         renderPatchyEditor(draft, readOnly, isNew);
       };
-      const row = (label, html) => `<div class="automation-editor-row"><label>${label}</label><div>${html}</div></div>`;
-      const section = (icon, title, body) => `
-        <div class="automation-editor-section">
-          <h3><i class="lucide" data-lucide="${icon}"></i> ${title}</h3>
-          ${body}
-        </div>`;
-      const toggle = (id, on, title, description) => `
-        <label class="ac-toggle">
-          <input id="${id}" type="checkbox" ${on ? 'checked' : ''} ${off}>
-          <span class="ac-toggle-text">
-            <span class="ac-toggle-title">${title}</span>
-            ${description ? `<span class="ac-toggle-desc">${description}</span>` : ''}
-          </span>
-        </label>`;
+      const toggle = (id, on, title, description) =>
+        editorToggle(id, on, title, description, { disabled: readOnly });
       const input = (id, value, placeholder, extra = '') =>
         `<input id="${id}" class="field-input" value="${escapeHTML(value || '')}" placeholder="${escapeHTML(placeholder || '')}" ${extra} ${off}>`;
 
@@ -467,18 +455,18 @@
       let sourceFields = '';
       if (draft.source === 'Steam') {
         const appName = (patchyData.steamAppNames || {})[draft.steamAppID];
-        sourceFields = row('Steam App ID', input('peSteamApp', draft.steamAppID, 'e.g. 2073850', 'inputmode="numeric" autocomplete="off"')
+        sourceFields = editorRow('Steam App ID', input('peSteamApp', draft.steamAppID, 'e.g. 2073850', 'inputmode="numeric" autocomplete="off"')
             + `<div class="ub-help">${appName ? `Watching <strong>${escapeHTML(appName)}</strong>.` : 'The number in the game’s Steam store URL.'}</div>`)
           + toggle('peSteamIcon', draft.useSteamIcon, 'Use the game’s Steam icon', 'Posts show the game artwork instead of the Steam logo.');
       } else if (draft.source === 'Apple') {
         const products = ['macOS', 'iOS', 'iPadOS', 'tvOS', 'watchOS', 'visionOS', 'Xcode', 'Safari'];
-        sourceFields = row('Product', `<select id="peAppleProduct" class="field-select" ${off}>${products.map(p => `<option ${p === draft.appleProduct ? 'selected' : ''}>${p}</option>`).join('')}</select>`)
+        sourceFields = editorRow('Product', `<select id="peAppleProduct" class="field-select" ${off}>${products.map(p => `<option ${p === draft.appleProduct ? 'selected' : ''}>${p}</option>`).join('')}</select>`)
           + toggle('peAppleBetas', draft.appleIncludeBetas, 'Include betas', 'Also post developer and public beta releases.');
       } else if (draft.source === 'GitHub') {
         const modes = [['main', 'Default branch'], ['specific', 'A specific branch'], ['all', 'All branches']];
-        sourceFields = row('Repository', input('peGithubRepo', draft.githubRepo, 'owner/repo', 'autocomplete="off" spellcheck="false"'))
-          + row('Branch', `<select id="peGithubMode" class="field-select" ${off}>${modes.map(([v, l]) => `<option value="${v}" ${v === draft.githubBranchMode ? 'selected' : ''}>${l}</option>`).join('')}</select>`)
-          + (draft.githubBranchMode === 'specific' ? row('Branch name', input('peGithubBranch', draft.githubBranch, 'main', 'autocomplete="off" spellcheck="false"')) : '')
+        sourceFields = editorRow('Repository', input('peGithubRepo', draft.githubRepo, 'owner/repo', 'autocomplete="off" spellcheck="false"'))
+          + editorRow('Branch', `<select id="peGithubMode" class="field-select" ${off}>${modes.map(([v, l]) => `<option value="${v}" ${v === draft.githubBranchMode ? 'selected' : ''}>${l}</option>`).join('')}</select>`)
+          + (draft.githubBranchMode === 'specific' ? editorRow('Branch name', input('peGithubBranch', draft.githubBranch, 'main', 'autocomplete="off" spellcheck="false"')) : '')
           + toggle('peGithubAll', draft.githubWatchAllCommits, 'Watch every commit', 'Post on each commit, not only tags and releases.');
       } else if (draft.source === 'SwiftMiner') {
         // Games come from the campaigns SwiftMiner has announced; "Another
@@ -500,7 +488,7 @@
         const latest = !typing && match
           ? `Latest campaign: <strong>${escapeHTML(match.latestCampaignName)}</strong>.`
           : games.length ? '' : 'SwiftMiner hasn’t announced any Drops yet, so type the game.';
-        sourceFields = row('Game', picker + typed
+        sourceFields = editorRow('Game', picker + typed
           + `<div class="ub-help">Posts an embed here when SwiftMiner finds new Drops for this game. ${latest}</div>`);
       } else if (PATCHY_DRIVER_SOURCES.includes(draft.source)) {
         sourceFields = `<div class="ub-help">Posts when ${escapeHTML(draft.source)} publishes a new driver.</div>`;
@@ -529,19 +517,19 @@
           <input id="peAccentCustom" type="color" value="${escapeHTML(draft.embedColorHex || '#5865F2')}" title="Custom colour" aria-label="Custom colour" ${off}>
         </div>`;
 
-      const delivery = row('Server', `<select id="peServer" aria-label="Server" class="field-select" ${off}>${asOptions(servers, draft.serverId)}</select>`)
-        + row('Channel', channels.length
+      const delivery = editorRow('Server', `<select id="peServer" aria-label="Server" class="field-select" ${off}>${asOptions(servers, draft.serverId)}</select>`)
+        + editorRow('Channel', channels.length
           ? `<select id="peChannel" class="field-select" data-channel-picker ${off}>${asOptions(channels, draft.channelId)}</select>`
           : '<div class="ub-help">No text channels found for this server.</div>')
-        + row('Mention roles', rolesHTML)
+        + editorRow('Mention roles', rolesHTML)
         + (draft.source === 'SwiftMiner'
-          ? row('Posts', '<div class="ub-help wiki-instructions">When SwiftMiner finds a new Drops campaign.</div>')
-          : row('Check every', `<div class="patchy-interval">${input('peInterval', String(draft.pollingIntervalMinutes || 15), '', 'aria-label="Check every (minutes)" type="number" min="5" max="1440"')}<span>minutes</span></div>`))
-        + row('Accent colour', accentHTML)
+          ? editorRow('Posts', '<div class="ub-help wiki-instructions">When SwiftMiner finds a new Drops campaign.</div>')
+          : editorRow('Check every', `<div class="patchy-interval">${input('peInterval', String(draft.pollingIntervalMinutes || 15), '', 'aria-label="Check every (minutes)" type="number" min="5" max="1440"')}<span>minutes</span></div>`))
+        + editorRow('Accent colour', accentHTML)
         + (draft.source === 'SwiftMiner' ? '' : toggle('peAI', draft.summarizeWithAppleIntelligence, 'Summarise with Apple Intelligence', 'Shorten long patch notes before posting.'));
 
       const statusRow = (icon, label, value, full) => `<div class="ub-editor-stat"><i class="lucide" data-lucide="${icon}"></i><span>${label}</span><strong title="${escapeHTML(full || '')}">${escapeHTML(value)}</strong></div>`;
-      const status = isNew ? '' : section('activity', 'Status', `
+      const status = isNew ? '' : editorSection('activity', 'Status', `
         <div class="ub-editor-stats">
           ${statusRow('refresh-cw', 'Last check', relativeTime(draft.lastCheckedAt) || 'Never', formatTime(draft.lastCheckedAt))}
           ${statusRow('send', 'Last post', relativeTime(draft.lastRunAt) || 'Never', formatTime(draft.lastRunAt))}
@@ -550,14 +538,14 @@
 
       // New targets chose their source in step one; editing can still switch it.
       const sourceSection = isNew
-        ? (sourceFields ? section('radar', 'Source', sourceFields) : '')
-        : section('radar', 'Source', row('Watch', `<select id="peSource" aria-label="Watch" class="field-select" ${off}>${sourceOptions}</select>`) + sourceFields);
+        ? (sourceFields ? editorSection('radar', 'Source', sourceFields) : '')
+        : editorSection('radar', 'Source', editorRow('Watch', `<select id="peSource" aria-label="Watch" class="field-select" ${off}>${sourceOptions}</select>`) + sourceFields);
 
       const duplicate = isNew ? '' : patchyDuplicateReason(draft);
       root.innerHTML = `
         ${duplicate ? `<div class="ac-note patchy-dup-note"><i class="lucide" data-lucide="triangle-alert"></i> ${escapeHTML(duplicate)}</div>` : ''}
         ${sourceSection}
-        ${section('send', 'Delivery', delivery)}
+        ${editorSection('send', 'Delivery', delivery)}
         ${status}
       `;
 

@@ -287,24 +287,6 @@
     function renderWikiSourceEditor(draft, isNew) {
       const root = document.getElementById('wikiEditorBody');
       if (!root) return;
-      const rerender = () => {
-        readWikiEditorInto(draft);
-        renderWikiSourceEditor(draft, isNew);
-      };
-      const row = (label, html) => `<div class="automation-editor-row"><label>${label}</label><div>${html}</div></div>`;
-      const section = (icon, title, body, extra = '') => `
-        <div class="automation-editor-section">
-          <h3><i class="lucide" data-lucide="${icon}"></i> ${title}${extra}</h3>
-          ${body}
-        </div>`;
-      const toggle = (id, on, title, description) => `
-        <label class="ac-toggle">
-          <input id="${id}" type="checkbox" ${on ? 'checked' : ''}>
-          <span class="ac-toggle-text">
-            <span class="ac-toggle-title">${title}</span>
-            ${description ? `<span class="ac-toggle-desc">${description}</span>` : ''}
-          </span>
-        </label>`;
       const input = (id, value, placeholder, extra = '') =>
         `<input id="${id}" class="field-input" value="${escapeHTML(value || '')}" placeholder="${escapeHTML(placeholder || '')}" ${extra}>`;
 
@@ -316,11 +298,11 @@
           </div>
         </div>` : '';
 
-      const sourceSection = section('globe', 'Wiki',
+      const sourceSection = editorSection('globe', 'Wiki',
         quickStart
-        + row('Address', input('weBase', draft.baseURL, 'https://example.fandom.com', 'type="url" autocomplete="off" spellcheck="false"')
+        + editorRow('Address', input('weBase', draft.baseURL, 'https://example.fandom.com', 'type="url" autocomplete="off" spellcheck="false"')
           + `<div id="weDetectHint" class="ub-help">${escapeHTML(draft.__detectHint || 'MediaWiki, Fandom and wiki.gg wikis work. Paste one and Lookup finds the rest.')}</div>`)
-        + row('Name', input('weName', draft.name, 'e.g. Minecraft Wiki')));
+        + editorRow('Name', input('weName', draft.name, 'e.g. Minecraft Wiki')));
 
       const commands = draft.commands || [];
       const commandRows = commands.length
@@ -334,7 +316,7 @@
             `).join('')}
           </div>`
         : '<div class="ub-help is-leading">No commands yet. Add one, or start from a preset.</div>';
-      const commandsSection = section('terminal', 'Commands', `
+      const commandsSection = editorSection('terminal', 'Commands', `
         ${commandRows}
         <div class="ub-help is-separated">Compare two things with <code>${escapeHTML((commands.find(c => c.enabled !== false)?.trigger) || '/lookup')} akm vs fcar</code>.</div>
         <div class="wiki-actions">
@@ -358,11 +340,11 @@
               </button>`).join('')}
           </div>
           <div class="ub-help">Fields from the “${escapeHTML(preview.query)}” reply. Click one to hide it.</div>`
-        : row('Hide fields', input('weHidden', (formatting.hiddenEmbedFields || []).join(', '), 'e.g. price, weight')
+        : editorRow('Hide fields', input('weHidden', (formatting.hiddenEmbedFields || []).join(', '), 'e.g. price, weight')
           + '<div class="ub-help">Or look something up above and pick fields from the reply.</div>');
-      const formattingSection = section('layout-template', 'Replies',
-        toggle('weStatBlocks', formatting.includeStatBlocks !== false, 'Include stat blocks', 'Show item stats parsed from the page.')
-        + toggle('weCompact', !!formatting.compactMode, 'Compact replies', 'Shorter embeds with fewer fields.')
+      const formattingSection = editorSection('layout-template', 'Replies',
+        editorToggle('weStatBlocks', formatting.includeStatBlocks !== false, 'Include stat blocks', 'Show item stats parsed from the page.')
+        + editorToggle('weCompact', !!formatting.compactMode, 'Compact replies', 'Shorter embeds with fewer fields.')
         + fieldPicker
         + '<div class="ub-help">Replies are always sent as Discord embeds.</div>');
 
@@ -376,7 +358,7 @@
         const fields = (embed.fields || []).filter(f => !hidden.has(wikiFieldKey(f.name)));
         previewBody = discordMessageHTML({ embeds: [{ ...embed, fields }] });
       }
-      const trySection = section('scan-search', 'Try it', `
+      const trySection = editorSection('scan-search', 'Try it', `
         <div class="wiki-try">
           <input id="weTryQuery" class="field-input" value="${escapeHTML(preview.query || '')}" placeholder="An item or page, e.g. AKM" spellcheck="false" autocomplete="off" aria-label="Lookup query">
           <button id="weTryRun" class="secondary-action" type="button" disabled>
@@ -388,8 +370,8 @@
       const advanced = `
         <details class="automation-editor-section wiki-advanced" ${draft.__advancedOpen ? 'open' : ''}>
           <summary><i class="lucide" data-lucide="sliders-horizontal"></i> Advanced</summary>
-          ${row('API path', input('weApi', draft.apiPath, '/api.php', 'spellcheck="false"'))}
-          ${row('Search scope', input('weScope', draft.searchScope, 'Optional namespace or category'))}
+          ${editorRow('API path', input('weApi', draft.apiPath, '/api.php', 'spellcheck="false"'))}
+          ${editorRow('Search scope', input('weScope', draft.searchScope, 'Optional namespace or category'))}
         </details>`;
 
       const aliasRows = (draft.aliases || []).map((alias, i) => `
@@ -399,7 +381,7 @@
         <button class="icon-btn we-remove" type="button" data-remove-alias="${i}" aria-label="Remove alias"><i class="lucide" data-lucide="x"></i></button>`).join('');
       const aliasedKeys = new Set((draft.aliases || []).map(a => wikiAliasKey(a.from)));
       const misses = (wikiUsage(draft.id)?.recentMisses || []).filter(m => !aliasedKeys.has(wikiAliasKey(m)));
-      const aliasesSection = section('replace', 'Aliases', `
+      const aliasesSection = editorSection('replace', 'Aliases', `
         ${aliasRows ? `<div class="wiki-grid wiki-grid-aliases">${aliasRows}</div>` : '<div class="ub-help is-leading">Nicknames people type, mapped to the page they mean.</div>'}
         ${misses.length ? `
           <div class="wiki-misses">
@@ -410,7 +392,7 @@
 
       const usage = wikiUsage(draft.id);
       const topItems = (usage?.topItems || []).slice(0, 3).map(item => item.title).join(', ');
-      const statusSection = isNew ? '' : section('activity', 'Status', `
+      const statusSection = isNew ? '' : editorSection('activity', 'Status', `
         <div class="ub-editor-stats is-pair">
           <div class="ub-editor-stat"><i class="lucide" data-lucide="clock"></i><span>Last lookup</span><strong title="${escapeHTML(formatTime(draft.lastLookupAt))}">${escapeHTML(relativeTime(draft.lastLookupAt) || 'Never')}</strong></div>
           <div class="ub-editor-stat"><i class="lucide" data-lucide="file-text"></i><span>Result</span><strong>${escapeHTML(draft.lastStatus || 'Never used')}</strong></div>
@@ -420,6 +402,10 @@
 
       root.innerHTML = sourceSection + commandsSection + trySection + formattingSection + aliasesSection + advanced + statusSection;
 
+      bindWikiSourceEditor(root, draft, isNew);
+    }
+
+    function bindWikiSourceEditor(root, draft, isNew) {
       const mutate = (change) => () => { readWikiEditorInto(draft); change(); renderWikiSourceEditor(draft, isNew); };
       root.querySelectorAll('[data-wiki-starter]').forEach(btn => btn.addEventListener('click', mutate(() => {
         const starter = WIKI_STARTERS[Number(btn.dataset.wikiStarter)];

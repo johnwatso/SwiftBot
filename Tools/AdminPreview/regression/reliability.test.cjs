@@ -104,3 +104,61 @@ for (const engine of [undefined, webkit]) {
     }
   });
 }
+
+for (const engine of [undefined, webkit]) {
+  const name = engine ? 'WebKit' : 'Chromium';
+  test('Lookup and Announcer rebuild dependent fields once and retain drafts ' + name, async t => {
+    const { open } = await fixture(t, { engine });
+    const p = await open(390);
+    await p.goto('/#wikibridge');
+    await p.locator('[data-wiki-edit]').first().click();
+    await p.fill('#weName', 'My source');
+    const aliases = p.locator('[data-remove-alias]');
+    const before = await aliases.count();
+    for (let i = 1; i <= 2; i++) {
+      await p.click('#weAddAlias');
+      assert.equal(await aliases.count(), before + i);
+      assert.equal(await p.inputValue('#weName'), 'My source');
+    }
+    await p.keyboard.press('Escape');
+    await p.goto('/#announcer');
+    await p.locator('[data-config-edit]').first().click();
+    await p.fill('#acName', 'My channel');
+    for (const checked of [true, false, true]) {
+      await p.locator('#acAutoJoinOnStream').setChecked(checked);
+      assert.equal(await p.locator('#acIntroduceOnStreamJoin').count(), Number(checked));
+      assert.equal(await p.inputValue('#acName'), 'My channel');
+    }
+    assert.equal(p.writes.length, 0);
+  });
+
+  test('Game Tracker refuses each action once and restores its controls ' + name, async t => {
+    const { open } = await fixture(t, { engine });
+    const p = await open();
+    await p.route('**/api/gametracker', async r => {
+      const data = await (await r.fetch()).json();
+      await r.fulfill({ json: { ...data, isPollingRuntime: true, clubRecap: { destinationChannelID: 'fixture' } } });
+    });
+    await p.goto('/#gametracker');
+    p.writeStatus = 503;
+    for (const id of ['gametrackerCheckNow', 'gtRecapNow']) {
+      await p.click('#' + id);
+      await p.waitForSelector('#' + id + ':enabled');
+    }
+    for (const selector of ['.gt-player-enabled', '#gtDaily', '#gtSessions', '#gtClubLeaderboard']) {
+      const input = p.locator(selector).first();
+      const before = await input.isChecked();
+      const done = p.waitForResponse('**/api/gametracker/update');
+      await input.focus();
+      await p.keyboard.press('Space');
+      await done;
+      await p.waitForFunction(([selector, before]) => {
+        const el = document.querySelector(selector);
+        return !el.disabled && el.checked === before;
+      }, [selector, before]);
+    }
+    assert.equal(p.writes.length, 6);
+    assert.deepEqual(p.writes.slice(1).map(r => r.postDataJSON().action),
+      ['postClubRecap', 'setPlayerEnabled', 'updateSettings', 'updateSettings', 'updateSettings']);
+  });
+}

@@ -412,11 +412,6 @@
       const root = document.getElementById('sweepEditorBody');
       if (!root) return;
       const rerender = () => { readSweepEditorInto(draft); renderSweepEditor(draft); };
-      const row = (label, html) => `<div class="automation-editor-row"><label>${label}</label><div>${html}</div></div>`;
-      const section = (icon, title, body) => `<div class="automation-editor-section"><h3><i class="lucide" data-lucide="${icon}"></i> ${title}</h3>${body}</div>`;
-      const toggle = (id, on, title, desc) => `
-        <label class="ac-toggle"><input id="${id}" type="checkbox" ${on ? 'checked' : ''}>
-          <span class="ac-toggle-text"><span class="ac-toggle-title">${title}</span>${desc ? `<span class="ac-toggle-desc">${desc}</span>` : ''}</span></label>`;
       const number = (id, value, min, max, unit) => `<div class="patchy-interval"><input id="${id}" aria-label="${({ seInterval: 'Every', seMax: 'Max per run', seMinAge: 'Skip newer than' })[id]} (${unit})" class="field-input" type="number" min="${min}" max="${max}" value="${escapeHTML(String(value))}"><span>${unit}</span></div>`;
 
       const servers = sweepData.servers || [];
@@ -448,34 +443,34 @@
       const mvp = draft.weeklyMVP;
 
       root.innerHTML = `
-        ${section('hash', 'Channel',
-          row('Server', `<select id="seGuild" aria-label="Server" class="field-select">${servers.map(s => `<option value="${escapeHTML(s.id)}" ${s.id === draft.guildID ? 'selected' : ''}>${escapeHTML(s.name)}</option>`).join('')}</select>`)
-          + row('Channel', `<select id="seChannel" class="field-select" data-channel-picker><option value="">Select a channel</option>${
+        ${editorSection('hash', 'Channel',
+          editorRow('Server', `<select id="seGuild" aria-label="Server" class="field-select">${servers.map(s => `<option value="${escapeHTML(s.id)}" ${s.id === draft.guildID ? 'selected' : ''}>${escapeHTML(s.name)}</option>`).join('')}</select>`)
+          + editorRow('Channel', `<select id="seChannel" class="field-select" data-channel-picker><option value="">Select a channel</option>${
               voiceChannels.length ? `<optgroup label="Text channels">` : ''}${channels.map(c => `<option value="${escapeHTML(c.id)}" ${c.id === draft.channelID ? 'selected' : ''}>#${escapeHTML(c.name)}</option>`).join('')}${
               voiceChannels.length ? `</optgroup><optgroup label="Voice channel chats">${voiceChannels.map(c => `<option value="${escapeHTML(c.id)}" ${c.id === draft.channelID ? 'selected' : ''}>🔊 ${escapeHTML(c.name)}</option>`).join('')}</optgroup>` : ''}</select>`)
-          + row('Rule name', `<input id="seName" class="field-input" value="${escapeHTML(draft.name)}" placeholder="Defaults to “Tidy #channel”">`))}
-        ${section('list-checks', 'Tasks', `${tasks}<div class="wiki-actions"><button id="seAddTask" class="secondary-action" type="button"><i class="lucide" data-lucide="plus"></i> Add task</button></div>`)}
-        ${section('calendar-clock', 'Schedule',
+          + editorRow('Rule name', `<input id="seName" class="field-input" value="${escapeHTML(draft.name)}" placeholder="Defaults to “Tidy #channel”">`))}
+        ${editorSection('list-checks', 'Tasks', `${tasks}<div class="wiki-actions"><button id="seAddTask" class="secondary-action" type="button"><i class="lucide" data-lucide="plus"></i> Add task</button></div>`)}
+        ${editorSection('calendar-clock', 'Schedule',
           `<div class="segmented sweep-segment" role="radiogroup">${['manual', 'interval', 'daily'].map(k => `
             <label class="sweep-segment-option"><input type="radio" name="seScheduleKind" value="${k}" ${k === scheduleKind ? 'checked' : ''}><span>${({ manual: 'Manual', interval: 'Repeat', daily: 'Daily' })[k]}</span></label>`).join('')}</div>`
-          + (scheduleKind === 'interval' ? row('Every', number('seInterval', draft.schedule.interval.minutes, 5, 43200, 'minutes')) : '')
-          + (scheduleKind === 'daily' ? row('At', `<select id="seDailyHour" class="field-select prefs-control">${hourOptions(Number(draft.schedule.daily.hour) || 0)}</select>`) : '')
+          + (scheduleKind === 'interval' ? editorRow('Every', number('seInterval', draft.schedule.interval.minutes, 5, 43200, 'minutes')) : '')
+          + (scheduleKind === 'daily' ? editorRow('At', `<select id="seDailyHour" class="field-select prefs-control">${hourOptions(Number(draft.schedule.daily.hour) || 0)}</select>`) : '')
           + (scheduleKind === 'manual' ? '<div class="ub-help">Only runs when you press Run now.</div>' : ''))}
-        ${section('shield-check', 'Safety',
-          toggle('sePinned', draft.safety.protectPinned, 'Protect pinned messages', '')
-          + toggle('seReacted', draft.safety.protectReacted, 'Protect messages with reactions', '')
-          + toggle('seDryRun', draft.safety.dryRunOnly, 'Dry run only', 'Report what would happen without touching Discord.')
-          + row('Max per run', number('seMax', draft.safety.maxMessagesPerRun, 1, 1000, 'messages'))
-          + row('Skip newer than', number('seMinAge', draft.safety.minMessageAgeMinutes, 0, 43200, 'minutes')))}
+        ${editorSection('shield-check', 'Safety',
+          editorToggle('sePinned', draft.safety.protectPinned, 'Protect pinned messages', '')
+          + editorToggle('seReacted', draft.safety.protectReacted, 'Protect messages with reactions', '')
+          + editorToggle('seDryRun', draft.safety.dryRunOnly, 'Dry run only', 'Report what would happen without touching Discord.')
+          + editorRow('Max per run', number('seMax', draft.safety.maxMessagesPerRun, 1, 1000, 'messages'))
+          + editorRow('Skip newer than', number('seMinAge', draft.safety.minMessageAgeMinutes, 0, 43200, 'minutes')))}
         <details class="automation-editor-section wiki-advanced" ${notice.isEnabled || mvp.isEnabled || draft.__extrasOpen ? 'open' : ''}>
           <summary><i class="lucide" data-lucide="pin"></i> Channel notice &amp; weekly MVP</summary>
-          ${toggle('seNotice', notice.isEnabled, 'Pin a managed-channel notice', 'Posted and kept up to date after each live run. The notice is never deleted by this rule.')}
-          ${notice.isEnabled ? row('Notice', `<textarea id="seNoticeText" class="field-input" rows="2">${escapeHTML(notice.template)}</textarea><div class="ub-help">Placeholders: {time} (e.g. “at 4 AM”) · {frequency} (e.g. “daily”)</div>`)
-            + toggle('seNoticeVoice', notice.showVoiceAverages, 'Show 7-day voice leaderboard', '') : ''}
-          ${toggle('seMVP', mvp.isEnabled, 'Announce the 7-day voice MVP', 'Keeps one pinned MVP card up to date each week and mentions the winner.')}
-          ${mvp.isEnabled ? row('When', `<div class="sweep-inline"><select id="seMVPDay" class="field-select">${SWEEP_WEEKDAYS.map((d, i) => `<option value="${i + 1}" ${i + 1 === Number(mvp.weekday) ? 'selected' : ''}>${d}</option>`).join('')}</select><select id="seMVPHour" class="field-select">${hourOptions(Number(mvp.hour) || 0)}</select></div>`)
-            + row('Message', `<textarea id="seMVPText" class="field-input" rows="2">${escapeHTML(mvp.template)}</textarea><div class="ub-help">Placeholders: {winner} · {duration}</div>`)
-            + row('', `<div class="sweep-inline"><button id="seMVPTest" class="secondary-action" type="button"><i class="lucide" data-lucide="send"></i> Send test MVP</button><span id="seMVPTestHint" class="ub-help sweep-test-hint">Posts a real message now; it won’t affect the weekly schedule.</span></div>`) : ''}
+          ${editorToggle('seNotice', notice.isEnabled, 'Pin a managed-channel notice', 'Posted and kept up to date after each live run. The notice is never deleted by this rule.')}
+          ${notice.isEnabled ? editorRow('Notice', `<textarea id="seNoticeText" class="field-input" rows="2">${escapeHTML(notice.template)}</textarea><div class="ub-help">Placeholders: {time} (e.g. “at 4 AM”) · {frequency} (e.g. “daily”)</div>`)
+            + editorToggle('seNoticeVoice', notice.showVoiceAverages, 'Show 7-day voice leaderboard', '') : ''}
+          ${editorToggle('seMVP', mvp.isEnabled, 'Announce the 7-day voice MVP', 'Keeps one pinned MVP card up to date each week and mentions the winner.')}
+          ${mvp.isEnabled ? editorRow('When', `<div class="sweep-inline"><select id="seMVPDay" class="field-select">${SWEEP_WEEKDAYS.map((d, i) => `<option value="${i + 1}" ${i + 1 === Number(mvp.weekday) ? 'selected' : ''}>${d}</option>`).join('')}</select><select id="seMVPHour" class="field-select">${hourOptions(Number(mvp.hour) || 0)}</select></div>`)
+            + editorRow('Message', `<textarea id="seMVPText" class="field-input" rows="2">${escapeHTML(mvp.template)}</textarea><div class="ub-help">Placeholders: {winner} · {duration}</div>`)
+            + editorRow('', `<div class="sweep-inline"><button id="seMVPTest" class="secondary-action" type="button"><i class="lucide" data-lucide="send"></i> Send test MVP</button><span id="seMVPTestHint" class="ub-help sweep-test-hint">Posts a real message now; it won’t affect the weekly schedule.</span></div>`) : ''}
         </details>
         <label class="ac-toggle sweep-enabled-toggle"><input id="seEnabled" type="checkbox" ${draft.isEnabled ? 'checked' : ''}><span class="ac-toggle-text"><span class="ac-toggle-title">Rule is on</span></span></label>
       `;

@@ -284,11 +284,6 @@
       if (!root) return;
       const s = welcomeSettings();
       const ctx = welcomeContext();
-      const section = (icon, title, body, extra = '') => `<div class="automation-editor-section"${extra}><h3><i class="lucide" data-lucide="${icon}"></i> ${title}</h3>${body}</div>`;
-      const row = (label, html) => `<div class="automation-editor-row"><label>${label}</label><div>${html}</div></div>`;
-      const toggle = (id, checked, title, desc = '') => `
-        <label class="ac-toggle"><input id="${id}" type="checkbox" ${checked ? 'checked' : ''}>
-          <span class="ac-toggle-text"><span class="ac-toggle-title">${title}</span>${desc ? `<span class="ac-toggle-desc">${desc}</span>` : ''}</span></label>`;
       const segmented = (id, value) => `
         <div class="segmented wf-format" id="${id}" role="radiogroup" aria-label="Message format">
           <button type="button" role="radio" aria-checked="${value !== 'embed'}" data-value="plainText" class="${value !== 'embed' ? 'active' : ''}">Text</button>
@@ -310,9 +305,9 @@
         const isEmbed = v.format === 'embed';
         const pool = s.publicMessageTemplatePool || [];
         html =
-          section('hash', 'Where', row('Channel', channelSelect('wfChannel', v.channel))) +
-          section('message-square', 'Message',
-            row('Style', segmented('wfFormat', v.format)) +
+          editorSection('hash', 'Where', editorRow('Channel', channelSelect('wfChannel', v.channel))) +
+          editorSection('message-square', 'Message',
+            editorRow('Style', segmented('wfFormat', v.format)) +
             `<textarea id="wfMessage" class="field-input wf-template" rows="3">${escapeHTML(v.message || '')}</textarea>` + tokens +
             (g ? '' : `
               <details class="wiki-advanced"${pool.length ? ' open' : ''}>
@@ -320,22 +315,22 @@
                 <div class="ub-help">One message per line. SwiftBot picks one at random, alongside the message above, so welcomes don’t repeat.</div>
                 <textarea id="wfPool" class="field-input wf-template" rows="3" placeholder="Welcome aboard, {userMention}!">${escapeHTML(pool.join('\n'))}</textarea>
               </details>`)) +
-          (isEmbed ? section('panel-top', 'Embed',
-            row('Title', `<input id="wfTitle" class="field-input wf-template" value="${escapeHTML(v.title || '')}" placeholder="Optional">`) +
-            row('Footer', `<input id="wfFooter" class="field-input wf-template" value="${escapeHTML(v.footer || '')}" placeholder="Optional">`) +
-            (g ? '' : toggle('wfAvatar', s.publicEmbedShowAvatar !== false, 'Show their avatar') + toggle('wfAuthor', !!s.publicEmbedShowAuthor, 'Show their name above the title'))) : '') +
-          section('eye', 'Preview', '<div id="wfPreview"></div>');
+          (isEmbed ? editorSection('panel-top', 'Embed',
+            editorRow('Title', `<input id="wfTitle" class="field-input wf-template" value="${escapeHTML(v.title || '')}" placeholder="Optional">`) +
+            editorRow('Footer', `<input id="wfFooter" class="field-input wf-template" value="${escapeHTML(v.footer || '')}" placeholder="Optional">`) +
+            (g ? '' : editorToggle('wfAvatar', s.publicEmbedShowAvatar !== false, 'Show their avatar') + editorToggle('wfAuthor', !!s.publicEmbedShowAuthor, 'Show their name above the title'))) : '') +
+          editorSection('eye', 'Preview', '<div id="wfPreview"></div>');
       } else if (kind === 'directMessage') {
         html =
-          section('mail', 'Message', `<textarea id="wfMessage" class="field-input wf-template" rows="4">${escapeHTML(s.dmMessageTemplate || '')}</textarea>` + tokens) +
-          section('life-buoy', 'If their DMs are closed',
-            toggle('wfDmFallbackEnabled', !!s.dmFallbackToChannelEnabled, 'Post in the greeting channel instead',
+          editorSection('mail', 'Message', `<textarea id="wfMessage" class="field-input wf-template" rows="4">${escapeHTML(s.dmMessageTemplate || '')}</textarea>` + tokens) +
+          editorSection('life-buoy', 'If their DMs are closed',
+            editorToggle('wfDmFallbackEnabled', !!s.dmFallbackToChannelEnabled, 'Post in the greeting channel instead',
               s.publicWelcomeEnabled && channelName(s.publicChannelId) ? `Posts in #${escapeHTML(channelName(s.publicChannelId))}.` : 'Needs the public greeting turned on, since it posts in that channel.') +
             (s.dmFallbackToChannelEnabled ? `<textarea id="wfDmFallback" class="field-input wf-template" rows="2" placeholder="{userMention}, I couldn't DM you — welcome!">${escapeHTML(s.dmFallbackTemplate || '')}</textarea>` : '')) +
-          section('eye', 'Preview', '<div id="wfPreview"></div>');
+          editorSection('eye', 'Preview', '<div id="wfPreview"></div>');
       } else if (kind === 'inviteRoles') {
         const rules = s.nextStepRules || [];
-        html = section('link', 'Rules',
+        html = editorSection('link', 'Rules',
           '<div class="ub-help is-leading">Leave the invite code empty to give the role to everyone who joins.</div>' +
           (rules.length ? `<div class="wf-invite-list">${rules.map((r, i) => `
             <div class="wf-invite-row${r.isEnabled ? '' : ' is-off'}" data-index="${i}">
@@ -351,12 +346,12 @@
             <span id="wfInviteHint" class="ub-help is-flush">${(welcomeData.invites || []).length ? `${welcomeData.invites.length} ${welcomeData.invites.length === 1 ? 'invite' : 'invites'} to pick from` : ''}</span></div>`);
       } else if (kind === 'safety') {
         const age = s.minAccountAgeDays || 0;
-        html = section('shield', 'Checks',
-          toggle('wfSkipBots', !!s.skipBots, 'Skip bots', 'Bots that join get no welcome, DM or roles.') +
+        html = editorSection('shield', 'Checks',
+          editorToggle('wfSkipBots', !!s.skipBots, 'Skip bots', 'Bots that join get no welcome, DM or roles.') +
           `<div class="automation-editor-row"><label>New accounts</label><div class="patchy-interval"><input id="wfMinAge" aria-label="New accounts minimum age in days" type="number" min="0" max="365" class="field-input" value="${age}"><span>days minimum</span></div></div>` +
           '<div class="ub-help">Discord accounts younger than this are treated as suspicious. Set to 0 to allow everyone.</div>' +
-          (age > 0 ? row('When one joins', `<select id="wfAgeAction" class="field-select"><option value="skipWelcome" ${s.accountAgeAction !== 'alertModerators' ? 'selected' : ''}>Skip the welcome quietly</option><option value="alertModerators" ${s.accountAgeAction === 'alertModerators' ? 'selected' : ''}>Skip it and alert moderators</option></select>`) : '') +
-          (age > 0 && s.accountAgeAction === 'alertModerators' ? row('Alert channel', channelSelect('wfModAlertChannel', s.modAlertChannelId)) : ''));
+          (age > 0 ? editorRow('When one joins', `<select id="wfAgeAction" class="field-select"><option value="skipWelcome" ${s.accountAgeAction !== 'alertModerators' ? 'selected' : ''}>Skip the welcome quietly</option><option value="alertModerators" ${s.accountAgeAction === 'alertModerators' ? 'selected' : ''}>Skip it and alert moderators</option></select>`) : '') +
+          (age > 0 && s.accountAgeAction === 'alertModerators' ? editorRow('Alert channel', channelSelect('wfModAlertChannel', s.modAlertChannelId)) : ''));
       }
       root.innerHTML = html;
       bindWelcomeEditor(kind);
