@@ -155,10 +155,8 @@
 
       showModal('Music link watcher', `
         <div class="automation-editor-section">
-          <label class="ac-toggle"><input id="musicWatchEnabled" type="checkbox" ${watcher.isEnabled ? 'checked' : ''}>
-            <span class="ac-toggle-text"><span class="ac-toggle-title">Watch for music links</span>
-            <span class="ac-toggle-desc">When someone posts a song link in a chosen channel, SwiftBot replies with Apple Music, Spotify, YouTube Music and YouTube versions, without anyone running /music. Playlists and bot messages are ignored.</span></span>
-          </label>
+          ${editorToggle('musicWatchEnabled', watcher.isEnabled, 'Watch for music links',
+            'When someone posts a song link in a chosen channel, SwiftBot replies with Apple Music, Spotify, YouTube Music and YouTube versions, without anyone running /music. Playlists and bot messages are ignored.')}
         </div>
         <div class="automation-editor-section" id="musicWatchChannels">
           <h3><i class="lucide" data-lucide="hash"></i> Channels</h3>

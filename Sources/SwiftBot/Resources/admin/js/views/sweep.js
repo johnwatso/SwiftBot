@@ -472,7 +472,7 @@
             + editorRow('Message', `<textarea id="seMVPText" class="field-input" rows="2">${escapeHTML(mvp.template)}</textarea><div class="ub-help">Placeholders: {winner} · {duration}</div>`)
             + editorRow('', `<div class="sweep-inline"><button id="seMVPTest" class="secondary-action" type="button"><i class="lucide" data-lucide="send"></i> Send test MVP</button><span id="seMVPTestHint" class="ub-help sweep-test-hint">Posts a real message now; it won’t affect the weekly schedule.</span></div>`) : ''}
         </details>
-        <label class="ac-toggle sweep-enabled-toggle"><input id="seEnabled" type="checkbox" ${draft.isEnabled ? 'checked' : ''}><span class="ac-toggle-text"><span class="ac-toggle-title">Rule is on</span></span></label>
+        ${editorToggle('seEnabled', draft.isEnabled, 'Rule is on', '', { layoutClass: 'sweep-enabled-toggle' })}
       `;
 
       const mutate = (change) => () => { readSweepEditorInto(draft); change(); renderSweepEditor(draft); };

@@ -123,6 +123,35 @@ for (const engine of [undefined, webkit]) {
     assert.equal(p.writes.length, 0);
   });
 
+  test('Music and Sweep follow-up switches keep keyboard and Cancel behaviour ' + name, async t => {
+    const { open } = await fixture(t, { engine });
+    const p = await open(390);
+    await p.goto('/#commands');
+    await p.fill('#commandsSearch', 'music');
+    await p.locator('.music-watch-link:visible').first().click();
+    const watch = p.getByRole('checkbox', { name: /Watch for music links/ });
+    const initial = await watch.isChecked();
+    await watch.press('Space');
+    assert.equal(await watch.isChecked(), !initial);
+    assert.equal(await p.locator('#musicWatchChannels.is-dimmed').count(), Number(initial));
+    await p.keyboard.press('Escape');
+
+    // Open the production follow-up without creating a rule.
+    await p.goto('/#automations');
+    await p.waitForSelector('#automationsRules .ub-item-main');
+    await p.evaluate(() => offerAnnouncerFollowUps({
+      trigger: { kind: 'userJoinedVoice' }, steps: [{ kind: 'sendMessage' }]
+    }, 'rules'));
+    const sweep = p.getByRole('checkbox', { name: /Set up a Sweep rule/ });
+    assert.ok(await sweep.isChecked());
+    await sweep.press('Space');
+    assert.equal(await sweep.isChecked(), false);
+    assert.doesNotMatch(await p.textContent('#followUpAccept'), /Sweep/);
+    await p.keyboard.press('Escape');
+    await p.waitForSelector('#modalOverlay.active', { state: 'hidden' });
+    assert.equal(p.writes.length, 0);
+  });
+
   test('Game Tracker refuses each action once and restores its controls ' + name, async t => {
     const { open } = await fixture(t, { engine });
     const p = await open(390);

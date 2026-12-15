@@ -10,8 +10,9 @@
       return `<div class="automation-editor-section"><h3><i class="lucide" data-lucide="${icon}"></i> ${title}</h3>${body}</div>`;
     }
 
-    function editorToggle(id, checked, title, description, { disabled = false, indented = false } = {}) {
-      return `<label class="ac-toggle${indented ? ' ac-toggle-indented' : ''}">
+    function editorToggle(id, checked, title, description, { disabled = false, indented = false, layoutClass = '' } = {}) {
+      const classes = ['ac-toggle', indented && 'ac-toggle-indented', layoutClass].filter(Boolean).join(' ');
+      return `<label class="${escapeHTML(classes)}">
         <input id="${id}" type="checkbox" ${checked ? 'checked' : ''} ${disabled ? 'disabled' : ''}>
         <span class="ac-toggle-text"><span class="ac-toggle-title">${title}</span>${description ? `<span class="ac-toggle-desc">${description}</span>` : ''}</span>
       </label>`;

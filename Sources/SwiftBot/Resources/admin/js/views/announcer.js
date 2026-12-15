@@ -476,11 +476,8 @@
         '&ldquo;Keep announcements short&rdquo; trims everything to 160 characters instead.</div>'
       );
 
-      const enabledRow = `
-        <label class="ac-toggle ac-enabled-row">
-          <input id="acEnabled" type="checkbox" ${config.enabled ? 'checked' : ''}>
-          <span class="ac-toggle-text"><span class="ac-toggle-title">Announcer is on</span><span class="ac-toggle-desc">Turn off to keep these settings without SwiftBot joining or reading.</span></span>
-        </label>`;
+      const enabledRow = editorToggle('acEnabled', config.enabled, 'Announcer is on',
+        'Turn off to keep these settings without SwiftBot joining or reading.', { layoutClass: 'ac-enabled-row' });
       root.innerHTML = identitySection + voiceChannelSection + connectionSection + readsFromSection + behaviourSection + enabledRow;
 
       bindAnnouncerEditor(root, config);

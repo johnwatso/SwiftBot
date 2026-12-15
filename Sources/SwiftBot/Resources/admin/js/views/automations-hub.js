@@ -972,22 +972,18 @@ async function offerAnnouncerFollowUps(rule, category) {
     return companion;
   };
 
-  const toggle = (id, title, desc, checked = true) => `
-    <label class="ac-toggle"><input id="${id}" type="checkbox" ${checked ? 'checked' : ''}>
-      <span class="ac-toggle-text"><span class="ac-toggle-title">${title}</span><span class="ac-toggle-desc">${desc}</span></span>
-    </label>`;
   const covers = ANNOUNCER_VERBS[triggerKind];
   showModal(companions.length ? 'Complete the set?' : 'Keep it tidy with Sweep?', `
     ${companions.length ? `
       <div class="automation-editor-section">
         <h3><i class="lucide" data-lucide="layers"></i> Also add</h3>
         <p class="ub-help"><strong>${escapeHTML(rule.name || 'This rule')}</strong> only runs when someone ${escapeHTML(covers)}.</p>
-        ${companions.map(t => toggle(`followUp-${t.id}`, escapeHTML(t.title), escapeHTML(t.subtitle))).join('')}
+        ${companions.map(t => editorToggle(`followUp-${t.id}`, true, escapeHTML(t.title), escapeHTML(t.subtitle))).join('')}
       </div>` : ''}
     ${sweep ? `
       <div class="automation-editor-section">
         <h3><i class="lucide" data-lucide="brush"></i> Keep it tidy</h3>
-        ${toggle('followUpSweep', 'Set up a Sweep rule', `These posts land in ${escapeHTML(sweep.where)} and pile up quickly on a busy server. Sweep can delete bot posts there once they’re a day old, checking hourly. You’ll review it${sweep.channelID ? '' : ' and pick the channel'} before it’s created.`, true)}
+        ${editorToggle('followUpSweep', true, 'Set up a Sweep rule', `These posts land in ${escapeHTML(sweep.where)} and pile up quickly on a busy server. Sweep can delete bot posts there once they’re a day old, checking hourly. You’ll review it${sweep.channelID ? '' : ' and pick the channel'} before it’s created.`)}
       </div>` : ''}
   `, `
     <span id="followUpHint" class="modal-hint"></span>
