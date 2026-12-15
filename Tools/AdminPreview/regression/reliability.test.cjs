@@ -1,0 +1,46 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { fixture, webkit } = require('./fixture.cjs');
+
+for (const engine of [undefined, webkit]) {
+  const name = engine ? 'WebKit' : 'Chromium';
+  test('Only the current session expires on an explicit API refusal ' + name, async t => {
+    const { open } = await fixture(t, { engine });
+    const p = await open();
+    await p.addInitScript(() => { window.originalTransport = window.fetch; });
+    await p.goto('/#commands');
+    await p.waitForSelector('#cmdMaster');
+    await p.route('**/api/check/*', route => route.fulfill({
+      status: 401, json: { error: route.request().url().split('/').pop() }
+    }));
+    await p.route('**/auth/check', r => r.fulfill({ status: 401, json: { error: 'unauthorized' } }));
+    assert.deepEqual(await p.evaluate(async () => [
+      window.fetch === originalTransport,
+      await SwiftBotAPI.getJSON('/api/check/reauth_required').catch(e => e.code),
+      (await (await SwiftBotAPI.request('/auth/check')).json()).error
+    ]), [true, 'reauth_required', 'unauthorized']);
+    let release;
+    const gate = new Promise(resolve => { release = resolve; });
+    await p.route('**/api/check/old', async route => {
+      await gate;
+      await route.fulfill({ status: 401, json: { error: 'unauthorized' } });
+    });
+    const started = p.waitForRequest('**/api/check/old');
+    const old = p.evaluate(() => SwiftBotAPI.getJSON('/api/check/old').catch(e => e.status));
+    await started;
+    await p.evaluate(() => loadMe());
+    release();
+    assert.equal(await old, 401);
+    assert.ok(await p.isVisible('#appShell.active'));
+    assert.ok(await p.evaluate(() => !!currentUser));
+    let refreshes = 0;
+    await p.route('**/api/auth/options', r => { refreshes++; return r.fallback(); });
+    assert.deepEqual(await p.evaluate(() => Promise.all([
+      SwiftBotAPI.request('/api/check/unauthorized').then(r => r.json()).then(data => data.error),
+      SwiftBotAPI.getJSON('/api/check/unauthorized').catch(e => e.code)
+    ])), ['unauthorized', 'unauthorized']);
+    await p.waitForSelector('#authNotice:has-text("Your session ended")');
+    assert.equal(refreshes, 1);
+    assert.equal(p.writes.length, 0);
+  });
+}

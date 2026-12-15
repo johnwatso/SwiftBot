@@ -30,23 +30,40 @@ const SwiftBotAPI = (() => {
     return err;
   }
 
+  // Capture the session's callback at dispatch. A late 401 cannot expire a
+  // replacement session. Only the same-origin API can signal session expiry.
+  async function send(url, init, json) {
+    const expire = onUnauthorizedHandler;
+    const response = await fetch(url, init);
+    const check = response.status === 401 && expire && isLocalAPI(url)
+      && (!response.redirected || isLocalAPI(response.url));
+    // Leave playlists, downloads and status-specific responses consumable.
+    const { payload } = json ? await parseResponseBody(response)
+      : check ? await parseResponseBody(response.clone()) : {};
+    if (check && payload?.error === 'unauthorized' && expire === onUnauthorizedHandler) expire();
+    return { response, payload };
+  }
+
+  function isLocalAPI(url) {
+    const target = new URL(url.url || url, location.href);
+    return target.origin === location.origin && target.pathname.startsWith('/api/');
+  }
+
+  async function request(url, init) {
+    return (await send(url, init, false)).response;
+  }
+
   async function getJSON(url, { channel = null, signal = undefined, fallbackError = 'Request failed.' } = {}) {
     const token = channel && typeof SwiftBotStore !== 'undefined'
       ? SwiftBotStore.nextRequestToken(channel)
       : null;
 
-    const response = await fetch(url, {
+    const { response, payload } = await send(url, {
       method: 'GET',
       headers: { Accept: 'application/json' },
       cache: 'no-store',
       signal
-    });
-
-    if (response.status === 401 && onUnauthorizedHandler) {
-      onUnauthorizedHandler();
-    }
-
-    const { payload } = await parseResponseBody(response);
+    }, true);
 
     if (channel && token !== null && typeof SwiftBotStore !== 'undefined' && !SwiftBotStore.isLatestRequest(channel, token)) {
       const staleErr = new Error('Stale response ignored');
@@ -65,18 +82,12 @@ const SwiftBotAPI = (() => {
     const headers = { 'Content-Type': 'application/json', Accept: 'application/json' };
     if (csrfToken) headers['X-Admin-CSRF'] = csrfToken;
 
-    const response = await fetch(url, {
+    const { response, payload } = await send(url, {
       method: 'POST',
       headers,
       body: JSON.stringify(body),
       signal
-    });
-
-    if (response.status === 401 && onUnauthorizedHandler) {
-      onUnauthorizedHandler();
-    }
-
-    const { payload } = await parseResponseBody(response);
+    }, true);
     if (!response.ok) {
       throw buildError(response, payload, fallbackError);
     }
@@ -85,6 +96,7 @@ const SwiftBotAPI = (() => {
 
   return Object.freeze({
     setUnauthorizedHandler,
+    request,
     parseResponseBody,
     getJSON,
     postJSON

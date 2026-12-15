@@ -247,7 +247,7 @@
       if (!node) return;
       node.innerHTML = '<div class="placeholder">Looking up the track…</div>';
       try {
-        const response = await fetch(`/api/music/preview?url=${encodeURIComponent(link)}`);
+        const response = await SwiftBotAPI.request(`/api/music/preview?url=${encodeURIComponent(link)}`);
         const data = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error(data.message || 'Couldn’t build a preview.');
         if (!document.body.contains(node)) return;

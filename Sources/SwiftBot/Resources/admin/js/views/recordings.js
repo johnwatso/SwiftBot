@@ -31,7 +31,7 @@
       if (mediaAccessTokenPromise) return mediaAccessTokenPromise;
       const pending = (async () => {
         try {
-          const res = await fetch('/api/media/access-token', { credentials: 'include' });
+          const res = await SwiftBotAPI.request('/api/media/access-token', { credentials: 'include' });
           if (!res.ok) return null;
           const data = await res.json();
           if (pending !== mediaAccessTokenPromise) return null;
@@ -186,7 +186,7 @@
           await ensureMediaAccessToken();
           const signal = AbortSignal.any([request.signal, streamRequest.signal, AbortSignal.timeout(45000)]);
           const playlist = `/api/media/hls-segment?id=${encodeURIComponent(id)}&seg=seek-${offset}-master.m3u8${mediaAccessQuery()}`;
-          const master = await fetch(playlist, { signal });
+          const master = await SwiftBotAPI.request(playlist, { signal });
           if (!master.ok) throw new Error('Stream unavailable');
           if (!current()) return;
           readDuration(master);
@@ -198,7 +198,7 @@
           // Wait for a playable first chunk while the old stream stays intact.
           // A busy Mac returns 503; that is a retry, not an original-file switch.
           while (current()) {
-            const ready = await fetch(rendition, { signal });
+            const ready = await SwiftBotAPI.request(rendition, { signal });
             if (ready.ok) break;
             if (ready.status !== 503) throw new Error('Encoding failed');
             await new Promise((resolve, reject) => {
@@ -265,7 +265,7 @@
       if (!valid()) return;
       let quality = 'original', preparing = false;
       try {
-        const response = await fetch(`/api/media/playback?id=${encodeURIComponent(id)}${mediaAccessQuery()}`,
+        const response = await SwiftBotAPI.request(`/api/media/playback?id=${encodeURIComponent(id)}${mediaAccessQuery()}`,
           { signal: AbortSignal.any([request.signal, AbortSignal.timeout(10000)]) });
         if (response.ok) ({ quality, preparing } = await response.json());
       } catch {}
@@ -278,7 +278,7 @@
         try {
           const serial = sequence;
           const playlist = `/api/media/hls?id=${encodeURIComponent(id)}${mediaAccessQuery()}`;
-          const response = await fetch(playlist, { signal: AbortSignal.any([request.signal, AbortSignal.timeout(15000)]) });
+          const response = await SwiftBotAPI.request(playlist, { signal: AbortSignal.any([request.signal, AbortSignal.timeout(15000)]) });
           if (!valid() || serial !== sequence || fellBack) return;
           if (!response.ok) throw new Error('Stream unavailable');
           readDuration(response);
@@ -346,7 +346,7 @@
       if (mediaFilterState.person) params.set('person', mediaFilterState.person);
       params.set('page', String(mediaFilterState.page || 1));
       params.set('pageSize', String(mediaFilterState.pageSize || 24));
-      const response = await fetch(`/api/media?${params.toString()}`);
+      const response = await SwiftBotAPI.request(`/api/media?${params.toString()}`);
       if (!response.ok) throw new Error('Media library unavailable');
       const data = await response.json();
       if (requestID !== mediaLibraryRequestID) return data;
@@ -368,7 +368,7 @@
     function loadMediaGameDetails(name) {
       if (!name || mediaGameDetails.has(name)) return;
       mediaGameDetails.set(name, { state: 'loading' });
-      fetch(`/api/media/game-details?game=${encodeURIComponent(name)}${mediaAccessQuery()}`)
+      SwiftBotAPI.request(`/api/media/game-details?game=${encodeURIComponent(name)}${mediaAccessQuery()}`)
         .then(async response => {
           if (!response.ok) throw new Error('Game details unavailable');
           mediaGameDetails.set(name, { state: 'ready', ...await response.json() });
@@ -408,7 +408,7 @@
     }
 
     function sendMediaPlaybackEvent(payload) {
-      return fetch('/api/media/playback', {
+      return SwiftBotAPI.request('/api/media/playback', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -1080,7 +1080,7 @@
         const version = ++generation;
         refresh.disabled = true; status.textContent = 'Loading comments…';
         try {
-          const response = await fetch(endpoint, {signal: request.signal});
+          const response = await SwiftBotAPI.request(endpoint, {signal: request.signal});
           if (!response.ok) throw new Error(await errorMessage(response));
           const data = await response.json();
           if (!section.isConnected || version !== generation) return;
@@ -1108,7 +1108,7 @@
         pending = true; request?.abort(); ++generation;
         submit.disabled = true; refresh.disabled = true; input.disabled = true; status.textContent = 'Saving comment…';
         try {
-          const response = await fetch(endpoint, {method: 'POST', headers: {'Content-Type': 'application/json', 'X-Admin-CSRF': csrfToken || ''}, body: JSON.stringify({id: retryID, text})});
+          const response = await SwiftBotAPI.request(endpoint, {method: 'POST', headers: {'Content-Type': 'application/json', 'X-Admin-CSRF': csrfToken || ''}, body: JSON.stringify({id: retryID, text})});
           if (!response.ok) throw new Error(await errorMessage(response));
           const comment = await response.json();
           if (!section.isConnected) return;
@@ -1439,7 +1439,7 @@
       if (game) params.set('game', game);
       for (let page = 1; currentView === 'recordings' && mediaViewMode === 'player' && selectedMediaItemID === itemID; page++) {
         params.set('page', String(page));
-        const response = await fetch(`/api/media?${params}`, { signal: AbortSignal.timeout(10000) });
+        const response = await SwiftBotAPI.request(`/api/media?${params}`, { signal: AbortSignal.timeout(10000) });
         if (!response.ok) return null;
         const data = await response.json();
         const item = (data.items || []).find(item => item.id === itemID);
@@ -1463,7 +1463,7 @@
       const fetchItems = async (game) => {
         const params = new URLSearchParams(query);
         if (game) params.set('game', game);
-        const response = await fetch(`/api/media?${params}`, { signal: request.signal });
+        const response = await SwiftBotAPI.request(`/api/media?${params}`, { signal: request.signal });
         if (!response.ok) throw new Error('Suggestions unavailable');
         return (await response.json()).items || [];
       };

@@ -254,7 +254,7 @@
         const out = body.querySelector('#rwPhraseResult');
         out.innerHTML = '<div class="ub-row-desc">Searching the archive…</div>';
         try {
-          const res = await fetch(`/api/rewind/phrase?guild=${encodeURIComponent(rewindState.guildID)}&q=${encodeURIComponent(q)}`);
+          const res = await SwiftBotAPI.request(`/api/rewind/phrase?guild=${encodeURIComponent(rewindState.guildID)}&q=${encodeURIComponent(q)}`);
           rewindState.phrase = res.ok ? await res.json() : null;
           out.innerHTML = rwPhraseHTML(rewindState.phrase) || '<div class="ub-row-desc">Couldn’t search right now.</div>';
           refreshIcons();
@@ -408,7 +408,7 @@
       refreshIcons();
       let count = 0;
       try {
-        const r = await fetch(`/api/rewind/recipients?guild=${encodeURIComponent(g.id)}&period=${encodeURIComponent(rewindState.period)}`);
+        const r = await SwiftBotAPI.request(`/api/rewind/recipients?guild=${encodeURIComponent(g.id)}&period=${encodeURIComponent(rewindState.period)}`);
         count = (await r.json()).count || 0;
       } catch {}
       document.getElementById('modalBody').innerHTML = count
@@ -504,7 +504,7 @@
     async function openPersonalReplay(userID) {
       showModal('Replay', '<div class="placeholder">Loading…</div>', '<button class="secondary-action" type="button" data-action="hideModal">Close</button>', { wide: true });
       try {
-        const res = await fetch(`/api/rewind/member?guild=${encodeURIComponent(rewindState.guildID)}&user=${encodeURIComponent(userID)}&period=${encodeURIComponent(rewindState.period)}`);
+        const res = await SwiftBotAPI.request(`/api/rewind/member?guild=${encodeURIComponent(rewindState.guildID)}&user=${encodeURIComponent(userID)}&period=${encodeURIComponent(rewindState.period)}`);
         const p = await res.json();
         document.getElementById('modalTitle') && (document.getElementById('modalTitle').textContent = `${p.name}’s Replay`);
         document.getElementById('modalBody').innerHTML = personalReplayHTML(p, {

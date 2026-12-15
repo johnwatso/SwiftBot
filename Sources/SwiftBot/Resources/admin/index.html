@@ -932,7 +932,7 @@
       } catch (_) { /* storage full or disabled — ignore */ }
     }
     async function loadStatus() {
-      const response = await fetch('/api/status');
+      const response = await SwiftBotAPI.request('/api/status');
       const data = await response.json();
       dashboardStatus = data;
 

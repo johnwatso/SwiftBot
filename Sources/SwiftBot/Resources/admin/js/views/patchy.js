@@ -597,7 +597,7 @@
           timer = setTimeout(async () => {
             let check;
             try {
-              const response = await fetch(`/api/patchy/swiftminer/games?q=${encodeURIComponent(query)}`);
+              const response = await SwiftBotAPI.request(`/api/patchy/swiftminer/games?q=${encodeURIComponent(query)}`);
               const body = await response.json().catch(() => ({}));
               check = response.ok
                 ? { query, state: 'ok', games: body.games || [] }

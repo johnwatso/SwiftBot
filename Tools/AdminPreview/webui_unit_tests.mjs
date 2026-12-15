@@ -20,6 +20,7 @@ const { SwiftBotLifecycle } = require(path.join(ADMIN_DIR, 'js/lifecycle.js'));
 function loadBrowserScript(relPath, extraGlobals = {}) {
   const code = readFileSync(path.join(ADMIN_DIR, relPath), 'utf8');
   const ctx = vm.createContext({
+    URL, location: new URL('http://localhost/'),
     console,
     setTimeout,
     clearTimeout,

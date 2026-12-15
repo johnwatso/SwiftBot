@@ -116,7 +116,7 @@
         body.innerHTML = '<div class="placeholder">Checking with Discord…</div>';
         let data;
         try {
-          const response = await fetch('/api/bot/permissions');
+          const response = await SwiftBotAPI.request('/api/bot/permissions');
           data = await response.json();
         } catch {
           data = { error: 'Couldn’t reach SwiftBot.', guilds: [] };
@@ -207,7 +207,7 @@
     let updatesData = null;
 
     async function loadUpdates() {
-      const response = await fetch('/api/updates');
+      const response = await SwiftBotAPI.request('/api/updates');
       updatesData = response.ok ? await response.json() : { unavailable: true };
     }
 
@@ -263,7 +263,7 @@
       await new Promise(resolve => setTimeout(resolve, 8000));
       for (let i = 0; i < 60; i++) {
         try {
-          const response = await fetch('/api/server/info', { cache: 'no-store' });
+          const response = await SwiftBotAPI.request('/api/server/info', { cache: 'no-store' });
           if (response.ok) { window.location.reload(); return; }
         } catch { /* still restarting */ }
         await new Promise(resolve => setTimeout(resolve, 3000));

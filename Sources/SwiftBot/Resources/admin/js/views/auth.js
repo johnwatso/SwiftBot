@@ -162,27 +162,10 @@
       }, 8000);
     });
 
-    // A session that ends mid-use (they last a day, or one was revoked) turns
-    // every API call into a 401. Go back to sign-in once, with a note, rather
-    // than leaving a trail of "couldn't save" errors. Only the plain
-    // `unauthorized` error counts: `reauth_required` asks for a fresh sign-in
-    // before one sensitive change and keeps the session.
     let sessionEndedMidUse = false;
-    const pageFetch = window.fetch.bind(window);
-    window.fetch = async (input, init) => {
-      const session = currentUser;
-      const response = await pageFetch(input, init);
-      if (response.status === 401 && currentUser && !sessionEndedMidUse) {
-        const url = new URL(typeof input === 'string' ? input : input.url, location.href);
-        if (url.origin === location.origin && url.pathname.startsWith('/api/')) {
-          const body = await response.clone().json().catch(() => ({}));
-          if (body.error === 'unauthorized' && session === currentUser && session) endSession(true);
-        }
-      }
-      return response;
-    };
 
     function endSession(expired) {
+      SwiftBotAPI.setUnauthorizedHandler(null);
       sessionEndedMidUse = expired;
       if (!expired) rememberSignedInUser(null, { signedOut: true });
       csrfToken = null;
@@ -206,12 +189,13 @@
     }
 
     async function loadMe() {
-      const response = await fetch('/api/me');
+      const response = await SwiftBotAPI.request('/api/me');
       if (!response.ok) return null;
       const data = await response.json();
       sessionEndedMidUse = false;
       csrfToken = data.csrfToken;
       currentUser = data;
+      SwiftBotAPI.setUnauthorizedHandler(() => endSession(true));
       rememberSignedInUser(data);
       applyUserAvatar(data);
       loadUserPrefs();
@@ -237,7 +221,7 @@
       return btoa(String.fromCharCode(...new Uint8Array(value))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=/g, '');
     }
     async function passkeyRequest(path, body) {
-      const response = await fetch('/auth/passkeys/' + path, {
+      const response = await SwiftBotAPI.request('/auth/passkeys/' + path, {
         method: body === undefined ? 'GET' : 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Admin-CSRF': csrfToken || '' },
         body: body === undefined ? undefined : JSON.stringify(body)
@@ -371,7 +355,7 @@
       setAuthFeedback('Signing in…');
 
       try {
-        const response = await fetch('/auth/local/login', {
+        const response = await SwiftBotAPI.request('/auth/local/login', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json'
