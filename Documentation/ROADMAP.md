@@ -9,6 +9,10 @@
 
 ## Recent Engineering Log
 
+### 2026-12-15 — WebUI Preferences
+
+- Retired the browser account’s motion override. CSS and scripts follow the system setting. [M11 verification and screenshots](WebUI-Audit/REMEDIATION.md#system-motion-and-preferences).
+
 ### 2026-12-15 — Recordings, Game Tracker and CSS
 
 - Moved both controllers into their own view scripts, fixed playback after Back and Game Tracker save recovery, and removed the final nine CSS priority overrides. See the [verification report](WebUI-Audit/VIEWS-2026-12-15.md).

@@ -1,4 +1,4 @@
-// User Preferences view module: theme, wallpaper, accent, density, motion, start page, and passkeys entry.
+// User Preferences view module: theme, wallpaper, accent, density, start page, and passkeys entry.
 
     // Set for the one render after a wallpaper is picked, so its sun and
     // moon pop in then and not every time the page redraws.
@@ -17,6 +17,7 @@
       const viaPassword = currentUser.signInMethod === 'password' || String(currentUser.id || '').startsWith('local:');
       const expires = currentUser.sessionExpiresAt ? new Date(currentUser.sessionExpiresAt) : null;
       const theme = resolvedTheme();
+      const density = userPrefs.compactMode ? 'compact' : 'comfortable';
       top.innerHTML = '';
 
       const group = (title, rows, note = '') => `
@@ -25,10 +26,6 @@
           <div class="ub-group-card glass">${rows}</div>
           ${note ? `<p class="ub-help prefs-note">${note}</p>` : ''}
         </section>`;
-      const segmented = (id, value, options) => `
-        <div class="segmented prefs-seg" id="${id}" role="radiogroup" aria-label="${id === 'prefsMotion' ? 'Reduce motion' : 'Density'}" >
-          ${options.map(([v, label]) => `<button type="button" role="radio" data-value="${v}" class="${v === value ? 'active' : ''}" aria-checked="${v === value}">${label}</button>`).join('')}
-        </div>`;
       const pages = [...document.querySelectorAll('#sidebar .nav-link[data-view]')]
         .map(link => [link.dataset.view, link.querySelector('.nav-text')?.textContent.trim() || link.dataset.view]);
 
@@ -92,14 +89,10 @@
             </div>
             <div class="ub-row">
               <div class="ub-row-text"><div class="ub-row-title">Density</div><div class="ub-row-desc">Compact fits more on screen.</div></div>
-              ${segmented('prefsDensity', userPrefs.compactMode ? 'compact' : 'comfortable', [['comfortable', 'Comfortable'], ['compact', 'Compact']])}
-            </div>
-          `)}
-
-          ${group('Motion', `
-            <div class="ub-row">
-              <div class="ub-row-text"><div class="ub-row-title">Reduce motion</div><div class="ub-row-desc">Stops animations like the SwiftMesh packets and fading panels.</div></div>
-              ${segmented('prefsMotion', userPrefs.motion, [['system', 'System'], ['reduce', 'On'], ['full', 'Off']])}
+              <div class="segmented prefs-seg" id="prefsDensity" role="radiogroup" aria-label="Density">
+                ${[['comfortable', 'Comfortable'], ['compact', 'Compact']].map(([value, label]) =>
+                  `<button type="button" role="radio" data-value="${value}" class="${value === density ? 'active' : ''}" aria-checked="${value === density}">${label}</button>`).join('')}
+              </div>
             </div>
           `)}
 
@@ -135,7 +128,6 @@
       }));
       panels.querySelectorAll('[data-accent]').forEach(b => b.addEventListener('click', () => update({ accent: b.dataset.accent })));
       panels.querySelectorAll('#prefsDensity button').forEach(b => b.addEventListener('click', () => update({ compactMode: b.dataset.value === 'compact' })));
-      panels.querySelectorAll('#prefsMotion button').forEach(b => b.addEventListener('click', () => update({ motion: b.dataset.value })));
       panels.querySelector('#prefsStartPage')?.addEventListener('change', e => update({ startPage: e.target.value }));
       panels.querySelector('#prefsReset')?.addEventListener('click', () => update(defaultUserPrefs()));
       panels.querySelector('#prefsLogout')?.addEventListener('click', logout);

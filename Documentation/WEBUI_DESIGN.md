@@ -219,7 +219,7 @@ The gallery loads the production `utils.js`, `status.js` and `dialogs.js` and us
 - Real tabs (`role="tab"`) need a named `tabpanel` and arrow/Home/End roving focus (`bindChoiceKeys`). Period, layout and series choices are `role="group"` with `aria-pressed`; exclusive preferences are `role="radiogroup"`.
 - Text meets `4.5:1` (large `3:1`) in both appearances, including over glass. Never lower a whole row's opacity to show "off" or "disconnected"; say it in text.
 - Interactive targets are at least `24×24px` (checkboxes, compact links, disclosure summaries). Inline links inside a sentence are the only exception.
-- Respect the resolved motion preference (`prefersReducedMotion()`, which reads `data-motion`) in all scripted motion: scrolling (`'instant'`), count-ups (skip), and anything timed such as Replay's auto-advance (off: the reader steps through). CSS motion is suppressed globally by the `data-motion="reduce"` rule.
+- Use `prefersReducedMotion()` for scripted motion. It reads the system media query directly. When active, scroll instantly, skip count-ups and let the reader advance Replay manually. Keep the retired per-account motion override out of Preferences.
 - No horizontal scrolling of `.content` or `#memberHome` at `320px`. Grid tracks that hold text use `minmax(0, 1fr)`.
 
 ### Standby WebUI (`standby.html`)
@@ -263,7 +263,7 @@ Sources/SwiftBot/Resources/admin/
 │       ├── activity.js          # Unified Activity feed, filters, search, export, and lifecycle-managed refresh
 │       ├── expressions.js       # Emojis & Soundboard: server, Vault, Collections, bulk actions, Swap
 │       ├── swiftmesh.js         # SwiftMesh cluster map, nodes, Ruru ownership, handover test, lifecycle polling
-│       ├── preferences.js       # User Preferences (theme, wallpaper, accent, density, motion, passkeys)
+│       ├── preferences.js       # User Preferences (theme, wallpaper, accent, density, start page, passkeys)
 │       ├── announcer.js         # Voice channel configurations and live state
 │       ├── patchy.js            # Monitoring targets, sources and editor
 │       ├── welcome.js           # Welcome Flow steps, previews and invite roles
@@ -315,7 +315,7 @@ The [WebUI audit](WebUI-Audit/README.md) and its [remediation checklist](WebUI-A
 ### Status and interaction rules
 
 - Keep the five admin sheets free of `!important`. The shared `.hidden` utility in `base.css` covers the app, member and dialog scopes. Limit higher-specificity display rules to `:not(.hidden)` where needed. Check the static sign-in state as well as deep links and Automations sub-tabs.
-- The resolved `data-motion="reduce"` preference in `design-system.css` disables CSS animations, transitions and smooth scrolling, including pseudo-elements. Keep dynamic timing values in CSS custom properties. The compact dialog checkbox uses 38 × 22 px geometry. Only its transition selectors use `:where()` to keep their specificity low.
+- The `prefers-reduced-motion: reduce` media query in `design-system.css` disables CSS animations, transitions and smooth scrolling, including pseudo-elements. Keep dynamic timing values in CSS custom properties. The compact dialog checkbox uses 38 × 22 px geometry. Only its transition selectors use `:where()` to keep their specificity low.
 
 Use adaptive `--status-healthy`, `--status-degraded`, `--status-failed` and `--status-info` for legible text and glyphs. A tinted failure badge uses `--status-failed-on-tint`. Keep decorative `--status-*-fill` values stable across themes for tracks, bars and tints. The Overview dots retain their existing `--status-*-dot` hues. The shared sheet owns the switch track, knob, compact dialog checkbox and modal hints. Use `.op-status-badge` for Ready/Off and `.badge.is-danger` for Duplicate.
 
@@ -327,7 +327,7 @@ Keep tab-specific content and its read notice inside the same tab panel. Pass th
 - **Exceptions** live in `regression/exceptions.json` as `{ "match": "<exact drift line>", "task": "<user request>", "peer": "<peer page or control>", "reason": "<specific justification of at least 30 characters>", "evidence": "Documentation/<screenshot>.webp" }`. Record the task, peer and screenshot path verbatim in this guide. Use a real PNG, JPEG or WebP. Review the exception alongside the visual diff.
 - **Browser regression suite** (`npm test` in `Tools/AdminPreview/regression`): Playwright with Chrome and WebKit against a private fixture server on a random loopback port, fixed clock and time zone, reduced motion, and every non-GET request intercepted and answered locally. Nothing reaches a real SwiftBot. It covers C1/H9 selection safety, menu bounds and contrast (including accent text for every accent), row collisions, deep links and history, drawer, palette and Replay focus, tab node stability, mid-query typing, accessible names and label-in-name, read failures and Retry, filtered-empty states, simulation, lifecycle cleanup, 320px reflow, one search width, 24px targets, section rhythm, reduced motion, one glyph per destination, member layouts, the gallery and Standby.
 - **Maintenance checks** in `maintenance.test.cjs` cover startup requests, delayed service alerts, sign-in artwork, radio focus, retrying Announcer and Welcome actions and timer cleanup. The Node suite checks view script references and duplicate function declarations in the shell. Run `node --test performance.cjs` separately in the regression folder to compare local medians on the same machine. Timings are observations and have no CI threshold.
-- **View regressions** in `recordings.test.cjs`, `gametracker.test.cjs` and `visibility.test.cjs` exercise real media playback with local silent audio, abandoned searches, refused saves and removals, hidden content and motion preferences in both engines. The Node contract rejects priority overrides across all five sheets.
+- **View regressions** in `recordings.test.cjs`, `gametracker.test.cjs` and `visibility.test.cjs` exercise real media playback with local silent audio, abandoned searches, refused saves and removals, hidden content, system motion changes and accounts with obsolete motion values in both engines. The Node contract rejects priority overrides across all five sheets.
 - **CI** (`.github/workflows/webui.yml`): on pull requests and pushes to `main` that touch `Resources/admin/` or `Tools/AdminPreview/`, a macOS runner runs the drift guard against the merge base (or the pushed range), the contract tests and the browser suite. Pull requests also run the same capture harness against the base SHA and proposed version on macOS 15. Open the `webui-visual-review` artifact, check the change list and compare the affected routes, gallery and peers before approval. Missing pairs fail the job. The job never updates approved screenshots automatically.
 
 ### Documented row exception

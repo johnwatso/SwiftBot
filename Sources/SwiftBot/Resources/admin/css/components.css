@@ -2035,7 +2035,6 @@
       :is(#modalOverlay, #confirmOverlay), :is(#modalOverlay, #confirmOverlay) .modal { transition: none; }
       :is(#modalOverlay, #confirmOverlay) .modal { transform: none; }
     }
-    :root[data-motion="reduce"] :is(#modalOverlay, #confirmOverlay) .modal { transform: none; }
     /* Confirmations open over an editor, under toasts (1100). */
     #confirmOverlay { z-index: 1050; }
     #confirmOverlay .modal-header { padding-bottom: 6px; }

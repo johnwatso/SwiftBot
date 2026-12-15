@@ -679,7 +679,7 @@
     }, true);
     let currentUser = null;
     let authOptions = { discordEnabled: true, localEnabled: false };
-    let userPrefs = { theme: 'auto', wallpaper: 'aurora', accent: 'blue', compactMode: false, motion: 'system', startPage: 'last' };
+    let userPrefs = defaultUserPrefs();
     let currentView = 'overview';
     let dashboardStatus = null;
     let dashboardOverview = null;
@@ -1274,14 +1274,13 @@
         wallpaper: PREF_WALLPAPERS[parsed.wallpaper] ? parsed.wallpaper : 'aurora',
         accent: PREF_ACCENTS[parsed.accent] ? parsed.accent : 'blue',
         compactMode: parsed.compactMode === true,
-        motion: ['system', 'reduce', 'full'].includes(parsed.motion) ? parsed.motion : 'system',
         // Older saves had a "remember last page" switch instead.
         startPage: typeof parsed.startPage === 'string' ? parsed.startPage : (parsed.rememberLastTab === false ? 'overview' : 'last')
       };
     }
 
     function defaultUserPrefs() {
-      return { theme: 'auto', wallpaper: 'aurora', accent: 'blue', compactMode: false, motion: 'system', startPage: 'last' };
+      return { theme: 'auto', wallpaper: 'aurora', accent: 'blue', compactMode: false, startPage: 'last' };
     }
 
     function saveUserPrefs() {
@@ -1355,7 +1354,7 @@
 
     // Anything that animates checks this (the stylesheet handles CSS motion).
     function prefersReducedMotion() {
-      return document.documentElement.dataset.motion === 'reduce';
+      return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     }
 
     function applyUserPrefs() {
@@ -1381,17 +1380,13 @@
       if (userPrefs.accent && userPrefs.accent !== 'blue') root.setAttribute('data-accent', userPrefs.accent);
       else root.removeAttribute('data-accent');
 
-      const reduce = userPrefs.motion === 'reduce'
-        || (userPrefs.motion === 'system' && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
-      if (reduce) root.setAttribute('data-motion', 'reduce');
-      else root.removeAttribute('data-motion');
-
       if (body) body.classList.toggle('compact-density', !!userPrefs.compactMode);
     }
 
-    // Follow the system when the theme or motion preference is "System".
-    ['(prefers-color-scheme: dark)', '(prefers-reduced-motion: reduce)'].forEach(query => {
-      try { window.matchMedia(query).addEventListener('change', () => { applyUserPrefs(); if (currentView === 'userprefs') renderUserPrefsView(); }); } catch {}
+    window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
+      if (userPrefs.theme !== 'auto') return;
+      applyUserPrefs();
+      if (currentView === 'userprefs') renderUserPrefsView();
     });
 
     // Called once when a dialog closes without its own save path clearing it,

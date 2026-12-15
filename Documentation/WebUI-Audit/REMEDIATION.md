@@ -14,6 +14,21 @@ Every browser check runs against `Tools/AdminPreview` on a private loopback port
 
 Source paths are relative to `Sources/SwiftBot/Resources/admin/` unless stated. Tests are in `Tools/AdminPreview/regression/` unless stated.
 
+## System motion and Preferences
+
+**M11 · Verified follow-up, 15 December 2026.** Removed the legacy System, On and Off selector from `js/views/preferences.js`. It could override a device’s accessibility choice while some CSS rules still followed the system. `index.html` and `css/design-system.css` now read the system media query directly. Removed the duplicate dialog rule from `css/components.css`. Old account values are ignored immediately and disappear on the next preference save or reset.
+
+`visibility.test.cjs` checks both conflicting legacy values in Chromium and WebKit. It verifies density keyboard navigation, preservation of other preferences, focus during a system change, normal and reduced animation, dialog transitions, switch size and sign-in artwork. The preview emulates the system setting. No real account was modified.
+
+All 88 browser tests, 12 Node tests, 1,045 Xcode tests and the drift check passed. The comparison used 136 captures per revision. These selected pairs show the previous version on the left and the new version on the right, with light above dark. Preferences is scrolled to the Start page control so the removed section is visible on phones.
+
+| View | Desktop | Phone |
+|---|---|---|
+| Preferences at Start page | [1440 px](remediation/preferences-2026-12-15/preferences-1440.webp) | [390 px](remediation/preferences-2026-12-15/preferences-390.webp) |
+| Component gallery | [1440 px](remediation/preferences-2026-12-15/components-1440.webp) | [390 px](remediation/preferences-2026-12-15/components-390.webp) |
+| Settings | [1440 px](remediation/preferences-2026-12-15/settings-1440.webp) | [390 px](remediation/preferences-2026-12-15/settings-390.webp) |
+| Announcer dialog | [1440 px](remediation/preferences-2026-12-15/announcer-editor-1440.webp) | [390 px](remediation/preferences-2026-12-15/announcer-editor-390.webp) |
+
 ## Follow-up on 15 December 2026
 
 Compared the working tree with Claude’s handoff at `3e27b8f`. The six Chromium and WebKit transition checks failed before the fixes and passed afterwards. Each comparison shows the earlier version on the left and the updated version on the right, with Light above Dark.

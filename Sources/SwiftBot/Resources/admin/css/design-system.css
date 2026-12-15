@@ -770,7 +770,7 @@ select:not([multiple], [size]) {
   background: #fff;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25), 0 0 0 0.5px rgba(0, 0, 0, 0.06);
 }
-/* Keep geometry above the dialog checkbox defaults and motion below the user preference. */
+/* Keep geometry above the dialog checkbox defaults and motion below the system preference. */
 :where(#modalOverlay, #confirmOverlay) .ac-toggle > input[type="checkbox"] {
   transition: background-color 180ms ease;
 }
@@ -1218,12 +1218,13 @@ a.primary-action, a.secondary-action { text-decoration: none; }
 }
 .ac-tint-choice:focus-visible { outline: 2px solid var(--focus-color); outline-offset: 4px; }
 
-/* The preference covers inline page content, both overlay roots and pseudo-elements. */
-:root[data-motion="reduce"],
-:root[data-motion="reduce"] :is(#appShell, #modalOverlay, #confirmOverlay) {
-  &, & *, & *::before, & *::after {
-    animation: none;
-    transition: none;
-    scroll-behavior: auto;
+/* Follow the system across the page, dialogs and pseudo-elements. */
+@media (prefers-reduced-motion: reduce) {
+  :root, :root body :is(#appShell, #modalOverlay, #confirmOverlay) {
+    &, & *, & *::before, & *::after {
+      animation: none;
+      transition: none;
+      scroll-behavior: auto;
+    }
   }
 }
