@@ -83,9 +83,6 @@
       border-radius: 10px;
     }
 
-    /* Disabled automation/service row styling lives in css/design-system.css */
-
-
     /* Safari-safe sticky sidebar & compact scroll polish */
     @media (min-width: 881px) {
       #appShell #sidebar {
@@ -130,32 +127,6 @@
       .an-cols-axis.is-dense span:nth-last-child(5),
       .an-cols-axis.is-dense span:nth-last-child(6) { visibility: hidden; }
     }
-    /* Administrative scope pill, quiet save-status indicator, and connection banner */
-    .scope-pill {
-      display: inline-flex; align-items: center; gap: 5px;
-      margin-left: 10px; padding: 3px 9px; border-radius: 999px;
-      font-size: 11px; font-weight: 500; color: var(--muted);
-      background: rgba(128, 128, 128, 0.10); border: 1px solid var(--glass-stroke);
-      vertical-align: middle; white-space: nowrap;
-    }
-    .save-status-pill {
-      position: fixed; right: 20px; bottom: 20px; z-index: 1080;
-      display: inline-flex; align-items: center; gap: 6px;
-      padding: 7px 13px; border-radius: 999px; font-size: 12.5px; font-weight: 600;
-      background: rgba(28, 28, 30, 0.92); color: #fff;
-      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
-      opacity: 0; transform: translateY(6px); pointer-events: none;
-      transition: opacity 160ms ease, transform 160ms ease;
-    }
-    .save-status-pill.is-visible { opacity: 1; transform: none; }
-    .connection-lost-banner {
-      display: flex; align-items: center; justify-content: space-between; gap: 12px;
-      margin: 0 0 14px; padding: 10px 14px; border-radius: 12px;
-      background: color-mix(in srgb, var(--status-degraded-fill) 14%, transparent); border: 1px solid color-mix(in srgb, var(--status-degraded-fill) 32%, transparent);
-      color: var(--text); font-size: 13px;
-    }
-    .connection-lost-banner.hidden { display: none; }
-
     /* Unified Automations hub vertical rhythm across all 5 tabs */
     #automationsView .ub-status {
       margin-bottom: var(--page-region-gap);

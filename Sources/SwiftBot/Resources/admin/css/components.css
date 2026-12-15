@@ -1803,6 +1803,8 @@
     :is(#modalOverlay, #confirmOverlay) .automation-editor-section:has(> .ub-tile-grid, > .ub-editor-stats) > :is(h3, summary):first-child + * { margin-top: 4px; }
 
     /* ---- Rows: label column + control ---- */
+    .automation-editor-row > .auto-ai-prompt-field { position: relative; }
+    .automation-editor-row > .ch-picker { flex: 1; }
     :is(#modalOverlay, #confirmOverlay) .automation-editor-row { display: flex; align-items: flex-start; gap: 16px; margin: 0 0 14px; }
     :is(#modalOverlay, #confirmOverlay) .automation-editor-row:last-child { margin-bottom: 0; }
     :is(#modalOverlay, #confirmOverlay) .automation-editor-row > label {

@@ -479,3 +479,15 @@ test('JSON deadlines release timers on success, error, caller cancellation and t
   await assert.rejects(late, { name: 'TimeoutError' });
   assert.equal(timers.size, 0);
 });
+
+test('Shared notices, scope and dialog switches keep one style owner', () => {
+  const read = file => readFileSync(path.join(ADMIN_DIR, 'css', file + '.css'), 'utf8');
+  const shared = read('design-system');
+  const other = ['base', 'components', 'refinements', 'expressions'].map(read).join('\n');
+  for (const name of ['scope-pill', 'connection-lost-banner', 'save-status-pill', 'ac-toggle-text']) {
+    const rule = new RegExp('^\\s*\\.' + name + '\\s*\\{', 'gm');
+    assert.equal(shared.match(rule)?.length, 1, name);
+    assert.doesNotMatch(other, rule);
+  }
+  assert.doesNotMatch(read('base'), /\.automation-editor-row\s*>|\.ac-toggle\s*>\s*input/);
+});

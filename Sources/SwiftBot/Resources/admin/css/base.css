@@ -1669,21 +1669,6 @@
       50% { transform: translateY(-3px); }
     }
 
-    /* Flexible field and switch contents. Dialog geometry belongs to components.css. */
-    .automation-editor-row > .field-input,
-    .automation-editor-row > .field-select,
-    .automation-editor-row > textarea,
-    .automation-editor-row > label + div:not([class]) {
-      flex: 1; min-width: 0;
-    }
-    .automation-editor-row > .auto-ai-prompt-field {
-      flex: 1; min-width: 0; position: relative;
-    }
-
-    .ac-toggle > input { margin-top: 1px; flex: none; }
-    .ac-toggle-indented { border-left: 2px solid var(--cv-border); }
-    .ac-toggle-text { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
-    .ac-toggle-title { line-height: 1.3; }
     .ac-note {
       font-size: 11.5px; line-height: 1.5; color: var(--cv-text-muted);
       margin-top: 10px; padding: 9px 11px;
@@ -1752,9 +1737,8 @@
       text-transform: uppercase; letter-spacing: 0.04em; color: var(--cv-text-muted);
     }
     .ac-combo-option.is-current { font-weight: 600; }
-    /* Channel <select>s upgraded to the type-ahead above (enhanceChannelSelect). */
+    /* Channel <select>s upgraded to the type-ahead above (enhanceDiscordSelect). */
     .ch-picker { min-width: 0; }
-    .automation-editor-row > .ch-picker { flex: 1; }
     .ch-picker.rw-picker { width: 220px; max-width: 100%; flex: none; }
     .ch-picker .ch-picker-input { width: 100%; text-overflow: ellipsis; }
     .ch-picker .ac-chips:empty { display: none; }

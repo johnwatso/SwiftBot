@@ -747,6 +747,18 @@ select:not([multiple], [size]) {
 :is(#modalOverlay, #confirmOverlay) .modal-hint.is-error { color: var(--danger-ink); }
 :is(#modalOverlay, #confirmOverlay) .modal-hint:empty { display: none; }
 
+/* Shared field and switch contents can shrink within an editor row. */
+.automation-editor-row > .field-input,
+.automation-editor-row > .field-select,
+.automation-editor-row > textarea,
+.automation-editor-row > .auto-ai-prompt-field,
+.automation-editor-row > label + div:not([class]) {
+  flex: 1; min-width: 0;
+}
+.ac-toggle-indented { border-left: 2px solid var(--cv-border); }
+.ac-toggle-text { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.ac-toggle-title { line-height: 1.3; }
+
 /* Existing compact dialog switches use a native checkbox. */
 :is(#modalOverlay, #confirmOverlay) .ac-toggle > input[type="checkbox"] {
   appearance: none;
@@ -785,8 +797,34 @@ select:not([multiple], [size]) {
 .ops-chip { color: var(--ops-ink, var(--ops-color)); background: color-mix(in srgb, var(--ops-color) 14%, transparent); }
 .mesh-live-chip { font-size: 12px; font-weight: 650; color: var(--status-on-degraded); background: var(--status-degraded-fill); padding: 4px 10px; border-radius: 999px; animation: ai-pulse 1.4s ease-in-out infinite; }
 .media-badge.is-new { left: 7px; background: color-mix(in srgb, var(--status-healthy-fill) 85%, transparent); }
+/* Administrative scope pill, quiet save-status indicator, and connection banner */
+.scope-pill {
+  display: inline-flex; align-items: center; gap: 5px;
+  margin-left: 10px; padding: 3px 9px; border-radius: 999px;
+  font-size: 11px; font-weight: 500; color: var(--muted);
+  background: rgba(128, 128, 128, 0.10); border: 1px solid var(--glass-stroke);
+  vertical-align: middle; white-space: nowrap;
+}
+.save-status-pill {
+  position: fixed; right: 20px; bottom: 20px; z-index: 1080;
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 7px 13px; border-radius: 999px; font-size: 12.5px; font-weight: 600;
+  background: rgba(28, 28, 30, 0.92); color: #fff;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
+  opacity: 0; transform: translateY(6px); pointer-events: none;
+  transition: opacity 160ms ease, transform 160ms ease;
+}
+.save-status-pill.is-visible { opacity: 1; transform: none; }
 .save-status-pill[data-state="saved"] { background: var(--status-saved-surface); }
 .save-status-pill[data-state="error"] { background: var(--status-error-surface); }
+
+.connection-lost-banner {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  margin: 0 0 14px; padding: 10px 14px; border-radius: 12px;
+  background: color-mix(in srgb, var(--status-degraded-fill) 14%, transparent); border: 1px solid color-mix(in srgb, var(--status-degraded-fill) 32%, transparent);
+  color: var(--text); font-size: 13px;
+}
+.connection-lost-banner.hidden { display: none; }
 
 /* Chips and small badges: sentence-case pills */
 #appShell .chip,
