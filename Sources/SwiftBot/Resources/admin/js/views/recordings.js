@@ -1,8 +1,6 @@
     let mediaLibraryData = null;
     const mediaGameDetails = new Map();
 
-    let mediaExportStatus = null;
-    let mediaExportJobs = [];
     let selectedMediaItemID = null;
     let mediaViewMode = 'library';
     // 'recent' (clips by day) or 'games' (poster wall, then one game's clips).
@@ -10,13 +8,21 @@
       try { return localStorage.getItem('swiftbot.media.layout') === 'games' ? 'games' : 'recent'; } catch { return 'recent'; }
     })();
     const activeMediaPlayback = { sessionID: '', itemID: '', started: false, completed: false, lastSentSeconds: 0 };
-    let mediaFilterState = { source: '', dateRange: 'all', game: '', person: '', page: 1, pageSize: 24 };
+    const defaultMediaFilters = () => ({ source: '', dateRange: 'all', game: '', person: '', page: 1, pageSize: 24 });
+    let mediaFilterState = defaultMediaFilters();
 
     let mediaAccessToken = null;
     let mediaAccessTokenExpiresAt = 0;
     let mediaAccessTokenPromise = null;
 
     function clearMediaAccess() {
+      mediaLibraryRequest?.abort();
+      mediaLibraryData = null;
+      mediaFilterState = defaultMediaFilters();
+      mediaWatchItem = selectedMediaItemID = null;
+      mediaViewMode = 'library';
+      mediaSuggestionSearch = '';
+      mediaGameDetails.clear();
       mediaAccessToken = null;
       mediaAccessTokenExpiresAt = 0;
       mediaAccessTokenPromise = null;
@@ -31,9 +37,7 @@
       if (mediaAccessTokenPromise) return mediaAccessTokenPromise;
       const pending = (async () => {
         try {
-          const res = await SwiftBotAPI.request('/api/media/access-token', { credentials: 'include' });
-          if (!res.ok) return null;
-          const data = await res.json();
+          const data = await SwiftBotAPI.getJSON('/api/media/access-token');
           if (pending !== mediaAccessTokenPromise) return null;
           mediaAccessToken = data.token || null;
           mediaAccessTokenExpiresAt = data.expiresAt ? new Date(data.expiresAt).getTime() : 0;
@@ -265,9 +269,8 @@
       if (!valid()) return;
       let quality = 'original', preparing = false;
       try {
-        const response = await SwiftBotAPI.request(`/api/media/playback?id=${encodeURIComponent(id)}${mediaAccessQuery()}`,
-          { signal: AbortSignal.any([request.signal, AbortSignal.timeout(10000)]) });
-        if (response.ok) ({ quality, preparing } = await response.json());
+        ({ quality, preparing } = await SwiftBotAPI.getJSON(`/api/media/playback?id=${encodeURIComponent(id)}${mediaAccessQuery()}`,
+          { signal: AbortSignal.any([request.signal, AbortSignal.timeout(10000)]) }));
       } catch {}
       if (!valid() || fellBack) return;
       note('');
@@ -334,22 +337,31 @@
       return `${current.toFixed(precision)} ${units[unitIndex]}`;
     }
 
-    let mediaLibraryRequestID = 0;
+    let mediaLibraryRequest;
 
-    async function loadMediaLibrary() {
-      const requestID = ++mediaLibraryRequestID;
-      await ensureMediaAccessToken();
+    async function loadMediaLibrary(filters = mediaFilterState) {
+      mediaLibraryRequest?.abort();
+      const request = mediaLibraryRequest = new AbortController();
       const params = new URLSearchParams();
-      if (mediaFilterState.source) params.set('source', mediaFilterState.source);
-      if (mediaFilterState.dateRange) params.set('dateRange', mediaFilterState.dateRange);
-      if (mediaFilterState.game) params.set('game', mediaFilterState.game);
-      if (mediaFilterState.person) params.set('person', mediaFilterState.person);
-      params.set('page', String(mediaFilterState.page || 1));
-      params.set('pageSize', String(mediaFilterState.pageSize || 24));
-      const response = await SwiftBotAPI.request(`/api/media?${params.toString()}`);
-      if (!response.ok) throw new Error('Media library unavailable');
-      const data = await response.json();
-      if (requestID !== mediaLibraryRequestID) return data;
+      for (const key of ['source', 'dateRange', 'game', 'person', 'page', 'pageSize']) {
+        if (filters[key]) params.set(key, filters[key]);
+      }
+      let data;
+      try {
+        await ensureMediaAccessToken();
+        request.signal.throwIfAborted();
+        data = await SwiftBotAPI.getJSON(`/api/media?${params}`, {
+          signal: request.signal, fallbackError: 'Media library unavailable'
+        });
+        request.signal.throwIfAborted();
+        if (!Array.isArray(data?.items)) throw new Error('Media library unavailable');
+      } catch (error) {
+        if (request.signal.aborted) throw Object.assign(new Error('Library read cancelled'), { stale: true });
+        throw error;
+      } finally {
+        if (mediaLibraryRequest === request) mediaLibraryRequest = null;
+      }
+      mediaFilterState = { ...filters };
       mediaLibraryData = data;
       mediaFilterState.source = data.selectedSourceID || '';
       mediaFilterState.dateRange = data.selectedDateRange || 'all';
@@ -365,16 +377,28 @@
       return data;
     }
 
+    // Only commit filters once their rows arrive. Retry repeats the same GET.
+    function refreshMediaLibrary(changes = {}, { scroll = false } = {}) {
+      const filters = { ...mediaFilterState, ...changes };
+      return readWithNotice('mediaControls', 'recordings', () => loadMediaLibrary(filters), {
+        hasData: () => !!mediaLibraryData,
+        rerender() {
+          if (currentView !== 'recordings') return;
+          renderRecordingsView();
+          if (scroll) document.querySelector('#appShell .content')?.scrollTo({ top: 0 });
+        }
+      }).catch(() => {}); // readWithNotice owns the retry and error text.
+    }
+
     function loadMediaGameDetails(name) {
       if (!name || mediaGameDetails.has(name)) return;
+      const session = currentUser;
       mediaGameDetails.set(name, { state: 'loading' });
-      SwiftBotAPI.request(`/api/media/game-details?game=${encodeURIComponent(name)}${mediaAccessQuery()}`)
-        .then(async response => {
-          if (!response.ok) throw new Error('Game details unavailable');
-          mediaGameDetails.set(name, { state: 'ready', ...await response.json() });
-        })
-        .catch(() => mediaGameDetails.set(name, { state: 'unavailable' }))
+      SwiftBotAPI.getJSON(`/api/media/game-details?game=${encodeURIComponent(name)}${mediaAccessQuery()}`)
+        .then(data => session === currentUser && mediaGameDetails.set(name, { state: 'ready', ...data }))
+        .catch(() => session === currentUser && mediaGameDetails.set(name, { state: 'unavailable' }))
         .finally(() => {
+          if (session !== currentUser) return;
           if (currentView === 'recordings' && mediaViewMode !== 'player' && mediaFilterState.game === name) renderRecordingsView();
           if (memberState.view === 'clips' && memberState.clipGame === name && memberState.clips) renderMemberClips();
           // An open player's details card: add the genres now they're here.
@@ -387,36 +411,12 @@
         });
     }
 
-    async function loadMediaExportStatus() {
-      const data = await SwiftBotAPI.getJSON('/api/media/export-status', { fallbackError: 'Export status unavailable' });
-      mediaExportStatus = data;
-      return data;
-    }
-
-    async function loadMediaExportJobs() {
-      const data = await SwiftBotAPI.getJSON('/api/media/exports', { fallbackError: 'Export jobs unavailable' });
-      mediaExportJobs.splice(0, mediaExportJobs.length, ...(data.jobs || []));
-      return data;
-    }
-
-    async function loadMediaData() {
-      await Promise.all([loadMediaLibrary(), loadMediaExportStatus(), loadMediaExportJobs()]);
-    }
-
     function createPlaybackSession(itemID) {
       return `media-${itemID}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
     }
 
     function sendMediaPlaybackEvent(payload) {
-      return SwiftBotAPI.request('/api/media/playback', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Admin-CSRF': csrfToken || ''
-        },
-        body: JSON.stringify(payload),
-        keepalive: true
-      }).catch(() => null);
+      return SwiftBotAPI.postJSON('/api/media/playback', payload, { csrfToken, keepalive: true }).catch(() => null);
     }
 
     function flushActiveMediaPlayback(video, eventName = 'progress') {
@@ -439,8 +439,26 @@
       return true;
     }
 
+    let exportWarning = '';
+    let exportRequest;
     SwiftBotLifecycle.registerView('recordings', {
+      async activate() {
+        // Export readiness is optional footer text. Never block library reads on it.
+        const request = exportRequest = new AbortController();
+        try {
+          const status = await SwiftBotAPI.getJSON('/api/media/export-status', { signal: request.signal });
+          if (request.signal.aborted) return;
+          exportWarning = status?.installed === false ? ' · Exports need ffmpeg' : '';
+          const note = document.querySelector('#mediaPanels [data-export-warning]');
+          if (note) note.textContent = exportWarning;
+        } catch {} // A failed probe says nothing about installation.
+      },
       deactivate() {
+        exportRequest?.abort();
+        exportWarning = '';
+        mediaLibraryRequest?.abort();
+        mediaLibraryLoading = false;
+        readNotice(document.getElementById('mediaControls'));
         const panels = document.getElementById('mediaPanels');
         flushActiveMediaPlayback(panels.querySelector('#mediaPlayer'));
         releaseVideos(panels);
@@ -452,6 +470,8 @@
     // until it's garbage-collected, fighting the clip you actually opened.
     function releaseVideos(container) {
       container?._disposeSuggestions?.();
+      container?._disposeComments?.();
+      if (container) container._disposeComments = null;
       container?.querySelectorAll('video').forEach(video => {
         video._disposePlayback?.();
         video._disposeControls?.();
@@ -821,7 +841,7 @@
             mediaFilterState.game = gameName.replace(/[®™©]/g, '').split(/\s+/).filter(Boolean).join(' ');
             mediaFilterState.page = 1;
           }
-          await loadMediaData();
+          await loadMediaLibrary();
           if (currentView !== 'recordings') return;
           // The player keeps playing through library refreshes, so redraw
           // just its details and title rather than the whole page.
@@ -892,7 +912,7 @@
         }
         select.disabled = false;
       }));
-      modalDismissHandler = async () => { await loadMediaData(); if (currentView === 'recordings') renderRecordingsView(); };
+      modalDismissHandler = () => { if (currentView === 'recordings') return refreshMediaLibrary(); };
       refreshIcons();
     }
 
@@ -1068,11 +1088,11 @@
           return `<article class="recording-comment"><span class="recording-comment-avatar" aria-hidden="true">${escapeHTML((comment.authorName || '?').charAt(0))}</span><div class="recording-comment-body"><div class="recording-comment-meta"><strong>${escapeHTML(comment.authorName)}</strong><time class="media-subtle" datetime="${escapeHTML(comment.createdAt)}">${escapeHTML(time)}</time></div><p class="recording-comment-text">${escapeHTML(comment.text)}</p></div></article>`;
         }).join('') : '<div class="media-subtle">No comments yet.</div>';
       }
-      async function errorMessage(response) {
-        const data = await response.json().catch(() => ({}));
-        if (response.status === 401) return 'Sign in again to view or leave comments.';
-        if (response.status === 403) return 'You don’t have permission to comment on this recording.';
-        return data.message || 'Comments couldn’t be loaded or saved. Try again.';
+      container._disposeComments = () => { ++generation; request?.abort(); };
+      function errorMessage(error) {
+        if (error.status === 401) return 'Sign in again to view or leave comments.';
+        if (error.status === 403) return 'You don’t have permission to comment on this recording.';
+        return error.payload?.message || 'Comments couldn’t be loaded or saved. Try again.';
       }
       async function load() {
         if (pending) return;
@@ -1080,15 +1100,13 @@
         const version = ++generation;
         refresh.disabled = true; status.textContent = 'Loading comments…';
         try {
-          const response = await SwiftBotAPI.request(endpoint, {signal: request.signal});
-          if (!response.ok) throw new Error(await errorMessage(response));
-          const data = await response.json();
+          const data = await SwiftBotAPI.getJSON(endpoint, { signal: request.signal });
           if (!section.isConnected || version !== generation) return;
           comments = data.comments || []; render();
           form.classList.toggle('hidden', !data.canComment);
           status.textContent = data.canComment ? '' : 'Comments are read-only for your account.';
         } catch (error) {
-          if (section.isConnected && version === generation && error.name !== 'AbortError') status.textContent = error.message;
+          if (section.isConnected && version === generation && error.name !== 'AbortError') status.textContent = errorMessage(error);
         } finally { if (section.isConnected && version === generation) refresh.disabled = false; }
       }
       refresh.addEventListener('click', load);
@@ -1108,13 +1126,11 @@
         pending = true; request?.abort(); ++generation;
         submit.disabled = true; refresh.disabled = true; input.disabled = true; status.textContent = 'Saving comment…';
         try {
-          const response = await SwiftBotAPI.request(endpoint, {method: 'POST', headers: {'Content-Type': 'application/json', 'X-Admin-CSRF': csrfToken || ''}, body: JSON.stringify({id: retryID, text})});
-          if (!response.ok) throw new Error(await errorMessage(response));
-          const comment = await response.json();
+          const comment = await postJSON(endpoint, { id: retryID, text });
           if (!section.isConnected) return;
           if (!comments.some(existing => existing.id === comment.id)) comments.push(comment);
           render(); input.value = ''; retryID = null; retryText = null; status.textContent = 'Comment saved.';
-        } catch (error) { if (section.isConnected) status.textContent = error.message; }
+        } catch (error) { if (section.isConnected) status.textContent = errorMessage(error); }
         finally { pending = false; if (section.isConnected) { submit.disabled = false; refresh.disabled = false; input.disabled = false; } }
       });
       load();
@@ -1439,9 +1455,7 @@
       if (game) params.set('game', game);
       for (let page = 1; currentView === 'recordings' && mediaViewMode === 'player' && selectedMediaItemID === itemID; page++) {
         params.set('page', String(page));
-        const response = await SwiftBotAPI.request(`/api/media?${params}`, { signal: AbortSignal.timeout(10000) });
-        if (!response.ok) return null;
-        const data = await response.json();
+        const data = await SwiftBotAPI.getJSON(`/api/media?${params}`, { signal: AbortSignal.timeout(10000) });
         const item = (data.items || []).find(item => item.id === itemID);
         if (item) return item;
         if (page >= (data.totalPages || 1) || !(data.items || []).length) return null;
@@ -1463,9 +1477,8 @@
       const fetchItems = async (game) => {
         const params = new URLSearchParams(query);
         if (game) params.set('game', game);
-        const response = await SwiftBotAPI.request(`/api/media?${params}`, { signal: request.signal });
-        if (!response.ok) throw new Error('Suggestions unavailable');
-        return (await response.json()).items || [];
+        const data = await SwiftBotAPI.getJSON(`/api/media?${params}`, { signal: request.signal });
+        return data.items || [];
       };
       // These reads don't mutate the library's filters, pagination or selection.
       const results = await Promise.allSettled([fetchItems(selected.gameName), ...(selected.gameName ? [fetchItems('')] : [])]);
@@ -1494,9 +1507,10 @@
         if (mediaLibraryLoading) return;
         mediaLibraryLoading = true;
         panels.innerHTML = '<div class="placeholder" role="status">Loading recordings…</div>';
-        loadMediaData()
+        loadMediaLibrary()
           .then(() => { mediaLibraryLoading = false; if (currentView === 'recordings') renderRecordingsView(); })
           .catch((error) => {
+            if (error?.stale) return;
             mediaLibraryLoading = false;
             if (currentView !== 'recordings') return;
             panels.innerHTML = `
@@ -1559,11 +1573,10 @@
         panels.querySelector('[data-media-view-all]')?.addEventListener('click', async () => {
           flushActiveMediaPlayback(panels.querySelector('#mediaPlayer'), 'progress');
           mediaViewMode = 'library';
-          mediaFilterState = { source: '', dateRange: 'all', game: '', person: '', page: 1, pageSize: 24 };
+          mediaFilterState = defaultMediaFilters();
           renderRecordingsView();
           document.querySelector('#appShell .content')?.scrollTo({ top: 0 });
-          try { await loadMediaLibrary(); if (currentView === 'recordings' && mediaViewMode === 'library') renderRecordingsView(); }
-          catch { setMessage('Couldn’t refresh the library.', 'error'); }
+          await refreshMediaLibrary();
         });
         header.querySelector('#mediaBackToLibrary')?.addEventListener('click', () => {
           flushActiveMediaPlayback(panels.querySelector('video'), 'progress');
@@ -1587,11 +1600,8 @@
             flushActiveMediaPlayback(primaryVideo, 'progress');
             mediaViewMode = 'library';
             mediaLibraryLayout = 'games';
-            mediaFilterState.game = game;
-            mediaFilterState.page = 1;
-            await loadMediaData();
             renderRecordingsView();
-            document.querySelector('#appShell .content')?.scrollTo({ top: 0 });
+            await refreshMediaLibrary({ game, page: 1 }, { scroll: true });
           });
 
           // Watch progress, for the "watched" stats.
@@ -1805,7 +1815,7 @@
               <div class="ub-empty-sub">${filtered ? 'Try a different game or a wider date range.' : 'Recordings from your configured media sources show up here once they finish writing.'}</div>
             </div>`}
           <div class="media-footer">
-            <span class="media-subtle">Scanned ${timeAgoHTML(mediaLibraryData.generatedAt, 'never')}${mediaExportStatus && !mediaExportStatus.installed ? ' · Exports need ffmpeg' : ''}</span>
+            <span class="media-subtle">Scanned ${timeAgoHTML(mediaLibraryData.generatedAt, 'never')}<span data-export-warning>${exportWarning}</span></span>
             ${totalPages > 1 ? `
               <div class="media-pager">
                 <button id="mediaPrevPage" class="secondary-action" type="button" aria-label="Previous page" ${page <= 1 ? 'disabled' : ''}><i class="lucide" data-lucide="chevron-left"></i></button>
@@ -1817,13 +1827,7 @@
       `;
       }
 
-      const openGame = async (name) => {
-        mediaFilterState.game = name;
-        mediaFilterState.page = 1;
-        await loadMediaData();
-        renderRecordingsView();
-        document.querySelector('#appShell .content')?.scrollTo({ top: 0 });
-      };
+      const openGame = game => refreshMediaLibrary({ game, page: 1 }, { scroll: true });
       panels.querySelectorAll('[data-game-open]').forEach(btn => btn.addEventListener('click', () => openGame(btn.dataset.gameOpen)));
       panels.querySelector('#mediaBackToGames')?.addEventListener('click', () => openGame(''));
       panels.querySelector('#mediaFixGameMatch')?.addEventListener('click', () => openFixMatch({ gameName: mediaFilterState.game }, { wholeGame: true }));
@@ -1878,33 +1882,24 @@
           stopHoverPreview(node.querySelector('.hover-preview'));
         });
       });
-      const applyMediaFilters = async () => {
-        mediaFilterState.source = controls.querySelector('#mediaSourceFilter')?.value || '';
-        const gameSelect = controls.querySelector('#mediaGameFilter');
-        if (gameSelect) mediaFilterState.game = gameSelect.value;
-        mediaFilterState.dateRange = controls.querySelector('#mediaDateFilter')?.value || 'all';
-        mediaFilterState.person = controls.querySelector('#mediaPersonFilter')?.value || '';
-        mediaFilterState.page = 1;
-        await loadMediaData();
-        renderRecordingsView();
-      };
+      const applyMediaFilters = () => refreshMediaLibrary({
+        source: controls.querySelector('#mediaSourceFilter')?.value || '',
+        game: controls.querySelector('#mediaGameFilter')?.value ?? mediaFilterState.game,
+        dateRange: controls.querySelector('#mediaDateFilter')?.value || 'all',
+        person: controls.querySelector('#mediaPersonFilter')?.value || '',
+        page: 1
+      });
       controls.querySelectorAll('.page-filters select').forEach(select => select.addEventListener('change', applyMediaFilters));
       controls.querySelector('#mediaWhoRecords')?.addEventListener('click', () => openWhoRecords(sources, peopleMembers));
       controls.querySelector('#mediaApplyFilters')?.addEventListener('click', async () => {
         controls.querySelectorAll('.page-filters select').forEach(select => { select.value = select.id === 'mediaDateFilter' ? 'all' : ''; });
         await applyMediaFilters();
       });
-      panels.querySelector('#mediaPrevPage')?.addEventListener('click', async () => {
-        if ((mediaLibraryData.page || 1) <= 1) return;
-        mediaFilterState.page = Math.max(1, (mediaLibraryData.page || 1) - 1);
-        await loadMediaData();
-        renderRecordingsView();
+      panels.querySelector('#mediaPrevPage')?.addEventListener('click', () => {
+        if (page > 1) return refreshMediaLibrary({ page: page - 1 });
       });
-      panels.querySelector('#mediaNextPage')?.addEventListener('click', async () => {
-        if ((mediaLibraryData.page || 1) >= (mediaLibraryData.totalPages || 1)) return;
-        mediaFilterState.page = (mediaLibraryData.page || 1) + 1;
-        await loadMediaData();
-        renderRecordingsView();
+      panels.querySelector('#mediaNextPage')?.addEventListener('click', () => {
+        if (page < totalPages) return refreshMediaLibrary({ page: page + 1 });
       });
       refreshIcons();
     }

@@ -78,7 +78,7 @@ const SwiftBotAPI = (() => {
   }
 
   // Never automatically retries mutations or destructive requests.
-  async function postJSON(url, body = {}, { csrfToken = '', signal = undefined, fallbackError = 'Could not save changes.' } = {}) {
+  async function postJSON(url, body = {}, { csrfToken = '', signal = undefined, keepalive = false, fallbackError = 'Could not save changes.' } = {}) {
     const headers = { 'Content-Type': 'application/json', Accept: 'application/json' };
     if (csrfToken) headers['X-Admin-CSRF'] = csrfToken;
 
@@ -86,6 +86,7 @@ const SwiftBotAPI = (() => {
       method: 'POST',
       headers,
       body: JSON.stringify(body),
+      keepalive,
       signal
     }, true);
     if (!response.ok) {

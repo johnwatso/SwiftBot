@@ -89,3 +89,66 @@ for (const engine of [undefined, webkit]) {
     assert.equal(p.writes.length, 0);
   });
 }
+
+for (const engine of [undefined, webkit]) {
+  const name = engine ? 'WebKit' : 'Chromium';
+  test('Library failure preserves clips and Retry repeats only the selected read ' + name, async t => {
+    const { open } = await fixture(t, { engine });
+    const p = await open(390);
+    const paths = [];
+    await p.route('**/api/media/export-status', r => r.fulfill({ json: { installed: false } }));
+    p.on('request', r => paths.push(new URL(r.url()).pathname));
+    await p.goto('/#recordings');
+    const clip = p.locator('[data-media-id]').first();
+    const id = await clip.getAttribute('data-media-id');
+    const reads = [];
+    await p.route('**/api/media?*', r => {
+      reads.push(new URL(r.request().url()).searchParams.get('dateRange'));
+      return reads.length === 1 ? r.fulfill({ status: 503, json: {} }) : r.fallback();
+    });
+    await p.selectOption('#mediaDateFilter', '7d');
+    await p.waitForSelector('#mediaControlsReadNotice[role=alert]');
+    assert.equal(await clip.getAttribute('data-media-id'), id);
+    assert.equal(await p.evaluate(() => mediaFilterState.dateRange), 'all');
+    await p.click('#mediaControlsReadNotice button');
+    await p.waitForFunction(() => mediaFilterState.dateRange === '7d');
+    assert.equal(await p.locator('#mediaControlsReadNotice').count(), 0);
+    assert.deepEqual(reads, ['7d', '7d']);
+    await p.waitForSelector('.media-footer:has-text("Exports need ffmpeg")');
+    assert.deepEqual(paths.filter(path => path.startsWith('/api/media/export')), ['/api/media/export-status']);
+    assert.equal(p.writes.length, 0);
+  });
+
+  test('Recording comments preserve permissions, draft and retry identity ' + name, async t => {
+    const { open } = await fixture(t, { engine });
+    const p = await open();
+    const writes = [];
+    let reads = 0;
+    await p.route('**/api/media/comments?*', r => {
+      const req = r.request();
+      if (req.method() === 'GET') return ++reads === 1
+        ? r.fulfill({ status: 401, json: { error: 'reauth_required' } })
+        : r.fulfill({ json: { canComment: true, comments: [] } });
+      writes.push(req.postDataJSON());
+      return writes.length === 1 ? r.fulfill({ status: 403, json: {} })
+        : r.fulfill({ json: { ...writes[1], authorName: 'Fixture' } });
+    });
+    await p.goto('/#recordings');
+    await p.locator('[data-media-id]').first().click();
+    await p.waitForSelector('.recording-comments-status:has-text("Sign in again")');
+    await p.click('[data-comments-refresh]');
+    const input = p.locator('.recording-comments textarea');
+    await input.fill('Try once');
+    const post = p.locator('.recording-comments form button');
+    await post.click();
+    await p.waitForSelector('.recording-comments-status:has-text("permission")');
+    assert.equal(await input.inputValue(), 'Try once');
+    assert.equal(writes.length, 1);
+    await post.click();
+    await p.waitForSelector('.recording-comment:has-text("Try once")');
+    assert.equal(writes.length, 2);
+    assert.ok(writes[0].id);
+    assert.deepEqual(writes[0], writes[1]);
+    assert.equal(await input.inputValue(), '');
+  });
+}
