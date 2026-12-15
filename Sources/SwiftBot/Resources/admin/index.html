@@ -1727,8 +1727,8 @@
         node.classList.toggle('hidden', !isVisible);
         node.setAttribute('draggable', isOverviewEditing ? 'true' : 'false');
         node.dataset.overviewPanel = id;
-        node.style.animationDuration = isOverviewEditing ? `${(0.16 + ((seed % 7) * 0.012)).toFixed(3)}s` : '';
-        node.style.animationDelay = isOverviewEditing ? `-${((seed % 8) * 0.03).toFixed(2)}s` : '';
+        node.style.setProperty('--wiggle-duration', isOverviewEditing ? `${(0.16 + ((seed % 7) * 0.012)).toFixed(3)}s` : '');
+        node.style.setProperty('--wiggle-delay', isOverviewEditing ? `-${((seed % 8) * 0.03).toFixed(2)}s` : '');
         const prior = node.querySelector('[data-remove-panel]');
         if (prior) prior.remove();
         if (isOverviewEditing) {
@@ -6152,8 +6152,8 @@
         wrap.style.left = `${Math.random() * 100}%`;
         wrap.style.width = `${size}px`;
         wrap.style.height = `${size}px`;
-        wrap.style.animation = `float-up ${duration}s linear infinite`;
-        wrap.style.animationDelay = `-${delay.toFixed(2)}s`;
+        wrap.style.setProperty('--float-duration', `${duration}s`);
+        wrap.style.setProperty('--float-delay', `-${delay.toFixed(2)}s`);
 
         wrap.appendChild(makeAuthSymbol(icons[Math.floor(Math.random() * icons.length)], color));
         container.appendChild(wrap);
@@ -6404,16 +6404,10 @@
         runCountUp(shell);
         observe(shell.querySelector('#homeVitals'));
         observe(shell.querySelector('#overviewPanels'));
-        // Replay subtle staggered fade-in when switching views.
+        // Refresh counters on navigation.
         shell.querySelectorAll('.nav-link').forEach((link) => {
           link.addEventListener('click', () => {
             requestAnimationFrame(() => {
-              shell.querySelectorAll('.view:not(.hidden) .stats-grid > *, .view:not(.hidden) .diagnostics-panels > *').forEach((el) => {
-                el.style.animation = 'none';
-                // Force reflow to restart animation.
-                void el.offsetWidth;
-                el.style.animation = '';
-              });
               resetCountUp(shell);
               runCountUp(shell);
             });

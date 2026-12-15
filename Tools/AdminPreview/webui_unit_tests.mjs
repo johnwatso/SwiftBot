@@ -258,6 +258,9 @@ test('Audit contracts: one implementation per shared control (C1, H1, H2, H5, M4
   // Code moves from index.html into js/ modules, so the "must not return" checks read everything shipped.
   const scripts = ['js', 'js/components', 'js/views'].flatMap(dir => readdirSync(path.join(ADMIN_DIR, dir)).filter(f => f.endsWith('.js')).map(f => read(`${dir}/${f}`)));
   const shipped = [html, ...scripts].join('\n');
+  for (const sheet of css) {
+    assert.doesNotMatch(sheet, /!\s*important\b/i, 'Hidden and reduced-motion states must work through the cascade');
+  }
   // H1: the disclosure menu is a shared primitive, defined once in design-system.css.
   assert.equal(css.filter(c => /\.action-popover\s*\{/.test(c)).length, 1, '.action-popover must be defined once');
   assert.ok(/\.action-popover\s*\{/.test(css[1]), '.action-popover belongs in design-system.css');

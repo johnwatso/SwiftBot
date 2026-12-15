@@ -321,9 +321,6 @@
 
     /* ---- Preferences ---- */
     :root[data-accent] #appShell { --cv-sidebar-accent: color-mix(in srgb, var(--accent) 80%, var(--text)); }
-    :root[data-motion="reduce"] *, :root[data-motion="reduce"] *::before, :root[data-motion="reduce"] *::after {
-      animation-duration: 0.001ms !important; animation-iteration-count: 1 !important; transition-duration: 0.001ms !important; scroll-behavior: auto !important;
-    }
     .prefs-profile { display: flex; align-items: center; gap: 16px; padding: 18px 20px; border-radius: 20px; }
     .prefs-profile-avatar { width: 64px; height: 64px; border-radius: 50%; object-fit: cover; flex: 0 0 auto; background: var(--glass-bottom); }
     .prefs-profile-text { flex: 1; min-width: 0; display: grid; gap: 2px; }
@@ -427,7 +424,7 @@
     .gt-conn-actions { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
     .gt-key-field { display: flex; gap: 8px; align-items: center; }
     .gt-key-field input { flex: 1; min-width: 0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
-    #appShell .gt-notices { display: grid; gap: 10px; margin-bottom: 18px; }
+    #appShell .gt-notices:not(.hidden) { display: grid; gap: 10px; margin-bottom: 18px; }
     .ub-notice { display: flex; align-items: flex-start; gap: 12px; padding: 12px 16px; font-size: 13px; line-height: 1.45; }
     :is(#modalOverlay, #confirmOverlay) .ub-notice:not(:last-child) { margin-bottom: 14px; }
     .ub-notice > svg { width: 18px; height: 18px; flex: 0 0 auto; margin-top: 1px; color: var(--notice); }
@@ -958,7 +955,7 @@
       .home-hero-search .home-hero-search-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
     }
     @media (prefers-reduced-motion: reduce) {
-      .home-palette, .home-palette-panel { animation: none !important; transition: none !important; }
+      .home-palette, .home-palette-panel { animation: none; }
     }
 
     /* Recordings: thumbnail-first library and a theatre-style player. */
@@ -1419,18 +1416,12 @@
     .weekly-value { font-size: 19px; }
     .weekly-insights { margin-top: 8px; padding-top: 8px; }
 
-    /* Avoid the repeated entrance effects that make routine navigation feel busy. */
-    #appShell .view:not(.hidden) .stats-grid > *,
-    #appShell .view:not(.hidden) .cv-overview-top > *,
-    #appShell .view:not(.hidden) .diagnostics-panels > *,
-    #appShell .view:not(.hidden) .glass { animation: none; }
-
     /* On a desktop, the Overview is the control surface—not a short stack of
        cards at the top of an otherwise empty canvas. Let its three primary
        sections share the available height, while their list contents scroll
        inside their own cards when needed. */
     @media (min-width: 881px) and (min-height: 760px) {
-      #appShell #overviewView {
+      #appShell #overviewView:not(.hidden) {
         min-height: 100vh;
         display: flex;
         flex-direction: column;
@@ -1441,7 +1432,7 @@
       #appShell #overviewView > .ops-panel,
       #appShell #overviewView > #overviewLiveRow,
       #appShell #overviewView > #overviewTopRow { margin: 0; }
-      #appShell #overviewView > .ops-panel {
+      #appShell #overviewView > .ops-panel:not(.hidden) {
         /* Status tiles wrap to two columns on smaller desktops. Let their
            content set the minimum height instead of spilling into the next card. */
         flex: 0.85 0 auto;

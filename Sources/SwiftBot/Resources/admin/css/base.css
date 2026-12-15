@@ -43,6 +43,7 @@
       display: inline-flex;
       opacity: 0;
       will-change: transform, opacity;
+      animation: float-up var(--float-duration) linear var(--float-delay) infinite;
       pointer-events: none;
     }
 
@@ -186,14 +187,16 @@
       pointer-events: none;
     }
 
-    .hidden { display: none !important; }
+    /* Respect hidden state inside the ID-scoped page and dialog layouts. */
+    .hidden,
+    :is(#appShell, #authScreen, #memberHome, #modalOverlay, #confirmOverlay) .hidden { display: none; }
 
     html[data-static-auth="true"] #authScreen.hidden {
-      display: grid !important;
+      display: grid;
     }
 
     html[data-static-auth="true"] #appShell {
-      display: none !important;
+      display: none;
     }
 
     .page > *,
@@ -895,10 +898,9 @@
       color: var(--muted);
     }
 
-    .dashboard-editing .stat-card,
-    .dashboard-editing .overview-panel {
-      animation: wiggle 0.16s ease-in-out infinite alternate;
-      cursor: grab;
+    .dashboard-editing :is(.stat-card, .overview-panel) { cursor: grab; }
+    .dashboard-editing :is(.stat-card, .overview-panel):not(.glass) {
+      animation: wiggle var(--wiggle-duration, 0.16s) ease-in-out var(--wiggle-delay, 0s) infinite alternate;
     }
 
     .stat-card[draggable="true"],
@@ -1417,11 +1419,6 @@
        admin shell (#appShell) so the auth/login screen is untouched.
        ============================================================ */
 
-    @keyframes cv-fade-in-up {
-      from { opacity: 0; transform: translateY(12px) scale(0.98); }
-      to   { opacity: 1; transform: translateY(0) scale(1); }
-    }
-
     /* Background mesh — two blurred color blobs and a faint vignette */
     #appShell::before,
     #appShell::after {
@@ -1887,40 +1884,6 @@
     }
 
     /* Inputs, selects & textareas are styled authoritatively by css/design-system.css */
-
-    /* Auto-staggered fade-in for first-render tiles/cards */
-    #appShell .stats-grid > * { animation: cv-fade-in-up 0.7s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
-    #appShell .stats-grid > *:nth-child(1) { animation-delay: 0.05s; }
-    #appShell .stats-grid > *:nth-child(2) { animation-delay: 0.10s; }
-    #appShell .stats-grid > *:nth-child(3) { animation-delay: 0.15s; }
-    #appShell .stats-grid > *:nth-child(4) { animation-delay: 0.20s; }
-    #appShell .stats-grid > *:nth-child(5) { animation-delay: 0.25s; }
-    #appShell .stats-grid > *:nth-child(6) { animation-delay: 0.30s; }
-    #appShell .stats-grid > *:nth-child(n+7) { animation-delay: 0.35s; }
-
-    #appShell .diagnostics-panels > * { animation: cv-fade-in-up 0.7s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
-    #appShell .diagnostics-panels > *:nth-child(1) { animation-delay: 0.35s; }
-    #appShell .diagnostics-panels > *:nth-child(2) { animation-delay: 0.40s; }
-    #appShell .diagnostics-panels > *:nth-child(3) { animation-delay: 0.45s; }
-    #appShell .diagnostics-panels > *:nth-child(4) { animation-delay: 0.50s; }
-    #appShell .diagnostics-panels > *:nth-child(5) { animation-delay: 0.55s; }
-    #appShell .diagnostics-panels > *:nth-child(6) { animation-delay: 0.60s; }
-    #appShell .diagnostics-panels > *:nth-child(n+7) { animation-delay: 0.65s; }
-
-    #appShell .cv-overview-top > * { animation: cv-fade-in-up 0.7s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
-    #appShell .cv-overview-top > *:nth-child(1) { animation-delay: 0.35s; }
-    #appShell .cv-overview-top > *:nth-child(2) { animation-delay: 0.40s; }
-
-
-    /* Replay animations whenever a view becomes visible */
-    #appShell .view:not(.hidden) .stats-grid > *,
-    #appShell .view:not(.hidden) .cv-overview-top > *,
-    #appShell .view:not(.hidden) .diagnostics-panels > *,
-    #appShell .view:not(.hidden) .glass {
-      animation-name: cv-fade-in-up;
-    }
-
-    /* Icon-only buttons (e.g. the bot start/stop in the overview header). */
 
     /* Pinned top row on the Overview — Usage Trends + Currently in Voice.
        Two equal-size cards, side by side, always at the top of the view. */

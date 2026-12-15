@@ -748,7 +748,7 @@ select:not([multiple], [size]) {
 :is(#modalOverlay, #confirmOverlay) .modal-hint:empty { display: none; }
 
 /* Existing compact dialog switches use a native checkbox. */
-:is(#modalOverlay, #confirmOverlay) .ac-toggle > input[type="checkbox"] {
+:is(#modalOverlay, #confirmOverlay) .ac-toggle > input:where([type="checkbox"]) {
   appearance: none;
   -webkit-appearance: none;
   position: relative;
@@ -760,7 +760,7 @@ select:not([multiple], [size]) {
   background: var(--dlg-switch-off);
   transition: background-color 180ms ease;
 }
-:is(#modalOverlay, #confirmOverlay) .ac-toggle > input[type="checkbox"]::before {
+:is(#modalOverlay, #confirmOverlay) .ac-toggle > input:where([type="checkbox"])::before {
   content: "";
   position: absolute;
   top: 2px;
@@ -772,9 +772,9 @@ select:not([multiple], [size]) {
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25), 0 0 0 0.5px rgba(0, 0, 0, 0.06);
   transition: transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
-:is(#modalOverlay, #confirmOverlay) .ac-toggle > input[type="checkbox"]:checked { background: var(--status-healthy-fill); }
-:is(#modalOverlay, #confirmOverlay) .ac-toggle > input[type="checkbox"]:checked::before { transform: translateX(16px); }
-:is(#modalOverlay, #confirmOverlay) .ac-toggle > input[type="checkbox"]:disabled { opacity: 0.5; }
+:is(#modalOverlay, #confirmOverlay) .ac-toggle > input:where([type="checkbox"]):checked { background: var(--status-healthy-fill); }
+:is(#modalOverlay, #confirmOverlay) .ac-toggle > input:where([type="checkbox"]):checked::before { transform: translateX(16px); }
+:is(#modalOverlay, #confirmOverlay) .ac-toggle > input:where([type="checkbox"]):disabled { opacity: 0.5; }
 
 /* Status ink and fills for existing compact indicators. */
 .ops-chip { color: var(--ops-ink, var(--ops-color)); background: color-mix(in srgb, var(--ops-color) 14%, transparent); }
@@ -1212,3 +1212,13 @@ a.primary-action, a.secondary-action { text-decoration: none; }
   box-shadow: 0 0 0 2px var(--dlg-bg, var(--glass-top)), 0 0 0 4px var(--swatch, var(--accent));
 }
 .ac-tint-choice:focus-visible { outline: 2px solid var(--focus-color); outline-offset: 4px; }
+
+/* The preference covers inline page content, both overlay roots and pseudo-elements. */
+:root[data-motion="reduce"],
+:root[data-motion="reduce"] :is(#appShell, #modalOverlay, #confirmOverlay) {
+  &, & *, & *::before, & *::after {
+    animation: none;
+    transition: none;
+    scroll-behavior: auto;
+  }
+}
