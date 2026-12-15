@@ -2332,7 +2332,6 @@
     #appShell .sidebar .nav-link[data-alert="warn"] { --ops-color: var(--status-degraded-fill); }
     #appShell .sidebar .nav-link[data-alert="error"] { --ops-color: var(--status-failed-dot); }
     #appShell .ops-panel { margin-bottom: 16px; }
-    #appShell .ops-row { margin-bottom: 16px; }
     .ops-head {
       display: flex;
       align-items: center;

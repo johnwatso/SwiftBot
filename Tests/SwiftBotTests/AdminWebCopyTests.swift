@@ -306,6 +306,7 @@ final class AdminWebCopyTests: XCTestCase {
             ("gametracker", "admin/js/views", "/js/views/gametracker.js"),
             ("commands", "admin/js/views", "/js/views/commands.js"),
             ("settings", "admin/js/views", "/js/views/settings.js"),
+            ("overview", "admin/js/views", "/js/views/overview.js"),
             ("welcome", "admin/js/views", "/js/views/welcome.js")
         ]
         let linkedScripts = html.matches(of: /<script\s+src="(\/js\/[^"]+\.js)"/).map { String($0.1) }
@@ -342,7 +343,8 @@ final class AdminWebCopyTests: XCTestCase {
 
         // Unified status model, Overview Hide details toggle, save feedback, pagination, Activity disambiguation, and scope pills.
         XCTAssertTrue(statusJS.contains("OPERATIONAL_STATUS"), "Unified operational status taxonomy must be defined in js/status.js")
-        XCTAssertTrue(html.contains("Hide details"), "Overview diagnostics must flip Show details to Hide details")
+        let overviewJS = try String(contentsOf: XCTUnwrap(Bundle.main.url(forResource: "overview", withExtension: "js", subdirectory: "admin/js/views")), encoding: .utf8)
+        XCTAssertTrue(overviewJS.contains("Hide details"), "Overview diagnostics must flip Show details to Hide details")
         XCTAssertTrue(html.contains("id=\"saveStatusPill\""), "Quiet save-status pill must exist")
         XCTAssertTrue(pickerJS.contains("data-ac-load-more"), "Large channel picker must support loading beyond 50 results")
         XCTAssertTrue(html.contains("Clear log"), "Activity destructive wipe must be clearly labeled Clear log")

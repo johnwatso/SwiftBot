@@ -1264,12 +1264,6 @@
     .weekly-value { font-size:22px; font-weight:650; font-variant-numeric:tabular-nums; }
     .weekly-detail { font-size:12px; color:var(--muted); line-height:1.45; }
     .weekly-steady { display:flex; flex-direction:column; gap:6px; padding:4px 0; font-size:14px; }
-    .weekly-insights { display:flex; flex-wrap:wrap; gap:8px 24px; margin-top:12px; padding-top:12px; border-top:1px solid var(--home-tile-stroke); font-size:12px; color:var(--muted); }
-    .weekly-insights:empty { display:none; }
-    .weekly-insights strong { font-weight:600; color:var(--text); }
-    #opsAttention .ops-attention { align-items:center; padding:10px 14px; border-radius:12px; }
-    #opsAttention .ops-attention > div { flex:1; min-width:0; }
-    #opsAttention .ops-attention > svg { margin-top:0; }
     .ops-review { display:inline-flex; align-items:center; gap:2px; border:0; background:transparent; color:var(--accent-ink); font:inherit; font-size:12px; font-weight:600; white-space:nowrap; cursor:pointer; padding:6px 0 6px 8px; }
     .ops-review:hover { text-decoration:underline; }
     @media (max-width:760px) {
@@ -1278,8 +1272,6 @@
       .weekly-metric:nth-child(2) { border-right:0; }
       .weekly-metric:nth-child(3) { padding-left:0; }
       #overviewPanelUsage .ops-head { flex-wrap:wrap; }
-      #opsAttention .ops-attention { flex-wrap:wrap; }
-      #opsAttention .ops-review { margin-left:26px; }
     }
     #opsTiles .ops-tile-title { white-space:normal; }
     #opsTiles .ops-tile-value { font-size:18px; white-space:normal; overflow:visible; }
@@ -1410,7 +1402,6 @@
     #appShell #overviewPanelUsage { padding: 14px 16px; }
     .weekly-metric { gap: 3px; padding: 6px 12px; }
     .weekly-value { font-size: 19px; }
-    .weekly-insights { margin-top: 8px; padding-top: 8px; }
 
     /* On a desktop, the Overview is the control surface—not a short stack of
        cards at the top of an otherwise empty canvas. Let its three primary
