@@ -1,5 +1,7 @@
 # WebUI audit remediation checklist
 
+[Recordings, Game Tracker and CSS follow-up](VIEWS-2026-12-15.md) records the M11 and M04 checks, playback and search recovery, and the zero-override baseline.
+
 [15 December maintenance verification](MAINTENANCE-2026-12-15.md) updates the remaining debt below, including M7, editor consistency and browser coverage.
 
 [15 December workflow audit and implementation checklist, H01–H06 and M01–M04](IMPLEMENTATION-2026-12-15.md) includes the reasons for each change, regression coverage and paired screenshots. The original issue IDs below refer to the earlier design audit.

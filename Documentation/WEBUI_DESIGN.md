@@ -268,6 +268,8 @@ Sources/SwiftBot/Resources/admin/
 │       ├── patchy.js            # Monitoring targets, sources and editor
 │       ├── welcome.js           # Welcome Flow steps, previews and invite roles
 │       ├── wikibridge.js        # Lookup sources, starters and editor
+│       ├── recordings.js        # Admin library, member clips, shared player, comments and media access
+│       ├── gametracker.js       # Provider connections, tracked players, post style and rank history
 │       └── sweep.js             # Sweep rules, suggestions, rule editor and run reports
 └── assets/                      # Static icons, Lucide, HLS.js, node-role.js
 ```
@@ -276,6 +278,8 @@ Sources/SwiftBot/Resources/admin/
 Feature controllers move from the inline script into classic scripts under `js/views/` or `js/components/`, loaded before the inline script. Top-level declarations stay global, so callers are unchanged; a module may use index.html helpers (`escapeHTML`, `showModal`, `postJSON`, the feature's data) only inside functions, never while it loads. Move code verbatim in its own commit (removed and added lines should match), after converting any layout `style=` in it to feature rules in its stylesheet, since the drift guard counts inline styles per file. Add the module to `AdminWebCopyTests`' bundled list and point source assertions at the module. Sweep (`js/views/sweep.js`) and the channel picker (`js/components/discord-picker.js`) were moved this way.
 
 Keep feature data, its read and editor together. A `readWithNotice` success calls its render callback once. Preserve draft state across retries, capture the initiating button before awaiting a write and check that it still belongs to the visible editor before updating it. Use `SwiftBotLifecycle.setViewTimeout` for delayed refreshes. Completed timeouts release their entries and leaving the view cancels pending timers.
+
+Recordings retains the selected clip separately from its player. Background library updates keep a mounted player intact. Deactivation flushes progress, releases playback and probes, cancels suggestion reads and clears the element’s clip ID. Returning to the view attaches a fresh player to the selected clip. Game Tracker post style and player saves use `commitEditor`. A refused save retains the draft, and an accepted write followed by a failed refresh can retry the read separately.
 
 ### Resource Serving & Security
 - `AdminWebServer.swift` serves `/css/<name>.css`, `/js/<name>.js`, `/js/components/<name>.js`, and `/js/views/<name>.js` via strict filename allowlist regexes (`^[a-z0-9-]+\\.(css|js)$`), rejecting path traversal (`..`, `/`), with explicit UTF-8 MIME types and `Cache-Control: no-cache` so app updates never serve stale assets.
@@ -310,6 +314,9 @@ The [WebUI audit](WebUI-Audit/README.md) and its [remediation checklist](WebUI-A
 
 ### Status and interaction rules
 
+- Keep the five admin sheets free of `!important`. The shared `.hidden` utility in `base.css` covers the app, member and dialog scopes. Limit higher-specificity display rules to `:not(.hidden)` where needed. Check the static sign-in state as well as deep links and Automations sub-tabs.
+- The resolved `data-motion="reduce"` preference in `design-system.css` disables CSS animations, transitions and smooth scrolling, including pseudo-elements. Keep dynamic timing values in CSS custom properties. The compact dialog checkbox uses 38 × 22 px geometry. Only its transition selectors use `:where()` to keep their specificity low.
+
 Use adaptive `--status-healthy`, `--status-degraded`, `--status-failed` and `--status-info` for legible text and glyphs. A tinted failure badge uses `--status-failed-on-tint`. Keep decorative `--status-*-fill` values stable across themes for tracks, bars and tints. The Overview dots retain their existing `--status-*-dot` hues. The shared sheet owns the switch track, knob, compact dialog checkbox and modal hints. Use `.op-status-badge` for Ready/Off and `.badge.is-danger` for Duplicate.
 
 Keep tab-specific content and its read notice inside the same tab panel. Pass the inner results host to `readNotice`, which inserts a sibling. Entering Rules from any tab calls `refreshRuleList` to show cached results and refresh. A shared action popover tracks viewport changes while open and restores focus on Escape. Cover cross-tab transitions and resizing **during** interaction.
@@ -320,6 +327,7 @@ Keep tab-specific content and its read notice inside the same tab panel. Pass th
 - **Exceptions** live in `regression/exceptions.json` as `{ "match": "<exact drift line>", "task": "<user request>", "peer": "<peer page or control>", "reason": "<specific justification of at least 30 characters>", "evidence": "Documentation/<screenshot>.webp" }`. Record the task, peer and screenshot path verbatim in this guide. Use a real PNG, JPEG or WebP. Review the exception alongside the visual diff.
 - **Browser regression suite** (`npm test` in `Tools/AdminPreview/regression`): Playwright with Chrome and WebKit against a private fixture server on a random loopback port, fixed clock and time zone, reduced motion, and every non-GET request intercepted and answered locally. Nothing reaches a real SwiftBot. It covers C1/H9 selection safety, menu bounds and contrast (including accent text for every accent), row collisions, deep links and history, drawer, palette and Replay focus, tab node stability, mid-query typing, accessible names and label-in-name, read failures and Retry, filtered-empty states, simulation, lifecycle cleanup, 320px reflow, one search width, 24px targets, section rhythm, reduced motion, one glyph per destination, member layouts, the gallery and Standby.
 - **Maintenance checks** in `maintenance.test.cjs` cover startup requests, delayed service alerts, sign-in artwork, radio focus, retrying Announcer and Welcome actions and timer cleanup. The Node suite checks view script references and duplicate function declarations in the shell. Run `node --test performance.cjs` separately in the regression folder to compare local medians on the same machine. Timings are observations and have no CI threshold.
+- **View regressions** in `recordings.test.cjs`, `gametracker.test.cjs` and `visibility.test.cjs` exercise real media playback with local silent audio, abandoned searches, refused saves and removals, hidden content and motion preferences in both engines. The Node contract rejects priority overrides across all five sheets.
 - **CI** (`.github/workflows/webui.yml`): on pull requests and pushes to `main` that touch `Resources/admin/` or `Tools/AdminPreview/`, a macOS runner runs the drift guard against the merge base (or the pushed range), the contract tests and the browser suite. Pull requests also run the same capture harness against the base SHA and proposed version on macOS 15. Open the `webui-visual-review` artifact, check the change list and compare the affected routes, gallery and peers before approval. Missing pairs fail the job. The job never updates approved screenshots automatically.
 
 ### Documented row exception

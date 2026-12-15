@@ -88,8 +88,10 @@ The focused Debug run executed 39 Rewind tests. For the repeat run, use `test-wi
 
 The fixtures answered every non-GET request locally. No destructive requests were forwarded to a real SwiftBot. Axe found no violations under the selected WCAG A and AA tags in the Announcer, Patchy, Lookup and Welcome editors at 390 px in Chromium. Keyboard testing found the original seven-stop groups even when the automated scan was clean. Physical devices, VoiceOver and real Time Machine backups were outside this run.
 
-## Remaining work
+## Remaining work at this checkpoint
 
-- Nine `!important` declarations remain across `base.css` and `components.css`. Revisit them with their owning components and rendered comparisons.
-- The shell still owns Recordings, Game Tracker and parts of Automations. Extract those with separate tests for playback, unsaved edits and cancellation. The current classic scripts share global scope.
+The [next pass](VIEWS-2026-12-15.md) removed the nine remaining priority declarations and extracted Recordings and Game Tracker.
+
+- The five stylesheets contained nine `!important` declarations across `base.css` and `components.css`.
+- At this checkpoint the shell still owned Recordings, Game Tracker and parts of Automations. The current classic scripts share global scope.
 - Keep authentication, media streaming and error-specific requests under separate review. The remaining direct calls have different response formats and session behaviour.

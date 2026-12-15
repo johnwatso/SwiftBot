@@ -9,6 +9,10 @@
 
 ## Recent Engineering Log
 
+### 2026-12-15 — Recordings, Game Tracker and CSS
+
+- Moved both controllers into their own view scripts, fixed playback after Back and Game Tracker save recovery, and removed the final nine CSS priority overrides. See the [verification report](WebUI-Audit/VIEWS-2026-12-15.md).
+
 ### 2026-12-15 — WebUI maintenance
 
 - Removed hidden dashboard artwork, consolidated editor choices, moved four controllers into view scripts and fixed duplicate reads, delayed alerts and retry handling. The [maintenance report](WebUI-Audit/MAINTENANCE-2026-12-15.md) records measurements, paired captures, Rewind verification and remaining work.
