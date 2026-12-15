@@ -154,4 +154,108 @@ for (const engine of [undefined, webkit]) {
     assert.equal(reads.includes('/api/settings'), false);
     assert.equal(p.writes.length, 0);
   });
+
+  test('Page sections and route handlers exactly cover the available destinations ' + name, async t => {
+    const { open } = await fixture(t, { engine });
+    const p = await open(1440);
+    await p.goto('/#automations/all');
+    await p.waitForSelector('#autoAllSearch');
+    const contract = await p.evaluate(() => {
+      const sidebar = [...document.querySelectorAll('#sidebar .nav-link')].map(link => link.dataset.view);
+      const tabs = [...document.querySelectorAll('#automationsHubTabs [data-view]')].map(tab => tab.dataset.view);
+      const views = [...new Set([...sidebar, ...tabs, 'userprefs'])];
+      const pages = [...document.querySelectorAll('.content > .view')].map(node => node.id);
+      const assigned = views.map(key => {
+        const route = viewRoutes[key];
+        return (route?.page || route?.nav || key) + 'View';
+      });
+      return {
+        views: views.sort(), registered: Object.keys(viewRoutes).sort(),
+        routes: [...navigableViews()].sort(), pages: pages.sort(), assigned: [...new Set(assigned)].sort(),
+        incomplete: views.filter(key => !viewRoutes[key]?.title ||
+          typeof (viewRoutes[key].enter || viewRoutes[key].render) !== 'function')
+      };
+    });
+    assert.deepEqual(contract.registered, contract.views);
+    assert.deepEqual(contract.routes, [...contract.views, 'automations/all'].sort());
+    assert.deepEqual(contract.pages, contract.assigned);
+    assert.deepEqual(contract.incomplete, []);
+    assert.equal(p.writes.length, 0);
+  });
+
+  test('Sweep preview and Replay post survive refusal and run only on explicit retry ' + name, async t => {
+    const { open } = await fixture(t, { engine });
+    const p = await open(390);
+    await p.goto('/#sweep');
+    await p.locator('#sweepView .ub-item-main').first().click();
+    p.writeStatus = 503;
+    await p.click('#sweepEditorTry');
+    await p.waitForSelector('#editorError[role=alert]');
+    assert.ok(await p.isEnabled('#sweepEditorTry'));
+    assert.ok(await p.isEnabled('#sweepEditorSave'));
+    assert.equal(p.writes.length, 1);
+    await p.route('**/api/sweep/draft/preview', route => {
+      assert.deepEqual(route.request().postDataJSON(), p.writes[0].postDataJSON());
+      return route.fulfill({ json: { dryRun: true, policyName: 'Preview', scanned: 1, matched: 0 } });
+    }, { times: 1 });
+    await p.click('#sweepEditorTry');
+    await p.click('#sweepReportBack');
+    await p.waitForSelector('#sweepEditorTry:enabled');
+    await p.keyboard.press('Escape');
+    await p.goto('/#rewind');
+    await p.click('#rwPost');
+    await p.click('#rwPostConfirm');
+    await p.waitForSelector('#editorError[role=alert]');
+    assert.ok(await p.isEnabled('#rwPostConfirm'));
+    assert.equal(p.writes.length, 2);
+    p.writeStatus = 0;
+    await p.click('#rwPostConfirm');
+    await p.waitForSelector('#modalOverlay.active', { state: 'hidden' });
+    assert.deepEqual(p.writes.map(r => new URL(r.url()).pathname),
+      ['/api/sweep/draft/preview', '/api/rewind/recaps/post', '/api/rewind/recaps/post']);
+    assert.deepEqual(p.writes[1].postDataJSON(), p.writes[2].postDataJSON());
+  });
+
+  test('Operator and Ruru requests preserve choices after refusal ' + name, async t => {
+    const { open } = await fixture(t, { engine });
+    const p = await open();
+    const meshRead = () => p.waitForResponse(r => new URL(r.url()).pathname === '/api/swiftmesh');
+    const initial = meshRead();
+    await p.goto('/#swiftmesh');
+    const mesh = await (await initial).json();
+    await p.locator('[data-mesh-operator]').first().click();
+    await p.selectOption('#nodeOperatorSelect', { index: 1 });
+    const chosen = await p.inputValue('#nodeOperatorSelect');
+    p.writeStatus = 503;
+    await p.click('#nodeOperatorSave');
+    await p.waitForSelector('#editorError[role=alert]');
+    assert.ok(await p.isEnabled('#nodeOperatorSave'));
+    assert.equal(await p.inputValue('#nodeOperatorSelect'), chosen);
+    p.writeStatus = 0;
+    const updated = meshRead();
+    await p.click('#nodeOperatorSave');
+    await (await updated).finished();
+    await p.waitForSelector('#modalOverlay.active', { state: 'hidden' });
+    await p.route('**/api/swiftmesh', async route => {
+      if (route.request().method() !== 'GET') return route.fallback();
+      await route.fulfill({ json: { ...mesh, configuredMode: 'Standalone', runtimeMode: 'Standalone', witness: null } });
+    });
+    await p.reload();
+    await p.click('#meshRuruConnect');
+    await p.fill('#meshRuruCode', 'preview.invalid TEST-CODE');
+    p.writeStatus = 503;
+    await p.click('#meshRuruRequest');
+    await p.waitForSelector('#editorError[role=alert]');
+    assert.ok(await p.isEnabled('#meshRuruRequest'));
+    assert.equal(await p.inputValue('#meshRuruCode'), 'preview.invalid TEST-CODE');
+    p.writeStatus = 0;
+    const paired = meshRead();
+    await p.click('#meshRuruRequest');
+    await (await paired).finished();
+    await p.waitForSelector('#modalOverlay.active', { state: 'hidden' });
+    assert.deepEqual(p.writes.map(r => new URL(r.url()).pathname),
+      ['/api/operators', '/api/operators', '/api/swiftmesh/action', '/api/swiftmesh/action']);
+    assert.deepEqual(p.writes[0].postDataJSON(), p.writes[1].postDataJSON());
+    assert.deepEqual(p.writes[2].postDataJSON(), p.writes[3].postDataJSON());
+  });
 }

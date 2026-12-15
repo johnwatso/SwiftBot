@@ -341,18 +341,14 @@
           updatedAt: isoDateNoMillis()
         };
       };
-      document.getElementById('sweepEditorTry')?.addEventListener('click', async (e) => {
-        readSweepEditorInto(draft);
+      document.getElementById('sweepEditorTry')?.addEventListener('click', async event => {
+        const payload = finalize();
         if (sweepEditorIssue(draft)) return;
-        e.currentTarget.disabled = true;
-        try {
-          const payload = finalize();
-          const report = await postJSON('/api/sweep/draft/preview', payload);
-          showSweepReport(report, { channelName: payload.channelName, onBack: () => openSweepPolicyEditor(isNew ? null : draft.id, draft) });
-        } catch (error) {
-          e.currentTarget.disabled = false;
-          setMessage(error.message || 'Try run failed. The bot may be offline.', 'error');
-        }
+        let report;
+        const show = await commitEditor(event.currentTarget, async () => {
+          report = await postJSON('/api/sweep/draft/preview', payload);
+        });
+        if (show) showSweepReport(report, { channelName: payload.channelName, onBack: () => openSweepPolicyEditor(isNew ? null : draft.id, draft) });
       });
       // Delegated: the MVP section is re-rendered as the draft changes.
       document.getElementById('sweepEditorBody')?.addEventListener('click', async (e) => {

@@ -343,3 +343,54 @@ test('Completed view timeouts release their tracking entry before the handler ru
   await new Promise(resolve => SwiftBotLifecycle.setViewTimeout('announcer', resolve, 0));
   assert.equal(SwiftBotLifecycle.activeTimerCount('announcer'), 0);
 });
+
+test('Feature controllers have one owner and retired views cannot return to the shell', () => {
+  const read = file => readFileSync(path.join(ADMIN_DIR, file), 'utf8');
+  const html = read('index.html');
+  const views = readdirSync(path.join(ADMIN_DIR, 'js/views')).filter(file => file.endsWith('.js'));
+  const sources = new Map(views.map(name => [name, read('js/views/' + name)]));
+  const owners = {
+    'automations-hub.js': ['loadAutomations', 'renderAutomationRules', 'openAutomationEditor', 'runAutomationSimulation'],
+    'commands.js': ['loadCommandsCatalog', 'renderCommandsView', 'openMusicLinkWatchEditor'],
+    'settings.js': ['renderSettingsView', 'loadAccess', 'openAccessEditor', 'openPersonalityEditor'],
+    'sweep.js': ['loadSweep', 'renderSweepView']
+  };
+  for (const [owner, functions] of Object.entries(owners)) {
+    for (const name of functions) {
+      const declaration = new RegExp('\\bfunction\\s+' + name + '\\s*\\(', 'g');
+      const found = [...sources, ['index.html', html]].flatMap(([file, source]) =>
+        Array.from(source.matchAll(declaration), () => file));
+      assert.deepEqual(found, [owner], name + ' belongs in ' + owner);
+    }
+  }
+  for (const [file, source] of sources) {
+    assert.doesNotMatch(source, /\bsetInterval\s*\(/, file + ' must use SwiftBotLifecycle.setViewInterval for polling');
+  }
+  const shipped = [html, ...sources.values()].join('\n');
+  assert.doesNotMatch(shipped, /\.currentTarget\.disabled\s*=\s*false\b/,
+    'Capture the button before awaiting a request or pass it directly to commitEditor');
+  assert.doesNotMatch(shipped, /\b(?:sectionView|diagnosticsView|renderSectionView|renderDiagnosticsView|overviewHiddenPlumbing|overviewEditToggle|prefsMotion)\b/);
+  assert.doesNotMatch(shipped, /swiftbot\.webui\.overview\.layout\.|['"]\/api\/settings['"]/);
+});
+
+test('Cancellation respects timer type and owner, including repeated navigation', t => {
+  const intervals = t.mock.method(globalThis, 'clearInterval');
+  const timeouts = t.mock.method(globalThis, 'clearTimeout');
+  SwiftBotLifecycle.transitionTo('swiftmesh');
+  const pending = SwiftBotLifecycle.setViewTimeout('swiftmesh', () => assert.fail('cancelled timer ran'), 60000);
+  const poll = SwiftBotLifecycle.setViewInterval('swiftmesh', () => {}, 60000);
+  try {
+    SwiftBotLifecycle.cancelViewTimer('moderation', pending);
+    assert.equal(SwiftBotLifecycle.activeTimerCount('swiftmesh'), 2);
+    SwiftBotLifecycle.cancelViewTimer('swiftmesh', pending);
+    SwiftBotLifecycle.cancelViewTimer('swiftmesh', pending);
+    assert.equal(SwiftBotLifecycle.activeTimerCount('swiftmesh'), 1);
+    SwiftBotLifecycle.transitionTo('swiftmesh');
+    assert.equal(SwiftBotLifecycle.activeTimerCount('swiftmesh'), 1);
+  } finally {
+    SwiftBotLifecycle.transitionTo(null);
+  }
+  assert.equal(SwiftBotLifecycle.activeTimerCount('swiftmesh'), 0);
+  assert.deepEqual(intervals.mock.calls.map(c => c.arguments[0]), [poll.id]);
+  assert.deepEqual(timeouts.mock.calls.map(c => c.arguments[0]), [pending.id]);
+});

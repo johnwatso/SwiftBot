@@ -183,7 +183,7 @@
         hideModal();
       }
       try {
-        const result = await refresh();
+        const result = await refresh?.();
         return current && result !== false && button.isConnected && !document.querySelector('#modalOverlay.active');
       } catch (error) {
         if (!error.stale && current && button.isConnected) setMessage('Change accepted. Could not refresh the view.', 'error');

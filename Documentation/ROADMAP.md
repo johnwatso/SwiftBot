@@ -9,6 +9,10 @@
 
 ## Recent Engineering Log
 
+### 2026-12-15 — WebUI shell and feature ownership
+
+- Removed unreachable pages and retired dashboard controls, consolidated routing and polling, and moved Automations, Settings and Commands into their feature scripts. Fixed retry after refused edits. See the [six-batch verification report](WebUI-Audit/SHELL-2026-12-15.md).
+
 ### 2026-12-15 — WebUI Preferences
 
 - Retired the browser account’s motion override. CSS and scripts follow the system setting. [M11 verification and screenshots](WebUI-Audit/REMEDIATION.md#system-motion-and-preferences).

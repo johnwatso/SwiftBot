@@ -693,24 +693,13 @@
         showModal('Connect Ruru', `
           <p class="ub-help">In Ruru, open the SwiftBot service and choose <strong>Pair a Server → Create Code</strong>. Copy the line it shows and paste it here. You’ll approve this Mac in Ruru; no token is copied.</p>
           <label class="mesh-field"><span class="field-label">Pairing code</span><input id="meshRuruCode" class="field-input" placeholder="ruru.example.com 7KQ4-M2XP" autocomplete="off" spellcheck="false"></label>`, `
-          <span id="meshRuruHint" class="modal-hint"></span>
           <button class="secondary-action" type="button" data-action="hideModal">Cancel</button>
           <button id="meshRuruRequest" class="primary-action" type="button">Request Pairing</button>`);
         const input = document.getElementById('meshRuruCode');
         input.focus();
-        document.getElementById('meshRuruRequest').addEventListener('click', async (e) => {
-          e.currentTarget.disabled = true;
-          try {
-            await postJSON('/api/swiftmesh/action', { action: 'ruruPair', pairingCode: input.value });
-            hideModal();
-          } catch (err) {
-            const message = requestErrorBody(err)?.error || 'That didn’t work.';
-            document.getElementById('meshRuruHint').textContent = message;
-            e.currentTarget.disabled = false;
-            return;
-          }
-          await loadSwiftMesh().catch(() => {});
-          renderSwiftMeshView();
+        document.getElementById('meshRuruRequest').addEventListener('click', event => {
+          commitEditor(event.currentTarget,
+            () => postJSON('/api/swiftmesh/action', { action: 'ruruPair', pairingCode: input.value }), loadSwiftMesh);
         });
       };
 
@@ -807,17 +796,10 @@
         </select>`, `
         <button class="secondary-action" type="button" data-action="hideModal">Cancel</button>
         <button id="nodeOperatorSave" class="primary-action" type="button">Save</button>`);
-      document.getElementById('nodeOperatorSave').addEventListener('click', async (e) => {
-        e.currentTarget.disabled = true;
-        try {
-          await postJSON('/api/operators', { node: nodeName, userID: document.getElementById('nodeOperatorSelect').value });
-          await Promise.all([loadOperators(), loadSwiftMesh()]);
-          hideModal();
-          renderSwiftMeshView();
-        } catch {
-          e.currentTarget.disabled = false;
-          setMessage('Couldn’t save the operator.', 'error');
-        }
+      document.getElementById('nodeOperatorSave').addEventListener('click', event => {
+        const userID = document.getElementById('nodeOperatorSelect').value;
+        commitEditor(event.currentTarget, () => postJSON('/api/operators', { node: nodeName, userID }),
+          () => Promise.all([loadOperators(), loadSwiftMesh()]));
       });
     }
 

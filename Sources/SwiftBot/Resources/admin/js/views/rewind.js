@@ -449,21 +449,14 @@
           </div>
         </div>
       `, `
-        <span id="rwPostHint" class="modal-hint"></span>
         <button class="secondary-action" type="button" data-action="hideModal">Cancel</button>
         <button id="rwPostConfirm" class="primary-action" type="button"><i class="lucide" data-lucide="send"></i> Post</button>
       `);
       refreshIcons();
-      document.getElementById('rwPostConfirm').addEventListener('click', async (e) => {
-        e.currentTarget.disabled = true;
-        try {
-          await postJSON('/api/rewind/recaps/post', { guildID: g.id, period: r.periodKey });
-          hideModal();
-          setMessage(`Posted the ${r.periodTitle} Replay to #${channel}.`, 'success');
-        } catch {
-          e.currentTarget.disabled = false;
-          document.getElementById('rwPostHint').textContent = 'Discord didn’t accept the post. Check SwiftBot can send messages in that channel.';
-        }
+      document.getElementById('rwPostConfirm').addEventListener('click', async event => {
+        const posted = await commitEditor(event.currentTarget,
+          () => postJSON('/api/rewind/recaps/post', { guildID: g.id, period: r.periodKey }));
+        if (posted) setMessage(`Posted the ${r.periodTitle} Replay to #${channel}.`, 'success');
       });
     }
 

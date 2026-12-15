@@ -20,6 +20,11 @@ final class AdminWebCopyTests: XCTestCase {
             Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: "admin")
         )
         let html = try String(contentsOf: adminHTML, encoding: .utf8)
+        func hasRoute(_ name: String) -> Bool {
+            guard let routes = html.components(separatedBy: "const viewRoutes = {").dropFirst().first?
+                .components(separatedBy: "function selectView(").first else { return false }
+            return routes.range(of: #"(?m)^\s*\#(name)\s*:\s*\{"#, options: .regularExpression) != nil
+        }
         let webViewsBySidebarItem: [SidebarItem: String] = [
             .overview: "overview",
             .activity: "activity",
@@ -33,7 +38,7 @@ final class AdminWebCopyTests: XCTestCase {
         for webView in webOnlyViews {
             XCTAssertTrue(html.contains(#"data-view="\#(webView)""#), "\(webView) is missing from WebUI navigation")
             XCTAssertTrue(html.contains(#"id="\#(webView)View""#), "\(webView) is missing a WebUI view section")
-            XCTAssertTrue(html.contains(#"      \#(webView): { title: "#), "\(webView) is missing a WebUI route")
+            XCTAssertTrue(hasRoute(webView), "\(webView) is missing a WebUI route")
         }
 
         // Native-only host pages (this Mac's Discord, Web Interface and Integrations
@@ -42,7 +47,7 @@ final class AdminWebCopyTests: XCTestCase {
             let webView = try XCTUnwrap(webViewsBySidebarItem[item], "Missing WebUI mapping for \(item.rawValue)")
             XCTAssertTrue(html.contains(#"data-view="\#(webView)""#), "\(item.rawValue) is missing from WebUI navigation")
             XCTAssertTrue(html.contains(#"id="\#(webView)View""#), "\(item.rawValue) is missing a WebUI view section")
-            XCTAssertTrue(html.contains(#"      \#(webView): { title: "#), "\(item.rawValue) is missing a WebUI route")
+            XCTAssertTrue(hasRoute(webView), "\(item.rawValue) is missing a WebUI route")
         }
     }
 
@@ -303,6 +308,9 @@ final class AdminWebCopyTests: XCTestCase {
             ("settings", "admin/js/views", "/js/views/settings.js"),
             ("welcome", "admin/js/views", "/js/views/welcome.js")
         ]
+        let linkedScripts = html.matches(of: /<script\s+src="(\/js\/[^"]+\.js)"/).map { String($0.1) }
+        XCTAssertEqual(linkedScripts.sorted(), expectedJS.map { $0.2 }.sorted(),
+                       "Every linked WebUI script needs exactly one bundled resource check")
         for (name, subdir, ref) in expectedJS {
             XCTAssertTrue(html.contains(#"src="\#(ref)""#), "index.html must load \(ref)")
             XCTAssertNotNil(

@@ -4,7 +4,7 @@
 
 const SwiftBotLifecycle = (() => {
   const views = new Map();
-  const timers = new Map(); // viewName -> Set<{ id, interval }>
+  const timers = new Map(); // viewName -> Set<{ id, isInterval }>
   let activeView = null;
 
   function registerView(name, hooks = {}) {
@@ -38,7 +38,7 @@ const SwiftBotLifecycle = (() => {
 
   function cancelViewTimer(viewName, entry) {
     if (!timers.get(viewName)?.delete(entry)) return;
-    if (entry.interval) clearInterval(entry.id);
+    if (entry.isInterval) clearInterval(entry.id);
     else clearTimeout(entry.id);
   }
 

@@ -219,7 +219,7 @@ The gallery loads the production `utils.js`, `status.js` and `dialogs.js` and us
 - Real tabs (`role="tab"`) need a named `tabpanel` and arrow/Home/End roving focus (`bindChoiceKeys`). Period, layout and series choices are `role="group"` with `aria-pressed`; exclusive preferences are `role="radiogroup"`.
 - Text meets `4.5:1` (large `3:1`) in both appearances, including over glass. Never lower a whole row's opacity to show "off" or "disconnected"; say it in text.
 - Interactive targets are at least `24×24px` (checkboxes, compact links, disclosure summaries). Inline links inside a sentence are the only exception.
-- Use `prefersReducedMotion()` for scripted motion. It reads the system media query directly. When active, scroll instantly, skip count-ups and let the reader advance Replay manually. Keep the retired per-account motion override out of Preferences.
+- Use `prefersReducedMotion()` for scripted motion. It reads the system media query directly. When active, scroll instantly and let the reader advance Replay manually. Keep the retired per-account motion override out of Preferences.
 - No horizontal scrolling of `.content` or `#memberHome` at `320px`. Grid tracks that hold text use `minmax(0, 1fr)`.
 
 ### Standby WebUI (`standby.html`)
@@ -235,7 +235,7 @@ The Admin WebUI uses vanilla HTML, CSS, and JavaScript (no external frontend fra
 ### Directory Structure
 ```text
 Sources/SwiftBot/Resources/admin/
-├── index.html                   # Application shell, views markup, and remaining legacy view controllers
+├── index.html                   # Shell, page markup, viewRoutes and remaining inline controllers
 ├── standby.html                 # Restrained read-only Standby / Worker status page
 ├── css/                         # Loaded in this order; only these five stylesheets exist
 │   ├── base.css                 # Shell, themes, Aurora wallpaper, sidebar, base layout, legacy feature rules
@@ -249,7 +249,7 @@ Sources/SwiftBot/Resources/admin/
 │   ├── api.js                   # Shared API layer (SwiftBotAPI getJSON/postJSON, requestErrorBody/Text): safe JSON parsing,
 │   │                            #   human-readable errors (codes on err.code), no mutation retries
 │   ├── lifecycle.js             # Feature view lifecycle manager (SwiftBotLifecycle): activate/deactivate & timer cleanup
-│   ├── utils.js                 # Formatting, media URLs, save status, readNotice(), readWithNotice(), switchRow(), bindChoiceKeys(), bindRadioChoices()
+│   ├── utils.js                 # escapeHTML(), formatting, media URLs, saveSwitch(), save status, readNotice(), readWithNotice(), switchRow(), bindChoiceKeys(), bindRadioChoices()
 │   ├── status.js                # Six-state operational status taxonomy & Overview health labels
 │   ├── components/
 │   │   ├── dialogs.js           # Dialogs, editor writes and feedback, focus and row menus
@@ -257,7 +257,9 @@ Sources/SwiftBot/Resources/admin/
 │   │   ├── palette.js           # Command Palette (⌘K / Ctrl+K): contained focus, Escape, focus return
 │   │   └── discord-picker.js    # Type-ahead for every <select data-channel-picker|data-role-picker>: chips, Show more
 │   └── views/
-│       ├── automations-hub.js   # Consolidated Automations hub (All | Rules | Moderation | Welcome Flow | Events)
+│       ├── automations-hub.js   # Hub tabs, rules, rule editor, simulation and moderation
+│       ├── commands.js          # Command catalogue, search and music link settings
+│       ├── settings.js          # Settings, sign-in access and personality editors
 │       ├── analytics.js         # Committed period, request channel and charts
 │       ├── rewind.js            # Archive, Replay, story and recap progress
 │       ├── activity.js          # Unified Activity feed, filters, search, export, and lifecycle-managed refresh
@@ -275,9 +277,11 @@ Sources/SwiftBot/Resources/admin/
 ```
 
 ### Moving code out of `index.html`
-Feature controllers move from the inline script into classic scripts under `js/views/` or `js/components/`, loaded before the inline script. Top-level declarations stay global, so callers are unchanged; a module may use index.html helpers (`escapeHTML`, `showModal`, `postJSON`, the feature's data) only inside functions, never while it loads. Move code verbatim in its own commit (removed and added lines should match), after converting any layout `style=` in it to feature rules in its stylesheet, since the drift guard counts inline styles per file. Add the module to `AdminWebCopyTests`' bundled list and point source assertions at the module. Sweep (`js/views/sweep.js`) and the channel picker (`js/components/discord-picker.js`) were moved this way.
+Load classic feature scripts before the inline shell. Use shared helpers such as `escapeHTML` from `js/utils.js` in both production and the gallery. Call shell helpers such as `showModal` and `postJSON` only from functions after startup. Move the existing controller and its state together, update source assertions and add each script to the `AdminWebCopyTests` bundle list. Avoid leaving an inline copy.
 
-Keep feature data, its read and editor together. A `readWithNotice` success calls its render callback once. Preserve draft state across retries, capture the initiating button before awaiting a write and check that it still belongs to the visible editor before updating it. Use `SwiftBotLifecycle.setViewTimeout` for delayed refreshes. Completed timeouts release their entries and leaving the view cancels pending timers.
+The shell’s `viewRoutes` maps each destination to its title and either `render` for a straightforward render or `enter` for custom entry work. Use `nav` for a shared sidebar parent and `page` for a different section ID stem. `automations/all` shares the Automations section. Keep route selection, history, scroll and focus in the shell. `shell.test.cjs` checks that the registered routes match the rendered navigation and sections. The Node suite checks controller ownership and rejects unmanaged intervals in feature views.
+
+Keep feature data, its read and editor together. Use `saveSwitch` for immediate switches and `commitEditor(button, write, refresh)` for editor submissions. Omit `refresh` when the action needs no follow-up read. Check the returned boolean before showing a follow-up dialog to avoid replacing a newer editor. A `readWithNotice` success calls its render callback once. Preserve draft state across retries, capture the initiating button before awaiting a write and check that it still belongs to the visible editor before updating it. Use `SwiftBotLifecycle.setViewTimeout` for delayed refreshes. Completed timeouts release their entries and leaving the view cancels pending timers.
 
 Recordings retains the selected clip separately from its player. Background library updates keep a mounted player intact. Deactivation flushes progress, releases playback and probes, cancels suggestion reads and clears the element’s clip ID. Returning to the view attaches a fresh player to the selected clip. Game Tracker post style and player saves use `commitEditor`. A refused save retains the draft, and an accepted write followed by a failed refresh can retry the read separately.
 
@@ -289,7 +293,7 @@ Recordings retains the selected clip separately from its player. Background libr
 ### Worked Example: Adding or Modifying a Feature View
 1. **Locate the module:** Edit an existing view in `Resources/admin/js/views/<feature>.js` (or create a new `js/views/<feature>.js` and register `<script src="/js/views/<feature>.js"></script>` in `index.html`).
 2. **State & API:** Keep feature-specific state private inside the module. Read with `SwiftBotAPI.getJSON(url, { channel: '<feature>', fallbackError: '<Feature> unavailable' })`; the channel discards stale out-of-order responses (a stale result rejects with `err.stale`, which callers ignore). Write with the page's `postJSON(path, body)`, which delegates to `SwiftBotAPI.postJSON` with the session's CSRF token and never retries. A failed request's `message` is the server's human message or empty, so write `error.message || 'Could not save X.'`; read machine codes with `requestErrorBody(error)?.error` and prefer `requestErrorText(error, fallback)` for display. Show save confirmation via `showSaveStatus('saved', 'Saved')` only after backend confirmation.
-3. **Lifecycle:** Register cleanup hooks with `SwiftBotLifecycle.registerView('<feature>', { activate() { ... }, deactivate() { ... } })` and use `SwiftBotLifecycle.setViewInterval` / `setViewTimeout` so timers stop automatically when navigating away. `activate` runs again when the same view is chosen again, so call `clearViewTimers('<feature>')` first (Overview and Activity do). Never add listeners to persistent nodes such as `#modalBody` from code that runs on every open; listen on the content you render.
+3. **Lifecycle.** Register view hooks with `SwiftBotLifecycle.registerView`. Activation runs once on entry. Selecting the same view again runs its route handler without reactivating it. Register polling and delayed work with `setViewInterval` and `setViewTimeout` on the lifecycle manager. Use `cancelViewTimer(view, handle)` to stop one timer early. Leaving or signing out clears the view’s timers. Attach editor listeners to the rendered content so reopening an editor cannot accumulate handlers on `#modalBody`.
 4. **UI & Status:** Reuse `operationalStatusBadge(...)`, `showModal(...)`, `confirmDestructive(...)`, `switchRow(...)`, `readNotice(...)`, `bindActionPopover(...)` and `.scope-pill`. Put feature layout in the feature's existing stylesheet (`components.css` or `expressions.css`), shared values and primitives only in `design-system.css`. Never add inline `<style>` blocks, a new stylesheet, or `!important` (see §11).
 5. **Verify:** Run `node --test Tools/AdminPreview/webui_unit_tests.mjs` (includes the drift guard), the browser suite in `Tools/AdminPreview/regression` (`npm test`), `xcodebuild test -only-testing:SwiftBotTests/AdminWebCopyTests` (asserts `Bundle.main` resource packaging), and inspect desktop + mobile + Standby via `node Tools/AdminPreview/server.js`. For shared changes, capture before and after screenshots (§11).
 

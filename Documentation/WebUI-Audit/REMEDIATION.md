@@ -1,5 +1,7 @@
 # WebUI audit remediation checklist
 
+[Shell and feature ownership](SHELL-2026-12-15.md) records the six verified batches, tests, remaining risks and paired screenshots for H2, H6, M11 and the follow-up audit’s M01, M02 and M04. The final suite passed all 106 browser, 14 Node and 1,045 Xcode tests. The report includes 42 before-and-after comparisons.
+
 [Recordings, Game Tracker and CSS follow-up](VIEWS-2026-12-15.md) records the M11 and M04 checks, playback and search recovery, and the zero-override baseline.
 
 [15 December maintenance verification](MAINTENANCE-2026-12-15.md) updates the remaining debt below, including M7, editor consistency and browser coverage.
@@ -185,6 +187,8 @@ Every removed declaration, class, keyframe and token was searched for in every H
 The Sweep digest's collapsed line breaks, listed as an open question earlier, are not a defect: the server asks the model for two or three sentences of plain prose, so there are no line breaks to keep, and `pre-wrap` would only show stray whitespace. No change.
 
 ### Remaining debt
+
+This table records the earlier checkpoint. The [shell follow-up](SHELL-2026-12-15.md) supersedes its controller, route and Diagnostics notes. The stale panel selectors are also gone. The old pages are gone. Live Overview still uses recent commands and voice activity. See the [Recordings and Game Tracker report](VIEWS-2026-12-15.md) for those controllers.
 
 | Item | Why it remains | Further work justified? |
 |---|---|---|
