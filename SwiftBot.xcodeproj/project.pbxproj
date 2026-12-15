@@ -256,6 +256,7 @@
 		B5F43EC19118C250A8D4811F /* AppModelTypes.swift in Sources */ = {isa = PBXBuildFile; fileRef = FEDDC72A9183AEDBAD42FEE8 /* AppModelTypes.swift */; };
 		B6B57C7651CC6E1111D34319 /* AppModel+ClipPeople.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5B8B55CABE2E9E8D17FD75B6 /* AppModel+ClipPeople.swift */; };
 		B7582E801C0D291241F3FFF7 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 2B026EFC9AE62F7E5F97EF75 /* Assets.xcassets */; };
+		B7D794F5C9793CFFBD757243 /* AppModel+Highlighter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C43403EDA5F34D3C34F868C /* AppModel+Highlighter.swift */; };
 		B92505703AE8FD62F0333E01 /* MeshWitnessClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8078830E79166FBBCE07A4F /* MeshWitnessClient.swift */; };
 		BB8C25DB9DA191781CA1DB06 /* VoiceGatewayConnection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 644FEDFBBBEBE707A807AC79 /* VoiceGatewayConnection.swift */; };
 		BC754CF03E39AE254AD6DD1A /* VoiceTTSSourceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0AAD2A2914383C1B1C89D5CD /* VoiceTTSSourceTests.swift */; };
@@ -263,6 +264,7 @@
 		BD11C919565D1D52DA750D7D /* InviteLinkTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 91960AD16EB08C958B6E0021 /* InviteLinkTests.swift */; };
 		BD64632310BA8934F5467656 /* SwiftMinerDMStateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6021CBD3F4619EC59B0A894 /* SwiftMinerDMStateTests.swift */; };
 		BE7B3BE25FEEF8408F29F1B7 /* MediaThumbnailCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2F4C504701AF47831B437AE8 /* MediaThumbnailCache.swift */; };
+		BE88347A409644AAA11FBA7F /* HighlighterTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00BCA52D222DA7BAC12EE4B /* HighlighterTests.swift */; };
 		BF9824A4094CDC175299AA63 /* NIOPosix in Frameworks */ = {isa = PBXBuildFile; productRef = 7DF22120B86D527EE31A4E83 /* NIOPosix */; };
 		BFDF07B09B60497AD48A5186 /* AppModel+Commands.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9371FC490B846B5897370CDA /* AppModel+Commands.swift */; };
 		C02242624FEB64BE6396123A /* RecordingsKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 886361EEFCD726EB521500E6 /* RecordingsKit.framework */; };
@@ -422,6 +424,7 @@
 		1A7976746ADE42B5041F7EB7 /* AdminWebOAuthTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdminWebOAuthTests.swift; sourceTree = "<group>"; };
 		1AAD039BAC2B3CB3101FDD26 /* Models.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models.swift; sourceTree = "<group>"; };
 		1BB7B5778E9FE421169D2008 /* MediaFastStartCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaFastStartCache.swift; sourceTree = "<group>"; };
+		1C43403EDA5F34D3C34F868C /* AppModel+Highlighter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AppModel+Highlighter.swift"; sourceTree = "<group>"; };
 		1C94C7FFA77694D945BCE26B /* ConnectionDiagnosticsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectionDiagnosticsTests.swift; sourceTree = "<group>"; };
 		1D3C0B8AE7836B532CA6850D /* MeshConfigMutationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeshConfigMutationTests.swift; sourceTree = "<group>"; };
 		1E57614DD48B7E64E8910275 /* PrimaryStopRoleTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrimaryStopRoleTests.swift; sourceTree = "<group>"; };
@@ -601,6 +604,7 @@
 		9E4EC9D78C68ABE01644F817 /* AppModel+Voice.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AppModel+Voice.swift"; sourceTree = "<group>"; };
 		9F1FACC7932F4E9DC63A776C /* PowerSourceMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PowerSourceMonitor.swift; sourceTree = "<group>"; };
 		9F7283D7E2B8AD07A272B495 /* DiscordGatewayConnection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiscordGatewayConnection.swift; sourceTree = "<group>"; };
+		A00BCA52D222DA7BAC12EE4B /* HighlighterTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HighlighterTests.swift; sourceTree = "<group>"; };
 		A1B6102C6401DD65125DFF91 /* KeychainHelper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainHelper.swift; sourceTree = "<group>"; };
 		A242BC711BB3261C9D007EF6 /* SwiftMinerDMRouterTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SwiftMinerDMRouterTests.swift; sourceTree = "<group>"; };
 		A350ACC2C5D0A4B9A1CDFA30 /* VoicePipelineInterfaces.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoicePipelineInterfaces.swift; sourceTree = "<group>"; };
@@ -826,6 +830,7 @@
 				E495B6299B8BB1DD6834DE29 /* GatewayEventPresentationTests.swift */,
 				6632242ABEFD0ED1584C533C /* GitHubServiceTests.swift */,
 				3C6322EA38D64C533EA2EEF0 /* HelpEngineTests.swift */,
+				A00BCA52D222DA7BAC12EE4B /* HighlighterTests.swift */,
 				BE9FE00589063B8C88332906 /* HLSPackagerTests.swift */,
 				91960AD16EB08C958B6E0021 /* InviteLinkTests.swift */,
 				49A8AD2AFDAD25BAA68640B6 /* KeychainIsolationTests.swift */,
@@ -998,6 +1003,7 @@
 				2DA819B73842067E9034E532 /* AppModel+FinalsID.swift */,
 				211CF20F9E2630D447AC5028 /* AppModel+GameSessions.swift */,
 				E3B0A239115555D736293C45 /* AppModel+Gateway.swift */,
+				1C43403EDA5F34D3C34F868C /* AppModel+Highlighter.swift */,
 				4D308AFB25CA0A2E9B2CE9F2 /* AppModel+Media.swift */,
 				248B843D106EAC3E98091D38 /* AppModel+MeshRecovery.swift */,
 				D47440813D3CC5F0B00C3EE5 /* AppModel+Operator.swift */,
@@ -1403,6 +1409,7 @@
 				897023BC4FF1F4294BDEC0F9 /* AppModel+FinalsID.swift in Sources */,
 				B3D4DBAFDD3D84605474FD45 /* AppModel+GameSessions.swift in Sources */,
 				182E9D59AEF88878CADADA25 /* AppModel+Gateway.swift in Sources */,
+				B7D794F5C9793CFFBD757243 /* AppModel+Highlighter.swift in Sources */,
 				359CE629585E9B7EB3C122FB /* AppModel+Media.swift in Sources */,
 				497982582042737C4294FBB4 /* AppModel+MeshRecovery.swift in Sources */,
 				14CCB2241C4AB93B7857331B /* AppModel+Operator.swift in Sources */,
@@ -1639,6 +1646,7 @@
 				5F59E5DA9435761BB8FC767C /* GitHubServiceTests.swift in Sources */,
 				44A4D8D594A9EC223FCCAAA1 /* HLSPackagerTests.swift in Sources */,
 				C0DDE65E5C04789A09133D38 /* HelpEngineTests.swift in Sources */,
+				BE88347A409644AAA11FBA7F /* HighlighterTests.swift in Sources */,
 				BD11C919565D1D52DA750D7D /* InviteLinkTests.swift in Sources */,
 				3F10BD17F399AB4287FC2D66 /* KeychainIsolationTests.swift in Sources */,
 				F9B9A7B7391A7E9CBE5D6A15 /* LegacySettingsMigrationTests.swift in Sources */,
@@ -1725,7 +1733,7 @@
 				AUTOMATION_APPLE_EVENTS = NO;
 				CODE_SIGN_STYLE = Manual;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 2026121416;
+				CURRENT_PROJECT_VERSION = 2026121522;
 				DEAD_CODE_STRIPPING = YES;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_HARDENED_RUNTIME = NO;
@@ -1963,7 +1971,7 @@
 				AUTOMATION_APPLE_EVENTS = NO;
 				CODE_SIGN_STYLE = Manual;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 2026121416;
+				CURRENT_PROJECT_VERSION = 2026121522;
 				DEAD_CODE_STRIPPING = YES;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_HARDENED_RUNTIME = YES;

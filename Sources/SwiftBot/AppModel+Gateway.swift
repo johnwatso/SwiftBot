@@ -487,6 +487,10 @@ extension AppModel {
 
         switch event.interactionType {
         case 2:
+            if event.data["type"] == .int(3), event.commandName == HighlighterQuote.command {
+                await handleHighlighterQuote(event)
+                return
+            }
             let slashName = (event.commandName ?? "").lowercased()
             if slashName == "music" {
                 await handleInteractiveMusicSlash(event: event, context: context)
@@ -694,6 +698,10 @@ extension AppModel {
             await handleWikiAutocomplete(event: event)
         case 5: // MODAL_SUBMIT
             let customID = slashCustomID(in: event.data)
+            if customID.hasPrefix(HighlighterQuote.modalPrefix) {
+                await handleHighlighterQuote(event)
+                return
+            }
             if customID == SwiftMinerDMEmbedBuilders.editGamesModalCustomID {
                 await handleSwiftMinerEditGamesModalSubmit(event: event, context: context)
                 return
@@ -1578,10 +1586,12 @@ extension AppModel {
                 continue
             }
             do {
+                nonisolated(unsafe) let guildCommands = guildOnlyCommands
+                    + highlighter.settings.command(for: guildId, commandsEnabled: slashEnabled)
                 try await service.registerGuildApplicationCommands(
                     applicationID: appID,
                     guildID: guildId,
-                    commands: guildOnlyCommands,
+                    commands: guildCommands,
                     token: token
                 )
                 lastSlashGuildRegistrationAt[guildId] = now

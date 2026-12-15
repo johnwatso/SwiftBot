@@ -1327,6 +1327,10 @@ All implemented types live in `Sources/SwiftBot/Services/SwiftMinerDMEmbedBuilde
 
 ## Session log
 
+### 2026-12-15 — Highlighter companion
+
+- SwiftBot 2.1.0 (build 2026121522, base `0b7d7ea3`) adds opt-in [Highlighter alerts and quote exports](Highlighter.md). Delivery progress stays on this Mac. A read-only check against the server found 43 available exports and no backlog. Discord interactions were tested with fixtures.
+
 ### 2026-12-15 — Expression discovery
 
 - Working tree on base `99ea7ab5` adds [host-local provider settings, discovery and confirmed replacements](EXPRESSIONS.md#discover-external-expressions). Emoji.gg uses its public catalogue. Freesound uses each host’s own key for CC0 previews.

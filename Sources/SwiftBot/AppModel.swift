@@ -444,6 +444,10 @@ final class AppModel: ObservableObject {
     var lastGameTrackingMonitoringSnapshot: GameTrackingMonitoringSnapshot?
     var adminWebCertificateRenewalTask: Task<Void, Never>?
     var adminWebCertificateRenewalConfiguration: AdminWebCertificateRenewalConfiguration?
+    @Published var highlighter = AppModel.isRunningUnderXCTest || ScreenshotDemo.isEnabled
+        ? HighlighterState() : HighlighterState.load()
+    @Published var highlighterChecked = false
+    @Published var highlighterIssue: String?
     var mediaMonitorTask: Task<Void, Never>?
     var lastSeenMediaItemIDs: Set<String> = []
     var attemptedFastStartPrewarmKeys: Set<String> = []

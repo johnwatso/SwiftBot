@@ -1,0 +1,280 @@
+import Synchronization
+import XCTest
+@testable import SwiftBot
+
+@MainActor
+final class HighlighterTests: XCTestCase {
+    private let settings = HighlighterSettings(guildID: "10", channelID: "20", notify: true, quotes: true)
+    private let now = Date(timeIntervalSince1970: 1_800_000_000)
+
+    private func job(_ type: String = "highlightReel", state: String = "completed",
+                     outcome: String? = "exported", removed: Bool = false, offset: Double = 0) -> HighlighterJob {
+        .init(id: UUID(), type: type, state: state, completedAt: now.addingTimeInterval(offset),
+              reelOutcome: outcome, reelRemovedAt: removed ? now : nil, highlightCounts: nil)
+    }
+
+    func testNotificationsSkipBacklogAndOnlyAnnounceExports() {
+        var state = HighlighterState()
+        let first = job()
+        let second = job("dailyMontage", outcome: nil, offset: 2)
+        let jobs = [second, job(offset: -10), job("mediaImport"), job(state: "running"),
+                    job(outcome: "noEligibleCues"), job(removed: true), job(state: "failed"), first, first]
+        XCTAssertTrue(state.pending(jobs).isEmpty)
+        state.configure(settings, now: now.addingTimeInterval(-1))
+        XCTAssertEqual(state.pending(jobs).map(\.id), [first.id, second.id])
+        state.sent(first)
+        XCTAssertEqual(state.pending(jobs).map(\.id), [second.id])
+        var moved = settings
+        moved.channelID = "21"
+        state.configure(moved, now: now.addingTimeInterval(3))
+        XCTAssertTrue(state.pending(jobs).isEmpty)
+    }
+
+    func testChangingServerOrResumingSkipsExistingExports() {
+        var config = settings
+        var state = HighlighterState()
+        state.configure(config, now: now.addingTimeInterval(-1))
+        let existing = job()
+        config.server = "http://192.168.1.10:8798"
+        state.configure(config, now: now.addingTimeInterval(1))
+        XCTAssertTrue(state.pending([existing]).isEmpty)
+        config.notify = false
+        state.configure(config, now: now.addingTimeInterval(2))
+        let whileOff = job(offset: 3)
+        XCTAssertTrue(state.pending([whileOff]).isEmpty)
+        config.notify = true
+        state.configure(config, now: now.addingTimeInterval(4))
+        let next = job(offset: 5)
+        XCTAssertEqual(state.pending([existing, whileOff, next]).map(\.id), [next.id])
+    }
+
+    func testSimultaneousExportsAndRetryAcrossRestarts() throws {
+        let suite = "HighlighterTests.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var state = HighlighterState()
+        state.configure(settings, now: now.addingTimeInterval(-1))
+        let jobs = [job(), job()]
+        let ordered = state.pending(jobs)
+        state.sent(try XCTUnwrap(ordered.first))
+        state.save(to: defaults)
+        var restored = HighlighterState.load(from: defaults)
+        XCTAssertEqual(restored.pending(jobs).map(\.id), [ordered[1].id])
+        restored.sent(ordered[1])
+        XCTAssertTrue(restored.pending(jobs).isEmpty)
+        var changed = settings
+        changed.credit = true
+        restored.configure(changed)
+        XCTAssertTrue(restored.pending(jobs).isEmpty)
+    }
+
+    func testServerIsLimitedToLocalAndTrustedNetworkOrigins() {
+        var config = settings
+        for host in ["192.168.1.80", "10.0.0.2", "172.31.0.15", "100.64.0.1"] {
+            config.server = "http://\(host):8798/"
+            XCTAssertEqual(config.jobsURL?.absoluteString, config.server + "api/v1/jobs")
+        }
+        for invalid in ["http://example.com:8798", "http://169.254.169.254:80", "http://172.32.0.1:8798",
+                        "http://192.168.1.1:8798/path", "http://192.168.1.1:8798?key=value",
+                        "http://user:pass@10.0.0.1:8798", "http://10.0.0.1:99999", "http://10.0.0.1:0"] {
+            config.server = invalid
+            XCTAssertNil(config.jobsURL)
+        }
+    }
+
+    func testJobsAPIAndNotificationPrivacy() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [HighlighterFixture.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        let jobs = try await HighlighterJob.fetch(from: settings, using: session)
+        let reel = try XCTUnwrap(jobs.first)
+        XCTAssertTrue(reel.exported)
+        let payload = reel.notification
+        let json = String(decoding: try JSONSerialization.data(withJSONObject: payload), as: UTF8.self)
+        XCTAssertFalse(json.contains("private"))
+        XCTAssertTrue(json.contains("Eliminations **7**"))
+        XCTAssertTrue(json.contains("allowed_mentions"))
+        XCTAssertEqual(payload["enforce_nonce"] as? Bool, true)
+        XCTAssertEqual(payload["nonce"] as? String, reel.notification["nonce"] as? String)
+    }
+
+    private func message(_ text: String, bot: Bool = false) -> [String: DiscordJSON] {
+        ["id": .string("30"), "channel_id": .string("20"), "content": .string(text),
+         "author": .object(["id": .string("40"), "username": .string("private"),
+                            "global_name": .string("Sky"), "bot": .bool(bot)])]
+    }
+
+    private func event(_ message: [String: DiscordJSON], guild: String = "10", channel: String = "20",
+                       permissions: String = "8") -> GatewayInteractionCreateEvent {
+        .init(interactionID: "50", interactionToken: "fixture", interactionType: 2,
+              commandName: HighlighterQuote.command,
+              data: ["target_id": .string("30"), "type": .int(3),
+                     "resolved": .object(["messages": .object(["30": .object(message)])])],
+              rawMap: ["guild_id": .string(guild), "channel_id": .string(channel),
+                       "member": .object(["permissions": .string(permissions)])])
+    }
+
+    func testGatewayQuoteReviewAndPrivateDiscordReply() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [QuoteDiscordFixture.self]
+        let session = URLSession(configuration: config)
+        defer {
+            session.invalidateAndCancel()
+            QuoteDiscordFixture.requests.withLock { $0.removeAll() }
+        }
+        let app = AppModel(discordRESTSession: session)
+        app.settings.token = "fixture"
+        app.settings.commandsEnabled = true
+        app.settings.slashCommandsEnabled = true
+        app.botUserId = "55"
+        app.highlighter.configure(settings)
+        await app.service.setOutputAllowed(true)
+        let selected = event(message("Nice save!"))
+        for role in [ClusterMode.worker, .standby] {
+            app.lastPublishedRole = role
+            await app.handleInteractionCreate(selected)
+        }
+        XCTAssertTrue(QuoteDiscordFixture.requests.withLock { $0.isEmpty })
+        app.lastPublishedRole = .standalone
+        await app.handleInteractionCreate(event(message("Nice save!"), permissions: "0"))
+        await app.handleInteractionCreate(selected)
+        let bodies = QuoteDiscordFixture.requests.withLock { $0 }
+        guard bodies.count == 2 else { return XCTFail("Expected a private denial and a review modal") }
+        let denial = try XCTUnwrap(try JSONSerialization.jsonObject(with: bodies[0]) as? [String: Any])
+        XCTAssertEqual((denial["data"] as? [String: Any])?["flags"] as? Int, 64)
+        let modal = try XCTUnwrap(try JSONSerialization.jsonObject(with: bodies[1]) as? [String: Any])
+        XCTAssertEqual(modal["type"] as? Int, 9)
+        let id = try XCTUnwrap((modal["data"] as? [String: Any])?["custom_id"] as? String)
+        let submit = GatewayInteractionCreateEvent(
+            interactionID: "51", interactionToken: "fixture", interactionType: 5, commandName: nil,
+            data: ["custom_id": .string(id), "components": .array([
+                .object(["component": .object(["custom_id": .string("seconds"), "value": .string("5")])])
+            ])], rawMap: selected.rawMap
+        )
+        await app.handleInteractionCreate(submit)
+        let replies = QuoteDiscordFixture.requests.withLock { $0 }
+        guard replies.count == 5 else { return XCTFail("Expected a defer, one message read and one private edit") }
+        let ack = try XCTUnwrap(try JSONSerialization.jsonObject(with: replies[2]) as? [String: Any])
+        XCTAssertEqual(ack["type"] as? Int, 5)
+        XCTAssertEqual((ack["data"] as? [String: Any])?["flags"] as? Int, 64)
+        let edit = try XCTUnwrap(try JSONSerialization.jsonObject(with: replies[4]) as? [String: Any])
+        let body = try XCTUnwrap(edit["content"] as? String)
+        XCTAssertTrue(body.contains("Nice save!"))
+        XCTAssertTrue(body.contains(#""count":9"#))
+        XCTAssertFalse(body.contains("fixture"))
+    }
+
+    func testCommandIsOptInAndScoped() {
+        XCTAssertTrue(HighlighterSettings().command(for: "10", commandsEnabled: true).isEmpty)
+        XCTAssertTrue(settings.command(for: "11", commandsEnabled: true).isEmpty)
+        XCTAssertTrue(settings.command(for: "10", commandsEnabled: false).isEmpty)
+        let command = settings.command(for: "10", commandsEnabled: true).first
+        XCTAssertEqual(command?["type"] as? Int, 3)
+        XCTAssertEqual(command?["default_member_permissions"] as? String, "8")
+        XCTAssertFalse(settings.allowsQuote(in: event(message("yes"), guild: "11")))
+        XCTAssertFalse(settings.allowsQuote(in: event(message("yes"), channel: "21")))
+        XCTAssertTrue(settings.allowsQuote(in: event(message("yes"))))
+    }
+
+    func testQuoteExcludesBotsLinksMentionsAndMismatchedMessages() {
+        for value in [message("bot", bot: true), message("<@!4> <@&5> <#6> @everyone https://example.org")] {
+            XCTAssertNil(HighlighterQuote.review(event(value), settings: settings))
+        }
+        XCTAssertNil(HighlighterQuote(message: message("hi"), id: "99", settings: settings, time: 3))
+        XCTAssertNil(HighlighterQuote(message: message("hi"), id: "30", settings: settings, time: .nan))
+        let long = message(String(repeating: "A", count: 100))
+        XCTAssertEqual(HighlighterQuote(message: long, id: "30", settings: settings, time: 3)?.text.count, 66)
+    }
+
+    func testReviewAndExportUseLatestReactionCountsAndCatchEdits() throws {
+        var source = message("Nice <@21>  save!\n@here https://example.org")
+        let modal = try XCTUnwrap(HighlighterQuote.review(event(source), settings: settings))
+        XCTAssertTrue(JSONSerialization.isValidJSONObject(modal))
+        let data = try XCTUnwrap(modal["data"] as? [String: Any])
+        let customID = try XCTUnwrap(data["custom_id"] as? String)
+        XCTAssertLessThanOrEqual(customID.count, 100)
+        func submit(_ value: String) -> [String: DiscordJSON] {
+            ["custom_id": .string(customID), "components": .array([
+                .object(["type": .int(18), "component": .object(["custom_id": .string("seconds"), "value": .string(value)])])
+            ])]
+        }
+        for bad in ["nan", "-1", "inf", "one"] { XCTAssertNil(HighlighterQuote.submission(submit(bad))) }
+        let input = try XCTUnwrap(HighlighterQuote.submission(submit("42.5")))
+        XCTAssertEqual(input.id, "30")
+        let edited = try XCTUnwrap(HighlighterQuote(message: message("Changed"), id: "30", settings: settings, time: 0))
+        XCTAssertNotEqual(edited.modalID(for: "30"), customID)
+        func reaction(_ name: String, _ count: Int, id: DiscordJSON = .null) -> DiscordJSON {
+            .object(["count": .int(count), "emoji": .object(["name": .string(name), "id": id])])
+        }
+        source["reactions"] = .array([reaction("✨", 1), reaction("❤️", 2), reaction("👏", 8),
+                                      reaction("🔥", 5), reaction("custom", 9, id: .string("2")), reaction("👋", 0)])
+        let quote = try XCTUnwrap(HighlighterQuote(message: source, id: input.id, settings: settings, time: input.time))
+        XCTAssertEqual(quote.modalID(for: "30"), customID)
+        XCTAssertNil(quote.author)
+        XCTAssertEqual(quote.text, "Nice save!")
+        XCTAssertEqual(quote.reactions.map(\.count), [8, 5, 2])
+        let content = try quote.exportContent(guild: "10", channel: "20", id: input.id)
+        XCTAssertTrue(content.contains("https://discord.com/channels/10/20/30"))
+        XCTAssertFalse(content.contains("private"))
+        XCTAssertTrue(content.contains(#""time":42.5"#))
+        XCTAssertTrue(content.contains(#""symbol":"🔥""#))
+        var credited = settings
+        credited.credit = true
+        XCTAssertEqual(HighlighterQuote(message: source, id: "30", settings: credited, time: 0)?.author, "Sky")
+    }
+}
+
+private final class HighlighterFixture: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        XCTAssertEqual(request.url?.absoluteString, "http://127.0.0.1:8797/api/v1/jobs")
+        XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
+        let data = Data("""
+        [{"id":"00000000-0000-0000-0000-000000000001","type":"highlightReel","state":"completed",
+          "completedAt":"2026-12-15T09:04:00Z","reelOutcome":"exported","reelTitle":"private",
+          "highlightCounts":{"eliminations":7,"teamWipes":2,"objectives":3,"assists":1}}]
+        """.utf8)
+        let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: data)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
+}
+
+private final class QuoteDiscordFixture: URLProtocol {
+    static let requests = Mutex<[Data]>([])
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        var body = request.httpBody ?? Data()
+        if let stream = request.httpBodyStream {
+            stream.open()
+            defer { stream.close() }
+            var buffer = [UInt8](repeating: 0, count: 4096)
+            while stream.hasBytesAvailable {
+                let count = stream.read(&buffer, maxLength: buffer.count)
+                guard count > 0 else { break }
+                body.append(buffer, count: count)
+            }
+        }
+        Self.requests.withLock { $0.append(body) }
+        let data: Data
+        if request.httpMethod == "GET" {
+            XCTAssertEqual(request.url?.path, "/api/v10/channels/20/messages/30")
+            data = Data("""
+            {"id":"30","channel_id":"20","author":{"id":"40","username":"private"},"content":"Nice save!",
+             "reactions":[{"emoji":{"id":null,"name":"👏"},"count":9}]}
+            """.utf8)
+        } else {
+            data = Data("{}".utf8)
+        }
+        let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: data)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
+}
