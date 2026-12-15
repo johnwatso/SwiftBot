@@ -40,7 +40,7 @@
       return base.concat(extraHub.filter(e => !seen.has(e.view)));
     }
 
-    function renderHomePalette() {
+    function renderHomePalette(preferredView) {
       const query = document.getElementById('homePaletteInput').value.trim().toLowerCase();
       const list = document.getElementById('homePaletteList');
       homePaletteMatches = homePaletteEntries()
@@ -55,7 +55,8 @@
         })
         .filter(e => e.rank >= 0)
         .sort((a, b) => a.rank - b.rank);
-      homePaletteIndex = Math.min(homePaletteIndex, Math.max(0, homePaletteMatches.length - 1));
+      const preferred = preferredView ? homePaletteMatches.findIndex(entry => entry.view === preferredView) : -1;
+      homePaletteIndex = preferred >= 0 ? preferred : Math.min(homePaletteIndex, Math.max(0, homePaletteMatches.length - 1));
       list.innerHTML = homePaletteMatches.length
         ? homePaletteMatches.map((e, i) => `
           <li class="home-palette-item" role="option" id="homePaletteOption${i}" data-palette-index="${i}" aria-selected="${i === homePaletteIndex}">
@@ -84,6 +85,11 @@
       homePaletteIndex = 0;
       renderHomePalette();
       input.focus();
+      if (!mediaLibraryData && homePaletteMatches.some(entry => entry.view === 'recordings')) {
+        ensureMediaLibrary().then(() => {
+          if (!palette.classList.contains('hidden')) renderHomePalette(homePaletteMatches[homePaletteIndex]?.view);
+        }, () => {}); // The static hint remains usable. Recordings owns error recovery.
+      }
     }
 
     function closeHomePalette() {

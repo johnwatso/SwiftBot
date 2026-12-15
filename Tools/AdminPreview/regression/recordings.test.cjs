@@ -149,6 +149,58 @@ for (const engine of [undefined, webkit]) {
     assert.equal(await input.inputValue(), '');
   });
 
+  test('Overview defers media and the palette shares the first library read ' + name, async t => {
+    const { open } = await fixture(t, { engine });
+    const p = await open();
+    const media = [];
+    p.on('request', r => {
+      const path = new URL(r.url()).pathname;
+      if (path.startsWith('/api/media')) media.push(path);
+    });
+    await p.goto('/#overview', { waitUntil: 'networkidle' });
+    assert.deepEqual(media, []);
+    let release;
+    const held = new Promise(resolve => { release = resolve; });
+    await p.route('**/api/media?*', async r => { await held; await r.fallback(); });
+    const started = p.waitForRequest('**/api/media?*');
+    await p.keyboard.press('Control+k');
+    await started;
+    await p.fill('#homePaletteInput', 'rec');
+    await p.keyboard.press('Enter');
+    await p.waitForSelector('#mediaPanels [role=status]');
+    release();
+    await p.locator('[data-media-id]').first().waitFor();
+    assert.equal(media.filter(path => path === '/api/media').length, 1);
+    assert.equal(await p.isVisible('#homePalette'), false);
+    await p.keyboard.press('Control+k');
+    await p.fill('#homePaletteInput', 'recordings');
+    assert.match(await p.innerText('#homePaletteList .home-palette-hint'), /^11 clips$/);
+    assert.equal(p.writes.length, 0);
+  });
+
+  test('A late clip count respects the palette query and keyboard selection ' + name, async t => {
+    const { open } = await fixture(t, { engine });
+    const p = await open(390);
+    await p.goto('/#commands');
+    await p.waitForSelector('#cmdMaster');
+    let release;
+    const held = new Promise(resolve => { release = resolve; });
+    await p.route('**/api/media?*', async r => { await held; await r.fallback(); });
+    const started = p.waitForRequest('**/api/media?*');
+    await p.keyboard.press('Control+k');
+    await started;
+    await p.fill('#homePaletteInput', 're');
+    await p.keyboard.press('ArrowDown');
+    const active = p.locator('#homePaletteList [aria-selected=true] .home-palette-label');
+    const label = await active.innerText();
+    release();
+    await p.waitForSelector('#homePaletteList .home-palette-hint:has-text("11 clips")');
+    assert.equal(await active.innerText(), label);
+    assert.equal(await p.inputValue('#homePaletteInput'), 're');
+    assert.ok(await p.isVisible('#homePaletteInput:focus'));
+    assert.equal(p.writes.length, 0);
+  });
+
   test('A delayed filter cannot overwrite a more recent selection ' + name, async t => {
     const { open } = await fixture(t, { engine });
     const p = await open();

@@ -1394,7 +1394,7 @@
       // allSettled: one unavailable feature must not keep the whole dashboard
       // from opening. Only Overview and Analytics request usage data, on entry.
       loadCommandsCatalog().catch(() => {});
-      await Promise.allSettled([loadOverview(), loadStatus(), loadConfig(), loadPatchy(), loadSweep(), loadWikiBridge(), loadAIBots(), loadMediaLibrary(), loadAnnouncer()]);
+      await Promise.allSettled([loadOverview(), loadStatus(), loadConfig(), loadPatchy(), loadSweep(), loadWikiBridge(), loadAIBots(), loadAnnouncer()]);
       if (me !== currentUser) return;
       // Patchy and Sweep can arrive after Overview. Include their alerts without a second GET.
       reconcileOverviewHealth();

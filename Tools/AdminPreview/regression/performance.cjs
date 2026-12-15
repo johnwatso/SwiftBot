@@ -26,7 +26,7 @@ test('Overview startup, retained JS heap, resize and navigation', async t => {
     await page.waitForLoadState('networkidle');
     const apiReads = [...reads.values()].reduce((sum, count) => sum + count, 0);
     assert.deepEqual([...reads].filter(([, count]) => count > 1), [], 'Duplicate cold-start API reads');
-    assert.ok(apiReads <= 14, `Overview started ${apiReads} reads. Review the request budget.`);
+    assert.ok(apiReads <= 12, `Overview started ${apiReads} reads. Review the request budget.`);
     assert.ok(scripts.length <= 30, 'Review new startup scripts before increasing the budget');
     await session.send('HeapProfiler.collectGarbage');
     const { usedSize } = await session.send('Runtime.getHeapUsage');

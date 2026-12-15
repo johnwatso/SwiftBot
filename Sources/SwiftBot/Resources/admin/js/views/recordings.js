@@ -16,7 +16,7 @@
     let mediaAccessTokenPromise = null;
 
     function clearMediaAccess() {
-      mediaLibraryRequest?.abort();
+      cancelLibraryRead();
       mediaLibraryData = null;
       mediaFilterState = defaultMediaFilters();
       mediaWatchItem = selectedMediaItemID = null;
@@ -366,7 +366,25 @@
       return `${current.toFixed(precision)} ${units[unitIndex]}`;
     }
 
-    let mediaLibraryRequest;
+    let mediaLibraryRequest, initialLibraryRead;
+
+    // The palette and a direct visit can race for the same first page.
+    function ensureMediaLibrary() {
+      if (mediaLibraryData) return Promise.resolve(mediaLibraryData);
+      if (!initialLibraryRead) {
+        const read = loadMediaLibrary().finally(() => {
+          if (initialLibraryRead === read) initialLibraryRead = null;
+        });
+        initialLibraryRead = read;
+      }
+      return initialLibraryRead;
+    }
+
+    function cancelLibraryRead() {
+      mediaLibraryRequest?.abort();
+      initialLibraryRead = null;
+    }
+
 
     async function loadMediaLibrary(filters = mediaFilterState) {
       mediaLibraryRequest?.abort();
@@ -485,7 +503,7 @@
       deactivate() {
         exportRequest?.abort();
         exportWarning = '';
-        mediaLibraryRequest?.abort();
+        cancelLibraryRead();
         mediaLibraryLoading = false;
         readNotice(document.getElementById('mediaControls'));
         const panels = document.getElementById('mediaPanels');
@@ -1542,7 +1560,7 @@
         if (mediaLibraryLoading) return;
         mediaLibraryLoading = true;
         panels.innerHTML = '<div class="placeholder" role="status">Loading recordings…</div>';
-        loadMediaLibrary()
+        ensureMediaLibrary()
           .then(() => { mediaLibraryLoading = false; if (currentView === 'recordings') renderRecordingsView(); })
           .catch((error) => {
             if (error?.stale) return;
