@@ -54,14 +54,20 @@
         ubStatusCell(master ? `${on} of ${items.length} on` : 'Commands off', master ? 'Registered with Discord' : 'Nothing shows in Discord’s / menu', master ? (on ? 'healthy' : 'warning') : 'critical')
       ].join('');
 
-      settings.innerHTML = `
-        <section class="ub-group">
-          <div class="ub-group-head"><h2>Settings</h2></div>
-          <div class="ub-group-card glass">
-            ${switchRow('cmdMaster', 'Commands', 'Turn off to remove every command from Discord’s / menu.', master)}
-          </div>
-        </section>`;
-      settings.querySelector('#cmdMaster')?.addEventListener('change', (e) => saveConfigSwitch(e.currentTarget, { commandsEnabled: e.target.checked, slashCommandsEnabled: e.target.checked }));
+      const toggle = settings.querySelector('#cmdMaster');
+      if (!toggle) {
+        settings.innerHTML = `
+          <section class="ub-group">
+            <div class="ub-group-head"><h2>Settings</h2></div>
+            <div class="ub-group-card glass">
+              ${switchRow('cmdMaster', 'Commands', 'Turn off to remove every command from Discord’s / menu.', master)}
+            </div>
+          </section>`;
+        settings.querySelector('#cmdMaster')?.addEventListener('change', (e) => saveConfigSwitch(e.currentTarget, { commandsEnabled: e.target.checked, slashCommandsEnabled: e.target.checked }));
+      } else if (!toggle.disabled) {
+        // Searching and navigating must not replace a save in flight.
+        toggle.checked = master;
+      }
       const search = commandsSearchText.trim().toLowerCase();
       const matches = items.filter(item => !search
         || item.name.toLowerCase().includes(search)

@@ -8,8 +8,10 @@ test('Overview startup, retained JS heap, resize and navigation', async t => {
   const samples = [];
   for (let run = 0; run < 6; run++) {
     const page = await open(1440);
+    const scripts = [];
     const reads = new Map();
     page.on('request', request => {
+      if (request.resourceType() === 'script') scripts.push(request);
       const { pathname, search } = new URL(request.url());
       if (request.method() !== 'GET' || !pathname.startsWith('/api/')) return;
       const key = pathname + search;
@@ -24,6 +26,8 @@ test('Overview startup, retained JS heap, resize and navigation', async t => {
     const apiReads = [...reads.values()].reduce((sum, count) => sum + count, 0);
     await session.send('HeapProfiler.collectGarbage');
     const { usedSize } = await session.send('Runtime.getHeapUsage');
+    const sizes = await Promise.all(scripts.map(async request => (await (await request.response()).body()).length));
+    const scriptBytes = sizes.reduce((sum, bytes) => sum + bytes, 0);
     const nodes = await page.evaluate(() => document.querySelectorAll('*').length);
     const resizeMs = await page.evaluate(() => {
       const start = performance.now();
@@ -35,7 +39,26 @@ test('Overview startup, retained JS heap, resize and navigation', async t => {
     await page.waitForSelector('#cmdMaster');
     const navigationMs = performance.now() - navigation;
     const overviewTimers = await page.evaluate(() => SwiftBotLifecycle.activeTimerCount('overview'));
-    if (run) samples.push({ startupMs, apiReads, nodes, heapBytes: usedSize, resizeMs, navigationMs, overviewTimers });
+    // Compare the same settled destination after one warm-up round trip and four more.
+    async function retained() {
+      await session.send('HeapProfiler.collectGarbage');
+      const { jsEventListeners, nodes } = await session.send('Memory.getDOMCounters');
+      const { usedSize } = await session.send('Runtime.getHeapUsage');
+      return { jsEventListeners, nodes, usedSize };
+    }
+    async function roundTrip() {
+      await page.click('#sidebar [data-view=overview]');
+      await page.waitForSelector('.weekly-metric, .weekly-steady');
+      await page.click('#sidebar [data-view=commands]');
+      await page.waitForSelector('#cmdMaster');
+    }
+    await roundTrip();
+    const warm = await retained();
+    for (let i = 0; i < 4; i++) await roundTrip();
+    const final = await retained();
+    if (run) samples.push({ startupMs, apiReads, scripts: scripts.length, scriptBytes, nodes, heapBytes: usedSize,
+      resizeMs, navigationMs, overviewTimers, retainedHeapDelta: final.usedSize - warm.usedSize,
+      retainedNodeDelta: final.nodes - warm.nodes, listenerDelta: final.jsEventListeners - warm.jsEventListeners });
     await page.close();
   }
   const median = key => samples.map(sample => sample[key]).sort((a, b) => a - b)[2];

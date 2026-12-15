@@ -44,3 +44,35 @@ for (const engine of [undefined, webkit]) {
     assert.equal(p.writes.length, 0);
   });
 }
+
+for (const engine of [undefined, webkit]) {
+  const name = engine ? 'WebKit' : 'Chromium';
+  test('Commands keeps one switch and a pending save through search and navigation ' + name, async t => {
+    const { open } = await fixture(t, { engine });
+    const p = await open();
+    await p.goto('/#commands');
+    const toggle = p.locator('#cmdMaster');
+    const first = await toggle.elementHandle();
+    const initial = await toggle.isChecked();
+    let release, writes = 0;
+    const gate = new Promise(resolve => { release = resolve; });
+    await p.route('**/api/config', async route => {
+      if (route.request().method() === 'GET') return route.fallback();
+      writes++;
+      await gate;
+      return route.fulfill({ status: 503, json: { error: 'Fixture' } });
+    });
+    await toggle.focus();
+    await p.keyboard.press('Space');
+    await p.waitForSelector('#cmdMaster:disabled', { state: 'attached' });
+    await p.locator('#commandsSearch').pressSequentially('music');
+    await p.click('#sidebar [data-view=overview]');
+    await p.click('#sidebar [data-view=commands]');
+    assert.ok(await first.evaluate(el => el === document.getElementById('cmdMaster')));
+    assert.equal(await toggle.isDisabled(), true);
+    release();
+    await p.waitForSelector('#cmdMaster:enabled', { state: 'attached' });
+    assert.equal(await toggle.isChecked(), initial);
+    assert.equal(writes, 1);
+  });
+}
