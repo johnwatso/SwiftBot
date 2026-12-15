@@ -588,11 +588,11 @@
   <script src="/js/views/commands.js"></script>
   <script src="/js/views/settings.js"></script>
   <script src="/js/views/overview.js"></script>
+  <script src="/js/views/auth.js"></script>
   <script src="/js/views/welcome.js"></script>
   <script src="/js/views/gametracker.js"></script>
   <script src="/js/views/recordings.js"></script>
   <script>
-    let csrfToken = null;
     // Delegated event dispatcher. Replaces inline onclick/onchange/onerror so
     // the page can be served under a strict CSP that forbids inline JS.
     document.addEventListener('click', (e) => {
@@ -630,8 +630,6 @@
     document.addEventListener('error', (e) => {
       revealImageFallback(e.target);
     }, true);
-    let currentUser = null;
-    let authOptions = { discordEnabled: true, localEnabled: false };
     let userPrefs = defaultUserPrefs();
     let currentView = 'overview';
     let dashboardStatus = null;
@@ -743,33 +741,6 @@
         'scope': 'crosshair',
       };
       return map[sfName] || 'circle-help';
-    }
-
-    function defaultDiscordAvatar(userID) {
-      try {
-        const mod = Number(BigInt(userID) % 6n);
-        return `https://cdn.discordapp.com/embed/avatars/${mod}.png`;
-      } catch {
-        return 'https://cdn.discordapp.com/embed/avatars/0.png';
-      }
-    }
-
-    function applyUserAvatar(user) {
-      const avatarURL = user.avatar
-        ? `https://cdn.discordapp.com/avatars/${user.id}/${user.avatar}.png?size=128`
-        : defaultDiscordAvatar(user.id);
-      const headerAvatar = document.getElementById('headerAvatar');
-      const sidebarAvatar = document.getElementById('sidebarAvatar');
-      if (headerAvatar) headerAvatar.src = avatarURL;
-      if (sidebarAvatar) sidebarAvatar.src = avatarURL;
-      const display = user.globalName || user.username || 'Discord User';
-      const handle = user.discriminator && user.discriminator !== '0'
-        ? `${user.username || 'user'}#${user.discriminator}`
-        : `@${user.username || 'user'}`;
-      const sidebarDisplay = document.getElementById('sidebarDisplayName');
-      const sidebarUsername = document.getElementById('sidebarUsername');
-      if (sidebarDisplay) sidebarDisplay.textContent = display;
-      if (sidebarUsername) sidebarUsername.textContent = handle;
     }
 
     function prefsStorageKey() {
@@ -924,54 +895,6 @@
       if (text) messageTimer = setTimeout(() => { node.textContent = ''; }, kind === 'error' ? 10000 : 5000);
     }
 
-    function showDashboard() {
-      document.getElementById('authScreen').classList.add('hidden');
-      document.getElementById('bgSymbols').replaceChildren();
-      document.getElementById('appShell').classList.add('active');
-      applyUserPrefs();
-      // The sidebar exists in the DOM during auth, but its lucide <i> tags
-      // can fail to render if createIcons ran before the shell was visible.
-      // Re-run once it's promoted to .active to be safe.
-      refreshIcons();
-    }
-
-    function showAuthScreen() {
-      SwiftBotLifecycle.transitionTo(null);
-      document.getElementById('memberHome')?.classList.add('hidden');
-      loadUserPrefs();
-      applyUserPrefs();
-      document.getElementById('appShell').classList.remove('active');
-      document.getElementById('authScreen').classList.remove('hidden');
-      populateAuthSymbols();
-      applyAuthOptions();
-      loadAuthOptions().catch(() => setAuthFeedback('Couldn’t load sign-in options. Reload to try again.', 'error'));
-      refreshIcons();
-    }
-
-    function showStaticAuthScreen() {
-      loadUserPrefs();
-      const appShell = document.getElementById('appShell');
-      const authScreen = document.getElementById('authScreen');
-      appShell?.classList.remove('active');
-      authScreen?.classList.remove('hidden');
-
-      const avatar = document.getElementById('authBotAvatar');
-      if (avatar && window.location.protocol === 'file:') {
-        avatar.src = '../SwiftBird3.png';
-      }
-
-      populateAuthSymbols();
-      applyAuthOptions();
-      refreshIcons();
-    }
-
-    function setAuthFeedback(message = '', kind = '') {
-      const node = document.getElementById('authFeedback');
-      if (!node) return;
-      node.textContent = message;
-      node.className = `auth-feedback${kind ? ` ${kind}` : ''}`;
-    }
-
     // ---- Member home ----
     // A launcher of apps (Replay, Clips); each opens its own view. Everything
     // comes from /api/member/*, which the server scopes to this person.
@@ -984,11 +907,7 @@
     try { memberState.clipLayout = localStorage.getItem('swiftbot.member.clipLayout') === 'recent' ? 'recent' : 'games'; } catch {}
 
     async function showMemberHome() {
-      SwiftBotLifecycle.transitionTo(null);
-      document.getElementById('authScreen').classList.add('hidden');
-      document.getElementById('bgSymbols').replaceChildren();
-      document.getElementById('appShell').classList.remove('active');
-      document.getElementById('memberHome').classList.remove('hidden');
+      showSurface('member');
       const name = currentUser.globalName || currentUser.username || 'there';
       document.getElementById('memberName').textContent = name;
       document.getElementById('memberAvatar').src = document.getElementById('sidebarAvatar')?.getAttribute('src') || '';
@@ -1116,105 +1035,10 @@
 
     document.getElementById('memberBack')?.addEventListener('click', () => openMemberView('home'));
 
-    document.getElementById('memberLogout')?.addEventListener('click', async () => {
-      document.getElementById('memberHome').classList.add('hidden');
+    function resetMemberHome() {
       Object.assign(memberState, { view: 'home', data: null, clips: null, clipCount: null, guildID: null, period: null, clipGame: '', clipPage: 1 });
-      await logout();
-    });
-
-    // Who signed in last on this browser, so the sign-in page can greet
-    // them, use their theme and wallpaper, and say when a session ran out.
-    const LAST_USER_KEY = 'swiftbot.webui.lastUser';
-    function lastSignedInUser() {
-      try { return JSON.parse(localStorage.getItem(LAST_USER_KEY) || 'null'); } catch { return null; }
+      document.getElementById('memberContent').replaceChildren();
     }
-    function rememberSignedInUser(user, change = {}) {
-      try {
-        const previous = lastSignedInUser() || {};
-        localStorage.setItem(LAST_USER_KEY, JSON.stringify({
-          ...previous,
-          ...(user ? { id: user.id, name: user.globalName || user.username || '', expiresAt: user.sessionExpiresAt || null, signedOut: false } : {}),
-          ...change
-        }));
-      } catch {}
-    }
-
-    function applyAuthOptions() {
-      const discordButton = document.getElementById('discordAuthButton');
-      const localForm = document.getElementById('localAuthForm');
-      const showPassword = document.getElementById('authShowPassword');
-      const notice = document.getElementById('authNotice');
-
-      // Password sign-in only works on this network, never through a tunnel.
-      const host = window.location.hostname;
-      const isLocal = host === 'localhost' || host === '127.0.0.1' || host.endsWith('.local') || /^(\d{1,3}\.){3}\d{1,3}$/.test(host);
-      const localAllowed = authOptions.localEnabled && isLocal;
-      const discord = !!authOptions.discordEnabled;
-      document.getElementById('passkeyAuthButton')?.classList.toggle('hidden', !(authOptions.passkeysEnabled && window.isSecureContext && window.PublicKeyCredential));
-
-      // Discord is the main way in; with both on, the password form waits
-      // behind a link. With only one, it's simply shown.
-      if (discordButton) discordButton.classList.toggle('hidden', !discord);
-      const formOpen = localAllowed && (!discord || showPassword?.getAttribute('aria-expanded') === 'true');
-      localForm?.classList.toggle('hidden', !formOpen);
-      showPassword?.classList.toggle('hidden', !(discord && localAllowed) || formOpen);
-
-      const botName = (authOptions.botName || getCachedBotName?.() || 'SwiftBot').trim() || 'SwiftBot';
-      const nameNode = document.getElementById('authBotName');
-      if (nameNode) nameNode.textContent = botName;
-      // Signed in, the page title names the current page (syncViewLocation).
-      if (!document.getElementById('appShell')?.classList.contains('active')) document.title = botName;
-
-      // The SwiftBird head is the sign-in mark; the initial only shows if
-      // the image can't load.
-      const avatar = document.getElementById('authBotAvatar');
-      const initial = document.getElementById('authBotInitial');
-      if (avatar && initial) {
-        initial.textContent = botName.charAt(0).toUpperCase();
-        const showInitial = () => { avatar.classList.add('hidden'); initial.classList.remove('hidden'); };
-        avatar.onerror = showInitial;
-        if (avatar.complete && !avatar.naturalWidth) showInitial();
-      }
-
-      const status = document.getElementById('authBotStatus');
-      if (status && typeof authOptions.botOnline === 'boolean') {
-        status.classList.remove('hidden');
-        status.classList.toggle('is-online', authOptions.botOnline);
-        document.getElementById('authBotStatusText').textContent = authOptions.botOnline ? 'Online' : 'Offline';
-      }
-
-      const last = lastSignedInUser();
-      const greeting = document.getElementById('authGreeting');
-      if (greeting) greeting.textContent = last?.name ? `Welcome back, ${last.name}.` : `Sign in to manage ${botName}.`;
-
-      let message = '';
-      if (!discord && !localAllowed) {
-        message = 'Sign-in isn’t available from here. Open SwiftBot on its Mac to set it up.';
-      } else if (sessionEndedMidUse || (last && !last.signedOut && last.expiresAt && new Date(last.expiresAt) < new Date())) {
-        message = 'Your session ended. Sign in again to pick up where you left off.';
-      }
-      if (notice) {
-        notice.textContent = message;
-        notice.classList.toggle('hidden', !message);
-      }
-    }
-
-    document.getElementById('authShowPassword')?.addEventListener('click', (e) => {
-      e.currentTarget.setAttribute('aria-expanded', 'true');
-      applyAuthOptions();
-      document.getElementById('localAuthUsername')?.focus();
-    });
-    document.getElementById('discordAuthButton')?.addEventListener('click', (e) => {
-      const button = e.currentTarget;
-      try { if (viewFromHash()) sessionStorage.setItem(returnViewKey, viewFromHash()); } catch {}
-      button.classList.add('is-loading');
-      button.querySelector('span').textContent = 'Opening Discord…';
-      // Coming back with the browser's back button shouldn't leave it stuck.
-      setTimeout(() => {
-        button.classList.remove('is-loading');
-        button.querySelector('span').textContent = 'Continue with Discord';
-      }, 8000);
-    });
 
     // The one "time ago" format used across the WebUI. Empty for missing or
     // invalid values so callers can supply their own "Never".
@@ -1282,241 +1106,6 @@
         brandSubtitle.textContent = (data.botStatus === 'running') ? 'Online' : 'Stopped';
       }
       return data;
-    }
-
-    // A session that ends mid-use (they last a day, or one was revoked) turns
-    // every API call into a 401. Go back to sign-in once, with a note, rather
-    // than leaving a trail of "couldn't save" errors. Only the plain
-    // `unauthorized` error counts: `reauth_required` asks for a fresh sign-in
-    // before one sensitive change and keeps the session.
-    let sessionEndedMidUse = false;
-    const pageFetch = window.fetch.bind(window);
-    window.fetch = async (input, init) => {
-      const response = await pageFetch(input, init);
-      if (response.status === 401 && currentUser && !sessionEndedMidUse) {
-        const url = new URL(typeof input === 'string' ? input : input.url, location.href);
-        if (url.origin === location.origin && url.pathname.startsWith('/api/')) {
-          const body = await response.clone().json().catch(() => ({}));
-          if (body.error === 'unauthorized') handleSessionEnded();
-        }
-      }
-      return response;
-    };
-
-    function handleSessionEnded() {
-      sessionEndedMidUse = true;
-      csrfToken = null;
-      currentUser = null;
-      mediaAccessToken = null;
-      mediaAccessTokenExpiresAt = 0;
-      hideModal();
-      showAuthScreen();
-    }
-
-    // Discord sign-in comes back to "/", so remember the page to reopen.
-    const returnViewKey = 'swiftbot.returnView';
-    function takeReturnView() {
-      try {
-        const view = sessionStorage.getItem(returnViewKey) || '';
-        sessionStorage.removeItem(returnViewKey);
-        return view;
-      } catch { return ''; }
-    }
-
-    async function loadMe() {
-      const response = await fetch('/api/me');
-      if (!response.ok) return null;
-      const data = await response.json();
-      sessionEndedMidUse = false;
-      csrfToken = data.csrfToken;
-      currentUser = data;
-      rememberSignedInUser(data);
-      applyUserAvatar(data);
-      loadUserPrefs();
-      applyUserPrefs();
-      return data;
-    }
-
-    async function loadAuthOptions() {
-      const data = await SwiftBotAPI.getJSON('/api/auth/options');
-      authOptions.discordEnabled = !!data.discordEnabled;
-      authOptions.localEnabled = !!data.localEnabled;
-      authOptions.passkeysEnabled = !!data.passkeysEnabled;
-      authOptions.botName = data.botName || '';
-      authOptions.botAvatarURL = data.botAvatarURL || '';
-      authOptions.botOnline = typeof data.botOnline === 'boolean' ? data.botOnline : undefined;
-      applyAuthOptions();
-    }
-
-    function passkeyDecode(value) {
-      const encoded = value.replace(/-/g, '+').replace(/_/g, '/');
-      return Uint8Array.from(atob(encoded + '='.repeat((4 - encoded.length % 4) % 4)), c => c.charCodeAt(0));
-    }
-    function passkeyEncode(value) {
-      return btoa(String.fromCharCode(...new Uint8Array(value))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=/g, '');
-    }
-    async function passkeyRequest(path, body) {
-      const response = await fetch('/auth/passkeys/' + path, {
-        method: body === undefined ? 'GET' : 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-Admin-CSRF': csrfToken || '' },
-        body: body === undefined ? undefined : JSON.stringify(body)
-      });
-      const text = await response.text();
-      let payload = null;
-      if (text) {
-        try { payload = JSON.parse(text); } catch (_) { payload = null; }
-      }
-      if (!response.ok) {
-        if (payload?.message) throw new Error(payload.message);
-        if (response.status === 404) throw new Error('Passkeys aren’t available on this server.');
-        throw new Error(`Couldn’t complete the passkey request (HTTP ${response.status}).`);
-      }
-      if (!payload || typeof payload !== 'object') {
-        throw new Error('Passkey service returned an unexpected response.');
-      }
-      return payload;
-    }
-    function serializePasskey(credential) {
-      const response = { clientDataJSON: passkeyEncode(credential.response.clientDataJSON) };
-      for (const field of ['attestationObject', 'authenticatorData', 'signature', 'userHandle']) {
-        if (credential.response[field]) response[field] = passkeyEncode(credential.response[field]);
-      }
-      return { id: credential.id, rawId: passkeyEncode(credential.rawId), type: credential.type, response };
-    }
-    async function runPasskeyCeremony(register, name) {
-      const kind = register ? 'register' : 'login';
-      const options = await passkeyRequest(kind + '/options', register ? { name } : {});
-      options.publicKey.challenge = passkeyDecode(options.publicKey.challenge);
-      if (register) options.publicKey.user.id = passkeyDecode(options.publicKey.user.id);
-      for (const field of ['allowCredentials', 'excludeCredentials']) {
-        if (options.publicKey[field]) options.publicKey[field].forEach(c => c.id = passkeyDecode(c.id));
-      }
-      const credential = await navigator.credentials[register ? 'create' : 'get']({ publicKey: options.publicKey });
-      if (!credential) throw new Error('No passkey was selected.');
-      return passkeyRequest(kind + '/finish', { ceremony: options.ceremony, credential: serializePasskey(credential) });
-    }
-    document.getElementById('passkeyAuthButton')?.addEventListener('click', async (event) => {
-      const button = event.currentTarget;
-      button.disabled = true;
-      setAuthFeedback('Choose your passkey…');
-      try {
-        await runPasskeyCeremony(false);
-        setAuthFeedback('');
-        await bootstrap();
-      } catch (error) {
-        setAuthFeedback(error.name === 'NotAllowedError' ? 'Passkey sign-in was cancelled. You can try again or continue with Discord.' : error.message, 'error');
-      } finally { button.disabled = false; }
-    });
-    function openPasskeyPreferences() {
-      showModal('Passkeys', `
-        <div id="prefsPasskeys"><div class="ub-row"><div class="ub-row-text"><div class="ub-row-desc" role="status">Loading passkeys…</div></div></div></div>
-        <p class="ub-help prefs-note">Passkeys are saved for this SwiftBot Mac and address. <a class="ub-inline-link" href="/auth/discord/login">Sign in with Discord again</a> before adding one, or to recover access.</p>
-      `, '<button class="secondary-action" type="button" data-action="hideModal">Done</button>', { extraClass: 'passkeys-modal' });
-      refreshIcons();
-      loadPasskeyPreferences();
-    }
-
-    async function loadPasskeyPreferences() {
-      const container = document.getElementById('prefsPasskeys');
-      if (!container) return;
-      if (!window.isSecureContext || !window.PublicKeyCredential) {
-        container.innerHTML = `<div class="ub-row"><span class="prefs-passkey-icon" aria-hidden="true"><i class="lucide" data-lucide="key-round"></i></span><div class="ub-row-text"><div class="ub-row-title">Passkeys unavailable</div><div class="ub-row-desc">Open SwiftBot at its HTTPS address in a browser that supports passkeys.</div></div></div>`;
-        refreshIcons();
-        return;
-      }
-      try {
-        const data = await passkeyRequest('list');
-        if (!container.isConnected) return;
-        container.innerHTML = `
-          <div class="ub-row">
-            <span class="prefs-passkey-icon" aria-hidden="true"><i class="lucide" data-lucide="fingerprint"></i></span>
-            <div class="ub-row-text"><div class="ub-row-title">Sign in with a passkey</div><div class="ub-row-desc">Use Touch ID, Face ID, or your device’s screen lock.</div></div>
-            <span class="prefs-chip">${data.credentials.length ? `${data.credentials.length} saved` : 'Not set up'}</span>
-          </div>
-          ${data.credentials.length ? data.credentials.map(c => `<div class="ub-row">
-            <span class="prefs-passkey-icon" aria-hidden="true"><i class="lucide" data-lucide="key-round"></i></span>
-            <div class="ub-row-text"><div class="ub-row-title prefs-passkey-name">${escapeHTML(c.name)}</div><div class="ub-row-desc">Added ${escapeHTML(new Date(c.createdAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }))}</div></div>
-            <button type="button" class="secondary-action is-destructive" data-remove-passkey="${escapeHTML(c.id)}" aria-label="Remove ${escapeHTML(c.name)}">Remove</button>
-          </div>`).join('') : ''}
-          <form id="prefsPasskeyForm" class="ub-row prefs-passkey-add">
-            <div class="ub-row-text"><label class="ub-row-title" for="prefsPasskeyName">Add a passkey</label><div class="ub-row-desc" id="prefsPasskeyNameHint">Give it a name you’ll recognise.</div></div>
-            <div class="prefs-passkey-entry"><input id="prefsPasskeyName" class="field-input" maxlength="80" placeholder="My Mac" aria-describedby="prefsPasskeyNameHint" autocomplete="off"><button id="prefsAddPasskey" class="secondary-action" type="submit"><i class="lucide" data-lucide="plus" aria-hidden="true"></i> Add passkey</button></div>
-          </form>
-          <p id="prefsPasskeyFeedback" class="ub-help prefs-passkey-feedback" role="status" aria-live="polite"></p>`;
-        refreshIcons();
-        const feedback = container.querySelector('#prefsPasskeyFeedback');
-        container.querySelector('#prefsPasskeyForm').addEventListener('submit', async event => {
-          event.preventDefault();
-          const button = container.querySelector('#prefsAddPasskey');
-          if (button.disabled) return;
-          button.disabled = true;
-          feedback.textContent = 'Follow your device’s instructions to save the passkey…';
-          try {
-            await runPasskeyCeremony(true, container.querySelector('#prefsPasskeyName').value.trim() || 'Passkey');
-            await loadPasskeyPreferences();
-          } catch (error) {
-            feedback.textContent = error.name === 'NotAllowedError' ? 'Adding a passkey was cancelled.' : error.message;
-          } finally { if (button.isConnected) button.disabled = false; }
-        });
-        container.querySelectorAll('[data-remove-passkey]').forEach(button => button.addEventListener('click', async () => {
-          button.disabled = true;
-          try {
-            await passkeyRequest('remove', { id: button.dataset.removePasskey });
-            if (currentUser.signInMethod === 'passkey') await bootstrap();
-            else await loadPasskeyPreferences();
-          } catch (error) { feedback.textContent = error.message; button.disabled = false; }
-        }));
-      } catch (error) {
-        if (container.isConnected) {
-          container.innerHTML = `<div class="ub-row"><div class="ub-row-text"><div class="ub-row-title">Couldn’t load passkeys</div><div class="ub-row-desc" role="status">${escapeHTML(error.message)}</div></div></div>`;
-        }
-      }
-    }
-
-    async function loginLocal(event) {
-      event?.preventDefault?.();
-      const username = document.getElementById('localAuthUsername')?.value?.trim() || '';
-      const password = document.getElementById('localAuthPassword')?.value || '';
-      if (!username || !password) {
-        setAuthFeedback('Enter the username and password.', 'error');
-        return;
-      }
-
-      const submit = document.getElementById('localAuthSubmit');
-      if (submit) submit.disabled = true;
-      setAuthFeedback('Signing in…');
-
-      try {
-        const response = await fetch('/auth/local/login', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json'
-          },
-          body: JSON.stringify({ username, password })
-        });
-
-        const payload = await response.json().catch(() => ({}));
-        if (!response.ok) {
-          if (response.status === 401) {
-            throw new Error('That username and password don’t match.');
-          }
-          if (response.status === 403 && payload.error === 'local_auth_disabled') {
-            throw new Error('Password sign-in is turned off.');
-          }
-          if (response.status === 403 && payload.error === 'local_auth_local_only') {
-            throw new Error('Password sign-in only works on this Mac’s network. Continue with Discord instead.');
-          }
-          throw new Error('Local sign-in failed.');
-        }
-
-        document.getElementById('localAuthPassword').value = '';
-        setAuthFeedback('');
-        await bootstrap();
-      } catch (error) {
-        setAuthFeedback(error.message || 'Local sign-in failed.', 'error');
-      } finally {
-        if (submit) submit.disabled = false;
-      }
     }
 
     async function loadConfig() {
@@ -1955,7 +1544,8 @@
       
       const me = await loadMe();
       if (!me) {
-        showAuthScreen();
+        if (currentUser) endSession(true);
+        else showAuthScreen();
         return;
       }
       if (me.role === 'member') {
@@ -1964,11 +1554,12 @@
         return;
       }
       
-      showDashboard();
+      showSurface('admin');
       // allSettled: one unavailable feature must not keep the whole dashboard
       // from opening. Only Overview and Analytics request usage data, on entry.
       loadCommandsCatalog().catch(() => {});
       await Promise.allSettled([loadOverview(), loadStatus(), loadConfig(), loadPatchy(), loadSweep(), loadWikiBridge(), loadAIBots(), loadMediaData(), loadAnnouncer()]);
+      if (me !== currentUser) return;
       // Patchy and Sweep can arrive after Overview. Include their alerts without a second GET.
       reconcileOverviewHealth();
       let remembered = 'overview';
@@ -2041,150 +1632,8 @@
       selectView('userprefs');
     });
 
-    document.getElementById('localAuthForm')?.addEventListener('submit', loginLocal);
-
-    async function logout() {
-      await fetch('/auth/logout', {
-        method: 'POST',
-        headers: csrfToken ? { 'X-Admin-CSRF': csrfToken } : {}
-      });
-      rememberSignedInUser(null, { signedOut: true });
-      csrfToken = null;
-      mediaAccessToken = null;
-      mediaAccessTokenExpiresAt = 0;
-      currentUser = null;
-      showAuthScreen();
-    }
-
-    document.getElementById('logout')?.addEventListener('click', logout);
-    document.getElementById('sidebarLogout')?.addEventListener('click', logout);
-    document.getElementById('mobileLogout')?.addEventListener('click', logout);
-
-    // Apple-style system color palette used to tint the floating tech icons
-    // in light mode. Returns null in dark mode so icons keep their subtle
-    // monochrome look — vibrant colors only show up against the light shell.
-    function getAppleIconPalette() {
-      const explicit = document.documentElement.getAttribute('data-theme');
-      const isLight = explicit === 'light'
-        || (!explicit && window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches);
-      
-      // If dark mode, return a slightly more saturated palette to pop through the glass.
-      if (!isLight) {
-        return [
-          '#3b82f6', '#6366f1', '#a855f7', '#ec4899', '#ef4444', 
-          '#f97316', '#22c55e', '#10b981', '#06b6d4', '#0ea5e9'
-        ];
-      }
-      
-      return [
-        '#007AFF', // systemBlue
-        '#5856D6', // systemIndigo
-        '#AF52DE', // systemPurple
-        '#FF2D55', // systemPink
-        '#FF3B30', // systemRed
-        '#FF9500', // systemOrange
-        '#34C759', // systemGreen
-        '#00C7BE', // systemMint
-        '#30B0C7', // systemTeal
-        '#32ADE6', // systemCyan
-      ];
-    }
-
-    function populateAuthSymbols() {
-      const container = document.getElementById('bgSymbols');
-      if (!container) return;
-      container.innerHTML = '';
-      const palette = getAppleIconPalette();
-      const icons = [
-        'terminal', 'sparkles', 'list', 'network', 'bot', 'zap',
-        'film', 'activity', 'play', 'mic', 'layers', 'filter',
-        'users', 'shield', 'settings', 'scan-search', 'refresh-cw',
-        'download', 'clock', 'wrench', 'server', 'cpu', 'lock'
-      ];
-      const count = 170;
-      for (let i = 0; i < count; i++) {
-        const wrap = document.createElement('span');
-        const duration = 30 + Math.random() * 40;
-        const delay = Math.random() * duration;
-        const size = 14 + Math.floor(Math.random() * 22);
-        const color = palette
-          ? palette[Math.floor(Math.random() * palette.length)]
-          : 'currentColor';
-        
-        wrap.style.left = `${Math.random() * 100}%`;
-        wrap.style.width = `${size}px`;
-        wrap.style.height = `${size}px`;
-        wrap.style.setProperty('--float-duration', `${duration}s`);
-        wrap.style.setProperty('--float-delay', `-${delay.toFixed(2)}s`);
-
-        wrap.appendChild(makeAuthSymbol(icons[Math.floor(Math.random() * icons.length)], color));
-        container.appendChild(wrap);
-      }
-    }
-
-    function makeAuthSymbol(name, color) {
-      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-      svg.setAttribute('viewBox', '0 0 24 24');
-      svg.setAttribute('fill', 'none');
-      svg.setAttribute('stroke', color);
-      svg.setAttribute('stroke-linecap', 'round');
-      svg.setAttribute('stroke-linejoin', 'round');
-      svg.setAttribute('aria-hidden', 'true');
-
-      const shapes = {
-        server: [['rect', 4, 4, 16, 6, 2], ['rect', 4, 14, 16, 6, 2], ['circle', 8, 7, 0.7], ['circle', 8, 17, 0.7], ['path', 'M12 7h5M12 17h5']],
-        cpu: [['rect', 7, 7, 10, 10, 2], ['path', 'M9 1v4M15 1v4M9 19v4M15 19v4M1 9h4M1 15h4M19 9h4M19 15h4'], ['rect', 10, 10, 4, 4, 1]],
-        terminal: [['path', 'M4 17l5-5-5-5'], ['path', 'M12 19h8']],
-        wrench: [['path', 'M15 6a5 5 0 0 0 6 6L12 21l-5-5 9-9a5 5 0 0 0-1-1z']],
-        zap: [['path', 'M13 2L4 14h7l-1 8 10-13h-7z']],
-        sparkles: [['path', 'M12 3l1.6 5.4L19 10l-5.4 1.6L12 17l-1.6-5.4L5 10l5.4-1.6z'], ['path', 'M5 4v4M3 6h4M19 16v4M17 18h4']],
-        activity: [['path', 'M3 12h4l3-8 4 16 3-8h4']],
-        users: [['circle', 9, 8, 3], ['circle', 17, 9, 2.5], ['path', 'M3 21a7 7 0 0 1 12 0M14 20a5 5 0 0 1 7 0']],
-        play: [['circle', 12, 12, 9], ['path', 'M10 8l6 4-6 4z']],
-        film: [['rect', 4, 5, 16, 14, 2], ['path', 'M8 5v14M16 5v14M4 9h4M16 9h4M4 15h4M16 15h4']],
-        lock: [['rect', 5, 10, 14, 10, 2], ['path', 'M8 10V7a4 4 0 0 1 8 0v3']],
-        shield: [['path', 'M12 3l8 3v6c0 5-3.4 8-8 9-4.6-1-8-4-8-9V6z']],
-        settings: [['circle', 12, 12, 3], ['path', 'M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1L7 17M17 7l2.1-2.1']],
-        clock: [['circle', 12, 12, 9], ['path', 'M12 7v5l4 2']],
-        mic: [['rect', 9, 3, 6, 11, 3], ['path', 'M5 11a7 7 0 0 0 14 0M12 18v4M8 22h8']],
-        network: [['rect', 4, 4, 6, 6, 1], ['rect', 14, 4, 6, 6, 1], ['rect', 9, 15, 6, 6, 1], ['path', 'M7 10v3h5M17 10v3h-5v2']],
-        bot: [['rect', 6, 8, 12, 10, 2], ['path', 'M12 4v4M9 13h.01M15 13h.01M8 18l-2 2M16 18l2 2']],
-        list: [['path', 'M8 6h13M8 12h13M8 18h13'], ['path', 'M3 6h.01M3 12h.01M3 18h.01']],
-        layers: [['path', 'M12 2l9 5-9 5-9-5z'], ['path', 'M3 12l9 5 9-5M3 17l9 5 9-5']],
-        filter: [['path', 'M4 5h16l-6 7v5l-4 2v-7z']],
-        'scan-search': [['path', 'M4 7V5a1 1 0 0 1 1-1h2M17 4h2a1 1 0 0 1 1 1v2M20 17v2a1 1 0 0 1-1 1h-2M7 20H5a1 1 0 0 1-1-1v-2'], ['circle', 11, 11, 4], ['path', 'M14 14l4 4']],
-        'refresh-cw': [['path', 'M21 12a9 9 0 0 1-15 6.7M3 12a9 9 0 0 1 15-6.7'], ['path', 'M18 3v5h-5M6 21v-5h5']],
-        download: [['path', 'M12 3v12M7 10l5 5 5-5'], ['path', 'M5 21h14']],
-      };
-
-      for (const shape of shapes[name] || shapes.sparkles) {
-        const el = document.createElementNS('http://www.w3.org/2000/svg', shape[0]);
-        if (shape[0] === 'path') {
-          el.setAttribute('d', shape[1]);
-        } else if (shape[0] === 'rect') {
-          el.setAttribute('x', shape[1]);
-          el.setAttribute('y', shape[2]);
-          el.setAttribute('width', shape[3]);
-          el.setAttribute('height', shape[4]);
-          if (shape[5] != null) el.setAttribute('rx', shape[5]);
-        } else if (shape[0] === 'circle') {
-          el.setAttribute('cx', shape[1]);
-          el.setAttribute('cy', shape[2]);
-          el.setAttribute('r', shape[3]);
-        } else if (shape[0] === 'ellipse') {
-          el.setAttribute('cx', shape[1]);
-          el.setAttribute('cy', shape[2]);
-          el.setAttribute('rx', shape[3]);
-          el.setAttribute('ry', shape[4]);
-        }
-        svg.appendChild(el);
-      }
-
-      return svg;
-    }
-
     if (window.location.protocol === 'file:') {
-      showStaticAuthScreen();
+      showAuthScreen();
     } else {
       bootstrap().catch(error => {
         setMessage(error.message, 'error');

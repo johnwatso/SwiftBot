@@ -201,10 +201,11 @@ final class AdminWebCopyTests: XCTestCase {
         let html = try String(contentsOf: adminHTML, encoding: .utf8)
 
         XCTAssertTrue(html.contains(#"id="discordAuthButton""#))
-        XCTAssertTrue(html.contains("discordButton.classList.toggle('hidden', !discord)"))
-        XCTAssertTrue(html.contains("Sign-in isn’t available from here."))
-        XCTAssertFalse(html.contains("Discord sign-in is not configured yet."), "Don't tell visitors how the instance is configured")
-        XCTAssertFalse(html.contains("OAuth client ID and secret"), "Don't tell visitors how the instance is configured")
+        let authJS = try String(contentsOf: XCTUnwrap(Bundle.main.url(forResource: "auth", withExtension: "js", subdirectory: "admin/js/views")), encoding: .utf8)
+        XCTAssertTrue(authJS.contains("discordButton.classList.toggle('hidden', !discord)"))
+        XCTAssertTrue(authJS.contains("Sign-in isn’t available from here."))
+        XCTAssertFalse((html + authJS).contains("Discord sign-in is not configured yet."), "Don't tell visitors how the instance is configured")
+        XCTAssertFalse((html + authJS).contains("OAuth client ID and secret"), "Don't tell visitors how the instance is configured")
     }
 
     func testAutomationValidationRejectsIncompleteAndIncompatibleSteps() {
@@ -307,6 +308,7 @@ final class AdminWebCopyTests: XCTestCase {
             ("commands", "admin/js/views", "/js/views/commands.js"),
             ("settings", "admin/js/views", "/js/views/settings.js"),
             ("overview", "admin/js/views", "/js/views/overview.js"),
+            ("auth", "admin/js/views", "/js/views/auth.js"),
             ("welcome", "admin/js/views", "/js/views/welcome.js")
         ]
         let linkedScripts = html.matches(of: /<script\s+src="(\/js\/[^"]+\.js)"/).map { String($0.1) }
@@ -339,7 +341,8 @@ final class AdminWebCopyTests: XCTestCase {
 
         // Defensive recording playback URL & passkey JSON error handling.
         XCTAssertTrue(utilsJS.contains("if (!base) return ''"), "mediaMP4URL must guard empty streamURL")
-        XCTAssertTrue(html.contains("Passkeys aren’t available on this server."), "passkeyRequest must handle non-JSON 404 responses cleanly")
+        let authJS = try String(contentsOf: XCTUnwrap(Bundle.main.url(forResource: "auth", withExtension: "js", subdirectory: "admin/js/views")), encoding: .utf8)
+        XCTAssertTrue(authJS.contains("Passkeys aren’t available on this server."), "passkeyRequest must handle non-JSON 404 responses cleanly")
 
         // Unified status model, Overview Hide details toggle, save feedback, pagination, Activity disambiguation, and scope pills.
         XCTAssertTrue(statusJS.contains("OPERATIONAL_STATUS"), "Unified operational status taxonomy must be defined in js/status.js")
