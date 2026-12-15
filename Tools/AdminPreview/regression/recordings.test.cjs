@@ -88,10 +88,7 @@ for (const engine of [undefined, webkit]) {
     await p.keyboard.press('Escape');
     assert.equal(p.writes.length, 0);
   });
-}
 
-for (const engine of [undefined, webkit]) {
-  const name = engine ? 'WebKit' : 'Chromium';
   test('Library failure preserves clips and Retry repeats only the selected read ' + name, async t => {
     const { open } = await fixture(t, { engine });
     const p = await open(390);
@@ -150,5 +147,31 @@ for (const engine of [undefined, webkit]) {
     assert.ok(writes[0].id);
     assert.deepEqual(writes[0], writes[1]);
     assert.equal(await input.inputValue(), '');
+  });
+
+  test('A delayed filter cannot overwrite a more recent selection ' + name, async t => {
+    const { open } = await fixture(t, { engine });
+    const p = await open();
+    await p.goto('/#recordings');
+    await p.waitForSelector('#mediaDateFilter');
+    let release;
+    const gate = new Promise(resolve => { release = resolve; });
+    await p.route('**/api/media?*', async route => {
+      if (new URL(route.request().url()).searchParams.get('dateRange') !== '7d') return route.fallback();
+      await gate;
+      await route.fulfill({ status: 503, json: {} });
+    });
+    const pending = p.waitForRequest('**/api/media?*');
+    await p.selectOption('#mediaDateFilter', '7d');
+    await pending;
+    const first = await p.evaluateHandle(() => mediaLibraryRequest.signal);
+    await p.selectOption('#mediaDateFilter', '30d');
+    await p.waitForFunction(() => mediaFilterState.dateRange === '30d');
+    release();
+    await p.waitForLoadState('networkidle');
+    assert.ok(await first.evaluate(signal => signal.aborted));
+    assert.equal(await p.inputValue('#mediaDateFilter'), '30d');
+    assert.equal(await p.locator('#mediaControlsReadNotice').count(), 0);
+    assert.equal(p.writes.length, 0);
   });
 }

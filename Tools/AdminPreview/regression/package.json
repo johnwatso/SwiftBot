@@ -1,7 +1,7 @@
 {
   "private": true,
   "scripts": {
-    "test": "node --test --test-concurrency=1 *.test.cjs",
+    "test": "node --test --test-concurrency=1 *.test.cjs performance.cjs",
     "drift": "node drift.cjs",
     "visual": "node --test visual.cjs",
     "compare": "node compare.cjs"

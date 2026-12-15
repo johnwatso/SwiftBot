@@ -399,3 +399,53 @@ test('Cancellation respects timer type and owner, including repeated navigation'
   assert.deepEqual(intervals.mock.calls.map(c => c.arguments[0]), [poll.id]);
   assert.deepEqual(timeouts.mock.calls.map(c => c.arguments[0]), [pending.id]);
 });
+
+test('Shared API owns the transport and dialog helpers own editor templates', () => {
+  const read = file => readFileSync(path.join(ADMIN_DIR, file), 'utf8');
+  const scripts = readdirSync(path.join(ADMIN_DIR, 'js'), { recursive: true })
+    .filter(name => name.endsWith('.js')).map(name => 'js/' + name);
+  const transport = /\bfetch\s*\(|\b(?:window|globalThis)\.fetch\b|\bXMLHttpRequest\b/;
+  for (const file of ['index.html', ...scripts]) {
+    const source = read(file);
+    if (file !== 'js/api.js') assert.doesNotMatch(source, transport, file + ' must use SwiftBotAPI');
+    if (file.startsWith('js/views/')) {
+      assert.doesNotMatch(source, /ac-toggle-(?:text|title|desc)\b/, file + ' must use editorToggle');
+      assert.doesNotMatch(source, /const row = .*automation-editor-row.*<div>\$\{html\}|const section = .*\(icon, title, (body|inner)/,
+        file + ' must use editorRow and editorSection');
+    }
+  }
+  assert.equal(read('js/api.js').match(/\bfetch\s*\(/g)?.length, 1);
+  const views = ['announcer', 'gametracker', 'patchy', 'sweep', 'welcome', 'wikibridge'];
+  for (const name of views) {
+    const source = read('js/views/' + name + '.js');
+    for (const helper of ['editorRow', 'editorSection', 'editorToggle']) assert.ok(source.includes(helper + '('), name + ' uses ' + helper);
+  }
+});
+
+test('Raw stream responses survive session checks and JSON writes keep their request options', async () => {
+  const calls = [];
+  const ctx = loadBrowserScript('js/api.js', {
+    fetch: async (url, init) => {
+      calls.push({ url, init });
+      return new Response('{"error":"unauthorized"}', { status: 401 });
+    }
+  });
+  const api = vm.runInContext('SwiftBotAPI', ctx);
+  let expired = 0;
+  api.setUnauthorizedHandler(() => expired++);
+  for (const url of ['/auth/local/login', 'https://elsewhere.invalid/api/status', '/api/../auth/check']) {
+    const response = await api.request(url);
+    assert.equal((await response.json()).error, 'unauthorized');
+  }
+  assert.equal(expired, 0);
+  const signal = new AbortController().signal;
+  await assert.rejects(api.postJSON('/api/media/playback', { event: 'pause' },
+    { csrfToken: 'fixture', signal, keepalive: true }), e => e.code === 'unauthorized');
+  assert.equal(expired, 1);
+  assert.equal(calls.length, 4);
+  const { init } = calls.at(-1);
+  assert.equal(init.signal, signal);
+  assert.equal(init.keepalive, true);
+  assert.equal(init.headers['X-Admin-CSRF'], 'fixture');
+  assert.deepEqual(JSON.parse(init.body), { event: 'pause' });
+});

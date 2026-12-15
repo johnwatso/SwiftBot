@@ -1,6 +1,7 @@
 // Run with node --test performance.cjs. Timings are observations, never CI gates.
 // Use the same Chromium, machine and preview setup on both revisions.
 const test = require('node:test');
+const assert = require('node:assert/strict');
 const { fixture } = require('./fixture.cjs');
 
 test('Overview startup, retained JS heap, resize and navigation', async t => {
@@ -24,6 +25,9 @@ test('Overview startup, retained JS heap, resize and navigation', async t => {
     const startupMs = performance.now() - start;
     await page.waitForLoadState('networkidle');
     const apiReads = [...reads.values()].reduce((sum, count) => sum + count, 0);
+    assert.deepEqual([...reads].filter(([, count]) => count > 1), [], 'Duplicate cold-start API reads');
+    assert.ok(apiReads <= 14, `Overview started ${apiReads} reads. Review the request budget.`);
+    assert.ok(scripts.length <= 30, 'Review new startup scripts before increasing the budget');
     await session.send('HeapProfiler.collectGarbage');
     const { usedSize } = await session.send('Runtime.getHeapUsage');
     const sizes = await Promise.all(scripts.map(async request => (await (await request.response()).body()).length));
@@ -39,6 +43,7 @@ test('Overview startup, retained JS heap, resize and navigation', async t => {
     await page.waitForSelector('#cmdMaster');
     const navigationMs = performance.now() - navigation;
     const overviewTimers = await page.evaluate(() => SwiftBotLifecycle.activeTimerCount('overview'));
+    assert.equal(overviewTimers, 0);
     // Compare the same settled destination after one warm-up round trip and four more.
     async function retained() {
       await session.send('HeapProfiler.collectGarbage');
@@ -62,5 +67,9 @@ test('Overview startup, retained JS heap, resize and navigation', async t => {
     await page.close();
   }
   const median = key => samples.map(sample => sample[key]).sort((a, b) => a - b)[2];
-  t.diagnostic(JSON.stringify(Object.fromEntries(Object.keys(samples[0]).map(key => [key, median(key)]))));
+  const report = Object.fromEntries(Object.keys(samples[0]).map(key => [key, median(key)]));
+  t.diagnostic(JSON.stringify(report));
+  // Median deltas filter occasional GC noise. No elapsed-time or heap threshold.
+  assert.ok(report.listenerDelta <= 0, 'Repeated navigation retained event listeners');
+  assert.ok(report.retainedNodeDelta <= 0, 'Repeated navigation retained DOM nodes');
 });
