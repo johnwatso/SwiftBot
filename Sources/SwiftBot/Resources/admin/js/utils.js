@@ -1,6 +1,12 @@
 // Shared utility helpers for SwiftBot WebUI: formatting, media URLs, image fallbacks,
 // save-status feedback, edit-safety guards, and automation trigger/target compatibility.
 
+function escapeHTML(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c => ({
+    '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'
+  }[c]));
+}
+
 function mediaMP4URL(item) {
   const base = String(item?.streamURL || '').trim();
   if (!base) return '';

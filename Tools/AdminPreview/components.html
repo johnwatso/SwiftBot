@@ -275,7 +275,6 @@
 <script src="/js/components/dialogs.js"></script>
 <script>
   function refreshIcons() { lucide.createIcons(); }
-  function escapeHTML(value) { const el = document.createElement('span'); el.textContent = value; return el.innerHTML; }
 
   // Populate operational status taxonomy
   document.querySelector('#status').innerHTML = Object.keys(OPERATIONAL_STATUS).map(s => operationalStatusBadge(s)).join('');

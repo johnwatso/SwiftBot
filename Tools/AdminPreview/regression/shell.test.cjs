@@ -21,4 +21,31 @@ for (const engine of [undefined, webkit]) {
     await p.locator('#swiftmeshView .ub-group-head').first().waitFor();
     assert.equal(p.writes.length, 0);
   });
+
+  test('Automation simulation can retry a refusal without losing the rule or sample ' + name, async t => {
+    const { open } = await fixture(t, { engine });
+    const p = await open(390);
+    await p.goto('/#automations');
+    await p.locator('#automationsRules .ub-item-main').first().click();
+    await p.fill('#autoName', 'Draft rule');
+    await p.click('#automationEditorSimulate');
+    await p.fill('#simUsername', 'Taylor');
+    const calls = [];
+    await p.route('**/api/automations/simulate', route => {
+      const body = route.request().postDataJSON();
+      calls.push(body);
+      return route.fulfill(calls.length === 1 ? { status: 503, json: { error: 'Simulation unavailable' } }
+        : { json: { input: body.input, result: { triggerMatched: true, filtersMatched: true, filterTraces: [], stepTraces: [] } } });
+    });
+    await p.click('#simRun');
+    await p.waitForSelector('#simResult:has-text("Simulation unavailable")');
+    await p.click('#simRun');
+    await p.waitForSelector('#simResult:has-text("Would run")');
+    assert.equal(calls.length, 2);
+    assert.equal(calls[0].rule.name, 'Draft rule');
+    assert.equal(calls[0].input.username, 'Taylor');
+    assert.deepEqual(calls[1], calls[0]);
+    await p.keyboard.press('Escape');
+    assert.equal(p.writes.length, 0);
+  });
 }
