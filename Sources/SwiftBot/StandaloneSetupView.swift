@@ -4,6 +4,7 @@ import AppKit
 // MARK: - Standalone Setup View
 
 struct StandaloneSetupView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @EnvironmentObject var app: AppModel
 
     @State private var step: StandaloneStep = .entry
@@ -97,7 +98,7 @@ struct StandaloneSetupView: View {
                     .transition(.opacity)
             }
         }
-        .animation(.smooth(duration: 0.22), value: step)
+        .animation(reduceMotion ? nil : .smooth(duration: 0.22), value: step)
         .sheet(isPresented: $showRuruSetup) {
             MeshWitnessEditor(configuration: MeshWitnessSettingsStore.load(), nodeID: app.meshLocalNodeID,
                               nodeName: app.settings.clusterNodeName) { _ in
@@ -301,11 +302,7 @@ struct StandaloneSetupView: View {
                 .accessibilityHint("Opens the Discord bot authorization page in your browser")
             }
         }
-        .padding(12)
-        .background(
-            .ultraThinMaterial,
-            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-        )
+        .padding(.vertical, 8)
     }
 
     // MARK: - Helpers
@@ -393,11 +390,7 @@ struct StandaloneSetupView: View {
                         .textFieldStyle(.roundedBorder)
                 }
             }
-            .padding(14)
-            .background(
-                .ultraThinMaterial,
-                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-            )
+            .padding(.vertical, 8)
             .frame(maxWidth: 420)
 
             VStack(spacing: 12) {
@@ -560,13 +553,9 @@ struct StandaloneSetupView: View {
                     }
                 }
             }
-            .padding(14)
-            .background(
-                .ultraThinMaterial,
-                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-            )
+            .padding(.vertical, 8)
             .frame(maxWidth: 420)
-            .animation(.smooth(duration: 0.2), value: cfTokenVerified)
+            .animation(reduceMotion ? nil : .smooth(duration: 0.2), value: cfTokenVerified)
 
             VStack(spacing: 12) {
                 if cfTokenVerified && !cfSelectedZoneID.isEmpty && !cfSubdomain.isEmpty {

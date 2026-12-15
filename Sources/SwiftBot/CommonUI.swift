@@ -493,7 +493,7 @@ struct SettingsForm<Content: View>: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         case .console:
             // A main-window page: the page scrolls, so the form just stacks
-            // its section cards (see `ConsoleFormStyle`).
+            // its row groups (see `ConsoleFormStyle`).
             VStack(alignment: .leading, spacing: 20) {
                 if let readOnlyBannerText {
                     PreferencesReadOnlyBanner(text: readOnlyBannerText)

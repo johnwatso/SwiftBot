@@ -53,12 +53,13 @@ struct DiscordPreferencesView: View {
                     }
                 }
 
+                let startTitle = app.settings.clusterMode == .standby ? "Start Standby Services at Launch" : "Start at Launch"
                 ConsoleSettingRow(
-                    title: app.settings.clusterMode == .standby ? "Start Standby Services at Launch" : "Start at Launch",
+                    title: startTitle,
                     symbol: "power",
                     subtitle: "Start this Mac’s configured role when SwiftBot opens. Discord connects only with ownership."
                 ) {
-                    ConsoleRowSwitch(isOn: $app.settings.autoStart)
+                    ConsoleRowSwitch(title: startTitle, isOn: $app.settings.autoStart)
                 }
             } header: {
                 Text("Bot")

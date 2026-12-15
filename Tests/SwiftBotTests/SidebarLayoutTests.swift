@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import SwiftBot
 
@@ -32,5 +33,34 @@ final class SidebarLayoutTests: XCTestCase {
 
     func testConsoleOpensOnOverview() {
         XCTAssertEqual(listed.first, .overview)
+    }
+
+    @MainActor
+    func testCustomRowsFollowSidebarSizeAndFitTheColumn() {
+        struct SampleRow: View {
+            @Namespace var selection
+            let item: SidebarItem
+
+            var body: some View {
+                SidebarNavigationRow(
+                    title: item.rawValue,
+                    systemImage: item.icon,
+                    isSelected: true,
+                    selectionNamespace: selection,
+                    badgeCount: item == .recordings ? 99 : 0,
+                    action: {}
+                )
+            }
+        }
+
+        for item in listed {
+            let sizes = [SidebarRowSize.small, .medium, .large].map { size in
+                NSHostingView(rootView: SampleRow(item: item).environment(\.sidebarRowSize, size)).fittingSize
+            }
+            XCTAssertLessThan(sizes[0].height, sizes[1].height, item.rawValue)
+            XCTAssertLessThan(sizes[1].height, sizes[2].height, item.rawValue)
+            // The sidebar reserves 8 points on each side of its 220-point column.
+            XCTAssertLessThanOrEqual(sizes[2].width, 204, item.rawValue)
+        }
     }
 }

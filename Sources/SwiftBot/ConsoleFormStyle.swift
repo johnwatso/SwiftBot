@@ -1,12 +1,7 @@
 import SwiftUI
 
-// Settings forms shown as main-window pages (Web Interface, SwiftMesh,
-// Integrations) render in the console's own visual language instead of the
-// Settings window's grouped form: every `Section` becomes a rounded card like
-// the Overview's, its header sits inside the card, rows run the full width
-// with their controls on the trailing edge, and the footer is a caption.
-// The forms themselves are unchanged; `SettingsForm` picks the style from
-// the environment, so the same view still works in a grouped Form.
+// The console page owns scrolling. Match the Settings window's grouped
+// forms with plain headings and one surface for each section's rows.
 
 enum SettingsFormPresentation {
     /// The Settings window's grouped form.
@@ -39,13 +34,12 @@ struct ConsoleFormStyle: FormStyle {
     }
 }
 
-/// One section as a card: the header, then its rows in one lighter inner
-/// group with soft dividers between them, then the footer as a caption.
+/// Headings and footers sit directly on the page, outside the row group.
 private struct ConsoleFormSection: View {
     let section: SectionConfiguration
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 10) {
             if !section.header.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
                     section.header
@@ -70,14 +64,7 @@ private struct ConsoleFormSection: View {
                     }
                 }
             }
-            .background(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(.background.opacity(0.55))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(.primary.opacity(0.05), lineWidth: 1)
-            )
+            .consoleSurface(cornerRadius: 14)
 
             if !section.footer.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
@@ -89,9 +76,7 @@ private struct ConsoleFormSection: View {
                 .padding(.horizontal, 4)
             }
         }
-        .padding(18)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .consoleSurface()
     }
 }
 
@@ -115,7 +100,7 @@ private struct ConsoleFormToggleStyle: ToggleStyle {
         HStack(alignment: .center, spacing: 16) {
             RowLabel(label: configuration.label)
             Spacer(minLength: 12)
-            Toggle("", isOn: configuration.$isOn)
+            Toggle(isOn: configuration.$isOn) { configuration.label }
                 .toggleStyle(.switch)
                 .labelsHidden()
         }
@@ -257,10 +242,11 @@ extension ConsoleSettingRow where Trailing == EmptyView {
 
 /// A switch for the trailing edge of a `ConsoleSettingRow`.
 struct ConsoleRowSwitch: View {
+    let title: String
     @Binding var isOn: Bool
 
     var body: some View {
-        Toggle("", isOn: $isOn)
+        Toggle(title, isOn: $isOn)
             .toggleStyle(.switch)
             .labelsHidden()
     }
@@ -268,6 +254,7 @@ struct ConsoleRowSwitch: View {
 
 /// A row that reveals more rows below it; the chevron turns when open.
 struct ConsoleDisclosureRow: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let title: String
     var symbol: String?
     var subtitle: String?
@@ -275,7 +262,7 @@ struct ConsoleDisclosureRow: View {
 
     var body: some View {
         Button {
-            withAnimation(.easeInOut(duration: 0.2)) { isExpanded.toggle() }
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { isExpanded.toggle() }
         } label: {
             ConsoleSettingRow(title: title, symbol: symbol, subtitle: subtitle) {
                 Image(systemName: "chevron.right")

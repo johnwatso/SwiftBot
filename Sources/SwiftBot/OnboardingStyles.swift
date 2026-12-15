@@ -4,6 +4,7 @@ import SwiftUI
 
 struct OnboardingAnimatedSymbolBackground: View {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var animationStart = Date()
 
     // SF Symbols drawn from the set actually used elsewhere in the app, so
@@ -75,17 +76,21 @@ struct OnboardingAnimatedSymbolBackground: View {
         ]
     }
 
-    // Number of floating particles. Tuned to match the dense-but-airy feel
-    // of the web login (150 lucide icons over a viewport).
-    private let particleCount = 110
+    // Leave the setup fields and guidance visually dominant.
+    private let particleCount = 48
 
     var body: some View {
         GeometryReader { proxy in
-            TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: false)) { timeline in
-                animatedCanvas(size: proxy.size, date: timeline.date)
+            if reduceMotion {
+                animatedCanvas(size: proxy.size, date: animationStart)
+            } else {
+                TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { timeline in
+                    animatedCanvas(size: proxy.size, date: timeline.date)
+                }
             }
         }
         .clipped()
+        .accessibilityHidden(true)
     }
 
     @ViewBuilder
@@ -94,7 +99,7 @@ struct OnboardingAnimatedSymbolBackground: View {
         let height = max(size.height, 1)
         let elapsed = date.timeIntervalSince(animationStart)
         let particles = palette
-        let baseOpacity: Double = colorScheme == .dark ? 0.55 : 0.50
+        let baseOpacity: Double = colorScheme == .dark ? 0.30 : 0.24
 
         // One resolved symbol per (symbol, color) pair so the Canvas can
         // draw each particle with its assigned tint without re-rendering.

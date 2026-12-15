@@ -51,6 +51,7 @@ struct RootView: View {
 struct UnifiedRootView: View {
     @Binding var selection: SidebarItem
     @EnvironmentObject var app: AppModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
 
     /// Detail content runs up into the titlebar. With the sidebar showing, the
@@ -64,9 +65,7 @@ struct UnifiedRootView: View {
     }
 
     var body: some View {
-        // The system split view owns the sidebar's Liquid Glass material,
-        // row metrics (which follow the user's Sidebar icon size setting),
-        // selection highlight, keyboard navigation, and column resizing.
+        // The system owns column visibility. DashboardSidebar owns its rows.
         NavigationSplitView(columnVisibility: $columnVisibility) {
             DashboardSidebar(selection: $selection)
                 // Fixed width, as in SwiftMiner: the sidebar is chrome, not content.
@@ -81,7 +80,7 @@ struct UnifiedRootView: View {
                     // swaps instantly rather than cross-fading two pages.
                     .animation(nil, value: selection)
                     .padding(.top, isSidebarCollapsed ? Self.collapsedSidebarTopInset : 0)
-                    .animation(.easeInOut(duration: 0.2), value: isSidebarCollapsed)
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: isSidebarCollapsed)
                     .frame(width: geometry.size.width, height: geometry.size.height, alignment: .topLeading)
                     .background(SwiftBotGlassBackground())
                     .dashboardMetricGlowLayer()
@@ -89,8 +88,7 @@ struct UnifiedRootView: View {
             }
             .ignoresSafeArea(.container, edges: .top)
         }
-        // The window has no toolbar and the View menu omits the sidebar
-        // commands, matching the remote dashboard's split view.
+        // Keep the title area clear. SidebarCommands provides the View menu action.
         .toolbar(removing: .sidebarToggle)
         .overlay(alignment: .topTrailing) {
             if app.isBetaBuild {
@@ -116,7 +114,7 @@ struct UnifiedRootView: View {
     }
 
     private func select(_ item: SidebarItem) {
-        withAnimation(.easeInOut(duration: 0.2)) {
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
             selection = item
         }
     }
@@ -153,6 +151,7 @@ struct DashboardSidebar: View {
     @EnvironmentObject var app: AppModel
     @Binding var selection: SidebarItem
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var selectionNamespace
     @FocusState private var isFocused: Bool
     @State private var rowFrames: [SidebarItem: CGRect] = [:]
@@ -199,7 +198,6 @@ struct DashboardSidebar: View {
         // Hand-drawn rows lose List's arrow-key navigation; restore it.
         .focusable()
         .focused($isFocused)
-        .focusEffectDisabled()
         .onKeyPress(.upArrow) { moveSelection(by: -1) }
         .onKeyPress(.downArrow) { moveSelection(by: 1) }
         .task { isFocused = true }
@@ -227,8 +225,9 @@ struct DashboardSidebar: View {
     }
 
     private func select(_ item: SidebarItem) {
+        isFocused = true
         guard selection != item else { return }
-        withAnimation(.easeInOut(duration: 0.18)) {
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
             selection = item
         }
     }

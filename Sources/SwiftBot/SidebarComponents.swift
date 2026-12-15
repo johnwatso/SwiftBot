@@ -43,6 +43,7 @@ private struct SidebarMaterialView: NSViewRepresentable {
 
 /// One navigation row: glyph, title, and an optional count.
 struct SidebarNavigationRow: View {
+    @Environment(\.sidebarRowSize) private var rowSize
     let title: String
     let systemImage: String
     let isSelected: Bool
@@ -50,6 +51,14 @@ struct SidebarNavigationRow: View {
     var badgeCount = 0
     var brandAsset: String?
     let action: () -> Void
+
+    private var sizeAdjustment: CGFloat {
+        switch rowSize {
+        case .small: -2
+        case .large: 2
+        default: 0
+        }
+    }
 
     var body: some View {
         HStack(spacing: 12) {
@@ -59,21 +68,21 @@ struct SidebarNavigationRow: View {
                         .renderingMode(.template)
                         .resizable()
                         .scaledToFit()
-                        .frame(width: 18, height: 18)
+                        .frame(width: 18 + sizeAdjustment, height: 18 + sizeAdjustment)
                 } else {
                     Image(systemName: systemImage)
                         .symbolVariant(isSelected ? .fill : .none)
-                        .font(.system(size: 14, weight: .semibold))
+                        .font(.system(size: 14 + sizeAdjustment, weight: .semibold))
                 }
             }
                 // The selected row's glyph takes the accent, so the row stays
                 // the anchor even when the window is inactive.
                 .foregroundStyle(isSelected ? Color.accentColor : Color.primary)
-                .frame(width: 18)
+                .frame(width: 18 + sizeAdjustment)
                 .accessibilityHidden(true)
 
             Text(title)
-                .font(.system(size: 14, weight: isSelected ? .semibold : .medium))
+                .font(.system(size: 14 + sizeAdjustment, weight: isSelected ? .semibold : .medium))
                 .lineLimit(1)
 
             Spacer(minLength: 0)
@@ -89,7 +98,7 @@ struct SidebarNavigationRow: View {
         }
         .foregroundStyle(.primary)
         .padding(.horizontal, 12)
-        .padding(.vertical, 9)
+        .padding(.vertical, 9 + sizeAdjustment)
         .background {
             if isSelected {
                 SidebarSelectionHighlight()

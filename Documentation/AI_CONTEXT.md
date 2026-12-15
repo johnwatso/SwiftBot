@@ -172,7 +172,7 @@ Phase 1: failover + term safety · Phase 2: conversation sync + pagination + cur
 
 ## 5. UI Design Rules
 
-Read `Documentation/DESIGN.md` before making UI changes. The native console Overview is the user-approved visual baseline (2026-10-05); use its shared headers, glass surfaces, section spacing, and service cards for new console styling. Older SwiftMesh density examples are historical.
+Read `Documentation/DESIGN.md` before making UI changes. The native console Overview is the user-approved visual baseline (2026-12-15). Use its shared headers, section spacing and standalone service cards. Keep each settings heading above one grouped surface. Older SwiftMesh density examples are historical.
 
 All UI in SwiftBot **must** follow:
 

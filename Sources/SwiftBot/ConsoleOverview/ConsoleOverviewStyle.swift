@@ -115,11 +115,17 @@ struct ConsoleIconTile: View {
     var brandAsset: String?
     var isActive = true
     var size: CGFloat = 32
+    var showsBackground = true
 
     var body: some View {
         glyph
             .frame(width: size, height: size)
-            .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: size * 0.26, style: .continuous))
+            .background {
+                if showsBackground {
+                    RoundedRectangle(cornerRadius: size * 0.26, style: .continuous)
+                        .fill(.primary.opacity(0.06))
+                }
+            }
             .accessibilityHidden(true)
     }
 
@@ -129,12 +135,12 @@ struct ConsoleIconTile: View {
             Image(brandAsset)
                 .resizable()
                 .scaledToFit()
-                .frame(width: size * 0.58, height: size * 0.58)
+                .frame(width: showsBackground ? size * 0.58 : size, height: showsBackground ? size * 0.58 : size)
                 .saturation(isActive ? 1 : 0)
                 .opacity(isActive ? 1 : 0.55)
         } else {
             Image(systemName: symbol)
-                .font(.system(size: size * 0.44, weight: .semibold))
+                .font(.system(size: size * (showsBackground ? 0.44 : 0.8), weight: .semibold))
                 .foregroundStyle(isActive ? Color.accentColor : Color.secondary)
         }
     }

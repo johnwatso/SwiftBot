@@ -701,8 +701,7 @@ private struct RecordingSourceRow: View {
             .help("Remove folder")
             .accessibilityLabel("Remove folder \(source.name)")
 
-            ConsoleRowSwitch(isOn: $source.isEnabled)
-                .accessibilityLabel("Enable recording folder \(source.name)")
+            ConsoleRowSwitch(title: "Enable recording folder \(source.name)", isOn: $source.isEnabled)
         }
         .frame(minHeight: 32)
     }

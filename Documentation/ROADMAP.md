@@ -9,6 +9,10 @@
 
 ## Recent Engineering Log
 
+### 2026-12-15 — Native macOS console
+
+- Working tree on base `e4843235` removes nested panels, keeps the custom sidebar with system sizing and View menu commands, and improves search, switch labels and Reduce Motion support. See the [native design guide](DESIGN.md#current-native-console-baseline--2026-12-15). All 1,082 Debug tests passed.
+
 ### 2026-12-15 — WebUI Overview
 
 - Working tree on base `99ea7ab5` puts critical issues first, brings voice and activity forward, and adds weekly trends and daily totals above expandable diagnostics. See the [phone](WebUI-Audit/remediation/overview-2026-12-15/overview-390.webp) and [desktop](WebUI-Audit/remediation/overview-2026-12-15/overview-1440.webp) comparisons.

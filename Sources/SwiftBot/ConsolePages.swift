@@ -81,7 +81,7 @@ struct DiscordPage: View {
         }
     }
 
-    /// Servers and diagnostics, as rows in the same section cards as the
+    /// Servers and diagnostics, as rows in the same groups as the
     /// settings above them.
     private var statusSections: some View {
         SettingsForm {
@@ -239,12 +239,13 @@ extension ConsolePageHeader where Accessory == EmptyView {
 }
 
 /// A settings form shown as a sidebar page: the shared header, an optional
-/// status card, then the form's sections as Overview-style cards
+/// status card, then the form's sections as grouped rows
 /// (`ConsoleFormStyle`), all on one scrolling page at the Overview's width.
 /// It saves as it's edited, exactly as the Settings window does.
 struct ConsoleSettingsPage<Accessory: View, Summary: View, Content: View>: View {
     @EnvironmentObject private var app: AppModel
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let title: String
     let subtitle: String
     @ViewBuilder var accessory: Accessory
@@ -267,7 +268,7 @@ struct ConsoleSettingsPage<Accessory: View, Summary: View, Content: View>: View 
                 .frame(maxWidth: 1120, alignment: .leading)
                 .frame(maxWidth: .infinity)
             }
-            .environment(\.consolePageScroll, ConsolePageScroll(proxy: proxy))
+            .environment(\.consolePageScroll, ConsolePageScroll(proxy: proxy, reduceMotion: reduceMotion))
         }
         .fadingEdges(top: 12, bottom: 20)
         .autosavesPreferences(for: app)
@@ -284,9 +285,10 @@ extension ConsoleSettingsPage where Accessory == EmptyView, Summary == EmptyView
 /// that point further down the same page. Give the target an `.id(_:)`.
 struct ConsolePageScroll {
     fileprivate var proxy: ScrollViewProxy?
+    fileprivate var reduceMotion = false
 
     func callAsFunction(_ id: String) {
-        withAnimation(.easeInOut(duration: 0.3)) {
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.3)) {
             proxy?.scrollTo(id, anchor: .top)
         }
     }

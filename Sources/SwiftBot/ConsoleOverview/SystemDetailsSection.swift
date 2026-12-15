@@ -58,8 +58,7 @@ private struct SystemRow<Value: View>: View {
             VStack(alignment: .leading, spacing: 2) {
                 value
             }
-            .lineLimit(1)
-            .truncationMode(.middle)
+            .fixedSize(horizontal: false, vertical: true)
             .textSelection(.enabled)
             .frame(maxWidth: .infinity, alignment: .leading)
         }

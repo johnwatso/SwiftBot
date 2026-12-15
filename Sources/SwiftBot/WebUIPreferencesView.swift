@@ -150,7 +150,7 @@ struct AdminWebServerConfigurationSection: View {
             subtitle: subtitle,
             status: status
         ) {
-            ConsoleRowSwitch(isOn: Binding(
+            ConsoleRowSwitch(title: "Require HTTPS", isOn: Binding(
                 get: { requireHTTPS },
                 set: { newValue in
                     if newValue {
@@ -423,7 +423,7 @@ struct InternetAccessConfigurationSection: View {
             symbol: "wrench.and.screwdriver",
             subtitle: "Restarts the tunnel if the address is unreachable for about 30 minutes."
         ) {
-            ConsoleRowSwitch(isOn: $app.settings.adminWebUI.tunnelHealthCheckEnabled)
+            ConsoleRowSwitch(title: "Auto-repair tunnel", isOn: $app.settings.adminWebUI.tunnelHealthCheckEnabled)
                 .disabled(!settings.internetAccessEnabled)
         }
 
@@ -529,7 +529,7 @@ struct InternetAccessConfigurationSection: View {
             brandAsset: "CloudflareLogo",
             status: (statusSubtitle.text, statusHealth)
         ) {
-            ConsoleRowSwitch(isOn: Binding(
+            ConsoleRowSwitch(title: "Cloudflare Tunnel", isOn: Binding(
                 get: { settings.internetAccessEnabled },
                 set: { newValue in
                     if newValue {
@@ -1146,20 +1146,9 @@ private struct AdminWebStatusRow: View {
 struct AdminWebAuthenticationSection: View {
     @EnvironmentObject var app: AppModel
 
-    private var hostname: String {
-        app.settings.adminWebUI.normalizedHostname
-    }
-
-    private func redirectURL(for _: String) -> String {
-        app.adminWebDiscordRedirectURL()
-    }
-
     var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            Text("Sign-in")
-                .font(.headline.weight(.semibold))
-
-            OAuthProviderCard(
+        VStack(alignment: .leading, spacing: 14) {
+            OAuthProviderRow(
                 name: "Discord",
                 icon: "message.fill",
                 assetIcon: "DiscordLogo",
@@ -1169,56 +1158,37 @@ struct AdminWebAuthenticationSection: View {
             )
             .disabled(app.isFailoverManagedNode)
 
-            VStack(alignment: .leading, spacing: 14) {
-                HStack(spacing: 12) {
-                    Image(systemName: "lock.shield")
-                        .font(.title3.weight(.semibold))
-                        .foregroundStyle(.orange)
-                        .frame(width: 24)
+            Divider()
 
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Local Sign-In")
-                            .font(.subheadline.weight(.semibold))
-                        Text(
-                            "Password sign-in for this Mac and local network. Unavailable through Cloudflare."
-                        )
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
+            ConsoleSettingRow(
+                title: "Local Sign-In",
+                symbol: "lock.shield",
+                symbolTint: .orange,
+                subtitle: "Password sign-in for this Mac and local network. Unavailable through Cloudflare."
+            ) {
+                ConsoleRowSwitch(title: "Local Sign-In", isOn: $app.settings.adminWebUI.localAuthEnabled)
+            }
 
-                    Spacer()
-
-                    Toggle("", isOn: $app.settings.adminWebUI.localAuthEnabled)
-                        .toggleStyle(.switch)
-                        .labelsHidden()
+            if app.settings.adminWebUI.localAuthEnabled {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Username")
+                        .font(.caption.weight(.medium))
+                    TextField("Username", text: $app.settings.adminWebUI.localAuthUsername, prompt: Text("admin"))
+                        .textFieldStyle(.roundedBorder)
                 }
 
-                if app.settings.adminWebUI.localAuthEnabled {
-                    Divider()
-
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Username")
-                            .font(.caption.weight(.medium))
-                        TextField("admin", text: $app.settings.adminWebUI.localAuthUsername)
-                            .textFieldStyle(.roundedBorder)
-                    }
-
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Password")
-                            .font(.caption.weight(.medium))
-                        SecretSettingsControl(
-                            secret: $app.settings.adminWebUI.localAuthPassword,
-                            title: "Local Sign-In Password",
-                            onSave: { app.saveSettings() }
-                        )
-                    }
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Password")
+                        .font(.caption.weight(.medium))
+                    SecretSettingsControl(
+                        secret: $app.settings.adminWebUI.localAuthPassword,
+                        title: "Local Sign-In Password",
+                        onSave: { app.saveSettings() }
+                    )
                 }
             }
-            .padding(14)
-            .background(.background.opacity(0.55), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
 
             Divider()
-                .padding(.vertical, 4)
 
             VStack(alignment: .leading, spacing: 12) {
                 Toggle("Only allow specific users", isOn: $app.settings.adminWebUI.restrictAccessToSpecificUsers)
@@ -1258,7 +1228,7 @@ struct AdminWebAuthenticationSection: View {
     }
 }
 
-struct OAuthProviderCard: View {
+struct OAuthProviderRow: View {
     let name: String
     let icon: String
     let assetIcon: String?
@@ -1276,89 +1246,20 @@ struct OAuthProviderCard: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 12) {
-                providerIcon
-                    .frame(width: 24, height: 24)
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(name)
-                        .font(.subheadline.weight(.semibold))
-                    Text("Sign in with \(name)")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-
-                Spacer()
-
-                if settings.enabled {
-                    HStack(spacing: 8) {
-                        // Status Badge
-                        HStack(spacing: 4) {
-                            Circle()
-                                .fill(isConfigured ? Color.green : Color.orange)
-                                .frame(width: 6, height: 6)
-                            Text(isConfigured ? "Configured" : "Incomplete")
-                                .font(.caption.weight(.medium))
-                                .foregroundStyle(isConfigured ? .green : .orange)
-                        }
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(
-                            Capsule()
-                                .fill((isConfigured ? Color.green : Color.orange).opacity(0.12))
-                        )
-                    }
-                    .transition(.opacity)
-                }
-
-                Toggle("", isOn: $settings.enabled)
-                    .toggleStyle(.switch)
-                    .labelsHidden()
-            }
-            .padding(14)
-
+        ConsoleSettingRow(
+            title: "\(name) Sign-In",
+            symbol: icon,
+            brandAsset: assetIcon,
+            symbolTint: color,
+            status: settings.enabled ? (isConfigured ? ("Configured", .healthy) : ("OAuth setup required", .warning)) : nil
+        ) {
             if settings.enabled {
-                Divider()
-                    .padding(.horizontal, 14)
-
-                if isConfigured {
-                    HStack {
-                        Label("\(name) OAuth configured", systemImage: "checkmark.circle.fill")
-                            .font(.caption)
-                            .foregroundStyle(.green)
-
-                        Spacer()
-
-                        Button {
-                            openOAuthSetup()
-                        } label: {
-                            Image(systemName: "arrow.triangle.2.circlepath")
-                                .font(.system(size: 12, weight: .medium))
-                        }
-                        .buttonStyle(.borderless)
-                        .help("Replace \(name) OAuth details")
-                        .accessibilityLabel("Replace \(name) OAuth details")
-                    }
-                    .padding(14)
-                } else {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Button {
-                            openOAuthSetup()
-                        } label: {
-                            Label("Set Up \(name) OAuth", systemImage: "key.fill")
-                        }
-                        .buttonStyle(.borderedProminent)
-
-                        Label("\(name) OAuth is not configured yet.", systemImage: "exclamationmark.triangle.fill")
-                            .font(.caption)
-                            .foregroundStyle(.orange)
-                    }
-                    .padding(14)
-                }
+                Button(isConfigured ? "Replace…" : "Set Up…", action: openOAuthSetup)
+                    .buttonStyle(.bordered)
+                    .accessibilityLabel(isConfigured ? "Replace \(name) OAuth details" : "Set up \(name) OAuth")
             }
+            ConsoleRowSwitch(title: "\(name) Sign-In", isOn: $settings.enabled)
         }
-        .background(.background.opacity(0.55), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .sheet(isPresented: $showingOAuthSetup) {
             oauthSetupSheet
         }
@@ -1367,8 +1268,6 @@ struct OAuthProviderCard: View {
                 openOAuthSetup()
             }
         }
-        .animation(.easeInOut(duration: 0.25), value: settings.enabled)
-        .animation(.easeInOut(duration: 0.2), value: isConfigured)
     }
 
     private var oauthSetupSheet: some View {

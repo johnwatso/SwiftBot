@@ -206,11 +206,6 @@ struct SwiftMeshView: View {
                     symbol: "cpu"
                 )
             }
-            .background(.primary.opacity(0.025), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(.primary.opacity(0.06), lineWidth: 1)
-            }
         }
     }
 
@@ -277,8 +272,9 @@ struct SwiftMeshView: View {
                         Divider()
                         Text("Nodes")
                             .font(.headline)
-                        VStack(spacing: 8) {
+                        VStack(spacing: 0) {
                             ForEach(app.clusterNodes) { node in
+                                if node.id != app.clusterNodes.first?.id { Divider() }
                                 ClusterNodeRow(node: node)
                             }
                         }
@@ -288,12 +284,10 @@ struct SwiftMeshView: View {
                         Divider()
                         Text("Follower Activity")
                             .font(.headline)
-                        VStack(spacing: 8) {
-                            ForEach(
-                                app.clusterSnapshot.followerStates
-                                    .sorted(by: { $0.value.nodeName < $1.value.nodeName }),
-                                id: \.key
-                            ) { _, state in
+                        let followers = app.clusterSnapshot.followerStates.sorted { $0.value.nodeName < $1.value.nodeName }
+                        VStack(spacing: 0) {
+                            ForEach(followers, id: \.key) { key, state in
+                                if key != followers.first?.key { Divider() }
                                 FollowerActivityRow(state: state)
                             }
                         }
@@ -552,12 +546,8 @@ struct DiagnosticsLine: View {
                 .truncationMode(.tail)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(.horizontal, 8)
         .padding(.vertical, 5)
-        .background(
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .fill(Color.primary.opacity(0.03))
-        )
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -579,9 +569,9 @@ private struct MeshHealthRow: View {
                 Text(title)
                     .font(.body.weight(.medium))
                 Text(detail)
-                    .font(.caption)
+                    .font(.callout)
                     .foregroundStyle(.secondary)
-                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             Spacer(minLength: 12)
@@ -596,7 +586,6 @@ private struct MeshHealthRow: View {
             }
             .fixedSize(horizontal: true, vertical: false)
         }
-        .padding(.horizontal, 14)
         .padding(.vertical, 12)
         .accessibilityElement(children: .combine)
     }
@@ -791,6 +780,7 @@ struct SwiftMeshSection<Content: View>: View {
 }
 
 struct ClusterMapView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     enum Presentation {
         case dashboard
         case overview
@@ -929,17 +919,9 @@ struct ClusterMapView: View {
                     .position(layout.leaderPosition)
                 }
             }
-            .animation(.easeInOut(duration: 0.22), value: topologyKey)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: topologyKey)
         }
         .frame(height: mapHeight)
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Color.primary.opacity(0.03))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .stroke(Color.primary.opacity(0.08), lineWidth: 1)
-        )
     }
 
     /// Rendered height of a dashboard node chip, for joining lines to its edges.
@@ -1273,16 +1255,7 @@ private struct ClusterNodeRow: View {
                     .monospacedDigit()
             }
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 7)
-        .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(Color.primary.opacity(0.02))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .stroke(Color.primary.opacity(0.06), lineWidth: 1)
-        )
+        .padding(.vertical, 9)
         .opacity(node.status == .disconnected ? 0.64 : 1.0)
     }
 }
@@ -1830,16 +1803,7 @@ struct FollowerActivityRow: View {
                     .foregroundStyle(.secondary)
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(Color.primary.opacity(0.02))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .stroke(Color.primary.opacity(0.06), lineWidth: 1)
-        )
+        .padding(.vertical, 9)
     }
 
     @ViewBuilder
@@ -2086,13 +2050,7 @@ struct PlaceholderPanelLine: View {
             Text(text)
                 .foregroundStyle(.secondary)
         }
-        .padding(.horizontal, 10)
         .padding(.vertical, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(.white.opacity(0.16), lineWidth: 1)
-        )
     }
 }

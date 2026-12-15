@@ -21,29 +21,30 @@ struct ServiceStatusSection: View {
     }
 
     var body: some View {
-        ConsoleSection(
-            title: "Services",
-            accessory: { Text(summary) },
-            content: {
-                Group {
-                    if fitsInOneRow {
-                        // Equal widths: every card is offered the same share
-                        // and never grows to fit its own text.
-                        HStack(alignment: .top, spacing: Self.spacing) {
-                            ForEach(services) { card(for: $0) }
-                        }
-                        .fixedSize(horizontal: false, vertical: true)
-                    } else {
-                        Grid(horizontalSpacing: Self.spacing, verticalSpacing: Self.spacing) {
-                            GridRow { ForEach(services.prefix(2)) { card(for: $0) } }
-                            GridRow { ForEach(services.dropFirst(2)) { card(for: $0) } }
-                        }
-                        .fixedSize(horizontal: false, vertical: true)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline) {
+                ConsoleSectionHeader(title: "Services")
+                Spacer()
+                Text(summary)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+
+            Group {
+                if fitsInOneRow {
+                    HStack(alignment: .top, spacing: Self.spacing) {
+                        ForEach(services) { card(for: $0) }
+                    }
+                } else {
+                    Grid(horizontalSpacing: Self.spacing, verticalSpacing: Self.spacing) {
+                        GridRow { ForEach(services.prefix(2)) { card(for: $0) } }
+                        GridRow { ForEach(services.dropFirst(2)) { card(for: $0) } }
                     }
                 }
-                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { availableWidth = $0 }
             }
-        )
+            .fixedSize(horizontal: false, vertical: true)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { availableWidth = $0 }
+        }
     }
 
     private func card(for service: ConsoleServiceStatus) -> some View {
@@ -67,14 +68,15 @@ struct ServiceStatusCard: View {
 
     var body: some View {
         Button(action: action) {
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 11) {
                 HStack(alignment: .top) {
-                    ConsoleIconTile(symbol: service.kind.symbol, brandAsset: service.kind.brandAsset, isActive: isActive, size: 42)
+                    ConsoleIconTile(symbol: service.kind.symbol, brandAsset: service.kind.brandAsset,
+                                    isActive: isActive, size: 30, showsBackground: false)
                     Spacer(minLength: 4)
                     Image(systemName: "chevron.right")
                         .font(.callout.weight(.semibold))
-                        .foregroundStyle(.tertiary)
-                        .opacity(isHovering ? 1 : 0.55)
+                        .foregroundStyle(.secondary)
+                        .opacity(isHovering ? 1 : 0.8)
                 }
 
                 VStack(alignment: .leading, spacing: 5) {
@@ -105,7 +107,7 @@ struct ServiceStatusCard: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background(
                 RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .fill(.background.opacity(isHovering ? 0.75 : 0.55))
+                    .fill(.primary.opacity(isHovering ? 0.075 : 0.04))
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 16, style: .continuous)

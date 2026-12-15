@@ -164,7 +164,7 @@ components:
     padding: 6px
 ---
 
-## Current native console baseline — 2026-10-05
+## Current native console baseline — 2026-12-15
 
 The console Overview is the user-approved visual baseline for new native UI.
 Its styling takes precedence over the older SwiftMesh density and token examples
@@ -174,11 +174,16 @@ spacing, quiet glass surfaces, rounded panels, and service cards.
 - Reuse `ConsolePageHeader`, `ConsoleSection`, `consoleSurface`, and
   `ConsoleFormStyle` for the main window rather than inventing page styles.
 - Match Overview’s 1120pt maximum content width and 32pt top / 40pt bottom insets.
-- Section titles are plain text, as on Overview’s panels: no glyph tile and no
-  subtitle. Inside a settings page every section’s content — status lists and
-  diagnostics included — sits in the inset row group (`ConsoleSettingRow`),
-  never directly on the panel. Explanations belong in a row’s one-line caption
-  or a short footer, not in summary cards.
+- Give each group one surface. In console settings, put the heading directly
+  above a single group of `ConsoleSettingRow` rows with inset dividers. Put
+  the footer below that group. Use a short caption for row-specific guidance.
+- On Overview, place Services and its summary above the four clickable cards.
+  Leave the service glyphs unboxed. Keep the host summary, Quick Actions and
+  System as individual panels. SwiftMesh keeps its topology nodes distinct
+  and uses plain rows for health, activity and diagnostics within each panel.
+- Preserve the custom sidebar, the View menu visibility command, keyboard
+  focus and system sidebar size. Respect Reduce Motion for navigation,
+  disclosures and setup. Give switches hidden labels that name the setting.
 - Give core services their own sidebar destination. Discord owns bot credentials,
   connection settings, server access, and connection diagnostics.
   General Settings retains app preferences. Overview service cards open the
