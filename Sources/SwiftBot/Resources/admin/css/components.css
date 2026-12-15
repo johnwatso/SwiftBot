@@ -1782,11 +1782,7 @@
       width: 34px;
       height: 34px;
       padding: 8px;
-      margin: 0;
       border-radius: 10px;
-      color: var(--dlg-text-2);
-      background: var(--dlg-icon-tile);
-      stroke-width: 1.9;
     }
     :is(#modalOverlay, #confirmOverlay) details.automation-editor-section > summary::after {
       content: "";
@@ -1818,14 +1814,14 @@
       font-weight: 500;
       color: var(--dlg-text-2);
     }
-    :is(#modalOverlay, #confirmOverlay) .ac-field-label { font-size: 13.5px; font-weight: 500; color: var(--dlg-text-2); }
+    :is(#modalOverlay, #confirmOverlay) .ac-field-label { display: block; margin-bottom: 8px; font-size: 13.5px; font-weight: 500; color: var(--dlg-text-2); }
     /* A note standing in for the picker sits directly under its label. */
     :is(#modalOverlay, #confirmOverlay) #acChannelPicker > .ac-note { margin-top: 0; }
     :is(#modalOverlay, #confirmOverlay) :is(.ub-help, .ac-toggle-desc) { font-size: 12.5px; line-height: 1.45; color: var(--dlg-text-3); }
     :is(#modalOverlay, #confirmOverlay) .ub-help { margin-top: 6px; }
     :is(#modalOverlay, #confirmOverlay) :is(.ub-help:first-child, :is(h2, h3, summary) + .ub-help) { margin-top: 0; }
     :is(#modalOverlay, #confirmOverlay) .ub-help strong { color: var(--dlg-text); font-weight: 600; }
-    :is(#modalOverlay, #confirmOverlay) .ac-divider { margin: 16px -18px; background: var(--dlg-divider); }
+    :is(#modalOverlay, #confirmOverlay) .ac-divider { height: 1px; margin: 16px -18px; background: var(--dlg-divider); }
     :is(#modalOverlay, #confirmOverlay) :is(.ac-note, .wiki-quickstart) {
       margin-top: 12px;
       padding: 10px 12px;
@@ -1845,6 +1841,9 @@
 
     /* Option rows (title + description) use a switch rather than a bare checkbox. */
     :is(#modalOverlay, #confirmOverlay) .ac-toggle {
+      display: flex;
+      cursor: pointer;
+      transition: background 120ms ease;
       align-items: flex-start;
       gap: 12px;
       margin: 0 -10px 2px;

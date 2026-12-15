@@ -1205,7 +1205,6 @@
        fallback for the "auto" case. */
     #appShell,
     #modalOverlay {
-      position: relative;
       /* Surface tokens */
       --cv-shell-bg: #0a0c14;
       --cv-glass-bg: rgba(15, 23, 42, 0.42);
@@ -1244,12 +1243,8 @@
 
     /* Shell-only paint — the overlay keeps its own scrim. */
     #appShell {
+      position: relative;
       background: var(--cv-shell-bg);
-    }
-
-    /* The overlay is fixed-position; `position: relative` above must not win. */
-    #modalOverlay {
-      position: fixed;
     }
 
     /* Light-theme overrides for the Canvas shell. Applied for explicit
@@ -1674,39 +1669,7 @@
       50% { transform: translateY(-3px); }
     }
 
-    /* Automation template picker (Browse Templates modal) */
-
-    /* Editor modal — wider than default */
-    .automation-editor-modal .modal {
-      width: min(760px, 92vw);
-    }
-    .automation-editor-section {
-      margin-top: 14px;
-      padding: 16px 18px;
-      border-radius: 12px;
-      background: var(--cv-surface-3);
-      border: 1px solid var(--cv-border);
-    }
-    .automation-editor-section:first-child { margin-top: 0; }
-    .automation-editor-section h3 {
-      font-size: 11px; font-weight: 700;
-      letter-spacing: 0.05em; text-transform: uppercase;
-      margin: 0 0 14px; padding-bottom: 10px;
-      display: flex; align-items: center; gap: 7px;
-      border-bottom: 1px solid var(--cv-border-soft);
-      color: var(--cv-text-muted);
-    }
-    .automation-editor-section h3 .lucide {
-      width: 13px; height: 13px;
-    }
-    .automation-editor-row {
-      display: flex; align-items: flex-start; gap: 12px; margin-bottom: 10px;
-    }
-    .automation-editor-row > label {
-      width: 116px; font-size: 12px; font-weight: 500;
-      color: var(--cv-text-muted);
-      padding-top: 7px; flex: none;
-    }
+    /* Flexible field and switch contents. Dialog geometry belongs to components.css. */
     .automation-editor-row > .field-input,
     .automation-editor-row > .field-select,
     .automation-editor-row > textarea,
@@ -1717,39 +1680,15 @@
       flex: 1; min-width: 0; position: relative;
     }
 
-    /* Announcer config editor — mirrors the native Announcer sheet's rows. */
-    .ac-toggle {
-      display: flex; align-items: flex-start; gap: 10px;
-      padding: 7px 9px; margin: 0 -9px 2px; border-radius: 8px;
-      cursor: pointer; transition: background 120ms ease;
-    }
-    .ac-toggle:hover { background: var(--cv-surface-2); }
     .ac-toggle > input { margin-top: 1px; flex: none; }
-    .ac-toggle-indented {
-      margin-left: 13px; padding-left: 16px;
-      border-left: 2px solid var(--cv-border);
-    }
+    .ac-toggle-indented { border-left: 2px solid var(--cv-border); }
     .ac-toggle-text { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
-    .ac-toggle-title {
-      font-size: 13px; font-weight: 500; line-height: 1.3;
-      color: var(--cv-text-strong);
-    }
-    .ac-toggle-desc {
-      font-size: 11.5px; line-height: 1.45; color: var(--cv-text-muted);
-    }
-    .ac-divider {
-      height: 1px; margin: 15px -18px 14px;
-      background: var(--cv-border-soft);
-    }
+    .ac-toggle-title { line-height: 1.3; }
     .ac-note {
       font-size: 11.5px; line-height: 1.5; color: var(--cv-text-muted);
       margin-top: 10px; padding: 9px 11px;
       background: var(--cv-surface-2);
       border-radius: 7px;
-    }
-    .ac-field-label {
-      display: block; font-size: 12px; font-weight: 500;
-      color: var(--cv-text-muted); margin-bottom: 8px;
     }
     /* Text-channel picker: chips for what's selected, combobox to add more. */
     .ac-chips {

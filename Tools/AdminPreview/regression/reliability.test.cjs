@@ -76,3 +76,31 @@ for (const engine of [undefined, webkit]) {
     assert.equal(writes, 1);
   });
 }
+
+for (const engine of [undefined, webkit]) {
+  const name = engine ? 'WebKit' : 'Chromium';
+  test('Dialog rows follow the same breakpoint in the gallery and production editors ' + name, async t => {
+    const { open } = await fixture(t, { engine });
+    for (const [url, trigger] of [['/components', '#openEditor'], ['/#announcer', '[data-config-edit]'], ['/#wikibridge', '[data-wiki-edit]']]) {
+      const p = await open(1440, 'dark');
+      await p.goto(url);
+      await p.locator(trigger).first().click();
+      const row = p.locator('#modalOverlay.active .automation-editor-row:visible').first();
+      for (const width of [1440, 641, 640, 390]) {
+        await p.setViewportSize({ width, height: 844 });
+        const geometry = await row.evaluate(el => {
+          const dialog = el.closest('.modal');
+          const rect = dialog.getBoundingClientRect();
+          const style = getComputedStyle(el);
+          return [getComputedStyle(dialog.parentElement).position, style.flexDirection, style.gap,
+            rect.left >= 0 && rect.right <= innerWidth && el.scrollWidth <= el.clientWidth + 1];
+        });
+        assert.deepEqual(geometry, ['fixed', width > 640 ? 'row' : 'column', width > 640 ? '16px' : '6px', true], url + ' ' + width);
+      }
+      await p.keyboard.press('Escape');
+      await p.waitForSelector('#modalOverlay.active', { state: 'hidden' });
+      assert.equal(p.writes.length, 0);
+      await p.close();
+    }
+  });
+}
