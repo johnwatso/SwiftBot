@@ -309,6 +309,7 @@ final class AdminWebCopyTests: XCTestCase {
             ("settings", "admin/js/views", "/js/views/settings.js"),
             ("overview", "admin/js/views", "/js/views/overview.js"),
             ("auth", "admin/js/views", "/js/views/auth.js"),
+            ("member", "admin/js/views", "/js/views/member.js"),
             ("welcome", "admin/js/views", "/js/views/welcome.js")
         ]
         let linkedScripts = html.matches(of: /<script\s+src="(\/js\/[^"]+\.js)"/).map { String($0.1) }

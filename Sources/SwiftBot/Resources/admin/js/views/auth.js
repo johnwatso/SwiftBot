@@ -187,8 +187,7 @@
       if (!expired) rememberSignedInUser(null, { signedOut: true });
       csrfToken = null;
       currentUser = null;
-      mediaAccessToken = null;
-      mediaAccessTokenExpiresAt = 0;
+      clearMediaAccess();
       dismissRouteDialogs();
       closeHomePalette();
       resetMemberHome();

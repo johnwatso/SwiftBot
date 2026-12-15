@@ -589,6 +589,7 @@
   <script src="/js/views/settings.js"></script>
   <script src="/js/views/overview.js"></script>
   <script src="/js/views/auth.js"></script>
+  <script src="/js/views/member.js"></script>
   <script src="/js/views/welcome.js"></script>
   <script src="/js/views/gametracker.js"></script>
   <script src="/js/views/recordings.js"></script>
@@ -878,8 +879,6 @@
       if (currentView === 'userprefs') renderUserPrefsView();
     });
 
-    // Called once when a dialog closes without its own save path clearing it,
-    // so editors that change state as you go can undo on Cancel.
     // Shared dialogs (showModal, hideModal, confirmDialog) are provided by /js/components/dialogs.js.
     // A toast at the bottom of the window. Errors stay longer than other
     // messages; clicking dismisses it.
@@ -893,151 +892,6 @@
       node.setAttribute('role', kind === 'error' ? 'alert' : 'status');
       node.onclick = () => setMessage('', '');
       if (text) messageTimer = setTimeout(() => { node.textContent = ''; }, kind === 'error' ? 10000 : 5000);
-    }
-
-    // ---- Member home ----
-    // A launcher of apps (Replay, Clips); each opens its own view. Everything
-    // comes from /api/member/*, which the server scopes to this person.
-    const memberState = { view: 'home', guildID: null, period: null, data: null, clips: null, clipGame: '', clipPage: 1, clipCount: null, clipLayout: 'games' };
-    const MEMBER_APPS = [
-      { id: 'replay', title: 'Replay', icon: 'rotate-ccw', gradient: 'rewind' },
-      { id: 'clips', title: 'Clips', icon: 'clapperboard', gradient: 'recordings' }
-    ];
-
-    try { memberState.clipLayout = localStorage.getItem('swiftbot.member.clipLayout') === 'recent' ? 'recent' : 'games'; } catch {}
-
-    async function showMemberHome() {
-      showSurface('member');
-      const name = currentUser.globalName || currentUser.username || 'there';
-      document.getElementById('memberName').textContent = name;
-      document.getElementById('memberAvatar').src = document.getElementById('sidebarAvatar')?.getAttribute('src') || '';
-      document.getElementById('memberBotName').textContent = getCachedBotName?.() || authOptions.botName || 'SwiftBot';
-      document.title = `${name} · ${getCachedBotName?.() || 'SwiftBot'}`;
-      openMemberView('home');
-    }
-
-    function openMemberView(view) {
-      memberState.view = view;
-      document.getElementById('memberBack')?.classList.toggle('hidden', view === 'home');
-      document.getElementById('memberHome').scrollTop = 0;
-      if (view === 'replay') return loadMemberReplay();
-      if (view === 'clips') return loadMemberClips();
-      renderMemberLauncher();
-    }
-
-    function renderMemberLauncher() {
-      const content = document.getElementById('memberContent');
-      const first = (currentUser.globalName || currentUser.username || '').split(' ')[0];
-      const sub = {
-        replay: memberState.data?.replay ? `${memberState.data.replay.periodTitle}${memberState.data.replay.periodTitle.length === 4 && memberState.data.replay.periodTitle === String(new Date().getFullYear()) ? ' so far' : ''}` : 'Your year on the server',
-        clips: memberState.clipCount == null ? 'Clips you’re in' : memberState.clipCount ? `${memberState.clipCount} ${memberState.clipCount === 1 ? 'clip' : 'clips'} you’re in` : 'No clips yet'
-      };
-      content.innerHTML = `
-        <section class="member-hero">
-          <div>
-            <h1>Hi ${escapeHTML(first || 'there')} 👋</h1>
-            <p>What would you like to look at?</p>
-          </div>
-        </section>
-        <div class="member-apps">
-          ${MEMBER_APPS.map(app => `
-            <button class="member-app" type="button" data-member-app="${app.id}">
-              <span class="member-app-icon" style="${homeGradientStyle(app.gradient)}"><i class="lucide" data-lucide="${app.icon}"></i></span>
-              <span class="member-app-title">${app.title}</span>
-              <span class="member-app-sub">${escapeHTML(sub[app.id])}</span>
-            </button>`).join('')}
-        </div>`;
-      content.querySelectorAll('[data-member-app]').forEach(b => b.addEventListener('click', () => openMemberView(b.dataset.memberApp)));
-      refreshIcons();
-      // Fill in the tiles' subtitles in the background.
-      if (memberState.clipCount == null) {
-        fetch('/api/member/clips?pageSize=1').then(r => r.ok ? r.json() : null).then(d => {
-          if (!d) return;
-          memberState.clipCount = d.totalItems;
-          if (memberState.view === 'home') renderMemberLauncher();
-        }).catch(() => {});
-      }
-      if (!memberState.data) {
-        fetch('/api/member/replay').then(r => r.ok ? r.json() : null).then(d => {
-          if (!d) return;
-          memberState.data = d;
-          memberState.guildID = d.guildID;
-          memberState.period = d.periodKey;
-          if (memberState.view === 'home') renderMemberLauncher();
-        }).catch(() => {});
-      }
-    }
-
-    async function loadMemberReplay() {
-      const content = document.getElementById('memberContent');
-      if (!memberState.data) content.innerHTML = '<div class="placeholder">Loading your Replay…</div>';
-      const params = new URLSearchParams();
-      if (memberState.guildID) params.set('guild', memberState.guildID);
-      if (memberState.period) params.set('period', memberState.period);
-      try {
-        const response = await fetch(`/api/member/replay?${params}`);
-        if (!response.ok) throw new Error();
-        memberState.data = await response.json();
-        memberState.guildID = memberState.data.guildID;
-        memberState.period = memberState.data.periodKey;
-      } catch {
-        content.innerHTML = '<div class="placeholder">Couldn’t load your Replay. Try again in a moment.</div>';
-        return;
-      }
-      if (memberState.view === 'replay') renderMemberReplay();
-    }
-
-    function renderMemberReplay() {
-      const d = memberState.data;
-      const content = document.getElementById('memberContent');
-      const years = d.periods.filter(p => p.length === 4);
-      const periodSelect = d.periods.length ? `
-        <select id="memberPeriod" class="field-select" aria-label="Period">
-          ${years.map(y => `
-            <option value="${y}" ${d.periodKey === y ? 'selected' : ''}>${y} · whole year</option>
-            ${d.periods.filter(m => m.length > 4 && m.startsWith(y)).map(m => `<option value="${m}" ${d.periodKey === m ? 'selected' : ''}>${escapeHTML(rwPeriodLabel(m))}</option>`).join('')}`).join('')}
-        </select>` : '';
-      const guildSelect = d.guilds.length > 1 ? `
-        <select id="memberGuild" class="field-select" aria-label="Server">
-          ${d.guilds.map(g => `<option value="${escapeHTML(g.id)}" ${g.id === d.guildID ? 'selected' : ''}>${escapeHTML(g.name)}</option>`).join('')}
-        </select>` : '';
-
-      let body;
-      if (!d.rewindEnabled) {
-        body = '<div class="ub-empty glass"><div class="ub-empty-title">Replay isn’t switched on yet</div><div class="ub-empty-sub">Once the server’s admins turn on Rewind, your Replay shows up here.</div></div>';
-      } else if (!d.replay) {
-        body = '<div class="ub-empty glass"><div class="ub-empty-title">Nothing to show yet</div><div class="ub-empty-sub">SwiftBot starts counting from when Rewind was switched on. Check back after you’ve chatted or hung out in voice.</div></div>';
-      } else if (!d.replay.messages && !d.replay.voiceSeconds) {
-        body = `<div class="ub-empty glass"><div class="ub-empty-title">Quiet ${d.replay.periodTitle.length === 4 ? 'year' : 'month'}</div><div class="ub-empty-sub">SwiftBot didn’t see you chat or join voice in ${escapeHTML(d.replay.periodTitle)}. Try another period.</div></div>`;
-      } else {
-        body = `<section class="glass member-card">${personalReplayHTML(d.replay)}</section>`;
-      }
-
-      content.innerHTML = `
-        <section class="member-hero">
-          <div>
-            <div class="member-kicker">${escapeHTML(d.guilds.find(g => g.id === d.guildID)?.name || '')}</div>
-            <h1>Your Replay</h1>
-            <p>What you said, where you hung out, and how you stacked up.</p>
-          </div>
-          <div class="member-controls">
-            ${guildSelect}${periodSelect}
-            ${d.replay && (d.replay.messages || d.replay.voiceSeconds) ? '<button id="memberPlay" class="primary-action" type="button"><i class="lucide" data-lucide="play"></i> Play my Replay</button>' : ''}
-          </div>
-        </section>
-        ${body}
-      `;
-      content.querySelector('#memberPeriod')?.addEventListener('change', e => { memberState.period = e.target.value; loadMemberReplay(); });
-      content.querySelector('#memberGuild')?.addEventListener('change', e => { memberState.guildID = e.target.value; memberState.period = null; loadMemberReplay(); });
-      content.querySelector('#memberPlay')?.addEventListener('click', () => openPersonalStory(d.replay));
-      refreshIcons();
-    }
-
-    document.getElementById('memberBack')?.addEventListener('click', () => openMemberView('home'));
-
-    function resetMemberHome() {
-      Object.assign(memberState, { view: 'home', data: null, clips: null, clipCount: null, guildID: null, period: null, clipGame: '', clipPage: 1 });
-      document.getElementById('memberContent').replaceChildren();
     }
 
     // The one "time ago" format used across the WebUI. Empty for missing or
@@ -1129,10 +983,6 @@
       const date = new Date(value);
       if (Number.isNaN(date.getTime())) return 'Never';
       return date.toLocaleString();
-    }
-
-    function clamp(value, min, max) {
-      return Math.max(min, Math.min(max, value));
     }
 
     function asRoleNames(serverID, roleIDs) {
@@ -1399,7 +1249,7 @@
       }
     }
 
-    // ---- Home: Overview greeting, colored sidebar icons, ⌘K palette ----
+    // ---- Sidebar and command palette ----
     // Palette entries are built from the sidebar's nav links, so they can
     // never disagree with the sidebar about which sections exist.
     function homeNavEntries() {
@@ -1550,7 +1400,7 @@
       }
       if (me.role === 'member') {
         loadAuthOptions().catch(() => {});
-        await showMemberHome();
+        showMemberHome();
         return;
       }
       

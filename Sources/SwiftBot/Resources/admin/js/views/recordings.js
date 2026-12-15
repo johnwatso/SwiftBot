@@ -16,6 +16,12 @@
     let mediaAccessTokenExpiresAt = 0;
     let mediaAccessTokenPromise = null;
 
+    function clearMediaAccess() {
+      mediaAccessToken = null;
+      mediaAccessTokenExpiresAt = 0;
+      mediaAccessTokenPromise = null;
+    }
+
     async function ensureMediaAccessToken() {
       const now = Date.now();
       // Refresh 30s before actual expiry to avoid races on long URLs.
@@ -23,21 +29,22 @@
         return mediaAccessToken;
       }
       if (mediaAccessTokenPromise) return mediaAccessTokenPromise;
-      mediaAccessTokenPromise = (async () => {
+      const pending = (async () => {
         try {
           const res = await fetch('/api/media/access-token', { credentials: 'include' });
           if (!res.ok) return null;
           const data = await res.json();
+          if (pending !== mediaAccessTokenPromise) return null;
           mediaAccessToken = data.token || null;
           mediaAccessTokenExpiresAt = data.expiresAt ? new Date(data.expiresAt).getTime() : 0;
           return mediaAccessToken;
         } catch (_) {
           return null;
-        } finally {
-          mediaAccessTokenPromise = null;
         }
       })();
-      return mediaAccessTokenPromise;
+      mediaAccessTokenPromise = pending;
+      try { return await pending; }
+      finally { if (mediaAccessTokenPromise === pending) mediaAccessTokenPromise = null; }
     }
 
     function mediaAccessQuery() {
@@ -474,23 +481,28 @@
       flushActiveMediaPlayback(document.querySelector('#mediaPanels video'), 'progress');
     });
 
-    async function loadMemberClips({ append = false } = {}) {
-      const content = document.getElementById('memberContent');
-      if (!append && !memberState.clips) content.innerHTML = '<div class="placeholder">Finding your clips…</div>';
-      const params = new URLSearchParams({ page: String(memberState.clipPage), pageSize: '24' });
-      if (memberState.clipGame) params.set('game', memberState.clipGame);
-      try {
-        const response = await fetch(`/api/member/clips?${params}`);
-        if (!response.ok) throw new Error();
-        const data = await response.json();
-        if (append && memberState.clips) data.items = [...memberState.clips.items, ...data.items];
+    function loadMemberClips({ append = false, game = memberState.clipGame } = {}) {
+      const previous = memberState.clips;
+      const page = append ? previous.page + 1 : 1;
+      const params = new URLSearchParams({ page: String(page), pageSize: '24' });
+      if (game) params.set('game', game);
+      const more = document.getElementById('memberMoreClips');
+      if (more) more.disabled = true;
+      return readMemberPage('your clips', () => SwiftBotAPI.getJSON(`/api/member/clips?${params}`), data => {
+        if (append) data.items = [...previous.items, ...data.items];
         memberState.clips = data;
-        if (!memberState.clipGame) memberState.clipCount = data.totalItems;
-      } catch {
-        content.innerHTML = '<div class="placeholder">Couldn’t load your clips. Try again in a moment.</div>';
-        return;
-      }
-      if (memberState.view === 'clips') renderMemberClips();
+        memberState.clipGame = game;
+        if (!game) memberState.clipCount = data.totalItems;
+        renderMemberClips();
+        if (append) memberContent.querySelector(`[data-clip-index="${previous.items.length}"]`)?.focus();
+      }, () => loadMemberClips({ append, game })).finally(() => {
+        if (more?.isConnected) more.disabled = false;
+      });
+    }
+
+    function openMemberGame(game) {
+      document.getElementById('memberHome').scrollTop = 0;
+      return loadMemberClips({ game });
     }
 
     // A game's page header, shared by admin Recordings and member Clips: the
@@ -1002,27 +1014,20 @@
           ${showingWall && summaries.length ? '<div class="media-footer"><span class="media-subtle">Artwork from Steam and Twitch</span></div>' : ''}
         </div>
       `;
-      const openGame = (name) => {
-        memberState.clipGame = name;
-        memberState.clipPage = 1;
-        memberState.clips = null;
-        document.getElementById('memberHome').scrollTop = 0;
-        loadMemberClips();
-      };
-      content.querySelectorAll('[data-clip-game]').forEach(b => b.addEventListener('click', () => openGame(b.dataset.clipGame)));
-      content.querySelector('#memberAllGames')?.addEventListener('click', () => openGame(''));
+      content.querySelectorAll('[data-clip-game]').forEach(b => b.addEventListener('click', () => openMemberGame(b.dataset.clipGame)));
+      content.querySelector('#memberAllGames')?.addEventListener('click', () => openMemberGame(''));
       bindChoiceKeys(content.querySelector('.media-layout-toggle'));
       content.querySelectorAll('[data-clip-layout]').forEach(b => b.addEventListener('click', async () => {
         if (b.dataset.clipLayout === memberState.clipLayout) return;
         memberState.clipLayout = b.dataset.clipLayout;
         try { localStorage.setItem('swiftbot.member.clipLayout', memberState.clipLayout); } catch {}
-        if (memberState.clipGame) await openGame(''); else renderMemberClips();
+        if (memberState.clipGame) await openMemberGame(''); else renderMemberClips();
         content.querySelector('[data-clip-layout].active')?.focus({ preventScroll: true });
       }));
       content.querySelectorAll('[data-clip-index]').forEach(b => b.addEventListener('click', () => openMemberClip(d.items[Number(b.dataset.clipIndex)])));
       content.querySelectorAll('[data-latest-index]').forEach(b => b.addEventListener('click', () => openMemberClip(d.items[Number(b.dataset.latestIndex)])));
       bindGameHero(content.querySelector('.game-hero'), () => d.items[0] && openMemberClip(d.items[0]));
-      content.querySelector('#memberMoreClips')?.addEventListener('click', () => { memberState.clipPage += 1; loadMemberClips({ append: true }); });
+      content.querySelector('#memberMoreClips')?.addEventListener('click', () => loadMemberClips({ append: true }));
       refreshIcons();
     }
 
@@ -1126,10 +1131,7 @@
       bindClipDetails(document.querySelector('#modalBody .clip-details'), video, item, (game) => {
         hideModal();
         memberState.clipLayout = 'games';
-        memberState.clipGame = game;
-        memberState.clipPage = 1;
-        memberState.clips = null;
-        loadMemberClips();
+        openMemberGame(game);
       });
       modalDismissHandler = () => {
         releaseVideos(document.getElementById('modalBody'));

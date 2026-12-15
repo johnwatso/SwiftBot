@@ -130,4 +130,127 @@ for (const engine of [undefined, webkit]) {
     assert.deepEqual(p.writes.map(r => new URL(r.url()).pathname), ['/auth/passkeys/remove', '/auth/passkeys/remove']);
     assert.deepEqual(p.writes[0].postDataJSON(), { id: 'fixture' });
   });
+
+  test('Member tile labels preserve focus and share pending Replay, and Back ignores a late failure ' + name, async t => {
+    const { open } = await fixture(t, { engine });
+    const p = await open(390);
+    let release, calls = 0;
+    const delayed = new Promise(resolve => { release = resolve; });
+    await p.route('**/api/member/replay*', async r => {
+      calls++;
+      await delayed;
+      await r.fallback();
+    });
+    await p.goto('/auth/discord/login?as=member');
+    const tile = '[data-member-app=replay]';
+    await p.focus(tile);
+    await p.waitForFunction(() => document.querySelector('[data-member-app=clips] .member-app-sub').textContent !== 'Clips you’re in');
+    assert.ok(await p.isVisible(tile + ':focus'));
+    await p.keyboard.press('Enter');
+    await p.waitForSelector('#memberContent[aria-busy=true]');
+    release();
+    await p.waitForSelector('#memberPeriod');
+    assert.equal(calls, 1);
+    let finish;
+    const held = new Promise(resolve => { finish = resolve; });
+    await p.route('**/api/member/replay?*', async r => {
+      await held;
+      await r.fulfill({ status: 503, json: {} });
+    }, { times: 1 });
+    const response = p.waitForResponse('**/api/member/replay?*');
+    await p.selectOption('#memberGuild', '1002');
+    await p.click('#memberBack');
+    finish();
+    await (await response).finished();
+    await p.waitForLoadState('networkidle');
+    assert.ok(await p.isVisible(tile + ':focus'));
+    assert.equal(await p.locator('#memberContentReadNotice').count(), 0);
+    assert.equal(p.writes.length, 0);
+  });
+
+  test('Member Replay retains the displayed server on failure and retries that selection ' + name, async t => {
+    const { open } = await fixture(t, { engine });
+    const p = await open(390);
+    await p.goto('/auth/discord/login?as=member');
+    await p.click('[data-member-app=replay]');
+    await p.waitForSelector('#memberGuild');
+    await p.route('**/api/member/replay?guild=1002', r => r.fulfill({ status: 503, json: {} }), { times: 1 });
+    await p.selectOption('#memberGuild', '1002');
+    await p.waitForSelector('#memberContentReadNotice button:focus');
+    assert.equal(await p.inputValue('#memberGuild'), '1001');
+    assert.equal(await p.textContent('.member-kicker'), 'Swift Lounge');
+    await p.click('#memberContentReadNotice button');
+    await p.waitForSelector('.member-kicker:has-text("Dev Bunker")');
+    assert.equal(await p.inputValue('#memberGuild'), '1002');
+    assert.equal(await p.locator('#memberContentReadNotice').count(), 0);
+    assert.equal(p.writes.length, 0);
+  });
+
+  test('Member Clips keep page one on refusal, retry page two once and restore the tile on Back ' + name, async t => {
+    const { open } = await fixture(t, { engine });
+    const p = await open(390);
+    const pages = [];
+    let items;
+    await p.route('**/api/member/clips?*', async r => {
+      const page = Number(new URL(r.request().url()).searchParams.get('page'));
+      if (!page) return r.fallback();
+      pages.push(page);
+      if (pages.length === 2) return r.fulfill({ status: 503, json: {} });
+      if (!items) items = (await (await r.fetch()).json()).items;
+      await r.fulfill({ json: { items: [items[page - 1]], page, totalItems: 2, totalPages: 2, gameSummaries: [] } });
+    });
+    await p.goto('/auth/discord/login?as=member');
+    await p.click('[data-member-app=clips]');
+    await p.click('[data-clip-layout=recent]');
+    await p.click('#memberMoreClips');
+    await p.waitForSelector('#memberContentReadNotice button');
+    assert.equal(await p.locator('[data-clip-index]').count(), 1);
+    await p.click('#memberContentReadNotice button');
+    await p.waitForSelector('[data-clip-index="1"]');
+    assert.equal(await p.locator('[data-clip-index]').count(), 2);
+    assert.deepEqual(pages, [1, 2, 2]);
+    await p.click('#memberBack');
+    await p.waitForSelector('[data-member-app=clips]:focus');
+    assert.equal(p.writes.length, 0);
+  });
+
+  test('Member session expiry clears the portal and leaves no admin polling ' + name, async t => {
+    const { open } = await fixture(t, { engine });
+    const p = await open(390);
+    const reads = [];
+    p.on('request', r => reads.push(new URL(r.url()).pathname));
+    await p.goto('/auth/discord/login?as=member');
+    await p.click('[data-member-app=replay]');
+    await p.waitForSelector('#memberGuild');
+    await p.route('**/api/member/replay?*', r => r.fulfill({ status: 401, json: { error: 'unauthorized' } }));
+    await p.selectOption('#memberGuild', '1002');
+    await p.waitForSelector('#authNotice:has-text("Your session ended")');
+    await p.evaluate(() => window.dispatchEvent(new Event('online')));
+    assert.equal(await p.locator('#memberContent > *, #memberContentReadNotice').count(), 0);
+    assert.equal(await p.evaluate(() => SwiftBotLifecycle.getActiveView()), null);
+    assert.equal(reads.includes('/api/overview'), false);
+    assert.equal(p.writes.length, 0);
+  });
+
+  test('A late fixture media response cannot restore access after member logout ' + name, async t => {
+    const { open } = await fixture(t, { engine });
+    const p = await open();
+    await p.goto('/auth/discord/login?as=member');
+    await p.waitForSelector('[data-member-app=clips]');
+    let release;
+    const held = new Promise(resolve => { release = resolve; });
+    await p.route('**/api/media/access-token', async route => {
+      await held;
+      await route.fulfill({ json: { token: 'fixture-only', expiresAt: '2030-01-01T00:00:00Z' } });
+    });
+    const started = p.waitForRequest('**/api/media/access-token');
+    const settled = p.evaluate(async () => (await ensureMediaAccessToken()) === null);
+    await started;
+    await p.click('#memberLogout');
+    await p.waitForSelector('#authScreen:visible');
+    release();
+    assert.ok(await settled);
+    assert.ok(await p.evaluate(() => mediaAccessQuery() === ''));
+    assert.deepEqual(p.writes.map(r => new URL(r.url()).pathname), ['/auth/logout']);
+  });
 }

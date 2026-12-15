@@ -353,7 +353,11 @@ test('Feature controllers have one owner and retired views cannot return to the 
     'automations-hub.js': ['loadAutomations', 'renderAutomationRules', 'openAutomationEditor', 'runAutomationSimulation'],
     'commands.js': ['loadCommandsCatalog', 'renderCommandsView', 'openMusicLinkWatchEditor'],
     'settings.js': ['renderSettingsView', 'loadAccess', 'openAccessEditor', 'openPersonalityEditor'],
-    'sweep.js': ['loadSweep', 'renderSweepView']
+    'sweep.js': ['loadSweep', 'renderSweepView'],
+    'overview.js': ['loadOverview', 'renderOverviewActivity', 'renderOverviewHealth', 'renderOverviewWeekly'],
+    'auth.js': ['showSurface', 'showAuthScreen', 'loginLocal', 'logout', 'loadPasskeyPreferences'],
+    'member.js': ['showMemberHome', 'renderMemberLauncher', 'loadMemberReplay', 'readMemberPage'],
+    'recordings.js': ['loadMemberClips', 'renderMemberClips', 'openMemberClip']
   };
   for (const [owner, functions] of Object.entries(owners)) {
     for (const name of functions) {
@@ -369,7 +373,7 @@ test('Feature controllers have one owner and retired views cannot return to the 
   const shipped = [html, ...sources.values()].join('\n');
   assert.doesNotMatch(shipped, /\.currentTarget\.disabled\s*=\s*false\b/,
     'Capture the button before awaiting a request or pass it directly to commitEditor');
-  assert.doesNotMatch(shipped, /\b(?:sectionView|diagnosticsView|renderSectionView|renderDiagnosticsView|overviewHiddenPlumbing|overviewEditToggle|prefsMotion)\b/);
+  assert.doesNotMatch(shipped, /\b(?:sectionView|diagnosticsView|renderSectionView|renderDiagnosticsView|overviewHiddenPlumbing|overviewEditToggle|opsRow|weeklyInsights|makeAuthSymbol|prefsMotion)\b/);
   assert.doesNotMatch(shipped, /swiftbot\.webui\.overview\.layout\.|['"]\/api\/settings['"]/);
 });
 

@@ -161,6 +161,7 @@ function readNotice(host, name, { retry, stale = false } = {}) {
     notice.append(button);
   }
   host.before(notice);
+  return notice;
 }
 
 // Run a view's GET with a local loading notice, a persistent failure with
