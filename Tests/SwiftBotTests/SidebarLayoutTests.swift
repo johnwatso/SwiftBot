@@ -36,6 +36,30 @@ final class SidebarLayoutTests: XCTestCase {
     }
 
     @MainActor
+    func testIntegrationsBundleTheirIcons() async {
+        let providers = await ExpressionProviderHub.shared.statuses()
+        let assets = CompanionApp.allCases.map(\.icon)
+            + GameProviderCatalog.descriptors.values.compactMap(\.logoAsset)
+            + providers.map(\.info.logo)
+        for asset in assets {
+            XCTAssertNotNil(Bundle.main.image(forResource: asset), "Missing integration artwork: \(asset)")
+        }
+    }
+
+    func testIntegrationsDistinguishDisabledFromMissingOrUntested() {
+        typealias Status = IntegrationConnectionStatus
+        XCTAssertEqual(Status.companionApp(isPaired: false, isEnabled: false), .notConfigured)
+        XCTAssertEqual(Status.companionApp(isPaired: true, isEnabled: false), .disabled)
+        XCTAssertEqual(Status.companionApp(isPaired: true, isEnabled: true), .connected)
+        XCTAssertEqual(Status.expressionProvider(configured: false, enabled: false, connected: nil), .notConfigured)
+        XCTAssertEqual(Status.expressionProvider(configured: false, enabled: true, connected: nil), .setupRequired)
+        XCTAssertEqual(Status.expressionProvider(configured: true, enabled: false, connected: true), .disabled)
+        XCTAssertEqual(Status.expressionProvider(configured: true, enabled: true, connected: nil), .enabled)
+        XCTAssertEqual(Status.expressionProvider(configured: true, enabled: true, connected: false), .connectionFailed)
+        XCTAssertEqual(Status.expressionProvider(configured: true, enabled: true, connected: true), .connected)
+    }
+
+    @MainActor
     func testCustomRowsFollowSidebarSizeAndFitTheColumn() {
         struct SampleRow: View {
             @Namespace var selection

@@ -10,7 +10,10 @@ import SwiftUI
 enum IntegrationConnectionStatus: Hashable, Sendable {
     /// No credentials have ever been supplied.
     case notConfigured
-    /// Configurable, but currently not linked or switched off.
+    case disabled
+    /// Enabled, with no successful or failed check yet.
+    case enabled
+    /// Configured but temporarily disconnected.
     case notConnected
     /// Credentials exist, but the connection is still missing something.
     case setupRequired
@@ -21,6 +24,8 @@ enum IntegrationConnectionStatus: Hashable, Sendable {
     var label: String {
         switch self {
         case .notConfigured: return "Not Configured"
+        case .disabled: return "Off"
+        case .enabled: return "Enabled"
         case .notConnected: return "Not Connected"
         case .setupRequired: return "Setup Required"
         case .connected: return "Connected"
@@ -30,6 +35,8 @@ enum IntegrationConnectionStatus: Hashable, Sendable {
 
     var symbolName: String {
         switch self {
+        case .disabled: return "minus.circle"
+        case .enabled: return "circle"
         case .notConfigured, .notConnected: return "circle.dashed"
         case .setupRequired: return "exclamationmark.circle"
         case .connected: return "checkmark.circle.fill"
@@ -39,7 +46,7 @@ enum IntegrationConnectionStatus: Hashable, Sendable {
 
     var tint: Color {
         switch self {
-        case .notConfigured, .notConnected: return .secondary
+        case .notConfigured, .notConnected, .disabled, .enabled: return .secondary
         case .setupRequired: return .orange
         case .connected: return .green
         case .connectionFailed: return .red
@@ -51,7 +58,7 @@ enum IntegrationConnectionStatus: Hashable, Sendable {
     var needsAttention: Bool {
         switch self {
         case .setupRequired, .connectionFailed: return true
-        case .notConfigured, .notConnected, .connected: return false
+        case .notConfigured, .notConnected, .connected, .disabled, .enabled: return false
         }
     }
 }
@@ -79,6 +86,14 @@ extension IntegrationConnectionStatus {
 
     /// Status for a companion app that pairs rather than authenticates.
     static func companionApp(isPaired: Bool, isEnabled: Bool) -> IntegrationConnectionStatus {
-        isPaired && isEnabled ? .connected : .notConnected
+        guard isPaired else { return .notConfigured }
+        return isEnabled ? .connected : .disabled
+    }
+
+    static func expressionProvider(configured: Bool, enabled: Bool, connected: Bool?) -> IntegrationConnectionStatus {
+        guard configured else { return enabled ? .setupRequired : .notConfigured }
+        guard enabled else { return .disabled }
+        guard let connected else { return .enabled }
+        return connected ? .connected : .connectionFailed
     }
 }

@@ -103,6 +103,7 @@ struct GameProviderDescriptor: Hashable, Sendable {
     /// SF Symbol used wherever this provider is listed. Descriptor-supplied so
     /// Integrations never switches on a provider id to pick an icon.
     var symbolName: String = "point.3.connected.trianglepath.dotted"
+    var logoAsset: String?
     /// The provider's documented rank endpoint, used when the operator hasn't
     /// set one. Empty for providers without a published contract.
     var defaultRankEndpointTemplate: String = ""
@@ -163,6 +164,7 @@ enum GameProviderCatalog {
             clubGame: .theFinals,
             badgeGame: .theFinals,
             symbolName: "scope",
+            logoAsset: "FinalsIDLogo",
             // https://api.finals.id/v1/openapi.json — the profile card carries
             // the current-season standing under `ranked`.
             defaultRankEndpointTemplate: "/v1/profiles/{playerID}",

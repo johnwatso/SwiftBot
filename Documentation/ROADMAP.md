@@ -9,6 +9,10 @@
 
 ## Recent Engineering Log
 
+### 2026-12-16 — Native Integrations
+
+- Working tree on base `a5c90cbd` uses [shared rows and configuration sheets](DESIGN.md#native-integrations) with appearance-aware companion icons. All 1,084 Debug tests passed, including artwork packaging and status coverage.
+
 ### 2026-12-15 — Native macOS console
 
 - Working tree on base `e4843235` removes nested panels, keeps the custom sidebar with system sizing and View menu commands, and improves search, switch labels and Reduce Motion support. See the [native design guide](DESIGN.md#current-native-console-baseline--2026-12-15). All 1,082 Debug tests passed.

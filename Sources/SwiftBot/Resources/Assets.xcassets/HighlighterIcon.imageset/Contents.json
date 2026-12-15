@@ -1,0 +1,15 @@
+{
+  "images" : [
+    { "filename" : "Highlighter-Default.png", "idiom" : "mac", "scale" : "1x" },
+    { "filename" : "Highlighter-Default@2x.png", "idiom" : "mac", "scale" : "2x" },
+    {
+      "appearances" : [{ "appearance" : "luminosity", "value" : "dark" }],
+      "filename" : "Highlighter-Dark.png", "idiom" : "mac", "scale" : "1x"
+    },
+    {
+      "appearances" : [{ "appearance" : "luminosity", "value" : "dark" }],
+      "filename" : "Highlighter-Dark@2x.png", "idiom" : "mac", "scale" : "2x"
+    }
+  ],
+  "info" : { "author" : "xcode", "version" : 1 }
+}

@@ -35,91 +35,53 @@ struct GameProviderConfigurationSheet: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            header
-
-            Divider()
-
-            Form {
-                Section {
-                    LabeledContent(descriptor.auth.credentialLabel) {
-                        credentialField
-                    }
-                } footer: {
-                    Text("Credentials are stored in the macOS Keychain, never in SwiftBot's settings file.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+        IntegrationSheet(
+            title: descriptor.id.displayName,
+            subtitle: descriptor.capabilitySummary,
+            icon: IntegrationIcon(provider: descriptor),
+            height: isShowingAdvanced ? 490 : 350
+        ) {
+            Section {
+                LabeledContent(descriptor.auth.credentialLabel) {
+                    credentialField
                 }
+            } footer: {
+                Text("SwiftBot stores credentials in the macOS Keychain.")
+            }
 
-                Section {
-                    DisclosureGroup("Advanced API Contract", isExpanded: $isShowingAdvanced) {
-                        advancedFields
-                            .padding(.top, 6)
-                    }
-                }
-
-                if let validationMessage {
-                    Section {
-                        Label(validationMessage, systemImage: "exclamationmark.triangle.fill")
-                            .font(.caption)
-                            .foregroundStyle(.orange)
-                    }
+            Section {
+                DisclosureGroup("Advanced API Settings", isExpanded: $isShowingAdvanced) {
+                    advancedFields.padding(.top, 6)
                 }
             }
-            .formStyle(.grouped)
-            .padding(.horizontal, 8)
-
-            Divider()
-
-            HStack {
-                Button("Cancel", action: onCancel)
-                    .keyboardShortcut(.cancelAction)
-                Spacer()
-                Button("Connect", action: connect)
-                    .buttonStyle(.borderedProminent)
-                    .keyboardShortcut(.defaultAction)
-            }
-            .padding(16)
-        }
-        .frame(width: 540, height: 420)
-    }
-
-    // MARK: - Header
-
-    private var header: some View {
-        HStack(alignment: .top, spacing: 12) {
-            IntegrationSymbolIcon(systemName: descriptor.symbolName)
-                .frame(width: 34, height: 34)
-
-            VStack(alignment: .leading, spacing: 3) {
-                Text("Configure \(descriptor.id.displayName)")
-                    .font(.title3.weight(.semibold))
-                Text(descriptor.tagline)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Text(descriptor.capabilitySummary)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+        } actions: {
+            if let validationMessage {
+                Label(validationMessage, systemImage: "exclamationmark.triangle.fill")
+                    .font(.callout)
+                    .foregroundStyle(.orange)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 2)
             }
-
-            Spacer(minLength: 0)
+            Button("Cancel", role: .cancel, action: onCancel)
+                .keyboardShortcut(.cancelAction)
+            Button("Connect", action: connect)
+                .keyboardShortcut(.defaultAction)
         }
-        .padding(20)
+        .onChange(of: draft) { validationMessage = nil }
     }
 
     // MARK: - Fields
 
     private var credentialField: some View {
         HStack(spacing: 8) {
+            let prompt = Text("Provided by \(descriptor.id.displayName)")
             Group {
                 if isTokenRevealed {
-                    TextField("Provided by \(descriptor.id.displayName)", text: $draft.token)
+                    TextField(descriptor.auth.credentialLabel, text: $draft.token, prompt: prompt)
                 } else {
-                    SecureField("Provided by \(descriptor.id.displayName)", text: $draft.token)
+                    SecureField(descriptor.auth.credentialLabel, text: $draft.token, prompt: prompt)
                 }
             }
+            .labelsHidden()
             .textFieldStyle(.roundedBorder)
             .frame(width: 280)
 
@@ -138,15 +100,17 @@ struct GameProviderConfigurationSheet: View {
     private var advancedFields: some View {
         VStack(alignment: .leading, spacing: 8) {
             LabeledContent("Base URL") {
-                TextField(descriptor.defaultBaseURL, text: $draft.baseURL)
+                TextField("Base URL", text: $draft.baseURL, prompt: Text(descriptor.defaultBaseURL))
+                    .labelsHidden()
                     .textFieldStyle(.roundedBorder)
                     .frame(width: 300)
             }
 
             if descriptor.requiresRankEndpointTemplate {
                 LabeledContent("Rank Endpoint") {
-                    TextField(descriptor.defaultRankEndpointTemplate.isEmpty ? "/v1/players/{playerID}/rank" : descriptor.defaultRankEndpointTemplate,
-                              text: $draft.rankEndpointTemplate)
+                    let template = descriptor.defaultRankEndpointTemplate
+                    TextField("Rank Endpoint", text: $draft.rankEndpointTemplate, prompt: Text(template.isEmpty ? "/v1/players/{playerID}/rank" : template))
+                        .labelsHidden()
                         .textFieldStyle(.roundedBorder)
                         .frame(width: 300)
                 }

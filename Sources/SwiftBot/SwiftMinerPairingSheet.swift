@@ -1,96 +1,56 @@
 import AppKit
 import SwiftUI
 
-/// Pairing and connection sheet for the SwiftMiner companion app.
-///
-/// SwiftMiner authenticates by exchanging a pairing bundle rather than an API
-/// key the operator types, so this sheet is a pairing workflow: open SwiftMiner,
-/// or paste the bundle it copied, then manage or drop the pairing afterwards.
 struct SwiftMinerPairingSheet: View {
     @EnvironmentObject var app: AppModel
-    let onDone: () -> Void
-
+    @Environment(\.dismiss) private var dismiss
     @State private var pairingMessageOverride: String?
     @State private var pairingSucceededOverride = false
     @State private var isConfirmingDisconnect = false
 
     private var isPaired: Bool { app.settings.swiftMiner.isPaired }
 
-    private var status: IntegrationConnectionStatus {
-        .companionApp(isPaired: isPaired, isEnabled: app.settings.swiftMiner.enabled)
-    }
-
     var body: some View {
-        VStack(spacing: 0) {
-            header
+        IntegrationSheet(
+            title: CompanionApp.swiftMiner.rawValue,
+            subtitle: "Relay account recovery, drop claims and campaign events to Discord.",
+            icon: IntegrationIcon(asset: CompanionApp.swiftMiner.icon),
+            height: 400
+        ) {
+            Section {
+                LabeledContent("Pairing") {
+                    Text(isPaired ? "Paired" : "Not Paired")
+                }
+                if isPaired {
+                    Toggle("Relay SwiftMiner events to Discord", isOn: $app.settings.swiftMiner.enabled)
+                }
+            } footer: {
+                Text("Pairing stays on this Mac. Choose notifications in SwiftMiner. This Mac relays them only when it controls Discord.")
+            }
 
-            Divider()
-
-            Form {
-                Section {
-                    LabeledContent("Status") {
-                        IntegrationStatusLabel(status: status)
+            Section {
+                HStack {
+                    Button(isPaired ? "Pair Again…" : "Pair with SwiftMiner…", action: openSwiftMinerPairing)
+                    Button("Paste Link") {
+                        applyToken(NSPasteboard.general.string(forType: .string) ?? "")
                     }
-
+                    Spacer()
                     if isPaired {
-                        Toggle("Relay SwiftMiner events to Discord", isOn: $app.settings.swiftMiner.enabled)
+                        Button("Disconnect…", role: .destructive) { isConfirmingDisconnect = true }
                     }
-                } footer: {
-                    Text("Pairing stays on this Mac. Notifications are configured in SwiftMiner; this Mac relays approved events only while it owns bot output.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
                 }
-
-                Section {
-                    HStack(spacing: 10) {
-                        Button {
-                            openSwiftMinerPairing()
-                        } label: {
-                            Label(isPaired ? "Re-pair with SwiftMiner" : "Pair with SwiftMiner", systemImage: "link")
-                        }
-                        .buttonStyle(.borderedProminent)
-
-                        Button("Paste Link") {
-                            applyToken(NSPasteboard.general.string(forType: .string) ?? "")
-                        }
-
-                        Spacer(minLength: 0)
-
-                        if isPaired {
-                            Button("Disconnect", role: .destructive) {
-                                isConfirmingDisconnect = true
-                            }
-                        }
-                    }
-
-                    if let pairingMessage {
-                        Text(pairingMessage)
-                            .font(.caption)
-                            .foregroundStyle(pairingSucceeded ? .green : .red)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                } header: {
-                    Text("Pairing")
-                } footer: {
-                    Text("Click Pair with SwiftBot in SwiftMiner › Integrations. Manual paste still works as a fallback.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                if let pairingMessage {
+                    Label(pairingMessage, systemImage: pairingSucceeded ? "checkmark.circle" : "exclamationmark.triangle")
+                        .font(.callout)
+                        .foregroundStyle(pairingSucceeded ? .primary : Color.red)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
+            } footer: {
+                Text("In SwiftMiner, open Integrations and choose Pair with SwiftBot. You can also copy the pairing link and paste it here.")
             }
-            .formStyle(.grouped)
-            .padding(.horizontal, 8)
-
-            Divider()
-
-            HStack {
-                Spacer()
-                Button("Done", action: onDone)
-                    .buttonStyle(.borderedProminent)
-                    .keyboardShortcut(.defaultAction)
-            }
-            .padding(16)
+        } actions: {
+            Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
         }
-        .frame(width: 540, height: 420)
         .confirmationDialog(
             "Disconnect SwiftMiner?",
             isPresented: $isConfirmingDisconnect
@@ -104,30 +64,6 @@ struct SwiftMinerPairingSheet: View {
         } message: {
             Text("SwiftBot will forget the SwiftMiner API key and webhook secret. Pair again to resume relaying events.")
         }
-    }
-
-    // MARK: - Header
-
-    private var header: some View {
-        HStack(alignment: .top, spacing: 12) {
-            SwiftMinerArtworkView(size: 34)
-
-            VStack(alignment: .leading, spacing: 3) {
-                Text("Configure SwiftMiner")
-                    .font(.title3.weight(.semibold))
-                Text("Mining events and account notifications")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Text("Relays account recovery, drop claim, and campaign events from SwiftMiner as Discord DMs.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 2)
-            }
-
-            Spacer(minLength: 0)
-        }
-        .padding(20)
     }
 
     // MARK: - Pairing state
@@ -163,44 +99,5 @@ struct SwiftMinerPairingSheet: View {
         let result = app.applySwiftMinerPairingToken(trimmed)
         pairingSucceededOverride = result.ok
         pairingMessageOverride = result.message
-    }
-}
-
-/// SwiftMiner's own artwork when it has been cached or can be fetched,
-/// falling back to a neutral glyph. Shared by the Integrations row and the
-/// pairing sheet so the app is recognisable in both places.
-struct SwiftMinerArtworkView: View {
-    @EnvironmentObject var app: AppModel
-    let size: CGFloat
-
-    var body: some View {
-        Group {
-            if let cachedURL = app.swiftMinerCachedArtworkURL(),
-               let image = NSImage(contentsOf: cachedURL) {
-                Image(nsImage: image)
-                    .resizable()
-                    .scaledToFill()
-            } else if let remoteURL = URL(string: app.settings.swiftMiner.artworkURL),
-                      ["http", "https"].contains(remoteURL.scheme?.lowercased()) {
-                AsyncImage(url: remoteURL) { phase in
-                    switch phase {
-                    case .success(let image):
-                        image
-                            .resizable()
-                            .scaledToFill()
-                    default:
-                        fallback
-                    }
-                }
-            } else {
-                fallback
-            }
-        }
-        .frame(width: size, height: size)
-        .clipShape(RoundedRectangle(cornerRadius: size * 0.22, style: .continuous))
-    }
-
-    private var fallback: some View {
-        IntegrationSymbolIcon(systemName: "shippingbox.fill", tint: .orange)
     }
 }

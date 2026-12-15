@@ -1,18 +1,26 @@
 import SwiftUI
 
-/// Settings › Integrations.
-///
-/// This page is an overview, not a configuration surface: it answers what
-/// SwiftBot can connect to, what is connected, and what needs attention.
-/// Credentials, pairing, and advanced options all live in per-integration
-/// sheets, so adding a Game Tracking provider is a `GameProviderCatalog`
-/// entry rather than a redesign.
+/// Companion apps share a list and one sheet selection. Each app supplies
+/// its own settings and actions, just as providers supply their descriptors.
+enum CompanionApp: String, CaseIterable, Identifiable {
+    case highlighter = "Highlighter"
+    case swiftMiner = "SwiftMiner"
+
+    var id: Self { self }
+    var icon: String { rawValue + "Icon" }
+
+    var summary: String {
+        switch self {
+        case .highlighter: "Announce new reels and export Discord quotes."
+        case .swiftMiner: "Send mining and account notifications by direct message."
+        }
+    }
+}
+
 struct IntegrationsSettingsView: View {
     @EnvironmentObject var app: AppModel
-
+    @State private var editingApp: CompanionApp?
     @State private var configuringProvider: GameProviderID?
-    @State private var isConfiguringHighlighter = false
-    @State private var isConfiguringSwiftMiner = false
 
     private var providerDescriptors: [GameProviderDescriptor] {
         GameProviderCatalog.descriptors.values.sorted { $0.id.rawValue < $1.id.rawValue }
@@ -21,48 +29,44 @@ struct IntegrationsSettingsView: View {
     var body: some View {
         SettingsForm(
             readOnlyBannerText: app.isFailoverManagedNode
-                ? "Game Tracking settings sync from the active Primary. Companion-app pairing belongs to this Mac."
+                ? "Game Tracking settings sync from the active Primary. Companion apps and expression providers are local to this Mac."
                 : nil
         ) {
-            IntegrationSection(title: "Game Tracking") {
+            Section("Companion Apps") {
+                ForEach(CompanionApp.allCases) { companion in
+                    IntegrationRow(
+                        title: companion.rawValue,
+                        subtitle: companion.summary,
+                        icon: IntegrationIcon(asset: companion.icon),
+                        status: status(for: companion)
+                    ) {
+                        editingApp = companion
+                    }
+                }
+            }
+
+            Section("Game Tracking") {
                 ForEach(providerDescriptors, id: \.id) { descriptor in
                     IntegrationRow(
                         title: descriptor.id.displayName,
                         subtitle: descriptor.tagline,
-                        status: app.integrationStatus(for: descriptor.id),
-                        icon: { IntegrationSymbolIcon(systemName: descriptor.symbolName) },
-                        action: { configuringProvider = descriptor.id }
-                    )
+                        icon: IntegrationIcon(provider: descriptor),
+                        status: app.integrationStatus(for: descriptor.id)
+                    ) {
+                        configuringProvider = descriptor.id
+                    }
                 }
             }
             .preferencesCardDisabled(when: app.isFailoverManagedNode)
 
             ExpressionProviderSettings()
-
-            IntegrationSection(title: "Companion Apps") {
-                IntegrationRow(
-                    title: "SwiftMiner",
-                    subtitle: "Mining events and account notifications",
-                    status: .companionApp(
-                        isPaired: app.settings.swiftMiner.isPaired,
-                        isEnabled: app.settings.swiftMiner.enabled
-                    ),
-                    icon: { SwiftMinerArtworkView(size: 28) },
-                    accessory: { swiftMinerEnableToggle },
-                    action: { isConfiguringSwiftMiner = true }
-                )
-                IntegrationRow(
-                    title: "Highlighter",
-                    subtitle: "Reel notifications and Discord quotes",
-                    status: highlighterStatus,
-                    icon: { IntegrationSymbolIcon(systemName: "film.stack") },
-                    action: { isConfiguringHighlighter = true }
-                )
-            }
         }
-        .onAppear {
-            if app.settings.swiftMiner.enabled {
-                app.cacheSwiftMinerArtworkIfNeeded()
+        .sheet(item: $editingApp) { companion in
+            switch companion {
+            case .highlighter:
+                HighlighterConfigurationSheet(draft: app.highlighter.settings)
+            case .swiftMiner:
+                SwiftMinerPairingSheet()
             }
         }
         .sheet(item: $configuringProvider) { providerID in
@@ -78,41 +82,163 @@ struct IntegrationsSettingsView: View {
                 )
             }
         }
-        .sheet(isPresented: $isConfiguringHighlighter) {
-            HighlighterConfigurationSheet(draft: app.highlighter.settings)
-        }
-        .sheet(isPresented: $isConfiguringSwiftMiner) {
-            SwiftMinerPairingSheet(onDone: { isConfiguringSwiftMiner = false })
-        }
     }
 
-    private var highlighterStatus: IntegrationConnectionStatus {
-        let settings = app.highlighter.settings
-        guard settings.configured else { return .notConfigured }
-        guard settings.active, app.status == .running, app.shouldProcessPrimaryGatewayActions else { return .notConnected }
-        guard app.availableTextChannelsByServer[settings.guildID]?.contains(where: { $0.id == settings.channelID }) == true,
-              !settings.quotes || (app.settings.commandsEnabled && app.settings.slashCommandsEnabled)
-        else { return .setupRequired }
-        if app.highlighterIssue != nil { return .connectionFailed }
-        if settings.notify && !app.highlighterChecked { return .notConnected }
-        return .connected
-    }
-
-    /// Only meaningful once a pairing bundle has been applied — before that
-    /// there are no credentials to switch on, so no toggle is shown.
-    @ViewBuilder
-    private var swiftMinerEnableToggle: some View {
-        if app.settings.swiftMiner.isPaired {
-            Toggle("Enable SwiftMiner integration", isOn: Binding(
-                get: { app.settings.swiftMiner.enabled },
-                set: { app.settings.swiftMiner.enabled = $0 }
-            ))
-            .labelsHidden()
-            .toggleStyle(.switch)
-            .controlSize(.mini)
+    private func status(for companion: CompanionApp) -> IntegrationConnectionStatus {
+        switch companion {
+        case .swiftMiner:
+            return .companionApp(isPaired: app.settings.swiftMiner.isPaired, isEnabled: app.settings.swiftMiner.enabled)
+        case .highlighter:
+            let settings = app.highlighter.settings
+            guard settings.configured else { return .notConfigured }
+            guard settings.active else { return .disabled }
+            guard app.status == .running, app.shouldProcessPrimaryGatewayActions else { return .notConnected }
+            guard app.availableTextChannelsByServer[settings.guildID]?.contains(where: { $0.id == settings.channelID }) == true,
+                  !settings.quotes || (app.settings.commandsEnabled && app.settings.slashCommandsEnabled)
+            else { return .setupRequired }
+            if app.highlighterIssue != nil { return .connectionFailed }
+            guard settings.notify, app.highlighterChecked else { return .enabled }
+            return .connected
         }
     }
 }
+
+// MARK: - Shared presentation
+
+struct IntegrationIcon: View {
+    private let asset: String?
+    private let symbol: String
+
+    init(asset: String) {
+        self.asset = asset
+        symbol = ""
+    }
+
+    init(provider: GameProviderDescriptor) {
+        asset = provider.logoAsset
+        symbol = provider.symbolName
+    }
+
+    var body: some View {
+        Group {
+            if let asset {
+                Image(asset)
+                    .renderingMode(.original)
+                    .resizable()
+                    .scaledToFit()
+                    .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+            } else {
+                Image(systemName: symbol).resizable().scaledToFit().foregroundStyle(.tint)
+            }
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+struct IntegrationRow: View {
+    let title: String
+    let subtitle: String
+    let icon: IntegrationIcon
+    let status: IntegrationConnectionStatus
+    let action: () -> Void
+
+    @State private var isHovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 14) {
+                icon.frame(width: 32, height: 32)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title).font(.body.weight(.medium))
+                    Text(subtitle)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 12)
+                IntegrationStatusLabel(status: status)
+                Image(systemName: "chevron.right")
+                    .font(.callout.weight(.semibold))
+                    .foregroundStyle(isHovering ? .secondary : .tertiary)
+            }
+            .frame(minHeight: 38)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .contentShape(Rectangle())
+            .background(.primary.opacity(isHovering ? 0.05 : 0), in: RoundedRectangle(cornerRadius: 10))
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovering = $0 }
+        // Extend the hit target into the insets supplied by ConsoleFormStyle.
+        .padding(.horizontal, -12)
+        .padding(.vertical, -7)
+        .accessibilityLabel(title)
+        .accessibilityValue(status.label)
+        .accessibilityHint("Opens \(title) settings")
+    }
+}
+
+struct IntegrationStatusLabel: View {
+    let status: IntegrationConnectionStatus
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: status.symbolName)
+                .font(.caption)
+                .foregroundStyle(status.tint)
+                .accessibilityHidden(true)
+            Text(status.label)
+                .font(.callout)
+                .foregroundStyle(status.needsAttention ? .primary : .secondary)
+        }
+        .fixedSize()
+    }
+}
+
+/// Keep the identity and actions visible while long settings forms scroll.
+struct IntegrationSheet<Content: View, Actions: View>: View {
+    let title: String
+    let subtitle: String
+    let icon: IntegrationIcon
+    var height: CGFloat = 440
+    @ViewBuilder var content: Content
+    @ViewBuilder var actions: Actions
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 14) {
+                icon.frame(width: 44, height: 44)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(title)
+                        .font(.title2.weight(.semibold))
+                        .accessibilityAddTraits(.isHeader)
+                    Text(subtitle)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(20)
+            Divider()
+            Form { content }
+                .formStyle(.grouped)
+                .scrollContentBackground(.hidden)
+                .toggleStyle(.switch)
+                .padding(.horizontal, 4)
+            Divider()
+            HStack(spacing: 10) {
+                Spacer()
+                actions
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 14)
+        }
+        .frame(width: 540, height: height)
+    }
+}
+
+// MARK: - Highlighter
 
 private struct HighlighterConfigurationSheet: View {
     @EnvironmentObject var app: AppModel
@@ -130,248 +256,108 @@ private struct HighlighterConfigurationSheet: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 12) {
-                IntegrationSymbolIcon(systemName: "film.stack")
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("Highlighter").font(.title3.weight(.semibold))
-                    Text("These settings apply to this Mac when it owns Discord output.")
-                        .font(.caption).foregroundStyle(.secondary)
+        IntegrationSheet(
+            title: CompanionApp.highlighter.rawValue,
+            subtitle: "These settings apply when this Mac controls Discord.",
+            icon: IntegrationIcon(asset: CompanionApp.highlighter.icon),
+            height: 610
+        ) {
+            Section("Discord Destination") {
+                Picker("Server", selection: $draft.guildID) {
+                    Text("Choose a server").tag("")
+                    ForEach(app.connectedServers.keys.sorted(), id: \.self) { id in
+                        Text(app.connectedServers[id] ?? id).tag(id)
+                    }
+                    if !draft.guildID.isEmpty && app.connectedServers[draft.guildID] == nil {
+                        Text("Unavailable server").tag(draft.guildID)
+                    }
                 }
-                Spacer()
+                .onChange(of: draft.guildID) { draft.channelID = "" }
+                Picker("Text channel", selection: $draft.channelID) {
+                    Text("Choose a channel").tag("")
+                    ForEach(channels) { Text("#\($0.name)").tag($0.id) }
+                    if !draft.channelID.isEmpty && !channels.contains(where: { $0.id == draft.channelID }) {
+                        Text("Unavailable channel").tag(draft.channelID)
+                    }
+                }
+                .disabled(channels.isEmpty)
+                if app.connectedServers.isEmpty {
+                    Text("Connect SwiftBot to Discord to choose a server.").foregroundStyle(.secondary)
+                } else if (draft.notify || draft.quotes) && !validDestination {
+                    Text("Choose an available server and channel to save.").foregroundStyle(.secondary)
+                }
             }
-            .padding(20)
-            Divider()
-            Form {
-                Section("Discord destination") {
-                    Picker("Server", selection: $draft.guildID) {
-                        Text("Choose a server").tag("")
-                        ForEach(app.connectedServers.keys.sorted(), id: \.self) { id in
-                            Text(app.connectedServers[id] ?? id).tag(id)
-                        }
-                        if !draft.guildID.isEmpty && app.connectedServers[draft.guildID] == nil {
-                            Text("Unavailable server").tag(draft.guildID)
-                        }
-                    }
-                    .onChange(of: draft.guildID) { draft.channelID = "" }
-                    Picker("Text channel", selection: $draft.channelID) {
-                        Text("Choose a channel").tag("")
-                        ForEach(channels) { Text("#\($0.name)").tag($0.id) }
-                        if !draft.channelID.isEmpty && !channels.contains(where: { $0.id == draft.channelID }) {
-                            Text("Unavailable channel").tag(draft.channelID)
-                        }
-                    }
-                    .disabled(channels.isEmpty)
-                    if app.connectedServers.isEmpty {
-                        Text("Connect SwiftBot to Discord to choose a server.").foregroundStyle(.secondary)
-                    }
+
+            Section {
+                Toggle("Announce new reels and montages", isOn: $draft.notify)
+                TextField("Server address", text: $draft.server, prompt: Text("http://192.168.1.10:8798"))
+                    .autocorrectionDisabled()
+                    .disabled(checking)
+                    .onChange(of: draft.server) { result = nil }
+                if draft.jobsURL == nil {
+                    Text("Use HTTP with a private IPv4 address and port. Omit paths and credentials.")
+                        .foregroundStyle(.orange)
                 }
-                Section {
-                    Toggle("Announce new reels and montages", isOn: $draft.notify)
-                    TextField("Highlighter server", text: $draft.server, prompt: Text("http://192.168.1.10:8798"))
-                        .autocorrectionDisabled()
-                        .disabled(checking)
-                        .onChange(of: draft.server) { result = nil }
-                    if draft.jobsURL == nil {
-                        Text("Enter an HTTP address with a private IPv4 address and port, without a path or credentials.")
-                            .font(.caption).foregroundStyle(.orange)
-                    }
-                    HStack {
-                        Button(checking ? "Checking…" : "Check Highlighter") {
-                            checking = true
-                            Task {
-                                defer { checking = false }
-                                do {
-                                    let jobs = try await HighlighterJob.fetch(from: draft)
-                                    result = "Connected. Found \(jobs.filter(\.exported).count) completed exports."
-                                } catch {
-                                    result = "Check the address and trusted network access."
-                                }
-                            }
-                        }
+                HStack {
+                    Button(checking ? "Checking…" : "Check Highlighter", action: checkServer)
                         .disabled(checking || draft.jobsURL == nil)
-                        if let message = result ?? app.highlighterIssue {
-                            Text(message).font(.caption).foregroundStyle(.secondary)
-                        }
+                    if checking {
+                        ProgressView().controlSize(.small)
+                    } else if let message = result ?? (draft.server == app.highlighter.settings.server ? app.highlighterIssue : nil) {
+                        Text(message).font(.callout).foregroundStyle(.secondary)
                     }
-                } footer: {
-                    Text("Use Highlighter’s trusted network address on your LAN or port 8797 on this Mac. SwiftBot checks about once a minute. Highlighter handles video uploads.")
                 }
-                Section {
-                    Toggle("Allow administrators to export quotes", isOn: $draft.quotes)
-                    if draft.quotes {
-                        Toggle("Include author display names", isOn: $draft.credit)
-                        if !app.settings.commandsEnabled || !app.settings.slashCommandsEnabled {
-                            Text("Enable commands and slash commands to use this action.").foregroundStyle(.orange)
-                        }
+            } header: {
+                Text("Reel Announcements")
+            } footer: {
+                Text("Use port 8797 on this Mac or Highlighter’s trusted network address. SwiftBot checks about once a minute. Highlighter handles video uploads.")
+            }
+
+            Section {
+                Toggle("Allow administrators to export quotes", isOn: $draft.quotes)
+                if draft.quotes {
+                    Toggle("Include author display names", isOn: $draft.credit)
+                    if !app.settings.commandsEnabled || !app.settings.slashCommandsEnabled {
+                        Text("Enable commands and slash commands to export quotes.").foregroundStyle(.orange)
                     }
-                } footer: {
-                    Text("In the selected channel, use Apps → Export to Highlighter on a message. Review the quote and enter a source time to receive private JSON for a reel.")
                 }
+            } header: {
+                Text("Message Quotes")
+            } footer: {
+                Text("In the selected channel, choose Apps → Export to Highlighter on a message. Review the quote and enter a source time to receive private JSON for a reel.")
             }
-            .formStyle(.grouped)
-            Divider()
-            HStack {
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Spacer()
-                Button("Save") {
-                    app.configureHighlighter(draft)
-                    dismiss()
-                }
-                .buttonStyle(.borderedProminent)
-                .keyboardShortcut(.defaultAction)
-                .disabled(checking || draft.jobsURL == nil || ((draft.notify || draft.quotes) && !validDestination))
+        } actions: {
+            Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+            Button("Save") {
+                app.configureHighlighter(draft)
+                dismiss()
             }
-            .padding(16)
+            .keyboardShortcut(.defaultAction)
+            .disabled(checking || draft.jobsURL == nil || ((draft.notify || draft.quotes) && !validDestination))
         }
-        .frame(width: 540, height: 600)
-    }
-}
-
-// MARK: - Components
-
-/// One grouped section of the Integrations overview: a titled header with a
-/// short explanatory subtitle, wrapping compact integration rows.
-struct IntegrationSection<Content: View>: View {
-    let title: String
-    private let content: Content
-
-    init(title: String, @ViewBuilder content: () -> Content) {
-        self.title = title
-        self.content = content()
     }
 
-    var body: some View {
-        Section {
-            content
-        } header: {
-            Text(title)
+    private func checkServer() {
+        checking = true
+        Task {
+            defer { checking = false }
+            do {
+                let jobs = try await HighlighterJob.fetch(from: draft)
+                result = "Connected. Found \(jobs.filter(\.exported).count) completed exports."
+            } catch {
+                result = "Check the address and trusted network access."
+            }
         }
     }
 }
 
-/// Compact row for a single integration: icon, name, description, status, an
-/// optional live control, and a disclosure indicator into its sheet.
-struct IntegrationRow<Icon: View, Accessory: View>: View {
-    private let title: String
-    private let subtitle: String
-    private let status: IntegrationConnectionStatus
-    private let icon: Icon
-    private let accessory: Accessory
-    private let action: () -> Void
+// MARK: - Expressions
 
-    @State private var isHovering = false
+private extension ExpressionProviderHub.Status {
+    var summary: String { info.kind == .emoji ? "Custom emojis" : "Soundboard clips" }
 
-    init(
-        title: String,
-        subtitle: String,
-        status: IntegrationConnectionStatus,
-        @ViewBuilder icon: () -> Icon,
-        @ViewBuilder accessory: () -> Accessory,
-        action: @escaping () -> Void
-    ) {
-        self.title = title
-        self.subtitle = subtitle
-        self.status = status
-        self.icon = icon()
-        self.accessory = accessory()
-        self.action = action
-    }
-
-    var body: some View {
-        HStack(spacing: 10) {
-            Button(action: action) {
-                HStack(spacing: 10) {
-                    icon
-                        .frame(width: 28, height: 28)
-
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(title)
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.primary)
-                        Text(subtitle)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-
-                    Spacer(minLength: 12)
-
-                    IntegrationStatusLabel(status: status)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("\(title), \(status.label)")
-            .accessibilityHint("Opens \(title) configuration")
-
-            accessory
-
-            Button(action: action) {
-                Image(systemName: "chevron.right")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.tertiary)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityHidden(true)
-        }
-        .padding(.vertical, 5)
-        .padding(.horizontal, 6)
-        .background(
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .fill(Color.primary.opacity(isHovering ? 0.055 : 0))
-        )
-        .padding(.horizontal, -6)
-        .onHover { isHovering = $0 }
-    }
-}
-
-extension IntegrationRow where Accessory == EmptyView {
-    init(
-        title: String,
-        subtitle: String,
-        status: IntegrationConnectionStatus,
-        @ViewBuilder icon: () -> Icon,
-        action: @escaping () -> Void
-    ) {
-        self.init(
-            title: title,
-            subtitle: subtitle,
-            status: status,
-            icon: icon,
-            accessory: { EmptyView() },
-            action: action
-        )
-    }
-}
-
-/// Restrained status pill: one symbol, one word or two, one colour.
-struct IntegrationStatusLabel: View {
-    let status: IntegrationConnectionStatus
-
-    var body: some View {
-        Label(status.label, systemImage: status.symbolName)
-            .labelStyle(.titleAndIcon)
-            .imageScale(.small)
-            .font(.caption)
-            .foregroundStyle(status.tint)
-            .fixedSize()
-    }
-}
-
-/// Tinted glyph tile for an integration that ships no artwork of its own.
-struct IntegrationSymbolIcon: View {
-    let systemName: String
-    var tint: Color = .accentColor
-
-    var body: some View {
-        RoundedRectangle(cornerRadius: 7, style: .continuous)
-            .fill(tint.opacity(0.14))
-            .overlay {
-                Image(systemName: systemName)
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(tint)
-            }
+    var connection: IntegrationConnectionStatus {
+        .expressionProvider(configured: configured, enabled: enabled, connected: connected)
     }
 }
 
@@ -382,16 +368,20 @@ private struct ExpressionProviderSettings: View {
     @State private var editing: Status?
 
     var body: some View {
-        IntegrationSection(title: "Expression Providers") {
+        Section {
             ForEach(rows) { row in
                 IntegrationRow(
                     title: row.info.name,
-                    subtitle: (row.info.kind == .emoji ? "Custom emojis" : "Soundboard clips") + (row.enabled ? " · Enabled" : " · Disabled"),
-                    status: connection(row),
-                    icon: { Image(row.info.logo).resizable().scaledToFit().frame(width: 26, height: 26) },
-                    action: { editing = row }
-                )
+                    subtitle: row.summary,
+                    icon: IntegrationIcon(asset: row.info.logo),
+                    status: row.connection
+                ) {
+                    editing = row
+                }
             }
+        } header: {
+            Text("Expression Providers")
+        } footer: {
             if app.clusterSnapshot.mode == .leader && rows.contains(where: \.enabled) {
                 ForEach(app.clusterSnapshot.followerStates.keys.sorted(), id: \.self) { id in
                     if let peer = app.clusterSnapshot.followerStates[id], peer.mode.lowercased() == "standby" {
@@ -399,7 +389,6 @@ private struct ExpressionProviderSettings: View {
                         if missing?.isEmpty != true {
                             let detail = missing.map { "Missing " + $0.joined(separator: ", ") } ?? "Setup unknown"
                             Text("\(peer.nodeName) · \(detail) · Optional for failover")
-                                .font(.callout).foregroundStyle(.secondary)
                         }
                     }
                 }
@@ -412,12 +401,6 @@ private struct ExpressionProviderSettings: View {
             ExpressionProviderSheet(status: row)
         })
     }
-
-    private func connection(_ row: Status) -> IntegrationConnectionStatus {
-        guard row.configured else { return .notConfigured }
-        guard row.enabled, let connected = row.connected else { return .notConnected }
-        return connected ? .connected : .connectionFailed
-    }
 }
 
 private struct ExpressionProviderSheet: View {
@@ -429,60 +412,70 @@ private struct ExpressionProviderSheet: View {
     @State private var confirmingRemoval = false
     private var info: ExpressionProviderInfo { status.info }
     private var hub: ExpressionProviderHub { .shared }
+    private var hasDraftKey: Bool { !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     var body: some View {
-        VStack(alignment: .leading) {
-            HStack {
-                Image(info.logo).resizable().scaledToFit().frame(width: 28, height: 28)
-                Text(info.name).font(.title2.bold())
-                Spacer()
-                Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
-            }
-            Form {
-                Section {
-                    if let address = info.keyURL, let url = URL(string: address) {
-                        SecureField(status.configured ? "Replace API key" : "API key", text: $key)
-                        HStack {
-                            Link("Get an API key", destination: url)
-                            Spacer()
-                            if status.configured {
-                                Button("Remove key", role: .destructive) { confirmingRemoval = true }
-                                    .confirmationDialog("Disable this provider and remove its key from this Mac?", isPresented: $confirmingRemoval) {
-                                        Button("Remove key", role: .destructive) { apply(enable: false, remove: true) }
-                                    }
-                            }
-                            Button("Save key") { apply(enable: status.enabled) }.disabled(key.isEmpty)
-                        }
-                    }
-                    Toggle("Enable on this Mac", isOn: Binding(get: { status.enabled }, set: { apply(enable: $0) }))
-                        .disabled(!status.enabled && !status.configured && key.isEmpty)
-                    if info.capabilities.contains(.connectionTest) {
-                        HStack {
-                            Button("Test connection") { apply(enable: true, test: true) }
-                                .disabled(!status.enabled || !key.isEmpty)
-                            if busy { ProgressView().controlSize(.small) }
-                            Text(feedback).font(.callout).foregroundStyle(.secondary)
-                        }
-                    }
-                } footer: {
-                    Text("Settings stay on this Mac. Configure each SwiftMesh host separately.")
+        IntegrationSheet(
+            title: info.name,
+            subtitle: "\(status.summary) for Discord on this Mac.",
+            icon: IntegrationIcon(asset: info.logo),
+            height: info.keyURL == nil ? 400 : 510
+        ) {
+            Section {
+                Toggle("Enable on this Mac", isOn: Binding(get: { status.enabled }, set: { apply(enable: $0) }))
+                    .disabled(!status.enabled && !status.configured && !hasDraftKey)
+                LabeledContent("Status") {
+                    IntegrationStatusLabel(status: status.connection)
                 }
+                if info.capabilities.contains(.connectionTest) {
+                    Button("Test Connection") { apply(enable: true, test: true) }
+                        .disabled(!status.enabled || !key.isEmpty)
+                }
+            } footer: {
+                Text("Configure each SwiftMesh host separately.")
+            }
+
+            if let address = info.keyURL, let url = URL(string: address) {
                 Section {
+                    SecureField("API Key", text: $key, prompt: Text(status.configured ? "Enter a replacement key" : "Enter your key"))
+                        .onChange(of: key) { if !key.isEmpty { feedback = "" } }
                     HStack {
-                        if let url = URL(string: info.docs) { Link("API documentation", destination: url) }
+                        Link("Get an API key", destination: url)
                         Spacer()
-                        if let url = URL(string: info.terms) { Link("Usage terms", destination: url) }
+                        if status.configured {
+                            Button("Remove Key…", role: .destructive) { confirmingRemoval = true }
+                                .confirmationDialog("Disable \(info.name) and remove its key from this Mac?", isPresented: $confirmingRemoval) {
+                                    Button("Remove Key", role: .destructive) { apply(enable: false, remove: true) }
+                                    Button("Cancel", role: .cancel) {}
+                                }
+                        }
+                        Button("Save Key") { apply(enable: status.enabled) }.disabled(!hasDraftKey)
                     }
-                    Text(info.notice).foregroundStyle(.secondary)
                 }
             }
-            .formStyle(.grouped)
-            .scrollContentBackground(.hidden)
+
+            Section {
+                HStack {
+                    if let url = URL(string: info.docs) { Link("API Documentation", destination: url) }
+                    Spacer()
+                    if let url = URL(string: info.terms) { Link("Usage Terms", destination: url) }
+                }
+            } footer: {
+                Text(info.notice)
+            }
+        } actions: {
+            if busy {
+                ProgressView().controlSize(.small)
+            } else if !feedback.isEmpty {
+                Text(feedback)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
         }
         .disabled(busy)
         .interactiveDismissDisabled(busy)
-        .padding()
-        .frame(width: 480, height: info.keyURL == nil ? 360 : 440)
     }
 
     private func apply(enable: Bool, remove: Bool = false, test: Bool = false) {

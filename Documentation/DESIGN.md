@@ -212,6 +212,31 @@ The older guidance below remains useful for semantic colors and native controls;
 its smaller titles and denser section metrics are historical, not the target for
 the new console.
 
+## Native Integrations
+
+Companion Apps comes first, followed by Game Tracking and Expression Providers.
+Each `IntegrationRow` is a single button with a 32pt icon, name, short description,
+one connection status and a chevron. Keep switches and credentials in the
+configuration sheet. An app can be off while paired. A provider can be enabled
+before its first connection check.
+
+To add a companion, extend `CompanionApp` in `IntegrationsSettingsView.swift`,
+supply its status and sheet in the two exhaustive switches, and bundle an
+image set named after the app with the suffix `Icon`. Use `IntegrationSheet`
+for the fixed header, scrolling grouped form and trailing actions. Keep the
+action labels consistent with how changes are applied. Highlighter uses
+Cancel and Save for a draft. SwiftMiner applies pairing actions immediately
+and uses Done.
+
+The macOS asset catalog selects the appearance for each row and sheet.
+Export Default and Dark at 48pt, 1x and 2x in Icon Composer using the
+companion's own source. The current artwork comes from
+[Highlighter.icon](https://github.com/maxhewett/Highlighter/tree/4e957b4b9f96fe1cff8acac40d834024e9416a04/Highlighter.icon)
+and [SwiftMiner.icon](https://github.com/johnwatso/SwiftMiner/tree/dbde7993018c74e389fdca0b36de49b1e5e1ff78/SwiftMiner.icon).
+Game provider descriptors can supply a logo asset, such as the
+[finals.id mark](https://finals.id/favicon.svg), and fall back to their SF Symbol.
+Expression providers use their existing catalog logos.
+
 ## SwiftMesh pairing
 
 SwiftMesh settings lead with the Ruru connection. Do not expose manual role,
