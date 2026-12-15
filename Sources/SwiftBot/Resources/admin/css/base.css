@@ -761,52 +761,6 @@
     }
     .mobile-menu .lucide { width: 20px; height: 20px; }
 
-    .overview-header {
-      display: flex;
-      justify-content: space-between;
-      align-items: flex-start;
-      gap: 16px;
-      margin: 0 -40px 20px;
-      padding: 24px 40px;
-      border-radius: 0;
-      background: var(--glass-top);
-      border: 0;
-      border-bottom: 1px solid var(--glass-stroke);
-      backdrop-filter: blur(24px);
-      -webkit-backdrop-filter: blur(24px);
-    }
-
-    .overview-title {
-      margin: 0;
-      font-size: clamp(28px, 4.2vw, 38px);
-      line-height: 1.1;
-      letter-spacing: -0.04em;
-      font-weight: 700;
-    }
-
-    .overview-copy {
-      margin: 8px 0 0;
-      max-width: 720px;
-      color: var(--muted);
-      line-height: 1.5;
-      font-size: 15px;
-    }
-
-    .section-label {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      padding: 6px 10px;
-      border-radius: 999px;
-      background: var(--nav-icon-bg);
-      border: 1px solid var(--glass-stroke);
-      font-size: 11px;
-      font-weight: 700;
-      letter-spacing: 0.06em;
-      text-transform: uppercase;
-      color: var(--muted);
-    }
-
     .stats-grid {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
@@ -814,8 +768,7 @@
       margin-bottom: 20px;
     }
 
-    .stat-card,
-    .detail-card {
+    .stat-card {
       border-radius: var(--radius-xl);
       padding: 18px;
       background: var(--glass-top);
@@ -823,8 +776,7 @@
       box-shadow: 0 4px 12px rgba(0,0,0,0.08);
     }
 
-    .stat-card h3,
-    .detail-card h2 {
+    .stat-card h3 {
       margin: 0;
       font-size: 11px;
       font-weight: 700;
@@ -988,23 +940,12 @@
     #wikiSettings { margin-top: 10px; }
     #wikiSettings:empty { display: none; }
 
-    .settings-shell,
-    .diagnostics-shell {
+    .settings-shell {
       display: grid;
       gap: 12px;
     }
 
-    .diagnostics-top {
-      display: grid;
-      grid-template-columns: repeat(3, minmax(0, 1fr));
-      gap: 10px;
-      padding: 10px;
-      border-radius: 18px;
-      align-items: stretch;
-    }
-
-    .settings-panels,
-    .diagnostics-panels {
+    .settings-panels {
       display: grid;
       gap: 16px;
       grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1237,9 +1178,7 @@
     }
 
     @media (max-width: 980px) {
-      .diagnostics-top,
-      .settings-panels,
-      .diagnostics-panels {
+      .settings-panels {
         grid-template-columns: 1fr;
       }
     }
@@ -1280,59 +1219,10 @@
       resize: vertical;
     }
 
-    .detail-grid {
-      display: grid;
-      grid-template-columns: 1.1fr 1fr 0.8fr;
-      gap: 16px;
-    }
-
-    .detail-card h2 {
-      font-size: 20px;
-      margin-bottom: 14px;
-    }
-
-    .info-list,
     .event-list {
       display: grid;
       gap: 10px;
     }
-
-    .info-row,
-    .event-item {
-      border-radius: 16px;
-      padding: 12px 14px;
-      background: rgba(255,255,255,0.05);
-      border: 1px solid rgba(255,255,255,0.08);
-    }
-
-    .info-row {
-      display: flex;
-      justify-content: space-between;
-      gap: 10px;
-      font-size: 14px;
-    }
-
-    .info-row .label {
-      color: var(--muted);
-    }
-
-    .info-row .value {
-      font-weight: 600;
-      text-align: right;
-    }
-
-    .event-title {
-      font-size: 14px;
-      line-height: 1.45;
-    }
-
-    .event-time {
-      margin-top: 6px;
-      font-size: 12px;
-      color: var(--muted);
-    }
-
-    .event-item.ok .event-title { color: rgba(227, 240, 255, 0.96); }
 
     .placeholder {
       color: var(--muted);
@@ -1374,12 +1264,6 @@
       padding: 8px;
     }
 
-    @media (max-width: 1024px) {
-      .detail-grid {
-        grid-template-columns: 1fr;
-      }
-    }
-
     @media (max-width: 880px) {
       .app-shell.active {
         grid-template-columns: 1fr;
@@ -1404,11 +1288,6 @@
 
       .mobile-topbar {
         display: flex;
-      }
-
-      .overview-header {
-        padding: 20px;
-        flex-direction: column;
       }
     }
 
@@ -1562,10 +1441,6 @@
       }
     }
     #appShell > * { position: relative; z-index: 1; }
-    #appShell .info-row .value,
-    #appShell .info-row .label { color: inherit; }
-    #appShell .info-row .label { opacity: 0.62; }
-    #appShell .info-row .value { color: var(--text); }
 
     /* Glass cards — recolored toward Canvas tokens */
     #appShell .glass,
@@ -1872,14 +1747,12 @@
     #appShell .panel-title i.lucide { color: rgb(96, 165, 250); }
 
     /* Event/info lists inside cards */
-    #appShell .event-list > *,
-    #appShell .info-list > * {
+    #appShell .event-list > * {
       transition: background 0.2s ease;
       border-radius: 10px;
       padding: 8px 10px;
     }
-    #appShell .event-list > *:hover,
-    #appShell .info-list > *:hover {
+    #appShell .event-list > *:hover {
       background: var(--cv-surface-2);
     }
 
@@ -1944,57 +1817,6 @@
     }
 
     #appShell .event-list { padding: 0; }
-    #appShell .event-list .event-item {
-      display: flex;
-      align-items: center;
-      gap: 14px;
-      padding: 12px 14px;
-      border-radius: 12px;
-      transition: background 0.2s ease;
-      cursor: default;
-    }
-    #appShell .event-list .event-item + .event-item { margin-top: 4px; }
-    #appShell .event-list .event-item:hover { background: var(--cv-surface-1); }
-
-    #appShell .event-list .event-item::before {
-      content: "";
-      width: 8px;
-      height: 8px;
-      border-radius: 999px;
-      background: rgb(16, 185, 129);
-      box-shadow: 0 0 8px rgba(16, 185, 129, 0.55);
-      flex-shrink: 0;
-    }
-    #appShell .event-list .event-item.error::before,
-    #appShell .event-list .event-item.leave::before {
-      background: rgb(244, 63, 94);
-      box-shadow: none;
-    }
-
-    #appShell .event-list .event-title {
-      flex: 1;
-      font-size: 13px;
-      color: var(--cv-text-body);
-      line-height: 1.35;
-    }
-    #appShell .event-list .event-item.error .event-title { color: var(--status-failed); }
-    #appShell .event-list .event-title strong {
-      color: rgb(96, 165, 250);
-      font-weight: 700;
-    }
-    #appShell .event-list .event-title code {
-      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-      font-size: 12px;
-      color: rgb(192, 132, 252);
-      background: rgba(168, 85, 247, 0.08);
-      padding: 1px 6px;
-      border-radius: 6px;
-    }
-    #appShell .event-list .event-time {
-      font-size: 11px;
-      color: var(--cv-text-subtle);
-      flex-shrink: 0;
-    }
 
     /* Empty state for "Currently in Voice" when no one is online */
     #appShell .cv-empty-voice {
@@ -2418,45 +2240,12 @@
       border-radius: 6px;
       padding: 5px;
     }
-    #appShell .event-list .event-item,
-    #appShell .event-list > *,
-    #appShell .info-list > * {
+    #appShell .event-list > * {
       padding: 7px 8px;
       border-radius: 6px;
     }
-    #appShell .event-list .event-item {
-      gap: 9px;
-    }
-    #appShell .event-list .event-item + .event-item {
-      margin-top: 2px;
-    }
-
-    #appShell .overview-header {
-      margin: 0 0 12px;
-      padding: 0;
-      background: transparent;
-      border: 0;
-      box-shadow: none;
-      backdrop-filter: none;
-      -webkit-backdrop-filter: none;
-    }
-    #appShell .overview-title {
-      font-size: 24px;
-      letter-spacing: -0.02em;
-    }
-    #appShell .overview-copy {
-      margin-top: 4px;
-      font-size: 13px;
-      line-height: 1.35;
-    }
-    #appShell .section-label {
-      padding: 0;
-      background: transparent;
-      border: 0;
-    }
 
     #appShell .settings-shell,
-    #appShell .diagnostics-shell,
     #appShell .patchy-shell,
     #appShell .wiki-shell {
       grid-template-columns: minmax(0, 1fr);
@@ -2933,17 +2722,13 @@
     #appShell .glass,
     #appShell .stat-card,
     #appShell .diagnostics-panel,
-    #appShell .overview-panel,
-    #appShell .detail-card {
+    #appShell .overview-panel {
       box-shadow: none;
     }
-    #appShell .detail-card { padding: 18px 20px; }
 
     /* Sentence-case labels instead of tracked all-caps. */
     #appShell .commands-toggle-card .label,
     #appShell .stat-card h3,
-    #appShell .detail-card h2,
-    #appShell .section-label,
     #appShell .control-label,
     #appShell .field-label {
       text-transform: none;
@@ -3008,14 +2793,4 @@
 
     /* Lists inside a card (info rows, health rows, ranked lists): hairline
        dividers rather than a stack of boxes. */
-    #appShell .info-list > .info-row {
-      background: transparent;
-      border: 0;
-      border-radius: 0;
-      box-shadow: none;
-      margin: 0;
-      padding: 11px 2px;
-    }
-    #appShell .info-list > .info-row + .info-row { border-top: 1px solid var(--ub-divider); }
-    #appShell .info-list > .info-row:hover { background: transparent; }
 

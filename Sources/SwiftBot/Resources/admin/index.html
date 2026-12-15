@@ -283,13 +283,6 @@
 
           </section>
           <section id="overviewPanels" class="hidden"></section>
-
-          <!-- Hidden plumbing kept for code that still reads these
-               (renderInfoRows for clusterInfo and swiftMeshButton wiring). -->
-          <div id="overviewHiddenPlumbing" hidden>
-            <div id="clusterInfo"></div>
-            <button id="swiftMeshButton" type="button"></button>
-          </div>
         </section>
 
         <section id="commandsView" class="view hidden">
@@ -380,17 +373,6 @@
           </div>
           <div id="settingsPanels"></div>
         </section>
-
-        <section id="diagnosticsView" class="view hidden">
-          <div class="section-sticky">
-            <h1 class="section-mini-title" tabindex="-1"><i class="lucide" data-lucide="activity"></i> Diagnostics</h1>
-          </div>
-          <div class="diagnostics-shell">
-            <section id="diagnosticsTop" class="diagnostics-top glass"></section>
-            <section id="diagnosticsPanels" class="diagnostics-panels"></section>
-          </div>
-        </section>
-
 
         <section id="recordingsView" class="view hidden">
           <div class="section-sticky">
@@ -573,33 +555,6 @@
           <div id="announcerConfigsList"></div>
         </section>
 
-        <section id="sectionView" class="view hidden">
-          <header class="overview-header glass">
-            <div>
-              <div class="section-label" id="sectionLabel">Section</div>
-              <h1 class="overview-title" id="sectionTitle">Section</h1>
-              <p class="overview-copy" id="sectionCopy">
-                Runtime status for this area.
-              </p>
-            </div>
-          </header>
-          <section class="detail-grid">
-            <article class="detail-card glass">
-              <h2 id="sectionPrimaryTitle">Status</h2>
-              <div id="sectionPrimaryInfo" class="info-list"></div>
-            </article>
-            <article class="detail-card glass">
-              <h2 id="sectionSecondaryTitle">Details</h2>
-              <div id="sectionSecondaryInfo" class="info-list"></div>
-            </article>
-          </section>
-          <section class="detail-grid">
-            <article class="detail-card glass">
-              <h2 id="sectionEventsTitle">Recent Activity</h2>
-              <div id="sectionEvents" class="event-list"></div>
-            </article>
-          </section>
-        </section>
       </section>
     </section>
   </main>
@@ -1811,26 +1766,6 @@
       addButton.disabled = entries.length === 0;
     }
 
-    function renderInfoRows(nodeId, rows) {
-      const node = document.getElementById(nodeId);
-      node.innerHTML = rows.map(row => `
-        <div class="info-row">
-          <span class="label">${escapeHTML(row.label)}</span>
-          <span class="value">${escapeHTML(row.value)}</span>
-        </div>
-      `).join('');
-    }
-
-    function renderEvents(nodeId, events, emptyText, formatter) {
-      const node = document.getElementById(nodeId);
-      if (!events.length) {
-        node.innerHTML = `<div class="placeholder">${emptyText}</div>`;
-        return;
-      }
-
-      node.innerHTML = events.map(formatter).join('');
-    }
-
     function voiceDuration(timestamp) {
       const minutes = Math.max(0, Math.floor((Date.now() - Date.parse(timestamp)) / 60000));
       if (!Number.isFinite(minutes)) return 'Duration unavailable';
@@ -2257,11 +2192,6 @@
         normalizeOverviewLayout(data.metrics || []);
         saveOverviewLayout();
         renderHomeVitals(data);
-        renderInfoRows('clusterInfo', [
-          { label: 'Nodes Connected', value: String(data.cluster.connectedNodes) },
-          { label: 'Leader', value: data.cluster.leader },
-          { label: 'Mode', value: data.cluster.mode }
-        ]);
         renderActiveVoice(data.activeVoice || []);
         dashboardOverview = data;
         renderOverviewHealth(data.health);
@@ -4025,10 +3955,6 @@
         renderSettingsView();
         return;
       }
-      if (currentView === 'diagnostics') {
-        renderDiagnosticsView();
-        return;
-      }
       if (currentView === 'recordings') {
         renderRecordingsView();
         return;
@@ -4045,7 +3971,6 @@
         renderUserPrefsView();
         return;
       }
-      renderSectionView(currentView);
     }
 
     function asOptions(options, selectedID) {
@@ -4614,85 +4539,6 @@
       });
     }
 
-    function renderDiagnosticsView() {
-      if (!dashboardStatus || !dashboardOverview || !dashboardConfig) return;
-      const top = document.getElementById('diagnosticsTop');
-      const panels = document.getElementById('diagnosticsPanels');
-      if (!top || !panels) return;
-      const status = dashboardStatus;
-      const overview = dashboardOverview;
-      const cfg = dashboardConfig;
-
-      top.innerHTML = `
-        <div class="commands-toggle-card">
-          <span class="label">Bot State</span>
-          <span class="value">${status.botStatus}</span>
-          <div class="command-desc">Username: ${status.botUsername}</div>
-        </div>
-        <div class="commands-toggle-card">
-          <span class="label">Connectivity</span>
-          <span class="value">${status.connectedServerCount} servers</span>
-          <div class="command-desc">${status.gatewayEventCount} gateway events</div>
-        </div>
-        <div class="commands-toggle-card">
-          <span class="label">Uptime</span>
-          <span class="value">${status.uptimeText || '--'}</span>
-          <div class="command-desc">Errors: ${overview.botInfo?.errors ?? 0}</div>
-        </div>
-      `;
-
-      panels.innerHTML = `
-        <section class="diagnostics-panel glass">
-          <div class="panel-title"><i class="lucide" data-lucide="network"></i> Cluster</div>
-          <div class="info-list" id="diagClusterInfo"></div>
-          <div class="detail-actions"><button id="diagMeshRefresh" class="secondary-action" type="button">Refresh SwiftMesh</button></div>
-        </section>
-        <section class="diagnostics-panel glass">
-          <div class="panel-title"><i class="lucide" data-lucide="bot"></i> Bot Info</div>
-          <div class="info-list" id="diagBotInfo"></div>
-        </section>
-        <section class="diagnostics-panel glass">
-          <div class="panel-title"><i class="lucide" data-lucide="mic"></i> Recent Voice</div>
-          <div class="event-list" id="diagVoice"></div>
-        </section>
-        <section class="diagnostics-panel glass">
-          <div class="panel-title"><i class="lucide" data-lucide="terminal"></i> Recent Commands</div>
-          <div class="event-list" id="diagCommands"></div>
-        </section>
-      `;
-
-      renderInfoRows('diagClusterInfo', [
-        { label: 'Mode', value: overview.cluster.mode },
-        { label: 'Connected Nodes', value: String(overview.cluster.connectedNodes) },
-        { label: 'Leader', value: overview.cluster.leader || '-' },
-        { label: 'Configured Mode', value: cfg.swiftMesh.mode || '-' }
-      ]);
-      renderInfoRows('diagBotInfo', [
-        { label: 'State', value: overview.botInfo.state },
-        { label: 'Uptime', value: overview.botInfo.uptime },
-        { label: 'Errors', value: String(overview.botInfo.errors) },
-        { label: 'Web UI', value: status.webUIBaseURL || '-' }
-      ]);
-      renderEvents('diagVoice', overview.recentVoice || [], 'No recent voice activity', item => `
-        <div class="event-item ok">
-          <div class="event-title">${escapeHTML(item.description)}</div>
-          <div class="event-time">${escapeHTML(item.timeText)}</div>
-        </div>
-      `);
-      renderEvents('diagCommands', overview.recentCommands || [], 'No recent command activity', item => `
-        <div class="event-item ${item.ok ? 'ok' : 'error'}">
-          <div class="event-title">${escapeHTML(item.title)}</div>
-          <div class="event-time">${escapeHTML(item.timeText)}</div>
-        </div>
-      `);
-
-      panels.querySelector('#diagMeshRefresh')?.addEventListener('click', async () => {
-        await postJSON('/api/swiftmesh/refresh', {});
-        await Promise.all([loadOverview(), loadStatus(), loadConfig(), loadMediaData()]);
-        renderDiagnosticsView();
-      });
-    }
-
     // Apple Intelligence lives in Settings: a status row, the two reply
     // switches, and Personality / Memory rows that open dialogs. The features
     // that use it (Patchy summaries, Announcer, automation AI steps, Sweep
@@ -4937,340 +4783,6 @@
       render();
     }
 
-    // Activity view is provided by /js/views/activity.js.
-    // SwiftMesh view is provided by /js/views/swiftmesh.js.
-    // User Preferences view is provided by /js/views/preferences.js.
-    const viewCopy = {
-      events: { title: 'Events', icon: 'calendar-days', copy: 'Discord events and timed announcements.' },
-      commands: {
-        title: 'Commands',
-        icon: 'terminal',
-        copy: 'Manage command system toggles and prefix behavior.',
-        primaryTitle: 'Command Status',
-        secondaryTitle: 'Configuration',
-        eventsTitle: 'Recent Commands'
-      },
-      announcer: {
-        title: 'Announcer',
-        icon: 'volume-2',
-        copy: 'Manage voice channel configurations and spoken text channel feeds.',
-        primaryTitle: 'Announcer Status',
-        secondaryTitle: 'Voice Channels',
-        eventsTitle: 'Recent Announcements'
-      },
-      analytics: {
-        title: 'Analytics',
-        icon: 'monitoring',
-        copy: 'Live operational analytics for activity, health, and automation signals.',
-        primaryTitle: 'Activity',
-        secondaryTitle: 'Health',
-        eventsTitle: 'Live Operations'
-      },
-      rewind: {
-        title: 'Rewind',
-        icon: 'rotate-ccw',
-        copy: 'The server message archive and the year in review it feeds.',
-        primaryTitle: 'Archive',
-        secondaryTitle: 'Year in Review',
-        eventsTitle: 'Top Terms'
-      },
-      voice: {
-        title: 'Automations',
-        icon: 'zap',
-        copy: 'Custom workflows and automated responses.',
-        primaryTitle: 'Automation Engine',
-        secondaryTitle: 'Runtime',
-        eventsTitle: 'Recent Activity'
-      },
-      gametracker: {
-        title: 'Game Tracker',
-        icon: 'gamepad-2',
-        copy: 'Ranked-score tracking for linked game accounts across supported providers.',
-        primaryTitle: 'Tracker Status',
-        secondaryTitle: 'Tracked Players',
-        eventsTitle: 'Recent Activity'
-      },
-      patchy: {
-        title: 'Patchy',
-        icon: 'download',
-        copy: 'Patch monitoring status with runtime enable/disable.',
-        primaryTitle: 'Patchy Status',
-        secondaryTitle: 'Monitoring',
-        eventsTitle: 'Recent Commands'
-      },
-      wikibridge: {
-        title: 'Lookup',
-        icon: 'scan-search',
-        copy: 'Gaming stat lookup status and source controls.',
-        primaryTitle: 'Lookup',
-        secondaryTitle: 'Source Status',
-        eventsTitle: 'Recent Commands'
-      },
-      aibots: {
-        title: 'AI Bots',
-        icon: 'bot',
-        copy: 'Provider runtime and key AI settings.',
-        primaryTitle: 'AI Runtime',
-        secondaryTitle: 'Provider',
-        eventsTitle: 'Recent Commands'
-      },
-      recordings: {
-        title: 'Recordings',
-        icon: 'film',
-        copy: 'Unified gameplay library across connected SwiftMesh nodes.',
-        primaryTitle: 'Libraries',
-        secondaryTitle: 'Preview',
-        eventsTitle: 'Latest Recordings'
-      },
-      settings: {
-        title: 'Settings',
-        icon: 'settings',
-        copy: 'General app and startup configuration.',
-        primaryTitle: 'General Settings',
-        secondaryTitle: 'Web UI',
-        eventsTitle: 'Recent Commands'
-      },
-      diagnostics: {
-        title: 'Diagnostics',
-        icon: 'activity',
-        copy: 'Live diagnostics snapshot for connectivity and uptime.',
-        primaryTitle: 'Connection Health',
-        secondaryTitle: 'Bot Health',
-        eventsTitle: 'Recent Voice'
-      },
-      activity: {
-        title: 'Activity',
-        icon: 'clipboard-list',
-        copy: 'Recent runtime activity from commands and voice.',
-        primaryTitle: 'Commands',
-        secondaryTitle: 'Voice',
-        eventsTitle: 'Recent Commands'
-      },
-      swiftmesh: {
-        title: 'SwiftMesh',
-        icon: 'network',
-        copy: 'Cluster node and routing status with live refresh.',
-        primaryTitle: 'Mesh Status',
-        secondaryTitle: 'Routing',
-        eventsTitle: 'Recent Voice'
-      }
-    };
-
-    function metricLookup(label, fallback = '-') {
-      const metrics = dashboardOverview?.metrics || [];
-      const needle = (label || '').toLowerCase();
-      const hit = metrics.find(item => (item.title || '').toLowerCase().includes(needle));
-      return hit?.value || fallback;
-    }
-
-    function renderSectionView(view) {
-      const selected = viewCopy[view];
-      if (!selected || !dashboardStatus || !dashboardOverview || !dashboardConfig) return;
-
-      const status = dashboardStatus;
-      const overview = dashboardOverview;
-      const settings = dashboardSettings || { prefix: '/' };
-      const config = dashboardConfig;
-      const recentCommands = overview.recentCommands || [];
-      const recentVoice = overview.recentVoice || [];
-
-      let primaryRows = [];
-      let secondaryRows = [];
-      let events = recentCommands;
-      let emptyText = 'No recent activity';
-      let formatter = item => `
-        <div class="event-item ${item.ok ? 'ok' : 'error'}">
-          <div class="event-title">${escapeHTML(item.title)}</div>
-          <div class="event-time">${escapeHTML(item.timeText)}</div>
-        </div>
-      `;
-
-      switch (view) {
-        case 'commands':
-          primaryRows = [
-            { label: 'System Enabled', value: config.commands.enabled ? 'On' : 'Off' },
-            { label: 'Slash Commands', value: config.commands.slashEnabled ? 'On' : 'Off' },
-            { label: 'Command Surface', value: '/ slash commands' }
-          ];
-          secondaryRows = [
-            { label: 'Commands Run', value: metricLookup('Commands Run') }
-          ];
-          break;
-        case 'voice':
-          primaryRows = [
-            { label: 'Active Rules', value: metricLookup('Active Actions') },
-            { label: 'Bot State', value: status.botStatus }
-          ];
-          secondaryRows = [
-            { label: 'Commands (session)', value: metricLookup('Commands Run') },
-            { label: 'Errors', value: String(overview.botInfo?.errors ?? 0) }
-          ];
-          break;
-        case 'patchy':
-          primaryRows = [
-            { label: 'Monitoring', value: config.patchy.monitoringEnabled ? 'On' : 'Off' },
-            { label: 'Targets', value: `${config.patchy.enabledTargets}/${config.patchy.totalTargets}` }
-          ];
-          secondaryRows = [
-            { label: 'Servers Connected', value: String(status.connectedServerCount) },
-            { label: 'Gateway Events', value: String(status.gatewayEventCount) }
-          ];
-          break;
-        case 'wikibridge':
-          primaryRows = [
-            { label: 'Lookup', value: config.wikiBridge.enabled ? 'Enabled' : 'Disabled' },
-            { label: 'Sources', value: `${config.wikiBridge.enabledSources}/${config.wikiBridge.totalSources}` }
-          ];
-          secondaryRows = [
-            { label: 'Commands Run', value: metricLookup('Commands Run') },
-            { label: 'Servers Connected', value: String(status.connectedServerCount) }
-          ];
-          break;
-        case 'aibots':
-          primaryRows = [
-            { label: 'Apple Intelligence', value: aiBotsData ? (aiBotsData.online ? 'Online' : 'Offline') : '-' },
-            { label: 'Reply Scope', value: aiBotsData?.replyScope || '-' },
-            { label: 'DM Replies', value: config.appleIntelligence.localAIDMReplyEnabled ? 'Enabled' : 'Disabled' },
-            { label: 'Mention Replies', value: config.appleIntelligence.useAIInGuildChannels ? 'Enabled' : 'Disabled' }
-          ];
-          secondaryRows = [
-            { label: 'Runs', value: 'On-device' },
-            { label: 'Memory', value: String(aiBotsData?.memory?.totalMessages ?? 0) }
-          ];
-          break;
-        case 'settings':
-          primaryRows = [
-            { label: 'Auto Start', value: config.general.autoStart ? 'On' : 'Off' },
-            { label: 'Command Surface', value: '/ slash commands' },
-            { label: 'Web UI URL', value: status.webUIBaseURL || '-' }
-          ];
-          secondaryRows = [
-            { label: 'Bot Username', value: status.botUsername },
-            { label: 'Uptime', value: status.uptimeText || '--' }
-          ];
-          break;
-        case 'diagnostics':
-          primaryRows = [
-            { label: 'Bot State', value: status.botStatus },
-            { label: 'Gateway Events', value: String(status.gatewayEventCount) },
-            { label: 'Servers Connected', value: String(status.connectedServerCount) }
-          ];
-          secondaryRows = [
-            { label: 'Uptime', value: status.uptimeText || '--' },
-            { label: 'Errors', value: String(overview.botInfo?.errors ?? 0) },
-            { label: 'Cluster Mode', value: overview.cluster?.mode || 'standalone' }
-          ];
-          events = recentVoice;
-          emptyText = 'No recent voice activity';
-          formatter = item => `
-            <div class="event-item ok">
-              <div class="event-title">${escapeHTML(item.description)}</div>
-              <div class="event-time">${escapeHTML(item.timeText)}</div>
-            </div>
-          `;
-          break;
-        case 'activity':
-          primaryRows = [
-            { label: 'Recent Commands', value: String(recentCommands.length) },
-            { label: 'Recent Voice Events', value: String(recentVoice.length) }
-          ];
-          secondaryRows = [
-            { label: 'Gateway Events', value: String(status.gatewayEventCount) },
-            { label: 'Errors', value: String(overview.botInfo?.errors ?? 0) }
-          ];
-          break;
-        case 'swiftmesh':
-          primaryRows = [
-            { label: 'Cluster Mode', value: config.swiftMesh.mode || 'Standalone' },
-            { label: 'Connected Nodes', value: String(overview.cluster?.connectedNodes || 0) },
-            { label: 'Leader', value: overview.cluster?.leader || '-' }
-          ];
-          secondaryRows = [
-            { label: 'Node Name', value: config.swiftMesh.nodeName || '-' },
-            { label: 'Listen Port', value: String(config.swiftMesh.listenPort || 0) },
-            { label: 'Leader Address', value: config.swiftMesh.leaderAddress || '-' }
-          ];
-          events = recentVoice;
-          emptyText = 'No recent voice activity';
-          formatter = item => `
-            <div class="event-item ok">
-              <div class="event-title">${escapeHTML(item.description)}</div>
-              <div class="event-time">${escapeHTML(item.timeText)}</div>
-            </div>
-          `;
-          break;
-        default:
-          primaryRows = [{ label: 'Status', value: status.botStatus }];
-          secondaryRows = [{ label: 'Servers', value: String(status.connectedServerCount) }];
-      }
-
-      document.getElementById('sectionLabel').innerHTML = `<i class="lucide" data-lucide="${selected.icon}"></i>${selected.title}`;
-      document.getElementById('sectionTitle').textContent = selected.title;
-      document.getElementById('sectionCopy').textContent = selected.copy;
-      document.getElementById('sectionPrimaryTitle').textContent = selected.primaryTitle;
-      document.getElementById('sectionSecondaryTitle').textContent = selected.secondaryTitle;
-      document.getElementById('sectionEventsTitle').textContent = selected.eventsTitle;
-      renderInfoRows('sectionPrimaryInfo', primaryRows);
-      renderInfoRows('sectionSecondaryInfo', secondaryRows);
-      renderEvents('sectionEvents', events, emptyText, formatter);
-      renderSectionControls(view, dashboardConfig);
-      refreshIcons();
-      }
-
-      function renderSectionControls(view, config) {
-      const eventsNode = document.getElementById('sectionEvents');
-      if (!eventsNode) return;
-      const controls = document.createElement('div');
-      controls.className = 'control-group';
-
-      if (view === 'commands') {
-        controls.innerHTML = `
-          <div class="control-row"><span class="control-label">Enable Command System</span><input id="cfgCommandsEnabled" type="checkbox" ${config.commands.enabled ? 'checked' : ''}></div>
-          <div class="control-row"><span class="control-label">Enable Slash Commands</span><input id="cfgSlashEnabled" type="checkbox" ${config.commands.slashEnabled ? 'checked' : ''}></div>
-        `;
-        eventsNode.prepend(controls);
-        controls.querySelector('#cfgCommandsEnabled')?.addEventListener('change', async (e) => saveConfigPatch({ commandsEnabled: e.target.checked }));
-        controls.querySelector('#cfgSlashEnabled')?.addEventListener('change', async (e) => saveConfigPatch({ slashCommandsEnabled: e.target.checked }));
-      } else if (view === 'patchy') {
-        controls.innerHTML = `
-          <div class="control-row"><span class="control-label">Enable Patchy Monitoring</span><input id="cfgPatchyEnabled" type="checkbox" ${config.patchy.monitoringEnabled ? 'checked' : ''}></div>
-        `;
-        eventsNode.prepend(controls);
-        controls.querySelector('#cfgPatchyEnabled')?.addEventListener('change', async (e) => saveConfigPatch({ patchyMonitoringEnabled: e.target.checked }));
-      } else if (view === 'wikibridge') {
-        controls.innerHTML = `
-          <div class="control-row"><span class="control-label">Enable Lookup</span><input id="cfgWikiEnabled" type="checkbox" ${config.wikiBridge.enabled ? 'checked' : ''}></div>
-        `;
-        eventsNode.prepend(controls);
-        controls.querySelector('#cfgWikiEnabled')?.addEventListener('change', async (e) => saveConfigPatch({ wikiBridgeEnabled: e.target.checked }));
-      } else if (view === 'settings') {
-        controls.innerHTML = `
-          <div class="control-row"><span class="control-label">Auto Start Bot</span><input id="cfgAutoStart" type="checkbox" ${config.general.autoStart ? 'checked' : ''}></div>
-        `;
-        eventsNode.prepend(controls);
-        controls.querySelector('#cfgAutoStart')?.addEventListener('change', async (e) => saveConfigPatch({ autoStart: e.target.checked }));
-      } else if (view === 'swiftmesh') {
-        controls.innerHTML = `
-          <div class="control-row"><span class="control-label">Refresh SwiftMesh Status</span><button id="meshRefresh" class="secondary-action" type="button">Refresh</button></div>
-        `;
-        eventsNode.prepend(controls);
-        controls.querySelector('#meshRefresh')?.addEventListener('click', async () => {
-          await postJSON('/api/swiftmesh/refresh', {});
-          await Promise.all([loadConfig(), loadOverview(), loadStatus(), loadMediaData()]);
-          renderSectionView('swiftmesh');
-        });
-      } else if (view === 'aibots') {
-        controls.innerHTML = `
-          <div class="control-row"><span class="control-label">Enable DM AI Replies</span><input id="cfgDmAiEnabled" type="checkbox" ${config.appleIntelligence.localAIDMReplyEnabled ? 'checked' : ''}></div>
-        `;
-        eventsNode.prepend(controls);
-        controls.querySelector('#cfgDmAiEnabled')?.addEventListener('change', async (e) => saveConfigPatch({ localAIDMReplyEnabled: e.target.checked }));
-      } else if (view === 'diagnostics' || view === 'activity') {
-        controls.innerHTML = `<div class="placeholder">Read-only runtime feed mirrors native diagnostics/activity surfaces.</div>`;
-        eventsNode.prepend(controls);
-      }
-    }
-
     // Views reachable from the address bar: every sidebar page plus Preferences.
     function navigableViews() {
       return new Set([...document.querySelectorAll('#sidebar .nav-link[data-view]')].map(link => link.dataset.view).concat('userprefs', 'moderation', 'welcome', 'events')).add('automations/all');
@@ -5320,6 +4832,7 @@
     function selectView(view, { history = 'push', period, initial = false } = {}) {
       // Apple Intelligence moved into Settings.
       if (view === 'aibots') view = 'settings';
+      if (!navigableViews().has(view) && !['emojis', 'soundboard'].includes(view)) view = 'overview';
       const route = view;
       const changingPage = currentRoute() !== route;
       if (route === 'automations/all') view = 'automations';
@@ -5346,7 +4859,7 @@
       const mobileSubtitle = document.querySelector('.mobile-topbar .brand-subtitle');
       const scroller = document.querySelector('#appShell > .content');
       const page = { userprefs: 'userPrefs', emojis: 'expressions', soundboard: 'expressions' }[navView] || navView;
-      const destination = document.getElementById(page + 'View') || document.getElementById('sectionView');
+      const destination = document.getElementById(page + 'View');
       scroller.querySelectorAll(':scope > .view').forEach(node => node.classList.toggle('hidden', node !== destination));
       if (changingPage) scroller.scrollTop = 0;
 
@@ -5414,9 +4927,6 @@
       } else if (view === 'settings') {
         renderSettingsView();
         if (mobileSubtitle) mobileSubtitle.textContent = 'Settings';
-      } else if (view === 'diagnostics') {
-        renderDiagnosticsView();
-        if (mobileSubtitle) mobileSubtitle.textContent = 'Diagnostics';
       } else if (view === 'recordings') {
         renderRecordingsView();
         if (mobileSubtitle) mobileSubtitle.textContent = 'Recordings';
@@ -5440,9 +4950,6 @@
       } else if (view === 'userprefs') {
         renderUserPrefsView();
         if (mobileSubtitle) mobileSubtitle.textContent = 'Preferences';
-      } else {
-        renderSectionView(view);
-        if (mobileSubtitle) mobileSubtitle.textContent = viewCopy[view]?.title ?? view;
       }
 
       const lastKey = lastViewStorageKey();
@@ -6063,10 +5570,6 @@
     });
 
     document.getElementById('localAuthForm')?.addEventListener('submit', loginLocal);
-
-    document.getElementById('swiftMeshButton').addEventListener('click', () => {
-      selectView('swiftmesh');
-    });
 
     document.getElementById('overviewEditToggle')?.addEventListener('click', () => {
       isOverviewEditing = !isOverviewEditing;

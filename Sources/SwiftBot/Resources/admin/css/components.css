@@ -1316,8 +1316,7 @@
     #appShell .glass,
     #appShell .stat-card,
     #appShell .diagnostics-panel,
-    #appShell .overview-panel,
-    #appShell .detail-card {
+    #appShell .overview-panel {
       border-radius: var(--panel-radius);
       backdrop-filter: blur(16px) saturate(125%);
       -webkit-backdrop-filter: blur(16px) saturate(125%);
@@ -1326,7 +1325,6 @@
     #appShell .stat-card:hover,
     #appShell .diagnostics-panel:hover,
     #appShell .overview-panel:hover { transform: none; }
-    #appShell .detail-card { padding: 14px 16px; }
     #appShell .diagnostics-panel { padding: 14px 16px; }
     #appShell .panel-title {
       margin-bottom: 10px;
@@ -2053,10 +2051,6 @@
 /* Page layouts */
     #analyticsView .gt-shell { margin-top: var(--page-section-gap); }
     #announcerLiveState { padding: var(--space-4); margin-bottom: var(--page-section-gap); }
-    #sectionView .detail-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    #sectionView .detail-grid:has(> :only-child) { grid-template-columns: 1fr; }
-    @media (max-width: 880px) { #sectionView .detail-grid { grid-template-columns: 1fr; } }
-    #sectionLabel svg { width: 14px; height: 14px; margin-right: 6px; }
     .rejoin-copy { margin: 0 0 var(--space-2); }
     .rejoin-actions { display: flex; justify-content: flex-end; gap: var(--space-2); }
     .permission-heading { margin: 10px 0 var(--space-1); }
