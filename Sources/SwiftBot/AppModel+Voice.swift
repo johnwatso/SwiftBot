@@ -71,20 +71,13 @@ extension AppModel {
             return existing
         }
         guard let announcer = voiceAnnouncementService else { return nil }
-        let watcher = TextChannelAnnouncer(announcer: announcer)
-        var channelIDs = settings.voice.watchedTextChannelID.components(separatedBy: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
-        if !settings.voice.voiceChannelID.isEmpty {
-            channelIDs.append(settings.voice.voiceChannelID)
-        }
-        Task { [weak self] in
-            await watcher.setOnDebug { [weak self] message in
-                await MainActor.run {
-                    self?.addVoiceLogEntry(VoiceEventLogEntry(time: Date(), description: message))
-                }
-            }
-            if !channelIDs.isEmpty {
-                await watcher.setWatchedChannels(channelIDs)
-            }
+        // Publish a fully configured watcher. A deferred initial selection can
+        // drop the first message or overwrite a newer selection after a rejoin.
+        let watcher = TextChannelAnnouncer(
+            announcer: announcer,
+            watchedChannels: settings.voice.announcerChannelIDs
+        ) { [weak self] message in
+            await self?.addVoiceLogEntry(VoiceEventLogEntry(time: Date(), description: message))
         }
         textChannelAnnouncerStorage = watcher
         return watcher
@@ -436,13 +429,7 @@ extension AppModel {
     func setWatchedTextChannelForAnnouncer(_ channelID: String) async {
         settings.voice.watchedTextChannelID = channelID
         persistSettingsIfPossible()
-        if let watcher = textChannelAnnouncer {
-            var channelIDs = channelID.components(separatedBy: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
-            if !settings.voice.voiceChannelID.isEmpty {
-                channelIDs.append(settings.voice.voiceChannelID)
-            }
-            await watcher.setWatchedChannels(channelIDs)
-        }
+        await textChannelAnnouncer?.setWatchedChannels(settings.voice.announcerChannelIDs)
     }
 
     /// Apply a new preferred-voice selection from the UI.
@@ -675,7 +662,7 @@ extension AppModel {
     func forwardMessageToVoiceAnnouncer(_ event: GatewayMessageCreateEvent) async {
         guard voiceConnectionStatus.canQueueAnnouncements else { return }
         guard settings.voice.textChannelSourceEnabled else { return }
-        let watchedIDs = settings.voice.watchedTextChannelID.components(separatedBy: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        let watchedIDs = settings.voice.watchedTextChannelIDs
         let activeVoiceChannelID = settings.voice.voiceChannelID
         let activeConfig = settings.voice.announcerConfigs
             .first(where: { !activeVoiceChannelID.isEmpty && $0.voiceChannelID == activeVoiceChannelID })

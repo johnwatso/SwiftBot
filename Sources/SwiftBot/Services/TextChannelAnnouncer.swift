@@ -16,7 +16,7 @@ struct AnnouncerReadOptions: Sendable {
     var repeatedSpeakerNameTimeout: TimeInterval = 120
 }
 
-/// Watches a single text channel and enqueues each new message into a
+/// Watches configured channels and enqueues each new message into a
 /// `VoiceAnnouncementService` to be spoken aloud. Applies the formatting and
 /// filtering rules:
 /// - Format: "Author: text"
@@ -41,7 +41,7 @@ actor TextChannelAnnouncer {
     private static let truncationCue = ", message continues"
 
     private let announcer: VoiceAnnouncementService
-    private var watchedChannelIDs: Set<String> = []
+    private var watchedChannelIDs: Set<String>
     /// Surfaces why a watched-channel message was NOT read (length cap,
     /// emoji spam, link-only, …). Without this, a filtered message and a
     /// broken announcer look identical from the outside.
@@ -49,8 +49,14 @@ actor TextChannelAnnouncer {
     private var lastSpokenAuthorID: String?
     private var lastSpokenAuthorAt: Date?
 
-    init(announcer: VoiceAnnouncementService) {
+    init(
+        announcer: VoiceAnnouncementService,
+        watchedChannels: [String] = [],
+        onDebug: (@Sendable (String) async -> Void)? = nil
+    ) {
         self.announcer = announcer
+        self.watchedChannelIDs = Set(watchedChannels)
+        self.onDebug = onDebug
     }
 
     func setOnDebug(_ handler: @escaping @Sendable (String) async -> Void) {

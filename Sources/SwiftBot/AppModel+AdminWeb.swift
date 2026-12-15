@@ -2115,14 +2115,11 @@ extension AppModel {
                     model.saveSettings()
                 }
 
-                let watcher = await MainActor.run { model.textChannelAnnouncer }
-                if let watcher, let watchedTextChannelID = patch.watchedTextChannelID {
-                    var channelIDs = watchedTextChannelID.components(separatedBy: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
-                    let voiceChannelID = await MainActor.run { model.settings.voice.voiceChannelID }
-                    if !voiceChannelID.isEmpty {
-                        channelIDs.append(voiceChannelID)
+                if patch.watchedTextChannelID != nil || patch.voiceChannelID != nil {
+                    let (watcher, ids) = await MainActor.run {
+                        (model.textChannelAnnouncer, model.settings.voice.announcerChannelIDs)
                     }
-                    await watcher.setWatchedChannels(channelIDs)
+                    await watcher?.setWatchedChannels(ids)
                 }
                 return true
             },

@@ -223,8 +223,23 @@ struct VoiceSettings: Codable, Hashable {
     /// Discord voice channel ID the bot will connect to.
     var voiceChannelID: String = ""
 
-    /// Discord text channel ID the announcer will watch for messages to read.
+    /// Comma-separated text channel IDs retained in the settings and admin API.
     var watchedTextChannelID: String = ""
+
+    var watchedTextChannelIDs: [String] {
+        watchedTextChannelID.split(separator: ",")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+    }
+
+    var announcerChannelIDs: [String] {
+        var ids = watchedTextChannelIDs
+        if !voiceChannelID.isEmpty,
+           announcerConfigs.first(where: { $0.voiceChannelID == voiceChannelID })?.readVoiceChannelChat != false {
+            ids.append(voiceChannelID)
+        }
+        return ids
+    }
 
     /// `AVSpeechSynthesisVoice.identifier` of the preferred system voice.
     /// Empty means "best automatic English voice" (Ryan Piper, any Piper, Premium, then Enhanced).

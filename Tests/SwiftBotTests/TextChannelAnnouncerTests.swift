@@ -342,6 +342,22 @@ final class TextChannelAnnouncerTests: XCTestCase {
     }
 
     @MainActor
+    func testFirstWatcherReadIncludesConfiguredFeedsAndVoiceChat() async throws {
+        let app = AppModel()
+        app.settings.voice.watchedTextChannelID = " text-1, ,text-2, text-1 "
+        app.settings.voice.voiceChannelID = "voice-chat"
+
+        let watcher = try XCTUnwrap(app.textChannelAnnouncer)
+        let initial = await watcher.watchedChannels
+        XCTAssertEqual(initial, ["text-1", "text-2", "voice-chat"])
+
+        await watcher.setWatchedChannels(["replacement"])
+        let reused = try XCTUnwrap(app.textChannelAnnouncer)
+        let updated = await reused.watchedChannels
+        XCTAssertEqual(updated, ["replacement"])
+    }
+
+    @MainActor
     func testAppModelForwardsActiveVoiceChannelMessages() async throws {
         let app = AppModel()
         
