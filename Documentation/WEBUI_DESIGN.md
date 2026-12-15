@@ -43,6 +43,11 @@ Use the platform system font stack (`-apple-system, BlinkMacSystemFont, "SF Pro 
 - `16px` (`--page-region-gap`) — after a summary strip or filter row, before the first section
 - `20px` (`--page-section-gap`) — between sections. Peer pages use `.gt-shell` (grid gap) or `.page-section` (top margin) for a section that follows another region in the same flow; never an inline margin
 
+### Density
+Preferences → Density changes the space around content. Comfortable uses 8px vertical row padding, 16px list insets and 10px summary padding. Compact uses 4px, 12px and 6px respectively. Use `--row-padding`, `--list-inset` and `--summary-padding` from `design-system.css`. Both settings keep the same text, control sizes, focus rings and gaps between page regions. The component gallery has a Compact density toggle by the grouped rows.
+
+Commands combines the global switch and count in the page summary. Its catalogue uses two columns when it has at least 920px of its own width, with keyboard focus moving across each pair. Activity keeps short details beside their titles on desktop and stacks the timestamp and outcome on phones. Expressions puts static and animated capacity side by side when both fit.
+
 ### Surface Hierarchy
 1. **Canvas / Wallpaper:** Aurora (default) or user-selected wallpaper in Light or Dark appearance.
 2. **Primary Panel (`.glass` / `.ub-group-card` / `.ub-list`):** Quiet frosted surface with `1px` hairline border (`var(--glass-stroke)`) and subtle elevation shadow.
@@ -290,6 +295,8 @@ Recordings retains the selected clip separately from its player. Background libr
 
 ### Overview, authentication and the member portal
 
+- Overview puts critical issues before warnings, then shows voice members, the latest five matching events, weekly activity and Bot status. Keep informational notes inside Show details. The healthy view starts with voice and activity directly below the greeting and summary. See the [phone](WebUI-Audit/remediation/overview-2026-12-15/overview-390.webp) and [desktop](WebUI-Audit/remediation/overview-2026-12-15/overview-1440.webp) comparisons.
+- The summary counts commands this session and recordings in the last 24 hours. Weekly sparklines and Daily totals share the seven-day Analytics response. Sum the local recording buckets for the week because the game ranking only includes five games. Keep Daily totals open across a refresh and keep the voice and command links to Analytics and the recording link to Recordings.
 - `enterOverview` shares the first dashboard read with bootstrap. `reconcileOverviewHealth` folds in delayed Patchy and Sweep alerts. The clock preserves that severity. Retain the one live attention list and the expanded state of diagnostics. Weekly Retry repeats only the analytics GET. The activity buttons use `bindChoiceKeys` and keep a single tab stop.
 - `showSurface` controls visibility for sign-in, admin and member pages. Only the admin shell uses `viewRoutes`. Sign-out waits for server acknowledgement. A failed request keeps the current surface available for retry. Session expiry dismisses dialogs, clears member and media state, and stops view timers. A sensitive action asking for reauthentication does not by itself end the session.
 - Use `confirmDialog` with the passkey name and Cancel focused before removal. A refused removal leaves Preferences open. Use the bundled Lucide library for sign-in artwork and remove the artwork when sign-in is hidden.

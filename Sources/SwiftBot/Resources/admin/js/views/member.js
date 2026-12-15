@@ -5,10 +5,12 @@
     let memberState = { view: 'home' };
     const MEMBER_APPS = [
       { id: 'replay', title: 'Replay', icon: 'rotate-ccw', gradient: 'rewind' },
-      { id: 'clips', title: 'Clips', icon: 'clapperboard', gradient: 'recordings' }
+      { id: 'clips', title: 'Clips', icon: 'clapperboard', gradient: 'recordings' },
+      { id: 'expressions', title: 'Expressions', icon: 'smile', gradient: 'expressions' }
     ];
 
     function resetMemberHome() {
+      if (memberState.view === 'expressions') memberExpressions.stop();
       SwiftBotStore.nextRequestToken('member');
       memberState = { view: 'home', clipLayout: 'games', clipGame: '' };
       memberContent.removeAttribute('aria-busy');
@@ -34,12 +36,14 @@
 
     function openMemberView(view) {
       const previous = memberState.view;
+      if (memberState.view === 'expressions') memberExpressions.stop();
       SwiftBotStore.nextRequestToken('member');
       memberState.view = view;
       document.getElementById('memberBack').classList.toggle('hidden', view === 'home');
       document.getElementById('memberHome').scrollTop = 0;
       memberContent.removeAttribute('aria-busy');
       memberContent.replaceChildren();
+      if (view === 'expressions') return loadMemberExpressions();
       if (view === 'replay') return loadMemberReplay();
       if (view === 'clips') {
         if (memberState.clips) {
@@ -76,7 +80,7 @@
             <button class="member-app" type="button" data-member-app="${app.id}">
               <span class="member-app-icon" style="${homeGradientStyle(app.gradient)}"><i class="lucide" data-lucide="${app.icon}"></i></span>
               <span class="member-app-title">${app.title}</span>
-              <span class="member-app-sub">${app.id === 'replay' ? 'Your year on the server' : 'Clips you’re in'}</span>
+              <span class="member-app-sub">${app.id === 'replay' ? 'Your year on the server' : app.id === 'clips' ? 'Clips you’re in' : 'Submit and vote'}</span>
             </button>`).join('')}
         </div>`;
       memberContent.querySelectorAll('[data-member-app]').forEach(b => b.addEventListener('click', () => openMemberView(b.dataset.memberApp)));
@@ -140,6 +144,14 @@
       const heading = memberContent.querySelector('h1');
       heading.tabIndex = -1;
       heading.focus({ preventScroll: true });
+    }
+
+    function loadMemberExpressions(guild = '') {
+      if (memberState.view !== 'expressions') return;
+      return readMemberPage('Expressions',
+        () => SwiftBotAPI.getJSON('/api/member/expressions?guild=' + encodeURIComponent(guild), { timeoutMs: 15000 }),
+        board => memberExpressions.render(board, memberContent, (id = board.guildID) => loadMemberExpressions(id)),
+        () => loadMemberExpressions(guild));
     }
 
     function loadMemberReplay(guild = memberState.data?.guildID, period = memberState.data?.periodKey) {

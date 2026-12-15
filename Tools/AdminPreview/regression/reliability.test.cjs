@@ -161,11 +161,19 @@ for (const engine of [undefined, webkit]) {
     });
     await p.goto('/#gametracker');
     p.writeStatus = 503;
+    await p.click('[data-gt-mode=games]');
+    await p.click('#gtClubTools summary');
     for (const id of ['gametrackerCheckNow', 'gtRecapNow']) {
       await p.click('#' + id);
       await p.waitForSelector('#' + id + ':enabled');
     }
     for (const selector of ['.gt-player-enabled', '#gtDaily', '#gtSessions', '#gtClubLeaderboard']) {
+      if (selector === '.gt-player-enabled') await p.click('[data-gt-mode=players]');
+      if (selector === '#gtDaily') await p.click('[data-gt-mode=defaults]');
+      if (selector === '#gtClubLeaderboard') {
+        await p.click('[data-gt-mode=games]');
+        await p.click('#gtClubTools summary');
+      }
       const input = p.locator(selector).first();
       const before = await input.isChecked();
       const done = p.waitForResponse('**/api/gametracker/update');

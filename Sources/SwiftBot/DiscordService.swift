@@ -53,6 +53,7 @@ actor DiscordService {
     private let restBase = URL(string: "https://discord.com/api/v10")!
     private let session: URLSession
     private let identitySession: URLSession
+    private let expressionAssetSession: URLSession?
     private var botToken: String?
     private var automationService: AutomationService?
     private var automationSnapshotProvider: (@Sendable () async -> [Automations.Rule])?
@@ -98,11 +99,13 @@ actor DiscordService {
     init(
         session: URLSession = URLSession(configuration: .default),
         identitySession: URLSession = DiscordService.makeDefaultIdentitySession(),
+        expressionAssetSession: URLSession? = nil,
         aiService: DiscordAIService? = nil,
         wikiLookupService: WikiLookupService? = nil
     ) {
         self.session = session
         self.identitySession = identitySession
+        self.expressionAssetSession = expressionAssetSession
         self.aiService = aiService ?? DiscordAIService(session: session)
         self.wikiLookupService = wikiLookupService ?? WikiLookupService(session: session)
     }
@@ -1136,7 +1139,7 @@ actor DiscordService {
     }
 
     func downloadExpressionAsset(from urlString: String, maxBytes: Int) async throws -> (data: Data, mimeType: String) {
-        try await messageRESTClient.downloadExpressionAsset(from: urlString, maxBytes: maxBytes)
+        try await messageRESTClient.downloadExpressionAsset(from: urlString, maxBytes: maxBytes, session: expressionAssetSession)
     }
 
     @discardableResult

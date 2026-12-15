@@ -1,7 +1,6 @@
 import Foundation
 
-/// How Game Tracker posts look in Discord. Edited from the WebUI; one style
-/// applies to every tracked player so a channel reads consistently.
+/// Discord post defaults or an explicit game/provider override.
 struct GameAnnouncementStyle: Codable, Hashable, Sendable {
     enum Layout: String, Codable, CaseIterable, Sendable {
         /// One rich embed per player: tier colour, progress bar, stat fields.

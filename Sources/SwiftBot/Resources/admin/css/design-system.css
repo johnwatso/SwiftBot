@@ -46,6 +46,11 @@
   --page-region-gap: 16px;
   --page-section-gap: 20px;
 
+  /* Density changes whitespace around content, never control or type sizes. */
+  --row-padding: var(--space-2);
+  --list-inset: var(--space-4);
+  --summary-padding: 10px;
+
   /* Surface & container radii */
   --radius-xs: 6px;
   --inset-radius: 12px;
@@ -78,7 +83,7 @@
   --status-saved-surface: rgba(36, 138, 61, 0.94);
   --status-error-surface: rgba(215, 0, 21, 0.94);
   --status-on-degraded: #321b00;
-  --danger-on-overlay: #ff9a9a;
+  --danger-on-overlay: #ffb0b0;
   --status-healthy: var(--status-healthy-fill);
   --status-healthy-bg: rgba(48, 209, 88, 0.15);
   --status-degraded: var(--status-degraded-fill);
@@ -618,7 +623,7 @@ select:not([multiple], [size]) {
   font-size: var(--control-font);
 }
 .data-table :is(th, td) {
-  padding: var(--space-2) var(--space-3);
+  padding: var(--row-padding) var(--space-3);
   text-align: start;
   border-bottom: 1px solid var(--ub-divider);
 }
@@ -935,6 +940,12 @@ select:not([multiple], [size]) {
   margin: 0 0 var(--page-region-gap);
 }
 
+.compact-density #appShell {
+  --row-padding: var(--space-1);
+  --list-inset: var(--space-3);
+  --summary-padding: 6px;
+}
+
 /* Region 3: Page Summary (consistent spacing below header/toolbar) */
 #appShell .ub-status,
 .page-summary {
@@ -1014,6 +1025,11 @@ select:not([multiple], [size]) {
   border-bottom: 0;
 }
 
+/* Both cells on a complete last line finish without a divider. */
+@container commands (min-width: 920px) {
+  .ub-item:nth-last-child(2):nth-child(odd) { border-bottom: 0; }
+}
+
 .ub-item-main {
   appearance: none;
   -webkit-appearance: none;
@@ -1022,7 +1038,7 @@ select:not([multiple], [size]) {
   display: flex;
   align-items: center;
   gap: var(--space-3);
-  padding: var(--space-3) var(--space-2);
+  padding: var(--row-padding) var(--space-2);
   margin: 0 -8px;
   border: 0;
   border-radius: var(--inset-radius);

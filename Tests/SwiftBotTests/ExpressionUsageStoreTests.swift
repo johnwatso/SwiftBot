@@ -188,3 +188,409 @@ final class ExpressionUsageStoreTests: XCTestCase {
         XCTAssertTrue(recs.first?.isBestMatch == true)
     }
 }
+
+extension ExpressionUsageStoreTests {
+    func testSoundEncodingAndSizeLimits() throws {
+        XCTAssertThrowsError(try ExpressionVaultStore.encodeSound(Data()))
+        XCTAssertThrowsError(try ExpressionVaultStore.encodeSound(Data(repeating: 0, count: 499_202)))
+        let media = try ExpressionVaultStore.encodeSound(Data(repeating: 13, count: 499_200))
+        XCTAssertEqual(media.bytes.prefix(4), Data("OggS".utf8))
+        XCTAssertTrue(media.bytes.contains(Data("OpusHead".utf8)))
+        XCTAssertLessThanOrEqual(media.bytes.count, 512 * 1024)
+        XCTAssertEqual(media.duration, 5.2)
+        XCTAssertEqual(try ExpressionVaultStore.originalSound(media.bytes).duration, 5.2)
+        XCTAssertEqual(media.peaks?.count, 20)
+        var invalid = AdminWebExpressionsAction(action: "import", guildID: "g", id: "import")
+        invalid.mediaBase64 = Data("bad".utf8).base64EncodedString()
+        XCTAssertThrowsError(try ExpressionVaultStore.prepare(invalid, kind: .emoji))
+    }
+
+    func testMemberReviewEligibilityVotesAndPersistence() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let vault = ExpressionVaultStore(folderURL: folder)
+        var submit = AdminWebExpressionsAction(action: "submit", guildID: "g", id: "new", kind: "sound", name: "Chime")
+        submit.mediaBase64 = Data(repeating: 21, count: 9600).base64EncodedString()
+        func rejected(_ action: AdminWebExpressionsAction, roles: [String]) async {
+            do {
+                try await vault.participate(action, user: "a", author: "Ada", roles: roles)
+                XCTFail("Unexpected member write")
+            } catch {}
+        }
+        await rejected(submit, roles: ["r"])
+        try await vault.configure("g", .init(enabled: true, roles: ["r"], dailyLimit: 1))
+        await rejected(submit, roles: [])
+        try await vault.participate(submit, user: "a", author: "Ada", roles: ["r"])
+        await rejected(submit, roles: ["r"])
+        let queue = await vault.queue("g")
+        let entry = try XCTUnwrap(queue.first)
+        let unpublished = await vault.allItems()
+        XCTAssertTrue(unpublished.isEmpty)
+        let forbidden = await vault.pendingMedia("other", id: entry.id)
+        XCTAssertNil(forbidden)
+        var vote = AdminWebExpressionsAction(action: "vote", guildID: "g", id: entry.id.uuidString, boolValue: true)
+        await rejected(vote, roles: ["r"])
+        for _ in 1...2 { try await vault.participate(vote, user: "b", author: "Bob", roles: ["r"]) }
+        let count = await vault.queue("g").first?.voters.count
+        XCTAssertEqual(count, 1)
+        vote.boolValue = false
+        try await vault.participate(vote, user: "b", author: "Bob", roles: ["r"])
+        let reloaded = ExpressionVaultStore(folderURL: folder)
+        let approve = AdminWebExpressionsAction(action: "approve", guildID: "g", id: entry.id.uuidString, name: "Edited")
+        let saved = try await reloaded.review(approve)
+        XCTAssertEqual(saved?.name, "Edited")
+        XCTAssertNil(saved?.currentDiscordID)
+        let privateStatus = await reloaded.queue("g", user: "a").first?.status
+        let publicStatus = await reloaded.queue("g", user: "b")
+        XCTAssertEqual(privateStatus, "approved")
+        XCTAssertTrue(publicStatus.isEmpty)
+        let removed = await reloaded.pendingMedia("g", id: entry.id)
+        XCTAssertNil(removed)
+        do {
+            _ = try await reloaded.review(approve)
+            XCTFail("A reviewed item cannot be accepted twice")
+        } catch {}
+    }
+
+    func testPackScheduleDuplicatesAndLinks() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let vault = ExpressionVaultStore(folderURL: folder)
+        let pack = try await vault.createCollection(name: "Seasonal", kind: .emoji)
+        var request = AdminWebExpressionsAction(action: "import", guildID: "a", id: "new", kind: "emoji", name: "bell")
+        request.mediaBase64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+        let first = try await vault.importMedia(request)
+        request.name = "bells"
+        request.collectionIDs = [pack.id.uuidString]
+        let second = try await vault.importMedia(request)
+        try await vault.consolidate(keep: first.id, ids: [second.id])
+        let saved = await vault.item(id: first.id)
+        XCTAssertEqual(saved?.collectionIDs, [pack.id])
+        let job = ExpressionVaultStore.Schedule(id: UUID(), guildID: "a", collectionID: pack.id,
+                                               items: [first.id], date: Date().timeIntervalSince1970 + 86400)
+        try await vault.schedule(job)
+        try await vault.markSchedule(job.id, result: "Started", claim: true)
+        do {
+            try await vault.markSchedule(job.id, result: "Started", claim: true)
+            XCTFail("Duplicate schedule claim")
+        } catch {}
+        await vault.updateCurrentDiscordID(vaultID: first.id, newDiscordID: "1", guild: "a")
+        await vault.updateCurrentDiscordID(vaultID: first.id, newDiscordID: "2", guild: "b")
+        let reloaded = ExpressionVaultStore(folderURL: folder)
+        let original = await reloaded.item(kind: .emoji, discordID: "1")
+        XCTAssertEqual(original?.id, first.id)
+        await reloaded.updateCurrentDiscordID(vaultID: first.id, newDiscordID: nil, guild: "a")
+        let other = await reloaded.item(kind: .emoji, discordID: "2")
+        XCTAssertEqual(other?.id, first.id)
+    }
+}
+
+private actor FixtureExpressionProvider: ExpressionProvider {
+    let info = FreesoundProvider().info
+    var requests = 0
+    func results(_ query: ExpressionQuery, key: String?, refresh: Bool) async throws -> ExpressionPage {
+        guard key == "FixtureTokenOnly" else { throw DiscoveryFailure.denied }
+        requests += 1
+        let source = ExpressionSource(provider: "Fixture", itemID: "4", title: "Chime", author: "Artist",
+                                      page: "https://freesound.org/s/4/", license: "CC0 1.0")
+        return ExpressionPage(results: [ExpressionCandidate(source: source, media: nil)], more: false)
+    }
+}
+
+extension ExpressionUsageStoreTests {
+    func testProviderHostIsolationCacheAndRevocation() async throws {
+        let prefix = UUID().uuidString
+        let fixture = FixtureExpressionProvider()
+        let hub = ExpressionProviderHub(providers: [fixture], prefix: prefix)
+        let id = fixture.info.id
+        defer { UserDefaults.standard.removeObject(forKey: prefix + id + ".enabled") }
+        let before = await hub.available()
+        XCTAssertTrue(before.isEmpty)
+        do {
+            try await hub.configure(id, enable: true, key: "bad\r\nkey")
+            XCTFail("Invalid credential accepted")
+        } catch DiscoveryFailure.denied {}
+        try await hub.configure(id, enable: true, key: "FixtureTokenOnly")
+        let descriptors = await hub.available()
+        let first = try await hub.search(id, query: .init(), session: "A")
+        let second = try await hub.search(id, query: .init(), session: "B")
+        let count = await fixture.requests
+        XCTAssertEqual(count, 1)
+        let token = try XCTUnwrap(first.results.first?.id)
+        XCTAssertNotEqual(token, second.results.first?.id)
+        let encoded = try JSONEncoder().encode(descriptors) + JSONEncoder().encode(first)
+        XCTAssertFalse(String(decoding: encoded, as: UTF8.self).contains("FixtureTokenOnly"))
+        let source = try await hub.attribution(token, session: "A", kind: "sound")
+        XCTAssertEqual(source.author, "Artist")
+        for (session, kind) in [("B", "sound"), ("A", "emoji")] {
+            do {
+                _ = try await hub.attribution(token, session: session, kind: kind)
+                XCTFail("Wrong principal or kind")
+            } catch DiscoveryFailure.expired {}
+        }
+        try await hub.configure(id, enable: false, remove: true)
+        XCTAssertNil(KeychainHelper.load(account: prefix + id))
+        do {
+            _ = try await hub.attribution(token, session: "A", kind: "sound")
+            XCTFail("Stale result still accepted")
+        } catch DiscoveryFailure.expired {}
+    }
+
+    func testProviderMediaAndLicenseValidation() throws {
+        for raw in ["http://cdn3.emoji.gg/emojis/x.png", "https://cdn3.emoji.gg@127.0.0.1/emojis/x.png",
+                    "https://cdn3.emoji.gg:8443/emojis/x.png", "https://cdn3.emoji.gg/emojis/../x.png",
+                    "https://cdn3.emoji.gg/emojis/%2e%2e%2fx.png", "https://cdn3.emoji.gg/emojis/x.png?redirect=1",
+                    "https://freesound.org/apiv2/search/", "https://[::1]/previews/2/2_1-hq.mp3"] {
+            XCTAssertFalse(ExpressionTransport.allowedMedia(try XCTUnwrap(URL(string: raw))))
+        }
+        let mp3 = "https://cdn.freesound.org/previews/0/2_100-hq.mp3"
+        func candidate(_ license: String, _ media: String, seconds: Double = 10) -> ExpressionCandidate? {
+            FreesoundProvider.Sound(id: 2, name: "bell", username: "user", license: license, duration: seconds,
+                                    previews: ["preview-hq-mp3": media]).candidate
+        }
+        let cc = "https://creativecommons.org/publicdomain/zero/1.0/"
+        XCTAssertNotNil(candidate(cc, mp3))
+        XCTAssertNil(candidate("Attribution", mp3))
+        XCTAssertNil(candidate(cc, mp3, seconds: 31))
+        XCTAssertNil(candidate(cc, "https://untrusted.test/2_100-hq.mp3"))
+        let emoji = EmojiGGProvider.Entry(id: 10, title: "bell", slug: "12_bell", image: "https://cdn3.emoji.gg/emojis/12_bell.png",
+                                          license: "0", submitted_by: "user", category: 1, faves: 2)
+        XCTAssertNotNil(emoji.candidate)
+        XCTAssertThrowsError(try ExpressionTransport.validate(Data("<svg/>".utf8), kind: .emoji))
+        XCTAssertThrowsError(try ExpressionTransport.validate(Data(repeating: 0, count: 740_001), kind: .emoji))
+        XCTAssertThrowsError(try ExpressionTransport.validate(Data("<html/>".utf8), kind: .sound))
+        // Silent MPEG-1 Layer III frames at 128 kbps, 44.1 kHz, ending in a short PCM buffer.
+        let frame = Data([0xff, 0xfb, 0x90, 0x64]) + Data(repeating: 0, count: 413)
+        let clip = Array(repeating: frame, count: 18).reduce(Data(), +)
+        XCTAssertEqual(try ExpressionTransport.validate(clip, kind: .sound), "audio/mpeg")
+    }
+
+    func testSourcePersistsThroughDeduplicationAndBackup() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let vault = ExpressionVaultStore(folderURL: folder)
+        let source = ExpressionSource(provider: "Emoji.gg", itemID: "12", title: "Bell", author: "Artist",
+                                      page: "https://emoji.gg/emoji/12_bell", license: "Check item licence (code 0)")
+        var action = AdminWebExpressionsAction(action: "import", guildID: "g", id: "new", kind: "emoji", name: "bell")
+        action.mediaBase64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+        let bytes = try XCTUnwrap(Data(base64Encoded: action.mediaBase64!))
+        XCTAssertEqual(try ExpressionTransport.validate(bytes, kind: .emoji), "image/png")
+        let record = try await vault.importMedia(action, source: source)
+        let repeated = try await vault.importMedia(action, source: source)
+        XCTAssertEqual(record.id, repeated.id)
+        let local = try await vault.importMedia(action)
+        XCTAssertNotEqual(local.id, record.id)
+        _ = try await vault.save(kind: .emoji, guildID: "g", originalID: record.originalID, name: "bell2", mimeType: "image/png", mediaData: bytes)
+        let copy = await ExpressionVaultStore(folderURL: folder).item(id: record.id)
+        XCTAssertEqual(copy?.source, source)
+    }
+}
+
+private actor UnavailableExpressionProvider: ExpressionProvider {
+    let info = (EmojiGGProvider() as any ExpressionProvider).info
+    var requests = 0
+    func results(_ query: ExpressionQuery, key: String?, refresh: Bool) async throws -> ExpressionPage {
+        requests += 1
+        throw DiscoveryFailure.throttle(60)
+    }
+}
+
+extension ExpressionUsageStoreTests {
+    func testReactionDurationRankingAndExplicitPopularity() throws {
+        func sound(_ id: Int, _ name: String, _ duration: Double) -> FreesoundProvider.Sound {
+            .init(
+                id: id, name: name, username: "Artist", license: "Creative Commons 0", duration: duration,
+                previews: ["preview-hq-mp3": "https://cdn.freesound.org/previews/0/\(id)_3-hq.mp3"]
+            )
+        }
+        let response = FreesoundProvider.Response(count: 4, results: [
+            sound(1, "ambient loop", 5), sound(2, "crowd", 24), sound(3, "cheer", 1.8),
+            sound(4, "FixtureTokenOnly", 2)
+        ])
+        func names(_ query: ExpressionQuery) -> [String] {
+            FreesoundProvider.ranked(response, query: query, key: "FixtureTokenOnly").results.map(\.source.title)
+        }
+        XCTAssertEqual(names(.init()), ["cheer", "ambient loop"])
+        XCTAssertEqual(names(.init(duration: .quick)), ["cheer"])
+        XCTAssertEqual(names(.init(popular: true, duration: .all)), ["ambient loop", "crowd", "cheer"])
+        let url = try FreesoundProvider.searchURL(.init(text: "wow & cheer", duration: .quick))
+        let fields = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems)
+        XCTAssertEqual(fields.first { $0.name == "query" }?.value, "wow & cheer")
+        XCTAssertTrue(fields.first { $0.name == "filter" }?.value?.contains("duration:[0.1 TO 2.0]") == true)
+        XCTAssertFalse(fields.contains { $0.name == "token" })
+    }
+
+    func testProviderErrorsExpiryAndMeshSetupIsolation() async throws {
+        let prefix = UUID().uuidString
+        let limited = UnavailableExpressionProvider()
+        let sound = FixtureExpressionProvider()
+        let hub = ExpressionProviderHub(providers: [limited, sound], prefix: prefix, ticketLifetime: 0)
+        let standby = ExpressionProviderHub(providers: [limited, sound], prefix: UUID().uuidString)
+        let secret = "FixtureTokenOnly"
+        defer {
+            for id in [limited.info.id, sound.info.id] {
+                UserDefaults.standard.removeObject(forKey: prefix + id + ".enabled")
+                _ = KeychainHelper.delete(account: prefix + id)
+            }
+        }
+        try await hub.configure(limited.info.id, enable: true)
+        for _ in 0..<2 {
+            do {
+                try await hub.test(limited.info.id)
+                XCTFail("Quota ignored")
+            } catch DiscoveryFailure.throttle {}
+        }
+        let calls = await limited.requests
+        XCTAssertEqual(calls, 1)
+        try await hub.configure(sound.info.id, enable: true, key: "WrongCredential")
+        do {
+            try await hub.test(sound.info.id)
+            XCTFail("Invalid key accepted")
+        } catch DiscoveryFailure.denied {}
+        let failed = await hub.statuses().last
+        XCTAssertEqual(failed?.connected, false)
+        try await hub.configure(sound.info.id, enable: true, key: secret)
+        let result = try await hub.search(sound.info.id, query: .init(text: " CHEER "), session: "one")
+        _ = try await hub.search(sound.info.id, query: .init(text: "cheer"), session: "two")
+        let requests = await sound.requests
+        XCTAssertEqual(requests, 1)
+        let token = try XCTUnwrap(result.results.first?.id)
+        do {
+            _ = try await hub.attribution(token, session: "one", kind: "sound")
+            XCTFail("Expired import accepted")
+        } catch DiscoveryFailure.expired {}
+        let local = await hub.available()
+        let remote = await standby.meshSetup()
+        XCTAssertEqual(remote, [])
+        let now = Date()
+        var report = FollowerStateSummary(
+            nodeName: "Replica", baseURL: "", mode: "Standby", leaderTerm: 0,
+            gatewayConnected: false, outputAllowed: false, lastEventAt: nil, recentLogTail: [],
+            activeVoiceMembers: 0, collectedAt: now, discordGatewayLatencyMs: nil,
+            configuredExpressionProviders: remote
+        )
+        XCTAssertEqual(report.missingExpressionProviders(local), ["Emoji.gg", "Freesound"])
+        XCTAssertNil(report.missingExpressionProviders(local, now: now.addingTimeInterval(90)))
+        for _ in 0..<50 {
+            if let ids = await hub.meshSetup() { report.configuredExpressionProviders = ids; break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(report.missingExpressionProviders(local), [])
+        let encoded = try JSONEncoder().encode(report)
+        XCTAssertFalse(String(decoding: encoded, as: UTF8.self).contains(secret))
+        XCTAssertFalse(SwiftBotLogRedactor.redact("Authorization: Token \(secret)").contains(secret))
+        report.configuredExpressionProviders = nil
+        let legacy = try JSONDecoder().decode(FollowerStateSummary.self, from: JSONEncoder().encode(report))
+        XCTAssertNil(legacy.missingExpressionProviders(local))
+        let noProviders = await standby.available()
+        XCTAssertTrue(noProviders.isEmpty)
+    }
+
+    func testAnimatedConcurrentVaultImportsAndIntegrityChecks() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let vault = ExpressionVaultStore(folderURL: folder)
+        let gif = "R0lGODlhAQABAIAAAP8AAAAA/yH5BAAKAAAALAAAAAABAAEAAAICRAEAIfkEAAoAAAAsAAAAAAEAAQAAAgJMAQA7"
+        let bytes = try XCTUnwrap(Data(base64Encoded: gif))
+        XCTAssertEqual(try ExpressionTransport.validate(bytes, kind: .emoji), "image/gif")
+        let action = AdminWebExpressionsAction(action: "import", guildID: "g", id: "a", kind: "emoji", name: "wave", mediaBase64: gif)
+        let source = ExpressionSource(
+            provider: "Emoji.gg", itemID: "1", title: "wave", author: "Artist",
+            page: "https://emoji.gg/emoji/wave", license: "Check item licence (code 0)"
+        )
+        async let first = vault.importMedia(action, source: source)
+        async let second = vault.importMedia(action, source: source)
+        let (left, right) = try await (first, second)
+        XCTAssertTrue(left.animated)
+        XCTAssertEqual(left.id, right.id)
+        let copy = ExpressionVaultStore(folderURL: folder)
+        let saved = await copy.allItems()
+        XCTAssertEqual(saved.count, 1)
+        XCTAssertEqual(saved.first?.source, source)
+        let file = folder.appendingPathComponent(left.fileName)
+        try Data(repeating: 0, count: left.byteCount).write(to: file)
+        let corrupt = await copy.mediaData(for: left.id)
+        XCTAssertNil(corrupt)
+        let repaired = try await copy.importMedia(action, source: source)
+        XCTAssertNotEqual(left.id, repaired.id)
+        let valid = await copy.mediaData(for: repaired.id)
+        XCTAssertEqual(valid?.mimeType, "image/gif")
+    }
+}
+
+extension ExpressionUsageStoreTests {
+    @MainActor
+    func testExpressionSecretsStayOutOfSettingsAndDiagnosticReports() async throws {
+        let app = AppModel()
+        let account = "expression.provider.freesound"
+        let secret = "ExampleKeyForTestsOnly"
+        let previous = KeychainHelper.load(account: account)
+        defer {
+            if let previous { _ = KeychainHelper.save(previous, account: account) }
+            else { _ = KeychainHelper.delete(account: account) }
+        }
+        XCTAssertTrue(KeychainHelper.isRunningUnderXCTest)
+        XCTAssertTrue(KeychainHelper.save(secret, account: account))
+        XCTAssertTrue(KeychainHelper.contains(account: account))
+        app.logs.append("Test header: Authorization: Token \(secret)")
+        let report = await LogExporter.buildReport(from: app)
+        XCTAssertFalse(report.contains(secret))
+        XCTAssertTrue(report.contains("Token <redacted>"))
+        let settings = try JSONEncoder().encode(app.settings)
+        XCTAssertFalse(String(decoding: settings, as: UTF8.self).contains(secret))
+        let discovery = await ExpressionProviderHub.shared.available()
+        XCTAssertFalse(String(decoding: try JSONEncoder().encode(discovery), as: UTF8.self).contains(secret))
+    }
+}
+
+extension ExpressionUsageStoreTests {
+    func testVerifiedBackupOriginsAndOggIntegrity() throws {
+        let cdn = "https://cdn.discordapp.com/"
+        let image = cdn + "emojis/123.gif?size=128&quality=lossless"
+        XCTAssertEqual(ExpressionTransport.discordKind(image), .emoji)
+        XCTAssertEqual(ExpressionTransport.discordKind(cdn + "soundboard-sounds/456"), .sound)
+        XCTAssertFalse(ExpressionTransport.allowedMedia(try XCTUnwrap(URL(string: image))))
+        for path in [cdn + "emojis/../123.gif?size=128&quality=lossless", image + "&redirect=test", cdn + "soundboard-sounds/12%2F34",
+                     cdn + "soundboard-sounds/123#test", "https://cdn.discordapp.com.example.org/soundboard-sounds/123"] {
+            XCTAssertNil(ExpressionTransport.discordKind(path))
+        }
+
+        let good = try ExpressionVaultStore.encodeSound(Data(repeating: 0, count: 96_000)).bytes
+        XCTAssertEqual(try ExpressionVaultStore.originalSound(good).duration, 1)
+        var damaged = good
+        damaged[damaged.count - 1] ^= 1
+        XCTAssertThrowsError(try ExpressionVaultStore.originalSound(damaged))
+        XCTAssertThrowsError(try ExpressionVaultStore.originalSound(good + good))
+        XCTAssertThrowsError(try ExpressionVaultStore.originalSound(good.dropLast()))
+    }
+
+    func testCatalogueSkipsBadRecordsAndFiltersAnimationBeforePaging() throws {
+        func entry(_ id: Int, _ ext: String) -> [String: Any] {
+            ["id": id, "title": "cheer_\(id)", "slug": "item_\(id)", "license": "0", "submitted_by": "fixture",
+             "image": "https://cdn3.emoji.gg/emojis/item_\(id).\(ext)", "category": 1, "faves": 1]
+        }
+        let rows = (1...ExpressionQuery.size).map { entry($0, "png") } + [
+            ["title": "incomplete"], entry(1, "png"), entry(42, "gif")
+        ]
+        let catalogue = try EmojiGGProvider.catalogue(JSONSerialization.data(withJSONObject: rows))
+        XCTAssertEqual(catalogue.count, ExpressionQuery.size + 1)
+        let animated = EmojiGGProvider.page(catalogue, query: .init(text: "cheer", animated: true))
+        XCTAssertEqual(animated.results.map(\.source.itemID), ["42"])
+        XCTAssertFalse(animated.more)
+        XCTAssertFalse(EmojiGGProvider.page(catalogue, query: .init(animated: false)).more)
+        XCTAssertTrue(EmojiGGProvider.page(catalogue, query: .init()).more)
+        XCTAssertThrowsError(try EmojiGGProvider.catalogue(Data("[null,{}]".utf8)))
+    }
+
+    func testFreesoundSkipsIndividualInvalidRows() throws {
+        let bytes = Data(#"""
+        {"count":3,"results":[null,{"id":1},{"id":2,"name":"gasp","username":"Artist","duration":1,
+         "license":"Creative Commons 0","previews":{"preview-hq-mp3":"https://cdn.freesound.org/previews/0/2_3-hq.mp3"}}]}
+        """#.utf8)
+        let page = try JSONDecoder().decode(FreesoundProvider.Response.self, from: bytes)
+        let results = FreesoundProvider.ranked(page, query: .init(), key: "FixtureTokenOnly")
+        XCTAssertEqual(results.results.map(\.source.title), ["gasp"])
+        let invalid = Data(#"{"count":1,"results":[null]}"#.utf8)
+        XCTAssertThrowsError(try JSONDecoder().decode(FreesoundProvider.Response.self, from: invalid))
+    }
+}

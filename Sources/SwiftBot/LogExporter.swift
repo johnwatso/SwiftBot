@@ -30,6 +30,9 @@ enum SwiftBotLogRedactor {
         // OAuth-style "oauth:xxx" (from copy/paste of Twitch/IRC-style tokens).
         Rule(#"oauth:[A-Za-z0-9_\-]+"#, "oauth:<redacted>"),
 
+        // Include the Token scheme used for Freesound even for short credentials.
+        Rule(#"\bToken\s+[A-Za-z0-9]{12,256}\b"#, "Token <redacted>"),
+
         // Bearer authorization headers.
         Rule(#"Bearer\s+[A-Za-z0-9_\-\.=]+"#, "Bearer <redacted>"),
 

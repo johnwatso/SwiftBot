@@ -193,7 +193,9 @@ extension AppModel {
         guard automationScheduleTask == nil else { return }
         automationScheduleTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
-                if let model = self { await model.tickAutomationSchedules() } else { return }
+                guard let model = self else { return }
+                await model.tickAutomationSchedules()
+                await model.runExpressionSchedules()
                 try? await Task.sleep(for: .seconds(15))
             }
         }

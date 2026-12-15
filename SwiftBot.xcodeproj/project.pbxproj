@@ -270,6 +270,7 @@
 		C2DFCC6C538E1BA70D2967D7 /* VoiceAnnouncementServiceDrainTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0BF9712AF4197B5F8E2433DF /* VoiceAnnouncementServiceDrainTests.swift */; };
 		C2E42FF2CD67D52EF21D8AEB /* AppModel+Replay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 631C681D00BE06612CE01FD2 /* AppModel+Replay.swift */; };
 		C34CC5F8405197B8149BAE5E /* ExpressionIntelligence.swift in Sources */ = {isa = PBXBuildFile; fileRef = 38052FC70A7FFFF43B7CC0C0 /* ExpressionIntelligence.swift */; };
+		81F91BFDF2611F758CA31989 /* ExpressionProviders.swift in Sources */ = {isa = PBXBuildFile; fileRef = 92433342BB41CB6D8AA7C9A8 /* ExpressionProviders.swift */; };
 		C36B35143B0B2A8DBD9AD6ED /* X509 in Frameworks */ = {isa = PBXBuildFile; productRef = 81D226FCC037CE475B1850B7 /* X509 */; };
 		C485B6D88E6F9A58FBEC5F3B /* VoiceRuleStateStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = D297E59CF0491B5ACA4965A6 /* VoiceRuleStateStore.swift */; };
 		C4CE27B7677E05A9552209D0 /* RecordingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 09EE37E36F0475419C59B5F2 /* RecordingsView.swift */; };
@@ -466,6 +467,7 @@
 		365CB5B405C783925D8EB938 /* ConsoleOverviewPreviews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConsoleOverviewPreviews.swift; sourceTree = "<group>"; };
 		371732DE4DCB38531E12670F /* VoiceRecoveryBackoffTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceRecoveryBackoffTests.swift; sourceTree = "<group>"; };
 		38052FC70A7FFFF43B7CC0C0 /* ExpressionIntelligence.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExpressionIntelligence.swift; sourceTree = "<group>"; };
+		92433342BB41CB6D8AA7C9A8 /* ExpressionProviders.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExpressionProviders.swift; sourceTree = "<group>"; };
 		3831E30606F74658B5E53A7E /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
 		383B5FEADD190C3E67A9345A /* ExpressionVaultStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExpressionVaultStore.swift; sourceTree = "<group>"; };
 		38FE48BFF6F262D9EC05C5F5 /* MeshPrimaryPreference.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeshPrimaryPreference.swift; sourceTree = "<group>"; };
@@ -918,6 +920,7 @@
 				2EA761BFD22C655250801AB0 /* DiscordRESTTransport.swift */,
 				47FB5492E7AD64FBC5083CB8 /* DiscordTimestamp.swift */,
 				38052FC70A7FFFF43B7CC0C0 /* ExpressionIntelligence.swift */,
+				92433342BB41CB6D8AA7C9A8 /* ExpressionProviders.swift */,
 				F4A0C79D5B971094C6673D8B /* ExpressionUsageStore.swift */,
 				383B5FEADD190C3E67A9345A /* ExpressionVaultStore.swift */,
 				A3D7686E83795D5BDCFDBCF9 /* FinalsIDAPIClient.swift */,
@@ -1462,6 +1465,7 @@
 				6D06C80E5E291D0823FBBF99 /* EmbedFormatter.swift in Sources */,
 				3CB0F17CB4E3C5D094130B1B /* EventBus.swift in Sources */,
 				C34CC5F8405197B8149BAE5E /* ExpressionIntelligence.swift in Sources */,
+				81F91BFDF2611F758CA31989 /* ExpressionProviders.swift in Sources */,
 				75F8383818F983C8998E310E /* ExpressionUsageStore.swift in Sources */,
 				8DE78A0D86FE208D518F6ABE /* ExpressionVaultStore.swift in Sources */,
 				EA6A07BDF1BF65FEAF7985AA /* FinalsIDAPIClient.swift in Sources */,

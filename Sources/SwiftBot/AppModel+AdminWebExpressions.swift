@@ -65,13 +65,13 @@ extension AppModel {
             for emoji in inventory.emojis {
                 let vaulted = await expressionVaultStore.item(kind: .emoji, discordID: emoji.id)
                 let flags = await expressionVaultStore.flags(kind: .emoji, discordID: emoji.id)
-                let ids = [emoji.id, vaulted?.originalID ?? "", vaulted?.currentDiscordID ?? ""]
+                let ids = [emoji.id, vaulted?.originalID ?? "", vaulted?.links?[guildID] ?? vaulted?.currentDiscordID ?? ""]
                 let stats = usage.mergedEmojiStats(forIDs: ids)
                 let animated = emoji.animated ?? false
                 let ext = animated ? "gif" : "webp"
                 let name = emoji.name ?? emoji.id
                 let isBotManaged = name.lowercased().hasPrefix("swiftbot_")
-                    || (botUserId != nil && emoji.user?.id == botUserId)
+                    || (botUserId != nil && emoji.user?.id == botUserId && vaulted?.originalID.hasPrefix("import-") != true)
                 let dismissKey = "emoji:\(emoji.id):\(name.lowercased())"
                 let dismissed = await expressionVaultStore.isRenameDismissed(key: dismissKey)
                 let poorReason = (emoji.managed == true || isBotManaged || dismissed) ? nil : ExpressionIntelligence.poorNameReason(for: name, kind: .emoji)
@@ -106,7 +106,7 @@ extension AppModel {
             for sound in inventory.sounds {
                 let vaulted = await expressionVaultStore.item(kind: .sound, discordID: sound.soundID)
                 let flags = await expressionVaultStore.flags(kind: .sound, discordID: sound.soundID)
-                let ids = [sound.soundID, vaulted?.originalID ?? "", vaulted?.currentDiscordID ?? ""]
+                let ids = [sound.soundID, vaulted?.originalID ?? "", vaulted?.links?[guildID] ?? vaulted?.currentDiscordID ?? ""]
                 let stats = usage.mergedSoundStats(forIDs: ids)
                 let dismissKey = "sound:\(sound.soundID):\(sound.name.lowercased())"
                 let dismissed = await expressionVaultStore.isRenameDismissed(key: dismissKey)
@@ -120,7 +120,7 @@ extension AppModel {
                     emojiName: sound.emojiName,
                     available: sound.available ?? true,
                     creatorName: sound.user?.globalName ?? sound.user?.username,
-                    audioURL: "https://cdn.discordapp.com/soundboard-sounds/\(sound.soundID)",
+                    audioURL: "/api/expressions/download?kind=sound&id=\(sound.soundID)",
                     totalUses: stats.playCount,
                     uses30d: stats.plays(inLastDays: 30, now: now),
                     uses60d: stats.plays(inLastDays: 60, now: now),
@@ -174,11 +174,14 @@ extension AppModel {
                     animatedUsed: animatedUsed,
                     animatedLimit: inventory.animatedEmojiLimit
                 ),
-                soundboardCapacity: .init(used: sounds.count, limit: inventory.soundboardLimit),
+                soundboardCapacity: .init(available: inventory.soundboardAvailable, used: sounds.count, limit: inventory.soundboardLimit),
                 emojis: emojis,
                 sounds: sounds,
                 vault: vaultPayload,
                 collections: collectionsPayload,
+                community: await communitySnapshot(guildID),
+                schedules: await expressionVaultStore.schedules().filter { $0.guildID == guildID },
+                revisions: await expressionVaultStore.revisions(),
                 emojiInsights: emojiInsights,
                 soundInsights: soundInsights,
                 lastSyncedAt: lastSynced,
@@ -208,7 +211,7 @@ extension AppModel {
         duplicateHashes: Set<String>,
         now: Date
     ) -> AdminWebExpressionsPayload.VaultItem {
-        let ids = [item.originalID, item.currentDiscordID ?? ""]
+        let ids = [item.originalID, item.currentDiscordID ?? ""] + Array((item.links ?? [:]).values)
         let isOnServer: Bool
         let totalUses: Int
         let uses30d: Int
@@ -242,6 +245,7 @@ extension AppModel {
             emojiName: item.emojiName,
             mediaURL: "/api/expressions/vault-media?id=\(item.id.uuidString)",
             byteCount: item.byteCount,
+            source: item.source,
             contentHash: item.contentHash,
             durationSeconds: item.durationSeconds,
             waveformPeaks: item.waveformPeaks,
@@ -263,6 +267,12 @@ extension AppModel {
     func runAdminWebExpressionsAction(_ request: AdminWebExpressionsAction) async -> String? {
         guard !isFailoverManagedNode else {
             return "Expressions can only be changed on the active Primary."
+        }
+
+        // The Vault is shared across guilds. Keep a swap's rollback copy and incoming
+        // record intact while any Discord mutation is in progress.
+        if !activeExpressionMutations.isEmpty && ["deleteVaultItem", "consolidate"].contains(request.action) {
+            return "Wait for the active expression change before removing backups."
         }
 
         // Local-only Vault / Collection / Metadata actions do not require Discord output gate.
@@ -309,7 +319,33 @@ extension AppModel {
             await expressionVaultStore.dismissRename(key: key)
             return nil
         case "importSoundToVault":
-            return await importSoundToVault(request)
+            do {
+                try await expressionVaultStore.importOriginalSound(request)
+                return nil
+            } catch { return error.localizedDescription }
+        case "policy", "reject", "consolidate", "schedule", "unschedule":
+            guard connectedServers[request.guildID] != nil else { return "Select a connected server." }
+            do {
+                if request.action == "policy", let policy = request.policy {
+                    try await expressionVaultStore.configure(request.guildID, policy)
+                } else if request.action == "reject" {
+                    _ = try await expressionVaultStore.review(request)
+                } else if let id = UUID(uuidString: request.id) {
+                    let ids = (request.itemIDs ?? []).compactMap(UUID.init(uuidString:))
+                    guard ids.count == (request.itemIDs ?? []).count else { return "Check the selected items." }
+                    switch request.action {
+                    case "consolidate": try await expressionVaultStore.consolidate(keep: id, ids: ids)
+                    case "schedule":
+                        let job = ExpressionVaultStore.Schedule(
+                            id: UUID(), guildID: request.guildID, collectionID: id, items: ids, date: request.date ?? 0
+                        )
+                        try await expressionVaultStore.schedule(job)
+                    case "unschedule": try await expressionVaultStore.cancelSchedule(id, guild: request.guildID)
+                    default: return "Invalid operation."
+                    }
+                } else { return "Check the expression settings." }
+                return nil
+            } catch { return error.localizedDescription }
         default:
             break
         }
@@ -329,6 +365,9 @@ extension AppModel {
 
         // Prevent conflicting concurrent mutations on the same server.
         let lockKey = request.guildID
+        if request.action == "bulkAction", request.id == "deleteVault", !activeExpressionMutations.isEmpty {
+            return "Wait for the active expression change before removing backups."
+        }
         guard activeExpressionMutations.insert(lockKey).inserted else {
             return "Another expression change is already in progress for this server. Wait a moment and try again."
         }
@@ -347,7 +386,7 @@ extension AppModel {
             case "deleteEmoji":
                 try await service.deleteGuildEmoji(guildID: request.guildID, emojiID: request.id, token: token)
                 if let vaulted = await expressionVaultStore.item(kind: .emoji, discordID: request.id) {
-                    await expressionVaultStore.updateCurrentDiscordID(vaultID: vaulted.id, newDiscordID: nil)
+                    await expressionVaultStore.updateCurrentDiscordID(vaultID: vaulted.id, newDiscordID: nil, guild: request.guildID)
                 }
             case "backupEmoji", "archiveEmoji":
                 let animated = request.animated ?? false
@@ -355,7 +394,7 @@ extension AppModel {
                 let saved = try await backupEmojiToVault(guildID: request.guildID, emojiID: request.id, name: name, animated: animated)
                 if request.action == "archiveEmoji" {
                     try await service.deleteGuildEmoji(guildID: request.guildID, emojiID: request.id, token: token)
-                    await expressionVaultStore.updateCurrentDiscordID(vaultID: saved.id, newDiscordID: nil)
+                    await expressionVaultStore.updateCurrentDiscordID(vaultID: saved.id, newDiscordID: nil, guild: request.guildID)
                 }
             case "updateSound":
                 guard let clean = ExpressionIntelligence.sanitizeDiscordName(request.name ?? "", kind: .sound) else {
@@ -369,7 +408,7 @@ extension AppModel {
             case "deleteSound":
                 try await service.deleteGuildSoundboardSound(guildID: request.guildID, soundID: request.id, token: token)
                 if let vaulted = await expressionVaultStore.item(kind: .sound, discordID: request.id) {
-                    await expressionVaultStore.updateCurrentDiscordID(vaultID: vaulted.id, newDiscordID: nil)
+                    await expressionVaultStore.updateCurrentDiscordID(vaultID: vaulted.id, newDiscordID: nil, guild: request.guildID)
                 }
             case "backupSound", "archiveSound":
                 let name = (request.name ?? request.id).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -379,7 +418,7 @@ extension AppModel {
                 )
                 if request.action == "archiveSound" {
                     try await service.deleteGuildSoundboardSound(guildID: request.guildID, soundID: request.id, token: token)
-                    await expressionVaultStore.updateCurrentDiscordID(vaultID: saved.id, newDiscordID: nil)
+                    await expressionVaultStore.updateCurrentDiscordID(vaultID: saved.id, newDiscordID: nil, guild: request.guildID)
                 }
             case "syncVault":
                 await syncExpressionVaultIfNeeded(guildID: request.guildID, force: true)
@@ -388,6 +427,24 @@ extension AppModel {
                       let item = await expressionVaultStore.item(id: uuid),
                       let media = await expressionVaultStore.mediaData(for: uuid) else {
                     return "That backed-up expression could not be read from the Vault."
+                }
+                let inventory = try await service.fetchGuildExpressionsInventory(guildID: request.guildID, token: token)
+                let ids = [item.originalID, item.currentDiscordID ?? ""] + Array((item.links ?? [:]).values)
+                if item.kind == .sound {
+                    guard inventory.soundboardAvailable else { return "Cannot verify soundboard capacity. Refresh before publishing." }
+                    if inventory.sounds.contains(where: { ids.contains($0.soundID) }) { return "Already on this server." }
+                    guard inventory.sounds.count < inventory.soundboardLimit else { return "Soundboard full. Choose Swap in the Vault." }
+                } else {
+                    if inventory.emojis.contains(where: { ids.contains($0.id) }) { return "Already on this server." }
+                    let used = inventory.emojis.filter { $0.managed != true && ($0.animated ?? false) == item.animated }.count
+                    guard used < (item.animated ? inventory.animatedEmojiLimit : inventory.staticEmojiLimit) else {
+                        return "No matching emoji slots. Choose Swap in the Vault."
+                    }
+                }
+                if item.kind == .sound {
+                    if let duration = item.durationSeconds {
+                        guard duration <= 5.2 else { return "Trim the sound to 5.2 seconds before publishing." }
+                    } else { _ = try ExpressionVaultStore.originalSound(media.data) }
                 }
                 let targetName = ExpressionIntelligence.sanitizeDiscordName(request.name ?? item.name, kind: item.kind) ?? item.name
                 try await publishVaultItemToDiscord(item: item, media: media, guildID: request.guildID, name: targetName, token: token)
@@ -419,19 +476,30 @@ extension AppModel {
             return "Select both an active expression to swap out and a Vault expression to add."
         }
 
+        if (incomingItem.durationSeconds ?? 0) > 5.2 { return "Trim the sound to 5.2 seconds before swapping." }
         let maxBytes = kind == .emoji ? 256 * 1024 : 512 * 1024
         guard incomingMedia.data.count <= maxBytes else {
             return "The selected Vault asset exceeds Discord's \(maxBytes / 1024) KB upload limit."
         }
 
         do {
+            if kind == .sound && incomingItem.durationSeconds == nil {
+                _ = try ExpressionVaultStore.originalSound(incomingMedia.data)
+            }
             // 1. Verify outgoing asset exists on server and back it up BEFORE removing.
             let inventory = try await service.fetchGuildExpressionsInventory(guildID: request.guildID, token: token)
+            if kind == .sound && !inventory.soundboardAvailable { return "Cannot verify the live soundboard. Refresh before swapping." }
+            let incomingIDs = [incomingItem.originalID, incomingItem.currentDiscordID ?? ""] + Array((incomingItem.links ?? [:]).values)
+            if inventory.emojis.contains(where: { incomingIDs.contains($0.id) }) ||
+                inventory.sounds.contains(where: { incomingIDs.contains($0.soundID) }) {
+                return "This expression is already on the server."
+            }
             let outgoingBackup: ExpressionVaultStore.Item
             if kind == .emoji {
                 guard let liveEmoji = inventory.emojis.first(where: { $0.id == outgoingID }) else {
                     return "The selected active emoji is no longer on this server."
                 }
+                guard liveEmoji.managed != true else { return "Discord-managed emojis cannot be replaced." }
                 let liveAnimated = liveEmoji.animated ?? false
                 if liveAnimated != incomingItem.animated {
                     return "Static and animated emojis use separate Discord slot pools and cannot be swapped directly."
@@ -451,13 +519,21 @@ extension AppModel {
                 )
             }
 
+            // The Vault is shared across guilds. Confirm both files still exist after the
+            // inventory and backup awaits, and hold the exact rollback bytes through publish.
+            guard let backupMedia = await expressionVaultStore.mediaData(for: outgoingBackup.id),
+                  let current = await expressionVaultStore.item(id: vaultUUID),
+                  current == incomingItem, !Task.isCancelled, !isFailoverManagedNode else {
+                return "The selection or active host changed. Refresh before swapping. Discord is unchanged."
+            }
+
             // 2. Remove outgoing expression from Discord.
             if kind == .emoji {
                 try await service.deleteGuildEmoji(guildID: request.guildID, emojiID: outgoingID, token: token)
             } else {
                 try await service.deleteGuildSoundboardSound(guildID: request.guildID, soundID: outgoingID, token: token)
             }
-            await expressionVaultStore.updateCurrentDiscordID(vaultID: outgoingBackup.id, newDiscordID: nil)
+            await expressionVaultStore.updateCurrentDiscordID(vaultID: outgoingBackup.id, newDiscordID: nil, guild: request.guildID)
 
             // 3. Publish incoming expression from Vault; roll back if Discord rejects it.
             do {
@@ -467,15 +543,16 @@ extension AppModel {
                 return nil
             } catch {
                 // Attempt automatic recovery of the outgoing expression so nothing is lost.
-                if let backupMedia = await expressionVaultStore.mediaData(for: outgoingBackup.id) {
-                    do {
-                        try await publishVaultItemToDiscord(item: outgoingBackup, media: backupMedia, guildID: request.guildID, name: outgoingBackup.name, token: token)
-                        return "Could not add \(incomingItem.name) (\(error.localizedDescription)). Restored \(outgoingBackup.name) back to the server automatically."
-                    } catch {
-                        return "Could not add \(incomingItem.name) and automatic restore of \(outgoingBackup.name) also failed. \(outgoingBackup.name) is safely stored in your Vault — restore it manually once Discord is ready."
-                    }
+                do {
+                    // Once deletion succeeds, a disconnected browser must not cancel recovery.
+                    // The Discord service still enforces runtime output ownership.
+                    try await Task {
+                        try await self.publishVaultItemToDiscord(item: outgoingBackup, media: backupMedia, guildID: request.guildID, name: outgoingBackup.name, token: token)
+                    }.value
+                    return "Could not add \(incomingItem.name). Restored \(outgoingBackup.name) automatically."
+                } catch {
+                    return "Could not add \(incomingItem.name) or automatically restore \(outgoingBackup.name). Check Discord and restore the backup from the Vault."
                 }
-                return "Could not add \(incomingItem.name) (\(error.localizedDescription)). \(outgoingBackup.name) is safely stored in your Vault."
             }
         } catch {
             return error.localizedDescription
@@ -491,7 +568,7 @@ extension AppModel {
     ) async throws {
         if item.kind == .emoji {
             let newID = try await service.createGuildEmoji(guildID: guildID, name: name, imageData: media.data, mimeType: media.mimeType, token: token)
-            await expressionVaultStore.updateCurrentDiscordID(vaultID: item.id, newDiscordID: newID, newName: name)
+            await expressionVaultStore.updateCurrentDiscordID(vaultID: item.id, newDiscordID: newID, newName: name, guild: guildID)
             if let newID {
                 await expressionUsageStore.linkEmojiID(guildID: guildID, previousID: item.originalID, newID: newID)
                 if let prev = item.currentDiscordID {
@@ -504,7 +581,7 @@ extension AppModel {
                 mimeType: media.mimeType, volume: item.volume ?? 1.0,
                 emojiID: item.emojiID, emojiName: item.emojiName, token: token
             )
-            await expressionVaultStore.updateCurrentDiscordID(vaultID: item.id, newDiscordID: newID, newName: name)
+            await expressionVaultStore.updateCurrentDiscordID(vaultID: item.id, newDiscordID: newID, newName: name, guild: guildID)
             if let newID {
                 await expressionUsageStore.linkSoundID(guildID: guildID, previousID: item.originalID, newID: newID)
                 if let prev = item.currentDiscordID {
@@ -542,7 +619,7 @@ extension AppModel {
                     let saved = try await backupEmojiToVault(guildID: request.guildID, emojiID: emoji.id, name: emoji.name ?? emoji.id, animated: emoji.animated ?? false)
                     if op == "archive" {
                         try await service.deleteGuildEmoji(guildID: request.guildID, emojiID: emoji.id, token: token)
-                        await expressionVaultStore.updateCurrentDiscordID(vaultID: saved.id, newDiscordID: nil)
+                        await expressionVaultStore.updateCurrentDiscordID(vaultID: saved.id, newDiscordID: nil, guild: request.guildID)
                     }
                 } else {
                     guard let sound = inventory.sounds.first(where: { $0.soundID == itemID }) else { continue }
@@ -552,42 +629,10 @@ extension AppModel {
                     )
                     if op == "archive" {
                         try await service.deleteGuildSoundboardSound(guildID: request.guildID, soundID: sound.soundID, token: token)
-                        await expressionVaultStore.updateCurrentDiscordID(vaultID: saved.id, newDiscordID: nil)
+                        await expressionVaultStore.updateCurrentDiscordID(vaultID: saved.id, newDiscordID: nil, guild: request.guildID)
                     }
                 }
             }
-            return nil
-        } catch {
-            return error.localizedDescription
-        }
-    }
-
-    private func importSoundToVault(_ request: AdminWebExpressionsAction) async -> String? {
-        guard let cleanName = ExpressionIntelligence.sanitizeDiscordName(request.name ?? "", kind: .sound) else {
-            return "Sound name must be 2–32 characters."
-        }
-        guard let b64 = request.audioBase64, !b64.isEmpty, let data = Data(base64Encoded: b64) else {
-            return "Invalid audio file data."
-        }
-        guard data.count <= 512 * 1024 else {
-            return "Audio file exceeds Discord's 512 KB soundboard limit."
-        }
-        let mime = (request.mimeType ?? "audio/ogg").lowercased()
-        guard mime.contains("ogg") || mime.contains("mpeg") || mime.contains("mp3") || mime.contains("opus") else {
-            return "Soundboard clips must be MP3 or OGG audio files."
-        }
-        do {
-            _ = try await expressionVaultStore.save(
-                kind: .sound,
-                guildID: request.guildID,
-                originalID: "import-\(UUID().uuidString)",
-                currentDiscordID: nil,
-                name: cleanName,
-                volume: min(max(request.volume ?? 1.0, 0), 1),
-                emojiName: request.emojiName,
-                mimeType: mime,
-                mediaData: data
-            )
             return nil
         } catch {
             return error.localizedDescription
@@ -634,6 +679,7 @@ extension AppModel {
         if kind == .emoji {
             let existingNames = Set(inventory.emojis.compactMap(\.name))
             for emoji in inventory.emojis where emoji.managed != true {
+                if let target = request.targetID, target != emoji.id { continue }
                 let name = emoji.name ?? emoji.id
                 let dismissKey = "emoji:\(emoji.id):\(name.lowercased())"
                 if await expressionVaultStore.isRenameDismissed(key: dismissKey) { continue }
@@ -663,6 +709,7 @@ extension AppModel {
         } else {
             let existingNames = Set(inventory.sounds.map(\.name))
             for sound in inventory.sounds {
+                if let target = request.targetID, target != sound.soundID { continue }
                 let dismissKey = "sound:\(sound.soundID):\(sound.name.lowercased())"
                 if await expressionVaultStore.isRenameDismissed(key: dismissKey) { continue }
                 guard ExpressionIntelligence.poorNameReason(for: sound.name, kind: .sound) != nil else { continue }
@@ -746,6 +793,101 @@ extension AppModel {
         if backedUpEmojis > 0 || backedUpSounds > 0 {
             let serverName = connectedServers[guildID] ?? guildID
             logs.append("Expressions Vault: backed up \(backedUpEmojis) emojis and \(backedUpSounds) soundboard sounds for \(serverName).")
+        }
+    }
+}
+
+extension AppModel {
+    private func communitySnapshot(_ guild: String, user: String? = nil) async -> ExpressionCommunity {
+        let config = await expressionVaultStore.policy(guild)
+        var result = ExpressionCommunity(guildID: guild, allowed: true, dailyLimit: config.dailyLimit)
+        if user == nil {
+            result.policy = config
+            result.roles = (availableRolesByServer[guild] ?? []).map { AdminWebSimpleOption(id: $0.id, name: $0.name) }
+        }
+        result.submissions = await expressionVaultStore.queue(guild, user: user).map {
+            ExpressionCommunity.Submission(
+                id: $0.id, author: $0.author, mine: $0.owner == user,
+                kind: $0.kind, name: $0.name, status: $0.status, votes: $0.voters.count,
+                voted: $0.voters.contains(user ?? ""), volume: $0.volume, emojiName: $0.emoji
+            )
+        }
+        return result
+    }
+
+    func expressionCommunity(_ viewer: ExpressionViewer, request: AdminWebExpressionsAction) async throws -> ExpressionCommunity {
+        let unavailable = ExpressionVaultStore.Problem("Expressions are unavailable on this server.")
+        guard !isFailoverManagedNode else { throw unavailable }
+        let admin = viewer.guildIDs == nil
+        if admin && ["approve", "import"].contains(request.action) {
+            guard connectedServers[request.guildID] != nil else { throw unavailable }
+            if request.action == "approve" {
+                let policy = await expressionVaultStore.policy(request.guildID)
+                guard policy.publish == (request.boolValue ?? false) else {
+                    throw ExpressionVaultStore.Problem("Approval settings changed. Refresh before reviewing.")
+                }
+                let saved = try await expressionVaultStore.review(request)
+                return ExpressionCommunity(savedID: saved?.id, publish: policy.publish)
+            }
+            let saved = try await expressionVaultStore.importMedia(request, source: viewer.source)
+            return ExpressionCommunity(savedID: saved.id)
+        }
+
+        var servers: [AdminWebSimpleOption] = []
+        for (id, name) in connectedServers.sorted(by: { $0.value < $1.value }) where viewer.guildIDs?.contains(id) ?? true {
+            let policy = await expressionVaultStore.policy(id)
+            if policy.enabled || admin { servers.append(.init(id: id, name: name)) }
+        }
+        if servers.isEmpty && request.action == "list" { return ExpressionCommunity() }
+        let guild = request.guildID.isEmpty && request.action == "list" ? servers.first?.id ?? "" : request.guildID
+        guard servers.contains(where: { $0.id == guild }) else { throw unavailable }
+        var roles: [String] = []
+        if !admin {
+            guard let live = await guildRESTClient.fetchGuildMemberRoleIDs(guildID: guild, userID: viewer.user, token: settings.token)
+            else { throw ExpressionVaultStore.Problem("Could not verify your Discord membership. Try again.") }
+            roles = live + [guild]
+            let policy = await expressionVaultStore.policy(guild)
+            guard policy.enabled, policy.roles.isEmpty || !Set(roles).isDisjoint(with: policy.roles) else {
+                if request.action == "list" { return ExpressionCommunity(servers: servers, guildID: guild) }
+                throw unavailable
+            }
+        }
+        switch request.action {
+        case "media":
+            guard let id = UUID(uuidString: request.id), let media = await expressionVaultStore.pendingMedia(guild, id: id)
+            else { throw unavailable }
+            return ExpressionCommunity(media: media)
+        case "list":
+            var result = await communitySnapshot(guild, user: viewer.user)
+            result.servers = servers
+            return result
+        case "submit", "vote":
+            guard !isFailoverManagedNode else { throw unavailable }
+            try await expressionVaultStore.participate(request, user: viewer.user, author: viewer.name, roles: roles)
+            return ExpressionCommunity()
+        default: throw unavailable
+        }
+    }
+
+    func runExpressionSchedules(now: Date = Date()) async {
+        guard status == .running, !isFailoverManagedNode, shouldProcessPrimaryGatewayActions, await service.outputAllowed else { return }
+        for job in await expressionVaultStore.schedules() where job.result == nil && job.date <= now.timeIntervalSince1970 {
+            guard connectedServers[job.guildID] != nil, !activeExpressionMutations.contains(job.guildID) else { continue }
+            do {
+                // Claim durably before any Discord request. A restart never replays a partial publish.
+                try await expressionVaultStore.markSchedule(job.id, result: "Started. Check the server before publishing again.", claim: true)
+                var count = 0
+                var result = "Published"
+                for id in job.items {
+                    guard await expressionVaultStore.schedules().contains(where: { $0.id == job.id }),
+                          let item = await expressionVaultStore.item(id: id), item.collectionIDs.contains(job.collectionID)
+                    else { result = "Collection changed. Review remaining items."; break }
+                    let action = AdminWebExpressionsAction(action: "restoreVaultItem", guildID: job.guildID, id: id.uuidString)
+                    if let error = await runAdminWebExpressionsAction(action) { result = error; break }
+                    count += 1
+                }
+                try await expressionVaultStore.markSchedule(job.id, result: "\(count) of \(job.items.count) · \(result)")
+            } catch { logs.append("Expressions schedule: \(error.localizedDescription)") }
         }
     }
 }

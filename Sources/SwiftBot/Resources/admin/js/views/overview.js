@@ -12,7 +12,7 @@
     function voiceDuration(timestamp) {
       const minutes = Math.max(0, Math.floor((Date.now() - Date.parse(timestamp)) / 60000));
       if (!Number.isFinite(minutes)) return 'Duration unavailable';
-      return minutes < 60 ? `${minutes}m in voice` : `${Math.floor(minutes / 60)}h ${minutes % 60}m in voice`;
+      return minutes < 60 ? `${minutes}m` : `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
     }
 
     function renderActiveVoice(list) {
@@ -20,13 +20,13 @@
       const node = document.getElementById('activeVoiceList');
       if (!node) return;
       if (!list || list.length === 0) {
-        setHTMLIfChanged(node, `
-          <div class="cv-empty-voice">
-            <div class="cv-empty-voice-icon" aria-hidden="true">😴</div>
-            <div class="cv-empty-voice-title">All quiet</div>
-            <div class="cv-empty-voice-sub">No one is in voice right now.</div>
+        if (setHTMLIfChanged(node, `
+          <div class="ub-empty">
+            <div class="ub-empty-icon"><i class="lucide" data-lucide="headphones" aria-hidden="true"></i></div>
+            <div class="ub-empty-title">All quiet</div>
+            <div class="ub-empty-sub">No one is in voice right now.</div>
           </div>
-        `);
+        `)) refreshIcons();
         return;
       }
 
@@ -225,9 +225,9 @@
       const inVoice = (data.activeVoice || []).length;
       chips.push(chip({ value: String(inVoice), label: 'in voice', scrollTo: 'overviewPanelActiveVoice' }));
       const commands = metric('Commands Run');
-      if (commands) chips.push(chip({ value: commands.value, label: Number(commands.value) === 1 ? 'command' : 'commands', view: 'commands' }));
+      if (commands) chips.push(chip({ value: commands.value, label: Number(commands.value) === 1 ? 'command this session' : 'commands this session', view: 'commands' }));
       const recordings = metric('New Recordings');
-      if (recordings) chips.push(chip({ value: recordings.value, label: Number(recordings.value) === 1 ? 'new recording' : 'new recordings', view: 'recordings' }));
+      if (recordings) chips.push(chip({ value: recordings.value, label: Number(recordings.value) === 1 ? 'recording in 24h' : 'recordings in 24h', view: 'recordings' }));
       const errors = Number(data.botInfo?.errors) || 0;
       if (errors) chips.push(chip({ value: String(errors), label: errors === 1 ? 'error' : 'errors', state: 'warning', view: 'activity' }));
 
@@ -243,7 +243,7 @@
 
     // ---- Overview health (mirrors the native Overview) ----
     const opsActivityTones = {
-      join: 'healthy', leave: 'critical', move: 'info', command: 'info', commandFailed: 'critical',
+      join: 'healthy', leave: 'neutral', move: 'info', command: 'info', commandFailed: 'critical',
       info: 'neutral', warning: 'warning', error: 'critical', patchy: 'info'
     };
     const opsSeveritySymbols = { critical: 'octagon-alert', warning: 'triangle-alert', info: 'info' };
@@ -325,9 +325,16 @@
       const panel = document.getElementById('opsPanel');
       if (!panel) return;
       panel.classList.toggle('hidden', !health);
-      if (!health) { overviewSummary = null; return; }
+      const alerts = document.getElementById('overviewAlerts');
+      if (!health) {
+        alerts.classList.add('hidden');
+        overviewSummary = null;
+        return;
+      }
 
-      const attention = (health.attention || []).slice();
+      // A quiet feed or disabled workflows are useful context, not faults.
+      const notes = (health.attention || []).filter(item => item.severity === 'info');
+      const attention = (health.attention || []).filter(item => item.severity !== 'info');
       // Surface real backend-reported service failures already loaded on the client.
       if (Array.isArray(patchyData?.targets)) {
         const failedPatchy = patchyData.targets.filter(t => t.isEnabled && /^failed/i.test(t.lastStatus || ''));
@@ -355,11 +362,12 @@
         }
       }
 
-      const effectiveState = attention.some(a => a.severity === 'critical') ? 'critical'
+      attention.sort((a, b) => Number(b.severity === 'critical') - Number(a.severity === 'critical'));
+      const effectiveState = health.state === 'critical' || attention[0]?.severity === 'critical' ? 'critical'
         : attention.length ? 'warning' : (health.state || 'neutral');
       overviewSummary = {
         state: effectiveState,
-        title: readableOverviewOverall({ ...health, state: effectiveState }, attention.length)
+        title: effectiveState === 'healthy' ? OPERATIONAL_STATUS.healthy.label : readableOverviewOverall({ state: effectiveState })
       };
       updateOverviewFreshness();
 
@@ -381,27 +389,23 @@
         </div>`;
       const essentialIDs = ['discord', 'gateway-latency', 'cluster-role', 'throughput'];
       const tiles = health.tiles || [];
-      setHTMLIfChanged(document.getElementById('opsTiles'), essentialIDs.map(id => tiles.find(t => t.id === id)).filter(Boolean).map(tile => readableOverviewStatus(tile, dashboardOverview)).map(tileHTML).join(''));
-      // Show only non-duplicated extra diagnostics in Details.
+      const primary = essentialIDs.map(id => tiles.find(tile => tile.id === id)).filter(Boolean)
+        .map(tile => readableOverviewStatus(tile, dashboardOverview));
+      const discord = primary.find(tile => tile.id === 'discord');
+      const latency = tiles.find(tile => tile.id === 'gateway-latency');
+      const role = primary.find(tile => tile.id === 'cluster-role');
+      document.getElementById('opsConnection').textContent = [
+        discord && `Discord ${discord.value.toLowerCase()}`,
+        discord?.value === 'Connected' && /^\d+(?:\.\d+)? ms$/.test(latency?.value) && latency.value,
+        role?.value
+      ].filter(Boolean).join(' · ');
+      setHTMLIfChanged(document.getElementById('opsTiles'), primary.map(tileHTML).join(''));
       const extraTiles = tiles.filter(t => !essentialIDs.includes(t.id));
       setHTMLIfChanged(document.getElementById('opsExtraTiles'), extraTiles.map(extraRowHTML).join(''));
-      const diagDetails = document.getElementById('opsDiagnostics');
-      if (diagDetails) {
-        diagDetails.classList.toggle('hidden', !extraTiles.length);
-        if (!diagDetails.dataset.toggleBound) {
-          diagDetails.dataset.toggleBound = 'true';
-          diagDetails.addEventListener('toggle', () => {
-            const lbl = diagDetails.querySelector('.ops-diag-label');
-            if (lbl) lbl.textContent = diagDetails.open ? 'Hide details' : 'Show details';
-          });
-        }
-      }
 
-      const inlineAttention = document.getElementById('opsAttentionInline');
-      const attentionHTML = attention.length
-        ? attention.map(item => {
-          const destination = overviewAttentionDestination(item.id);
-          return `
+      const reviewRow = item => {
+        const destination = overviewAttentionDestination(item.id);
+        return `
           <div class="ops-attention" data-state="${escapeHTML(item.severity)}">
             <i class="lucide" data-lucide="${opsSeveritySymbols[item.severity] || 'info'}"></i>
             <div>
@@ -409,14 +413,22 @@
               <div class="ops-attention-detail">${escapeHTML(item.detail)}</div>
             </div>
             <button type="button" class="ops-review" data-review-view="${destination.view}" ${destination.filter ? `data-review-filter="${destination.filter}"` : ''}>${destination.label} <i class="lucide" data-lucide="chevron-right" aria-hidden="true"></i></button>
-          </div>`; }).join('') : '';
-      inlineAttention.classList.toggle('hidden', !attention.length);
-      setHTMLIfChanged(inlineAttention, attentionHTML);
+          </div>`;
+      };
+      alerts.classList.toggle('hidden', !attention.length);
+      document.getElementById('overviewIssueCount').textContent = plural(attention.length, 'issue');
+      setHTMLIfChanged(document.getElementById('opsAttentionInline'), attention.map(reviewRow).join(''));
+      setHTMLIfChanged(document.getElementById('opsNotes'), notes.map(reviewRow).join(''));
       refreshIcons();
     }
 
+    document.getElementById('opsDiagnostics').addEventListener('toggle', event => {
+      const details = event.currentTarget;
+      details.querySelector('.ops-diag-label').textContent = details.open ? 'Hide details' : 'Show details';
+    });
+
     function overviewAttentionDestination(id) {
-      if (id.startsWith('cluster-')) return { view: 'swiftmesh', label: 'Review nodes' };
+      if (id.startsWith('cluster-') || id === 'ruru-reachability') return { view: 'swiftmesh', label: 'Review nodes' };
       if (id === 'patchy-targets' || id === 'patchy-failing') return { view: 'patchy', label: 'Open Patchy' };
       if (id === 'sweep-failing') return { view: 'sweep', label: 'Open Sweep' };
       if (id === 'rules') return { view: 'automations', label: 'Review automations' };
@@ -425,7 +437,7 @@
       if (id === 'gateway-close' || id === 'latency') return { view: 'activity', label: 'Review gateway', filter: 'gateway' };
       return { view: 'activity', label: 'Review activity' };
     }
-    document.getElementById('opsAttentionInline').addEventListener('click', event => {
+    document.getElementById('overviewView').addEventListener('click', event => {
       const button = event.target.closest('[data-review-view]');
       if (!button) return;
       if (button.dataset.reviewView === 'activity') {
@@ -447,11 +459,12 @@
         || overviewActivityFilter === 'commands' && ['command', 'commandFailed'].includes(item.tone)
         || overviewActivityFilter === 'errors' && ['commandFailed', 'error', 'warning'].includes(item.tone));
       matches.sort((a, b) => (Date.parse(b.timestamp) || 0) - (Date.parse(a.timestamp) || 0));
-      const shown = matches.slice(0, 6);
+      const shown = matches.slice(0, 5);
       if (!setHTMLIfChanged(document.getElementById('opsActivity'), shown.length ? shown.map(item => `
         <div class="ops-activity" data-state="${opsActivityTones[item.tone] || 'neutral'}">
           <span class="ops-chip"><i class="lucide" data-lucide="${escapeHTML(item.icon)}"></i></span>
-          <div class="ops-activity-text"><div class="ops-activity-title">${escapeHTML(item.title)}</div><div class="ops-activity-detail">${escapeHTML(item.detail)}</div></div>
+          <div class="ops-activity-text"><div class="ops-activity-title">${escapeHTML(item.detail || item.title)}</div>
+            ${item.detail ? `<div class="ops-activity-detail">${escapeHTML(item.title)}</div>` : ''}</div>
           <span class="ops-activity-time" ${item.timestamp ? `data-ops-time="${escapeHTML(item.timestamp)}"` : ''}>${item.timestamp ? relativeTime(item.timestamp) : escapeHTML(item.timeText || '')}</span>
         </div>`).join('') : '<div class="ops-empty"><strong>No matching activity</strong>New events will appear here.</div>',
         JSON.stringify(shown))) return;
@@ -463,7 +476,10 @@
       const button = event.target.closest('[data-activity-filter]');
       if (!button) return;
       overviewActivityFilter = button.dataset.activityFilter;
-      document.querySelectorAll('#overviewActivityFilters [data-activity-filter]').forEach(node => node.setAttribute('aria-pressed', String(node === button)));
+      overviewFilters.querySelectorAll('[data-activity-filter]').forEach(node => {
+        node.setAttribute('aria-pressed', String(node === button));
+        node.classList.toggle('active', node === button);
+      });
       bindChoiceKeys(overviewFilters);
       renderOverviewActivity();
     });
@@ -529,81 +545,98 @@
     });
     document.getElementById('connectionRetryBtn')?.addEventListener('click', () => { refreshOverview(); });
 
-    // Weekly overview uses its own rolling seven-day snapshot.
-    function overviewWeeklyHighlights(period) {
-      const totals = period.totals || {};
-      const count = value => Number(value).toLocaleString();
-      const candidates = [];
-      // Compare relative usage within each feature, since a spoken message,
-      // a clip and an hour in voice are different units. No slot is reserved.
-      const usage = (key, amount, reference, item) => {
-        if (!(amount > 0)) return;
-        candidates.push({ ...item, key, score: 200 + Math.min(700, 80 * Math.log2(1 + amount / reference)) });
-      };
-      const change = (key, current, previous, minimumDifference, label, unit, series) => {
-        if (!(current > 0)) return;
-        const difference = current - previous;
-        if (Math.abs(difference) < minimumDifference) return;
-        const percent = previous > 0 ? difference / previous * 100 : null;
-        if (percent !== null && Math.abs(percent) < 10) return;
-        const format = value => unit === 'time' ? anDuration(value) : `${count(value)} ${unit}`;
-        candidates.push({ key, series, score: 350 + Math.min(150, Math.abs(percent ?? 100)), label,
-          value: percent === null ? format(current) : `${Math.round(Math.abs(percent))}% ${difference > 0 ? 'more' : 'less'}`,
-          detail: `${format(current)} this week${previous > 0 ? `, compared with ${format(previous)} in the previous 7 days` : '; new activity'}.` });
-      };
-      if (totals.failedCommands > 0) candidates.push({ key: 'commands', score: 1000, label: 'Command failures',
-        value: `${count(totals.failedCommands)} failed`, detail: `Out of ${count(totals.commands)} commands this week.`, series: 'commands' });
-      change('voice', totals.voiceSessions, totals.previousVoiceSessions, 5, 'Voice sessions', 'sessions', 'voice');
-      change('voice', totals.voiceSeconds, totals.previousVoiceSeconds, 3600, 'Time in voice', 'time', 'voice');
-      if (period.messagesAvailable) change('messages', totals.messages, totals.previousMessages, 50, 'Conversations', 'messages', 'messages');
-      const features = [
-        ['announcer', 'Announcer', 5, 'read aloud', 'Messages spoken in Discord this week.', 'announcer'],
-        ['patchy', 'Patchy', 3, 'sent', 'Update notifications delivered this week.', 'patchy'],
-        ['gametracker', 'Game Tracker', 3, 'sessions', 'Tracked play sessions completed this week.', 'gametracker'],
-        ['sweep', 'Sweep', 20, 'tidied', 'Messages deleted by Sweep this week.', 'sweep']
-      ];
-      features.forEach(([key, label, reference, unit, detail, view]) => {
-        const amount = period.featureUses?.[key] || 0;
-        usage(key, amount, reference, { label, value: `${count(amount)} ${unit}`, detail, view });
-      });
-      const topCommand = (period.topCommands || []).find(item => item.count > 0);
-      usage('commands', totals.commands, 20, { label: 'Commands', value: `${count(totals.commands)} used`,
-        detail: topCommand ? `${topCommand.title} was most used (${count(topCommand.count)} times).` : 'Commands used this week.', series: 'commands' });
-      const clips = (period.clipsByGame || []).reduce((sum, item) => sum + Math.max(0, Number(item.count) || 0), 0);
-      usage('recordings', clips, 3, { label: 'Recordings', value: `${count(clips)} clips`, detail: 'Clips added to this Mac’s library this week.', view: 'recordings' });
-      usage('voice', totals.voiceSeconds, 36000, { label: 'Time in voice', value: anDuration(totals.voiceSeconds),
-        detail: totals.voiceSessions > 0 ? `${count(totals.voiceSessions)} voice sessions this week.` : 'Time spent in voice this week.', series: 'voice' });
-      usage('voice', totals.voiceSessions, 20, { label: 'Voice sessions', value: `${count(totals.voiceSessions)} sessions`, detail: 'Voice sessions this week.', series: 'voice' });
-      if (period.messagesAvailable) usage('messages', totals.messages, 1000, { label: 'Conversations',
-        value: `${count(totals.messages)} messages`, detail: 'Messages recorded by Rewind this week.', series: 'messages' });
-      const selected = [];
-      candidates.sort((a, b) => b.score - a.score || a.key.localeCompare(b.key)).forEach(item => {
-        if (selected.length < 3 && !selected.some(existing => existing.key === item.key)) selected.push(item);
-      });
-      return selected;
+    // Both views of the week use the same analytics snapshot. Never total
+    // clipsByGame here, since the server only ranks the five most played games.
+    function weeklySparkline(values, key) {
+      if (values.length < 2 || !values.every(Number.isFinite)) return '';
+      const high = Math.max(...values);
+      const low = Math.min(...values);
+      const points = values.map((value, i) => [
+        4 + i * 108 / (values.length - 1),
+        high === low ? 23 : 37 - 30 * (value - low) / (high - low)
+      ]);
+      let path = `M${points[0].join(' ')}`;
+      for (let i = 1; i < points.length; i++) {
+        const [x, y] = points[i];
+        const [prevX, prevY] = points[i - 1];
+        const mid = (x + prevX) / 2;
+        path += ` C${mid} ${prevY} ${mid} ${y} ${x} ${y}`;
+      }
+      return `<svg class="weekly-spark" viewBox="0 0 116 46" aria-hidden="true">
+        <defs><linearGradient id="weekly-${key}" x2="0" y2="1">
+          <stop stop-color="currentColor" stop-opacity=".25"/><stop offset="1" stop-color="currentColor" stop-opacity="0"/>
+        </linearGradient></defs>
+        <path d="${path} V46 H4 Z" fill="url(#weekly-${key})"/>
+        <path d="${path}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+        <circle cx="112" cy="${points.at(-1)[1]}" r="3" fill="currentColor"/>
+      </svg>`;
     }
 
+    function weeklyComparison(value, previous) {
+      if (!Number.isFinite(previous)) return '';
+      if (!previous) return value ? 'New this week' : 'No change';
+      const change = Math.round((value - previous) * 100 / previous);
+      return change ? `<strong>${change > 0 ? '+' : ''}${change}%</strong> vs last week` : 'Same as last week';
+    }
+
+    const weeklyToggle = document.getElementById('weeklyToggle');
+    const weeklyDaily = document.getElementById('weeklyDaily');
+    weeklyToggle.addEventListener('click', () => {
+      const collapsed = weeklyDaily.classList.toggle('hidden');
+      weeklyToggle.setAttribute('aria-expanded', String(!collapsed));
+      weeklyToggle.querySelector('span').textContent = collapsed ? 'Daily totals' : 'Hide totals';
+    });
+
     function renderOverviewWeekly() {
-      const report = overviewUsage;
-      const period = report?.period?.period === '7d' ? report.period : null;
+      const period = overviewUsage?.period?.period === '7d' ? overviewUsage.period : null;
       const metrics = document.getElementById('weeklyMetrics');
       const stale = overviewUsageFailed || overviewUsageUpdatedAt && Date.now() - overviewUsageUpdatedAt >= 90000;
       const dateText = date => new Date(date).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
       const buckets = period?.buckets || [];
       const range = buckets.length && Number.isFinite(Date.parse(buckets[0].start)) && Number.isFinite(Date.parse(buckets.at(-1).start))
         ? `${dateText(buckets[0].start)} – ${dateText(buckets.at(-1).start)}` : 'Last 7 days';
-      document.getElementById('weeklyPeriod').textContent = `${range} · across connected servers${period && stale ? ' · cached data' : ''}`;
+      document.getElementById('weeklyPeriod').textContent = `${range} · All servers${period && stale ? ' · cached data' : ''}`;
+      weeklyToggle.classList.toggle('hidden', !buckets.length);
       if (!period) {
-        metrics.style.setProperty('--weekly-columns', '1');
-        setHTMLIfChanged(metrics, report ? '<div class="weekly-detail">Weekly breakdown unavailable on this server.</div>' : '');
+        setHTMLIfChanged(metrics, overviewUsage ? '<div class="weekly-detail">Weekly breakdown unavailable on this server.</div>' : '');
+        setHTMLIfChanged(weeklyDaily, '');
         return;
       }
-      const highlights = overviewWeeklyHighlights(period);
-      metrics.style.setProperty('--weekly-columns', String(Math.max(1, highlights.length)));
-      setHTMLIfChanged(metrics, highlights.length ? highlights.map(item => `<button type="button" class="weekly-metric" ${item.view ? `data-weekly-view="${item.view}"` : `data-weekly-series="${item.series}"`}>
-        <span class="weekly-label">${escapeHTML(item.label)}<i class="lucide" data-lucide="chevron-right" aria-hidden="true"></i></span><strong class="weekly-value">${escapeHTML(item.value)}</strong><span class="weekly-detail">${escapeHTML(item.detail)}</span></button>`).join('')
-        : `<div class="weekly-steady"><strong>No activity recorded this week</strong><span class="weekly-detail">Highlights appear here as features are used.</span></div>`);
 
+      const totals = period.totals || {};
+      const count = value => Number.isFinite(value) ? value.toLocaleString() : 'Unavailable';
+      const recordings = buckets.length && buckets.every(b => Number.isFinite(b.recordings))
+        ? buckets.reduce((sum, b) => sum + b.recordings, 0) : null;
+      const series = [
+        { key: 'voiceMinutes', label: 'Time in voice', icon: 'headphones', value: totals.voiceSeconds, previous: totals.previousVoiceSeconds, series: 'voice' },
+        { key: 'commands', label: 'Commands', icon: 'terminal', value: totals.commands, previous: totals.previousCommands, series: 'commands' },
+        { key: 'recordings', label: 'Recordings', icon: 'video', value: recordings, previous: totals.previousRecordings, view: 'recordings' }
+      ];
+      const html = series.map(item => {
+        const available = Number.isFinite(item.value);
+        const value = item.series === 'voice' && available ? anDuration(item.value) : count(item.value);
+        const comparison = available ? weeklyComparison(item.value, item.previous) : '';
+        const detail = item.series === 'commands' && totals.failedCommands > 0 ? `${count(totals.failedCommands)} failed` : '';
+        return `<button type="button" class="weekly-metric" ${item.view ? `data-weekly-view="${item.view}"` : `data-weekly-series="${item.series}"`}>
+          <span class="weekly-label"><i class="lucide" data-lucide="${item.icon}" aria-hidden="true"></i>${item.label}${item.view ? ' · This Mac' : ''}</span>
+          <strong class="weekly-value">${escapeHTML(value)}</strong>
+          <span class="weekly-detail">${[comparison, detail].filter(Boolean).join(' · ')}</span>
+          ${weeklySparkline(buckets.map(bucket => bucket[item.key]), item.key)}
+        </button>`;
+      }).join('');
+      const focused = [...metrics.children].indexOf(document.activeElement);
+      if (setHTMLIfChanged(metrics, html)) {
+        refreshIcons();
+        // The three series stay in the same order when the minute refresh lands.
+        if (focused >= 0) metrics.children[focused]?.focus({ preventScroll: true });
+      }
+      setHTMLIfChanged(weeklyDaily, buckets.length ? `<table class="data-table">
+        <caption class="visually-hidden">Daily totals for all servers and recordings on this Mac</caption>
+        <thead><tr><th scope="col">Day</th><th scope="col">Voice</th><th scope="col">Commands</th><th scope="col">Clips</th></tr></thead>
+        <tbody>${buckets.map(b => `<tr><th scope="row">${escapeHTML(b.label)}</th>
+          <td>${Number.isFinite(b.voiceMinutes) ? anDuration(b.voiceMinutes * 60) : 'Unavailable'}</td>
+          <td>${count(b.commands)}</td><td>${count(b.recordings)}</td></tr>`).join('')}</tbody>
+      </table>` : '');
     }
 
     document.getElementById('overviewPanelUsage').addEventListener('click', event => {

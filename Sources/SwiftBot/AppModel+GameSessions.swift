@@ -14,15 +14,16 @@ extension AppModel {
         let mode = runtimeClusterMode
         guard mode == .standalone || mode == .leader else { return }
         // Only members linked to a tracked profile are of interest.
-        guard settings.gameTracking.player(forDiscordUserID: event.userID) != nil else { return }
+        guard settings.gameTracking.presenceLinkedPlayers.contains(where: { $0.discordUserID == event.userID }) else { return }
 
         let now = Date()
         let started = gameSessionTracker.apply(event, now: now)
         for case let .started(session) in started {
+            guard let player = settings.gameTracking.sessionPlayer(userID: session.userID, gameName: session.gameName) else { continue }
             await recordSessionHistory(
                 kind: .sessionStarted,
                 title: "Session started",
-                detail: "\(displayName(forDiscordUserID: session.userID)) started \(session.gameName).",
+                detail: "\(player.resolvedDisplayName) started \(session.gameName).",
                 at: now
             )
         }
@@ -61,7 +62,8 @@ extension AppModel {
     }
 
     private func handleSessionEnded(_ session: GameSession) async {
-        guard let player = settings.gameTracking.player(forDiscordUserID: session.userID) else { return }
+        guard settings.gameTracking.sessionTrackingEnabled,
+              let player = settings.gameTracking.sessionPlayer(userID: session.userID, gameName: session.gameName) else { return }
 
         await recordSessionHistory(
             kind: .sessionEnded,
@@ -77,6 +79,8 @@ extension AppModel {
             try? await Task.sleep(nanoseconds: UInt64(settle) * 1_000_000_000)
         }
 
+        guard !Task.isCancelled, settings.gameTracking.sessionTrackingEnabled,
+              settings.gameTracking.sessionPlayer(userID: session.userID, gameName: session.gameName) == player else { return }
         let totals = await sessionTotals(for: session, player: player)
         let providerName = totals == nil ? nil : player.provider.displayName
 
@@ -95,7 +99,9 @@ extension AppModel {
         ))
 
         let baseline = gameTrackingBaselines[player.id]
-        let rankEmojis = await gameRankEmojiAliases(channelID: player.destinationChannelID)
+        let rankEmojis = await gameRankEmojiAliases(for: player)
+        guard !Task.isCancelled, settings.gameTracking.sessionTrackingEnabled,
+              settings.gameTracking.sessionPlayer(userID: session.userID, gameName: session.gameName) == player else { return }
         let payload = GameAnnouncementRenderer.sessionMessage(
             .init(
                 session: session,
@@ -109,7 +115,7 @@ extension AppModel {
                 discordUserID: player.discordUserID,
                 season: baseline?.season
             ),
-            style: settings.gameTracking.announcementStyle,
+            style: settings.gameTracking.style(game: player.game, provider: player.provider),
             rankEmojis: rankEmojis
         )
 
@@ -162,10 +168,6 @@ extension AppModel {
             logs.append("[WARN] Game Tracker could not load session rounds: \(error.localizedDescription)")
             return nil
         }
-    }
-
-    private func displayName(forDiscordUserID userID: String) -> String {
-        settings.gameTracking.player(forDiscordUserID: userID)?.resolvedDisplayName ?? "A tracked player"
     }
 
     private func recordSessionHistory(

@@ -240,44 +240,55 @@
             <div class="overview-freshness-row"><span id="overviewFreshness" role="status" aria-live="off">Waiting for an update…</span></div>
           </div>
 
-          <!-- Mirrors the native Overview's Operational Status, Live Activity
-               and Attention Required panels (shared OverviewHealthReport). -->
-          <article id="opsPanel" class="diagnostics-panel overview-panel glass ops-panel hidden">
+          <article id="overviewAlerts" class="diagnostics-panel overview-panel glass hidden" aria-labelledby="overviewAlertsTitle">
             <div class="ops-head">
-              <div class="panel-title"><i class="lucide" data-lucide="gauge"></i> Bot status</div>
-              <div id="opsOverall" class="ops-overall"><span class="ops-pulse"></span><span id="opsOverallTitle"></span></div>
+              <h2 id="overviewAlertsTitle" class="panel-title"><i class="lucide" data-lucide="triangle-alert" aria-hidden="true"></i>Needs attention</h2>
+              <span class="ops-sub" id="overviewIssueCount"></span>
             </div>
-            <div id="opsTiles" class="ops-tiles"></div>
-            <div id="opsAttentionInline" class="ops-attention-inline hidden" aria-label="Needs attention"></div>
-            <details id="opsDiagnostics" class="ops-diagnostics"><summary><span class="ops-diag-label">Show details</span></summary><div id="opsExtraTiles" class="ops-extra-grid"></div></details>
+            <div id="opsAttentionInline" class="ops-attention-inline"></div>
           </article>
 
           <section id="overviewLiveRow" class="cv-overview-top">
             <article id="overviewPanelActiveVoice" class="diagnostics-panel overview-panel glass">
-              <div class="ops-head"><div class="panel-title"><i class="lucide" data-lucide="users"></i> Currently In Voice</div><span id="activeVoiceCount" class="ops-sub"></span></div>
+              <div class="ops-head"><div class="panel-title"><i class="lucide" data-lucide="users"></i> Currently in voice</div><span id="activeVoiceCount" class="ops-sub"></span></div>
               <div id="activeVoiceList" class="event-list"></div>
             </article>
             <article class="diagnostics-panel overview-panel glass">
-              <div class="ops-head"><div class="panel-title"><i class="lucide" data-lucide="radio"></i> Recent Activity</div><a href="#" data-action="selectView" data-view="activity">View Activity <i class="lucide" data-lucide="chevron-right" aria-hidden="true"></i></a></div>
-              <div id="overviewActivityFilters" class="overview-activity-filters" role="group" aria-label="Filter recent activity">
-                <button type="button" data-activity-filter="all" aria-pressed="true">All</button>
+              <div class="ops-head"><div class="panel-title"><i class="lucide" data-lucide="radio"></i> Recent activity</div><a href="#" data-action="selectView" data-view="activity">View all <i class="lucide" data-lucide="chevron-right" aria-hidden="true"></i></a></div>
+              <div id="overviewActivityFilters" class="segmented overview-activity-filters" role="group" aria-label="Filter recent activity">
+                <button type="button" class="active" data-activity-filter="all" aria-pressed="true">All</button>
                 <button type="button" data-activity-filter="voice" aria-pressed="false">Voice</button>
                 <button type="button" data-activity-filter="commands" aria-pressed="false">Commands</button>
                 <button type="button" data-activity-filter="errors" aria-pressed="false">Errors</button>
               </div>
-              <div id="opsActivity" class="ops-list" tabindex="0" role="region" aria-label="Recent activity"></div>
+              <div id="opsActivity" class="ops-list" role="region" aria-label="Recent activity"></div>
             </article>
           </section>
           <section id="overviewTopRow">
             <article id="overviewPanelUsage" class="diagnostics-panel overview-panel glass">
               <div class="ops-head">
-                <div><div class="panel-title"><i class="lucide" data-lucide="chart-no-axes-combined"></i> This week</div><div id="weeklyPeriod" class="ops-sub">Last 7 days · across connected servers</div></div>
-                <button class="weekly-link" type="button" data-weekly-series="voice">Explore Analytics <i class="lucide" data-lucide="chevron-right" aria-hidden="true"></i></button>
+                <div class="panel-title"><i class="lucide" data-lucide="chart-no-axes-combined"></i>This week</div>
+                <span id="weeklyPeriod" class="ops-sub">Last 7 days</span>
+                <button class="weekly-link hidden" id="weeklyToggle" type="button" aria-controls="weeklyDaily" aria-expanded="false"><span>Daily totals</span><i class="lucide" data-lucide="chevron-down" aria-hidden="true"></i></button>
               </div>
               <div id="weeklyMetrics" class="weekly-metrics"><div class="ops-sub">Loading weekly activity…</div></div>
+              <div id="weeklyDaily" class="hidden"></div>
             </article>
-
           </section>
+
+          <article id="opsPanel" class="diagnostics-panel overview-panel glass ops-panel hidden">
+            <details id="opsDiagnostics" class="ops-diagnostics">
+              <summary>
+                <span class="panel-title"><i class="lucide" data-lucide="gauge" aria-hidden="true"></i>Bot status</span>
+                <span id="opsOverall" class="ops-overall"><span class="ops-pulse"></span><span id="opsOverallTitle"></span></span>
+                <span id="opsConnection" class="ops-sub"></span>
+                <span class="weekly-link"><span class="ops-diag-label">Show details</span><i class="lucide" data-lucide="chevron-down" aria-hidden="true"></i></span>
+              </summary>
+              <div id="opsTiles" class="ops-tiles"></div>
+              <div id="opsExtraTiles" class="ops-extra-grid"></div>
+              <div id="opsNotes"></div>
+            </details>
+          </article>
         </section>
 
         <section id="commandsView" class="view hidden">
@@ -287,14 +298,11 @@
             </div>
           </div>
 
-          <div id="commandsTop" class="ub-status glass"></div>
+          <div id="commandsTop" class="page-summary ub-group-card glass"></div>
           <div class="page-filters">
             <label class="search-field"><i class="lucide" data-lucide="search"></i><input id="commandsSearch" type="search" placeholder="Search commands" aria-label="Search commands" autocomplete="off" spellcheck="false"></label>
           </div>
-          <div class="gt-shell">
-            <div id="commandsSettings"></div>
-            <div id="commandsCatalog"></div>
-          </div>
+          <div id="commandsCatalog"></div>
         </section>
 
         <section id="analyticsView" class="view hidden">
@@ -405,21 +413,27 @@
             <div class="section-sticky-row">
               <h1 class="section-mini-title" tabindex="-1"><i class="lucide" data-lucide="gamepad-2"></i> Game Tracker</h1>
               <div class="section-actions">
-                <button id="gametrackerCheckNow" class="secondary-action" type="button"><i class="lucide" data-lucide="refresh-cw"></i> Check Now</button>
-                <button id="gametrackerPostSettings" class="secondary-action" type="button"><i class="lucide" data-lucide="sliders-horizontal"></i> Post Settings</button>
-                <button id="gametrackerAddPlayer" class="primary-action" type="button"><i class="lucide" data-lucide="plus"></i> Add Player</button>
+                <button id="gametrackerCheckNow" disabled class="secondary-action" type="button"><i class="lucide" data-lucide="refresh-cw"></i> Check all</button>
+                <button id="gametrackerAddPlayer" disabled class="primary-action" type="button"><i class="lucide" data-lucide="plus"></i> Add Player</button>
               </div>
             </div>
           </div>
 
+          <div class="page-toolbar">
+            <div class="segmented" id="gtModes" role="group" aria-label="Game Tracker view">
+              <button type="button" disabled data-gt-mode="players" class="active" aria-pressed="true">Players</button>
+              <button type="button" disabled data-gt-mode="games" aria-pressed="false">Games</button>
+              <button type="button" disabled data-gt-mode="defaults" aria-pressed="false">Defaults</button>
+            </div>
+          </div>
           <div id="gametrackerMetrics" class="ub-status glass"></div>
-
           <div id="gametrackerNotice" class="hidden gt-notices"></div>
+          <div id="gtFilters" class="page-filters hidden">
+            <label class="search-field"><i class="lucide" data-lucide="search"></i><input type="search" id="gtSearch" placeholder="Find a player" aria-label="Find a player"></label>
+            <select class="field-select" id="gtGameFilter" aria-label="Filter by game"></select>
+          </div>
           <div class="gt-shell">
-            <div id="gametrackerConnections"></div>
-            <div id="gametrackerStyle"></div>
             <div id="gametrackerPlayers"></div>
-            <div id="gametrackerAutomation"></div>
             <div id="gametrackerHistory"></div>
           </div>
         </section>

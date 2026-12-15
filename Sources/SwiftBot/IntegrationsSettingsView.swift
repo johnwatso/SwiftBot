@@ -36,6 +36,8 @@ struct IntegrationsSettingsView: View {
             }
             .preferencesCardDisabled(when: app.isFailoverManagedNode)
 
+            ExpressionProviderSettings()
+
             IntegrationSection(title: "Companion Apps") {
                 IntegrationRow(
                     title: "SwiftMiner",
@@ -233,5 +235,137 @@ struct IntegrationSymbolIcon: View {
                     .font(.system(size: 14, weight: .medium))
                     .foregroundStyle(tint)
             }
+    }
+}
+
+private struct ExpressionProviderSettings: View {
+    @EnvironmentObject var app: AppModel
+    typealias Status = ExpressionProviderHub.Status
+    @State private var rows: [Status] = []
+    @State private var editing: Status?
+
+    var body: some View {
+        IntegrationSection(title: "Expression Providers") {
+            ForEach(rows) { row in
+                IntegrationRow(
+                    title: row.info.name,
+                    subtitle: (row.info.kind == .emoji ? "Custom emojis" : "Soundboard clips") + (row.enabled ? " · Enabled" : " · Disabled"),
+                    status: connection(row),
+                    icon: { Image(row.info.logo).resizable().scaledToFit().frame(width: 26, height: 26) },
+                    action: { editing = row }
+                )
+            }
+            if app.clusterSnapshot.mode == .leader && rows.contains(where: \.enabled) {
+                ForEach(app.clusterSnapshot.followerStates.keys.sorted(), id: \.self) { id in
+                    if let peer = app.clusterSnapshot.followerStates[id], peer.mode.lowercased() == "standby" {
+                        let missing = peer.missingExpressionProviders(rows.filter(\.enabled).map(\.info))
+                        if missing?.isEmpty != true {
+                            let detail = missing.map { "Missing " + $0.joined(separator: ", ") } ?? "Setup unknown"
+                            Text("\(peer.nodeName) · \(detail) · Optional for failover")
+                                .font(.callout).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+        }
+        .task { rows = await ExpressionProviderHub.shared.statuses() }
+        .sheet(item: $editing, onDismiss: {
+            Task { rows = await ExpressionProviderHub.shared.statuses() }
+        }, content: { row in
+            ExpressionProviderSheet(status: row)
+        })
+    }
+
+    private func connection(_ row: Status) -> IntegrationConnectionStatus {
+        guard row.configured else { return .notConfigured }
+        guard row.enabled, let connected = row.connected else { return .notConnected }
+        return connected ? .connected : .connectionFailed
+    }
+}
+
+private struct ExpressionProviderSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @State var status: ExpressionProviderHub.Status
+    @State private var key = ""
+    @State private var busy = false
+    @State private var feedback = ""
+    @State private var confirmingRemoval = false
+    private var info: ExpressionProviderInfo { status.info }
+    private var hub: ExpressionProviderHub { .shared }
+
+    var body: some View {
+        VStack(alignment: .leading) {
+            HStack {
+                Image(info.logo).resizable().scaledToFit().frame(width: 28, height: 28)
+                Text(info.name).font(.title2.bold())
+                Spacer()
+                Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
+            }
+            Form {
+                Section {
+                    if let address = info.keyURL, let url = URL(string: address) {
+                        SecureField(status.configured ? "Replace API key" : "API key", text: $key)
+                        HStack {
+                            Link("Get an API key", destination: url)
+                            Spacer()
+                            if status.configured {
+                                Button("Remove key", role: .destructive) { confirmingRemoval = true }
+                                    .confirmationDialog("Disable this provider and remove its key from this Mac?", isPresented: $confirmingRemoval) {
+                                        Button("Remove key", role: .destructive) { apply(enable: false, remove: true) }
+                                    }
+                            }
+                            Button("Save key") { apply(enable: status.enabled) }.disabled(key.isEmpty)
+                        }
+                    }
+                    Toggle("Enable on this Mac", isOn: Binding(get: { status.enabled }, set: { apply(enable: $0) }))
+                        .disabled(!status.enabled && !status.configured && key.isEmpty)
+                    if info.capabilities.contains(.connectionTest) {
+                        HStack {
+                            Button("Test connection") { apply(enable: true, test: true) }
+                                .disabled(!status.enabled || !key.isEmpty)
+                            if busy { ProgressView().controlSize(.small) }
+                            Text(feedback).font(.callout).foregroundStyle(.secondary)
+                        }
+                    }
+                } footer: {
+                    Text("Settings stay on this Mac. Configure each SwiftMesh host separately.")
+                }
+                Section {
+                    HStack {
+                        if let url = URL(string: info.docs) { Link("API documentation", destination: url) }
+                        Spacer()
+                        if let url = URL(string: info.terms) { Link("Usage terms", destination: url) }
+                    }
+                    Text(info.notice).foregroundStyle(.secondary)
+                }
+            }
+            .formStyle(.grouped)
+            .scrollContentBackground(.hidden)
+        }
+        .disabled(busy)
+        .interactiveDismissDisabled(busy)
+        .padding()
+        .frame(width: 480, height: info.keyURL == nil ? 360 : 440)
+    }
+
+    private func apply(enable: Bool, remove: Bool = false, test: Bool = false) {
+        busy = true
+        feedback = ""
+        Task {
+            defer { busy = false }
+            do {
+                if test {
+                    try await hub.test(info.id)
+                    feedback = "Connected"
+                } else {
+                    try await hub.configure(info.id, enable: enable, key: key.trimmingCharacters(in: .whitespacesAndNewlines), remove: remove)
+                    key = ""
+                    feedback = remove ? "Key removed" : "Saved"
+                }
+            } catch {
+                feedback = test ? (error as? DiscoveryFailure)?.message ?? "Connection failed." : "Check the API key and Keychain access."
+            }
+            if let current = await hub.statuses().first(where: { $0.id == info.id }) { status = current }
+        }
     }
 }

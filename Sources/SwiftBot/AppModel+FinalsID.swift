@@ -14,6 +14,11 @@ private struct GameAnnouncementGroupKey: Hashable {
 }
 
 extension AppModel {
+    func gameRankEmojiAliases(for player: GameTrackedPlayer) async -> [String: String] {
+        guard GameProviderCatalog.descriptor(for: player.provider)?.badgeGame == player.game else { return [:] }
+        return await gameRankEmojiAliases(channelID: player.destinationChannelID)
+    }
+
     func gameRankEmojiAliases(channelID: String) async -> [String: String] {
         var guildID = availableTextChannelsByServer.first { $0.value.contains { $0.id == channelID } }?.key
         if guildID == nil, let channel = try? await service.fetchChannel(channelId: channelID, token: settings.token) {
@@ -57,10 +62,11 @@ extension AppModel {
                 return false
             }
             // Deleted/disabled players or changed destinations must not leak a queued post.
-            let stillAllowed = settings.gameTracking.announcementStyle == post.style && post.players.allSatisfy { player in
-                settings.gameTracking.enabledPlayers.contains(player)
+            let stillAllowed = post.players.allSatisfy { player in
+                settings.gameTracking.style(game: player.game, provider: player.provider) == post.style
+                    && settings.gameTracking.enabledPlayers.contains(player)
             }
-            guard stillAllowed else {
+            guard stillAllowed, let game = post.players.first?.game else {
                 gameTrackingStatusText = "Queued ranked post needs review: player or destination changed"
                 return false
             }
@@ -80,7 +86,7 @@ extension AppModel {
                 state.acknowledgeRankPost(nonce: post.nonce)
                 state.record(GameTrackingHistoryEntry(
                     timestamp: Date(), kind: .announcement,
-                    title: "Ranked update posted", detail: "\(post.baselines.count) player(s) · channel \(post.channelID)"))
+                    title: "\(game.displayName) · Ranked update posted", detail: "\(post.baselines.count) player(s) · channel \(post.channelID)"))
                 try await gameTrackingStateStore.save(state)
                 publishGameTrackingState(state)
             } catch {
@@ -156,7 +162,7 @@ extension AppModel {
                 : "Not running"
             return
         }
-        if let issue = settings.gameTracking.configurationIssue(connections: settings.gameProviders) {
+        if let issue = settings.gameTracking.rankPollingIssue(connections: settings.gameProviders) {
             gameTrackingStatusText = issue
             logs.append("[INFO] Game Tracker paused: \(issue)")
             return
@@ -214,9 +220,8 @@ extension AppModel {
         if status == .running {
             await syncGameTrackingClub()
         }
-        guard settings.gameTracking.isReady(connections: settings.gameProviders) else {
-            gameTrackingStatusText = settings.gameTracking.configurationIssue(connections: settings.gameProviders)
-                ?? "Not configured"
+        guard settings.gameTracking.enabled else {
+            gameTrackingStatusText = "Not running"
             return
         }
         // A ranked poll always needs a usable provider, even when the daily
@@ -255,7 +260,12 @@ extension AppModel {
         var successfulFetches = 0
         var failures: [String] = []
 
-        for target in checkedSettings.enabledPlayers {
+        let targets = checkedSettings.rankTargets(connections: settings.gameProviders)
+        let rankedProfiles = checkedSettings.players.filter {
+            $0.isEnabled && GameProviderCatalog.supports(.rankedScore, provider: $0.provider)
+        }
+        let skipped = rankedProfiles.count - targets.count
+        for target in targets {
             guard !Task.isCancelled else { return }
             do {
                 let snapshot = try await fetchGameRankSnapshot(for: target)
@@ -281,13 +291,13 @@ extension AppModel {
                     target: target,
                     current: snapshot,
                     previous: runtimeState.baselinesByTargetID[key],
-                    announceOn: checkedSettings.announcementStyle.effectiveAnnounceOn
+                    announceOn: checkedSettings.style(game: target.game, provider: target.provider).effectiveAnnounceOn
                 )
                 switch evaluation {
                 case .establishBaseline:
                     runtimeState.baselinesByTargetID[key] = baseline
                     logs.append(
-                        "[INFO] Game Tracker baseline established for \(target.resolvedDisplayName): \(snapshot.score) SR."
+                        "[INFO] Game Tracker baseline established for \(target.resolvedDisplayName): \(snapshot.score) \(target.game.scoreUnit)."
                     )
                 case .unchanged:
                     runtimeState.baselinesByTargetID[key] = baseline
@@ -321,9 +331,10 @@ extension AppModel {
         let groups = Dictionary(grouping: changedSnapshots) { entry in
             GameAnnouncementGroupKey(channelID: entry.change.destinationChannelID, game: entry.change.game, provider: entry.change.provider)
         }
-        let style = checkedSettings.announcementStyle
         for (key, entries) in groups.sorted(by: { $0.key.channelID < $1.key.channelID }) {
-            let aliases = await gameRankEmojiAliases(channelID: key.channelID)
+            let style = checkedSettings.style(game: key.game, provider: key.provider)
+            let aliases = GameProviderCatalog.descriptor(for: key.provider)?.badgeGame == key.game
+                ? await gameRankEmojiAliases(channelID: key.channelID) : [:]
             let messages = GameAnnouncementRenderer.rankUpdateMessages(changes: entries.map(\.change), checkedAt: checkedAt, style: style, rankEmojis: aliases)
             for message in messages {
                 do {
@@ -381,9 +392,9 @@ extension AppModel {
         }
 
         if failures.isEmpty {
-            gameTrackingStatusText = sentAnnouncements == 0
-                ? "Checked · no SR changes"
-                : "Checked · update sent"
+            gameTrackingStatusText = skipped > 0
+                ? "Checked \(successfulFetches) · \(skipped) skipped"
+                : (sentAnnouncements == 0 ? "Checked · no rank changes" : "Checked · update sent")
         } else {
             gameTrackingStatusText = "Check completed with errors"
             for failure in failures {
@@ -401,13 +412,20 @@ extension AppModel {
             shouldClearBaseline = existing.game != normalized.game
                 || existing.provider != normalized.provider
                 || existing.playerID != normalized.playerID
+            if shouldClearBaseline {
+                // Club membership belongs to the old account, never to its replacement.
+                settings.gameTracking.clubSync.syncedPlayerIDs.removeAll { $0 == normalized.id }
+                settings.gameTracking.clubSync.departedPlayerIDs.removeAll { $0 == normalized.id }
+            }
             settings.gameTracking.players[index] = normalized
         } else {
             settings.gameTracking.players.append(normalized)
         }
         // Adding someone by hand undoes an earlier "don't re-add" from club sync.
         let name = normalized.playerID.lowercased()
-        settings.gameTracking.clubSync.excludedIdentifiers.removeAll { $0 == name }
+        if GameProviderCatalog.descriptor(for: normalized.provider)?.clubGame == normalized.game {
+            settings.gameTracking.clubSync.excludedIdentifiers.removeAll { $0 == name }
+        }
         gameTrackingSettingsDidChange()
         if shouldClearBaseline {
             clearGameTrackingBaseline(for: normalized.id)
@@ -532,7 +550,7 @@ extension AppModel {
         if probe.provider != descriptor.id || probe.playerID.isEmpty {
             probe.provider = descriptor.id
             probe.game = descriptor.supportedGames.sorted { $0.rawValue < $1.rawValue }.first ?? probe.game
-            probe.playerID = "swiftbot#0000"
+            probe.playerID = descriptor.credentialProbeID
         }
         do {
             _ = try await gameProviderRegistry.fetchRankSnapshot(for: probe, connection: connection)
@@ -644,7 +662,7 @@ extension AppModel {
             analytics: analytics,
             roster: roster,
             previousRank: recap.lastClubRank,
-            style: settings.gameTracking.announcementStyle,
+            style: settings.gameTracking.style(game: .theFinals, provider: .finalsID),
             isTest: isTest
         )
         let sent = await sendPayload(

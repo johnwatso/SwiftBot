@@ -43,9 +43,7 @@ enum GameProviderID: String, Codable, CaseIterable, Hashable, Identifiable, Send
     }
 
     var supportedGames: Set<GameID> {
-        switch self {
-        case .finalsID: return [.theFinals]
-        }
+        GameProviderCatalog.descriptor(for: self)?.supportedGames ?? []
     }
 }
 
@@ -95,6 +93,13 @@ struct GameProviderDescriptor: Hashable, Sendable {
     /// Metrics this provider can report. Drives which options a profile is
     /// offered, so the UI never presents a statistic the API cannot supply.
     var supportedMetrics: Set<GameMetricID> = [.rankedScore]
+    /// Probe for a credential check before the first profile has been added.
+    var credentialProbeID = "swiftbot"
+    var playerIDHint = "Player ID"
+    var supportsTeamCredential = false
+    /// These tools belong to a specific game even if one provider serves several.
+    var clubGame: GameID?
+    var badgeGame: GameID?
     /// SF Symbol used wherever this provider is listed. Descriptor-supplied so
     /// Integrations never switches on a provider id to pick an icon.
     var symbolName: String = "point.3.connected.trianglepath.dotted"
@@ -152,6 +157,11 @@ enum GameProviderCatalog {
                 .rankedScore, .rankTier, .leaderboardPosition, .kills, .deaths, .assists,
                 .killDeathRatio, .damage, .matchesPlayed, .wins, .winRate
             ],
+            credentialProbeID: "swiftbot#0000",
+            playerIDHint: "name#1234",
+            supportsTeamCredential: true,
+            clubGame: .theFinals,
+            badgeGame: .theFinals,
             symbolName: "scope",
             // https://api.finals.id/v1/openapi.json — the profile card carries
             // the current-season standing under `ranked`.
@@ -455,22 +465,19 @@ struct GameTrackedPlayer: Codable, Hashable, Identifiable, Sendable {
     /// Optional: a profile can still be polled on a schedule without it.
     var discordUserID: String = ""
 
-    // Every stat the provider reports is recorded. What triggers a post and
-    // what a post shares are channel-wide choices in `GameAnnouncementStyle`.
+    // The game/provider style controls which recorded stats reach Discord.
 
     var resolvedDisplayName: String {
         let trimmedName = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmedName.isEmpty ? playerID.trimmingCharacters(in: .whitespacesAndNewlines) : trimmedName
     }
 
+    /// Preserve unavailable identities. Only an explicit profile edit can change them.
     mutating func normalize() {
         playerID = playerID.trimmingCharacters(in: .whitespacesAndNewlines)
         displayName = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
         destinationChannelID = destinationChannelID.trimmingCharacters(in: .whitespacesAndNewlines)
         discordUserID = discordUserID.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !provider.supportedGames.contains(game) {
-            provider = GameProviderID.allCases.first(where: { $0.supportedGames.contains(game) }) ?? .finalsID
-        }
     }
 }
 
@@ -494,6 +501,17 @@ struct GameTrackingSettings: Codable, Hashable, Sendable {
     var sessionSettleDelaySeconds = 120
     /// How rank updates and session summaries look in Discord.
     var announcementStyle = GameAnnouncementStyle()
+    /// Optional per-game/provider overrides. Older installs inherit the shared style.
+    var postStyles: [String: GameAnnouncementStyle] = [:]
+
+    static func styleKey(game: GameID, provider: GameProviderID) -> String {
+        "\(game.rawValue)/\(provider.rawValue)"
+    }
+
+    func style(game: GameID, provider: GameProviderID) -> GameAnnouncementStyle {
+        postStyles[Self.styleKey(game: game, provider: provider)] ?? announcementStyle
+    }
+
     /// Adds the finals.id key owner's club members as tracked players.
     var clubSync = GameClubSyncSettings()
     /// Weekly finals.id club recap post.
@@ -517,8 +535,16 @@ struct GameTrackingSettings: Codable, Hashable, Sendable {
         players.filter { $0.isEnabled && !$0.discordUserID.isEmpty }
     }
 
-    func player(forDiscordUserID userID: String) -> GameTrackedPlayer? {
-        presenceLinkedPlayers.first { $0.discordUserID == userID }
+    /// A Discord member can play many games. Never guess between profiles.
+    func sessionPlayer(userID: String, gameName: String) -> GameTrackedPlayer? {
+        let name = gameName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let matches = presenceLinkedPlayers.filter {
+            $0.discordUserID == userID && $0.game.displayName.caseInsensitiveCompare(name) == .orderedSame
+        }
+        guard matches.count == 1, let player = matches.first,
+              player.provider.supportedGames.contains(player.game),
+              !player.destinationChannelID.isEmpty else { return nil }
+        return player
     }
 
     var enabledPlayers: [GameTrackedPlayer] {
@@ -556,6 +582,7 @@ struct GameTrackingSettings: Codable, Hashable, Sendable {
                 guard let descriptor = GameProviderCatalog.descriptor(for: providerID) else {
                     return "\(providerID.displayName) is not a supported provider in this build."
                 }
+                guard descriptor.capabilities.contains(.rankedScore) else { continue }
                 if let issue = connections[providerID].configurationIssue(for: descriptor) {
                     return issue
                 }
@@ -567,21 +594,20 @@ struct GameTrackingSettings: Codable, Hashable, Sendable {
         return nil
     }
 
-    /// Blocks a ranked poll specifically. Unlike `configurationIssue`, this
-    /// always demands a usable provider connection, so the manual "Check Now"
-    /// action cannot run when only session announcements are switched on.
-    func rankPollingIssue(connections: GameProviderConnections) -> String? {
-        let selectedPlayers = players.filter(\.isEnabled)
-        guard !selectedPlayers.isEmpty else { return "Add or enable at least one player profile." }
-        for providerID in activeProviderIDs() {
-            guard let descriptor = GameProviderCatalog.descriptor(for: providerID) else {
-                return "\(providerID.displayName) is not a supported provider in this build."
-            }
-            if let issue = connections[providerID].configurationIssue(for: descriptor) {
-                return issue
-            }
+    /// Configuration warnings can affect just one provider. Schedule and poll
+    /// the remaining profiles independently of that warning and of session links.
+    func rankTargets(connections: GameProviderConnections) -> [GameTrackedPlayer] {
+        enabledPlayers.filter { player in
+            guard let descriptor = GameProviderCatalog.descriptor(for: player.provider),
+                  descriptor.supportedGames.contains(player.game),
+                  descriptor.capabilities.contains(.rankedScore) else { return false }
+            return connections[player.provider].configurationIssue(for: descriptor) == nil
         }
-        return nil
+    }
+
+    func rankPollingIssue(connections: GameProviderConnections) -> String? {
+        guard rankTargets(connections: connections).isEmpty else { return nil }
+        return configurationIssue(connections: connections) ?? "No ranked profiles are ready to check."
     }
 
     func canPollRanks(connections: GameProviderConnections) -> Bool {
@@ -589,7 +615,10 @@ struct GameTrackingSettings: Codable, Hashable, Sendable {
     }
 
     func isReady(connections: GameProviderConnections) -> Bool {
-        enabled && configurationIssue(connections: connections) == nil
+        (dailyCheckEnabled && canPollRanks(connections: connections))
+            || (sessionTrackingEnabled && presenceLinkedPlayers.contains {
+                sessionPlayer(userID: $0.discordUserID, gameName: $0.game.displayName) != nil
+            })
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -603,7 +632,7 @@ struct GameTrackingSettings: Codable, Hashable, Sendable {
         case sessionAbsenceGraceSeconds
         case sessionMinimumDurationSeconds
         case sessionSettleDelaySeconds
-        case announcementStyle
+        case announcementStyle, postStyles
         case clubSync
         case clubRecap
     }
@@ -628,6 +657,7 @@ struct GameTrackingSettings: Codable, Hashable, Sendable {
         sessionSettleDelaySeconds = try container.decodeIfPresent(Int.self, forKey: .sessionSettleDelaySeconds) ?? 120
         announcementStyle = (try? container.decodeIfPresent(GameAnnouncementStyle.self, forKey: .announcementStyle))
             ?? GameAnnouncementStyle()
+        postStyles = (try? container.decode([String: GameAnnouncementStyle].self, forKey: .postStyles)) ?? [:]
         clubSync = (try? container.decodeIfPresent(GameClubSyncSettings.self, forKey: .clubSync))
             ?? GameClubSyncSettings()
         clubRecap = (try? container.decodeIfPresent(GameClubRecapSettings.self, forKey: .clubRecap))
@@ -646,6 +676,7 @@ struct GameTrackingSettings: Codable, Hashable, Sendable {
         try container.encode(sessionMinimumDurationSeconds, forKey: .sessionMinimumDurationSeconds)
         try container.encode(sessionSettleDelaySeconds, forKey: .sessionSettleDelaySeconds)
         try container.encode(announcementStyle, forKey: .announcementStyle)
+        if !postStyles.isEmpty { try container.encode(postStyles, forKey: .postStyles) }
         try container.encode(clubSync, forKey: .clubSync)
         try container.encode(clubRecap, forKey: .clubRecap)
     }
@@ -660,6 +691,7 @@ struct GameTrackingSettings: Codable, Hashable, Sendable {
             players[index].normalize()
         }
         announcementStyle.normalize()
+        for key in postStyles.keys { postStyles[key]?.normalize() }
         clubSync.destinationChannelID = clubSync.destinationChannelID.trimmingCharacters(in: .whitespacesAndNewlines)
         clubRecap.destinationChannelID = clubRecap.destinationChannelID.trimmingCharacters(in: .whitespacesAndNewlines)
         clubRecap.weekday = min(max(clubRecap.weekday, 1), 7)

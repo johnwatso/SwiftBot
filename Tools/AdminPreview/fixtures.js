@@ -691,9 +691,11 @@ const gametracker = {
   sessionMinimumMinutes: 5, sessionGraceMinutes: 3, isFailoverManagedNode: false,
   // Mirrors AdminWebGameTrackerCatalog built from GameID / GameProviderCatalog.
   catalog: {
-    games: [{ id: 'theFinals', displayName: 'THE FINALS', symbolName: 'scope' }],
+    games: [{ id: 'theFinals', displayName: 'THE FINALS', symbolName: 'scope', scoreUnit: 'SR' }],
     providers: [{
       id: 'finalsID', displayName: 'finals.id', supportedGames: ['theFinals'], isConfigured: true,
+      capabilities: ['rankedScore', 'rankTier', 'latestSession', 'matchHistory'], playerIDHint: 'name#1234',
+      badgeGame: 'theFinals', clubGame: 'theFinals', supportsTeamCredential: true, hasTeamCredential: false,
       credentialLabel: 'API Token', hasCredential: true, credentialHint: 'a4f2', credentialUpdatedAt: new Date(Date.now() - 3 * 86400000).toISOString(), issue: null,
       metrics: [
         ['rankedScore', 'Ranked Score', true], ['rankTier', 'Rank', true], ['leaderboardPosition', 'Leaderboard', true], ['kills', 'Kills', false], ['deaths', 'Deaths', false],

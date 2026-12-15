@@ -695,6 +695,14 @@ struct FollowerStateSummary: Codable, Sendable, Hashable {
     /// `nil` if the gateway hasn't received an ACK yet (or is disconnected).
     /// Used by the primary to compute the cross-instance Gateway Delta.
     let discordGatewayLatencyMs: Int?
+    /// Optional local setup only. Never used for ownership, replication or health.
+    var configuredExpressionProviders: [String]? = nil
+
+    func missingExpressionProviders(_ enabled: [ExpressionProviderInfo], now: Date = Date()) -> [String]? {
+        guard mode.lowercased() == "standby", abs(now.timeIntervalSince(collectedAt)) < 60,
+              let configuredExpressionProviders else { return nil }
+        return enabled.filter { !configuredExpressionProviders.contains($0.id) }.map(\.name)
+    }
 }
 
 /// Response body for `GET /v1/mesh/discord-token` — used by a Standby (or

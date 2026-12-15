@@ -445,6 +445,7 @@ struct DiscordMessageRESTClient {
         let staticEmojiLimit: Int
         let animatedEmojiLimit: Int
         let soundboardLimit: Int
+        var soundboardAvailable = true
     }
 
     func fetchGuildExpressionsInventory(guildID: String, token: String) async throws -> GuildExpressionsInventory {
@@ -460,19 +461,16 @@ struct DiscordMessageRESTClient {
         let soundboardLimit = [8, 24, 36, 48][tier]
 
         let emojis = try JSONDecoder().decode([GuildEmojiRecord].self, from: await emojisDataTask)
-        var sounds: [GuildSoundboardSoundRecord] = []
-        if let soundsData = await soundsDataTask {
-            struct SoundboardResponse: Decodable { let items: [GuildSoundboardSoundRecord] }
-            if let decoded = try? JSONDecoder().decode(SoundboardResponse.self, from: soundsData) {
-                sounds = decoded.items
-            }
-        }
+        // An unreadable inventory is not an empty soundboard. Keep emoji management available.
+        struct SoundboardResponse: Decodable { let items: [GuildSoundboardSoundRecord] }
+        let sounds = (await soundsDataTask).flatMap { try? JSONDecoder().decode(SoundboardResponse.self, from: $0).items }
         return GuildExpressionsInventory(
             emojis: emojis,
-            sounds: sounds,
+            sounds: sounds ?? [],
             staticEmojiLimit: emojiLimit,
             animatedEmojiLimit: emojiLimit,
-            soundboardLimit: soundboardLimit
+            soundboardLimit: soundboardLimit,
+            soundboardAvailable: sounds != nil
         )
     }
 
@@ -499,21 +497,16 @@ struct DiscordMessageRESTClient {
         _ = try await expressionRequest(method: "DELETE", path: "guilds/\(guildID)/soundboard-sounds/\(soundID)", token: token, canSend: canSend)
     }
 
-    func downloadExpressionAsset(from urlString: String, maxBytes: Int) async throws -> (data: Data, mimeType: String) {
-        guard let url = URL(string: urlString), url.scheme == "https" else {
-            throw NSError(domain: "Expressions", code: 1, userInfo: [NSLocalizedDescriptionKey: "Invalid expression asset URL."])
+    func downloadExpressionAsset(from urlString: String, maxBytes: Int, session: URLSession? = nil) async throws -> (data: Data, mimeType: String) {
+        do {
+            return try await ExpressionTransport.discordAsset(urlString, maxBytes: maxBytes, session: session)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            throw NSError(domain: "Expressions", code: 2, userInfo: [
+                NSLocalizedDescriptionKey: "Could not download and verify the Discord expression. Refresh and try again."
+            ])
         }
-        var request = URLRequest(url: url)
-        request.timeoutInterval = 20
-        let (data, response) = try await URLSession.shared.data(for: request)
-        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-            throw NSError(domain: "Expressions", code: 2, userInfo: [NSLocalizedDescriptionKey: "Could not download the expression asset from Discord."])
-        }
-        guard !data.isEmpty, data.count <= maxBytes else {
-            throw NSError(domain: "Expressions", code: 3, userInfo: [NSLocalizedDescriptionKey: "Expression asset exceeds Discord's upload size limit (\(maxBytes / 1024) KB)."])
-        }
-        let rawMime = (http.value(forHTTPHeaderField: "Content-Type") ?? "").split(separator: ";").first.map(String.init)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return (data, rawMime)
     }
 
     @discardableResult

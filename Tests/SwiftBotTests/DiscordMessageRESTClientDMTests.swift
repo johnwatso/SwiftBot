@@ -1,3 +1,4 @@
+import os
 import XCTest
 @testable import SwiftBot
 
@@ -285,4 +286,128 @@ private final class MockURLProtocol: URLProtocol {
     }
 
     override func stopLoading() {}
+}
+
+extension DiscordMessageRESTClientDMTests {
+    func testSoundboardFailureIsDistinctFromAnEmptyInventory() async throws {
+        for (status, body, ready) in [(403, "{}", false), (200, "{}", false), (200, #"{"items":[]}"#, true)] {
+            MockURLProtocol.setHandler { request in
+                XCTAssertEqual(request.httpMethod, "GET")
+                let url = try XCTUnwrap(request.url)
+                if url.path.hasSuffix("/soundboard-sounds") {
+                    return (HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!, Data(body.utf8))
+                }
+                return try self.rankEmojiHandler(request)
+            }
+            let inventory = try await DiscordMessageRESTClient(session: makeMockSession())
+                .fetchGuildExpressionsInventory(guildID: "guild", token: "fixture")
+            XCTAssertEqual(inventory.soundboardAvailable, ready)
+            XCTAssertEqual(inventory.staticEmojiLimit, 50)
+            XCTAssertTrue(inventory.sounds.isEmpty)
+        }
+    }
+}
+
+extension DiscordMessageRESTClientDMTests {
+    @MainActor
+    func testSwapBacksUpBeforeDeletionAndRestoresOriginalOnRejection() async throws {
+        let session = makeMockSession()
+        let app = AppModel(discordRESTSession: session)
+        app.service = DiscordService(session: session, expressionAssetSession: session)
+        await app.service.setOutputAllowed(true)
+        app.settings.token = "test"
+        app.connectedServers = ["guild": "Fixture"]
+        let original = try ExpressionVaultStore.encodeSound(Data(repeating: 1, count: 96_000))
+        let incoming = try ExpressionVaultStore.encodeSound(Data(repeating: 2, count: 96_000))
+        let item = try await app.expressionVaultStore.save(
+            kind: .sound, guildID: "guild", originalID: "import-\(UUID())", name: "incoming",
+            mimeType: incoming.mime, mediaData: incoming.bytes, prepared: incoming
+        )
+        let action = AdminWebExpressionsAction(
+            action: "swapExpressions", guildID: "guild", id: "swap", kind: "sound",
+            targetVaultID: item.id.uuidString, outgoingID: "12345"
+        )
+        for corrupt in [true, false] {
+            let calls = OSAllocatedUnfairLock(initialState: [String]())
+            MockURLProtocol.setHandler { request in
+                let url = try XCTUnwrap(request.url)
+                var body = Data()
+                var status = 200
+                if url.host == "cdn.discordapp.com" {
+                    XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
+                    XCTAssertEqual(request.value(forHTTPHeaderField: "Accept-Encoding"), "identity")
+                    calls.withLock { $0.append("backup") }
+                    body = corrupt ? Data("error page".utf8) : original.bytes
+                } else if url.path.contains("soundboard-sounds") {
+                    switch request.httpMethod {
+                    case "GET":
+                        body = Data(#"{"items":[{"sound_id":"12345","name":"original","volume":0.5}]}"#.utf8)
+                    case "DELETE":
+                        XCTAssertTrue(url.path.hasSuffix("/12345"))
+                        calls.withLock { $0.append("delete") }
+                        status = 204
+                    case "POST":
+                        var bytes = request.httpBody ?? Data()
+                        if let stream = request.httpBodyStream {
+                            stream.open()
+                            defer { stream.close() }
+                            var buffer = [UInt8](repeating: 0, count: 4096)
+                            while stream.hasBytesAvailable {
+                                let read = stream.read(&buffer, maxLength: buffer.count)
+                                if read <= 0 { break }
+                                bytes.append(contentsOf: buffer.prefix(read))
+                            }
+                        }
+                        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
+                        let name = try XCTUnwrap(json["name"] as? String)
+                        calls.withLock { $0.append(name) }
+                        if name == "incoming" {
+                            status = 400
+                        } else {
+                            XCTAssertEqual(json["sound"] as? String, "data:audio/ogg;base64," + original.bytes.base64EncodedString())
+                            XCTAssertEqual(json["volume"] as? Double, 0.5)
+                            body = Data(#"{"sound_id":"23456"}"#.utf8)
+                        }
+                    default: XCTFail("Unexpected mutation")
+                    }
+                } else { return try self.rankEmojiHandler(request) }
+                return (HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!, body)
+            }
+            let result = await app.runAdminWebExpressionsAction(action)
+            XCTAssertEqual(calls.withLock { $0 }, corrupt ? ["backup"] : ["backup", "delete", "incoming", "original"])
+            if corrupt {
+                XCTAssertNotNil(result)
+            } else {
+                XCTAssertTrue(result?.contains("Restored original automatically") == true, result ?? "Missing rollback result")
+                let restored = await app.expressionVaultStore.item(kind: .sound, discordID: "23456")
+                XCTAssertEqual(restored?.contentHash, ExpressionVaultStore.sha256Hex(original.bytes))
+            }
+        }
+    }
+}
+
+extension DiscordMessageRESTClientDMTests {
+    func testBackupTransportRejectsRedirectsEncodingAndOversize() async throws {
+        let session = makeMockSession()
+        let clip = try ExpressionVaultStore.encodeSound(Data(repeating: 1, count: 96_000)).bytes
+        let raw = "https://cdn.discordapp.com/soundboard-sounds/12345"
+        let responses: [(Int, [String: String], Int)] = [
+            (302, ["Location": "https://unexpected.invalid/"], clip.count),
+            (200, ["Content-Encoding": "gzip"], clip.count),
+            (200, ["Content-Length": String(clip.count + 1)], clip.count),
+            (200, [:], clip.count - 1)
+        ]
+        for (code, headers, limit) in responses {
+            MockURLProtocol.setHandler { request in
+                let url = try XCTUnwrap(request.url)
+                XCTAssertEqual(url.absoluteString, raw)
+                XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
+                return (HTTPURLResponse(url: url, statusCode: code, httpVersion: nil, headerFields: headers)!, clip)
+            }
+            do {
+                _ = try await ExpressionTransport.discordAsset(raw, maxBytes: limit, session: session)
+                XCTFail("Unsafe backup response accepted")
+            } catch is DiscoveryFailure {}
+        }
+    }
 }

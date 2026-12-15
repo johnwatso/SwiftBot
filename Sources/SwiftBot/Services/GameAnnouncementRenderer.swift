@@ -276,10 +276,11 @@ enum GameAnnouncementRenderer {
         rankEmojis: [String: String] = [:]
     ) -> [String: Any] {
         let duration = GameSessionSummaryBuilder.durationText(context.session.duration)
+        let changeLabel = "Session \(context.game?.scoreUnit ?? "score") change"
         let totals = context.totals.flatMap { $0.matches > 0 ? $0 : nil }
         var fields: [[String: Any]] = []
         if style.shares(.rankTier), let tier = context.tier { fields.append(field("Rank", "\(rankSymbol(tier, aliases: rankEmojis)) \(tier.name)")) }
-        if style.shares(.rankedScore), let score = context.score, score > 0 { fields.append(field("Ranked score", "\(score.formatted()) \(context.game?.scoreUnit ?? "SR")")) }
+        if style.shares(.rankedScore), let score = context.score, score > 0 { fields.append(field("Ranked score", "\(score.formatted()) \(context.game?.scoreUnit ?? "")")) }
         if let totals {
             if style.shares(.matchesPlayed) { fields.append(field("Matches", "\(totals.matches)" + (totals.rankedMatches > 0 ? " (\(totals.rankedMatches) ranked)" : ""))) }
             if style.shares(.wins) { fields.append(field("Wins", "\(totals.wins)")) }
@@ -287,11 +288,11 @@ enum GameAnnouncementRenderer {
             if style.shares(.deaths) { fields.append(field("Deaths", "\(totals.deaths)")) }
             if style.shares(.killDeathRatio), let kd = totals.killDeathRatio { fields.append(field("K/D", String(format: "%.2f", kd))) }
             if style.shares(.damage), totals.damage > 0 { fields.append(field("Damage", Int(totals.damage.rounded()).formatted())) }
-            if style.shares(.rankedScore), let delta = totals.rankedScoreDelta { fields.append(field("Session SR change", GameSessionSummaryBuilder.signedDelta(delta))) }
+            if style.shares(.rankedScore), let delta = totals.rankedScoreDelta { fields.append(field(changeLabel, GameSessionSummaryBuilder.signedDelta(delta))) }
             if style.shares(.kills), let weapon = GameSessionSummaryBuilder.topWeaponText(totals) { fields.append(field("Top weapon", weapon)) }
         }
         let title = style.sessionTitleTemplate.isEmpty ? "\(context.displayName) · Session" : sessionTitle(context, style: style)
-        let templateFields = ["{matches}": "Matches", "{wins}": "Wins", "{kd}": "K/D", "{sr}": "Session SR change", "{rank}": "Rank"]
+        let templateFields = ["{matches}": "Matches", "{wins}": "Wins", "{kd}": "K/D", "{sr}": changeLabel, "{rank}": "Rank"]
         let alreadyInTitle = Set(templateFields.filter { style.sessionTitleTemplate.contains($0.key) }.map(\.value))
         fields.removeAll { alreadyInTitle.contains($0["name"] as? String ?? "") }
         var descriptions: [String] = []

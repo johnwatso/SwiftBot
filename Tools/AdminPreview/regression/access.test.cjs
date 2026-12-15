@@ -76,6 +76,7 @@ test('H5 accessible names in landing views and open editors', async t => {
   ]) {
     await p.goto('about:blank');
     await p.goto('/#' + view);
+    if (view === 'gametracker') await p.click('[data-gt-mode=defaults]');
     await p.locator(ready).first().waitFor();
     await p.addScriptTag({ path: require.resolve('axe-core/axe.min.js') });
     const check = async selector => {
@@ -86,6 +87,13 @@ test('H5 accessible names in landing views and open editors', async t => {
       if (issues.length) failures.push([view,selector,issues]);
     };
     await check('#appShell');
+    if (view === 'gametracker') {
+      for (const mode of ['players', 'games']) {
+        await p.click('[data-gt-mode=' + mode + ']');
+        if (mode === 'games') await p.click('#gtClubTools summary');
+        await check('#appShell');
+      }
+    }
     if (edit) {
       await p.locator(edit === true ? ready : edit).first().click();
       const scope = view === 'expressions' ? '.action-popover:popover-open' : '#modalOverlay.active';

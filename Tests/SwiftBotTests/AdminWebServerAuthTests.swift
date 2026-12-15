@@ -915,3 +915,81 @@ final class AdminWebServerAuthTests: XCTestCase {
         XCTAssertFalse(AdminWebServer.isLoopbackPeer(nil))
     }
 }
+
+extension AdminWebServerAuthTests {
+    func testExpressionSubmissionsUseMemberIdentityAndSeparateReviewPermissions() async {
+        let server = AdminWebServer()
+        await server.testSetCommunityProvider { viewer, action in
+            ExpressionCommunity(guildID: viewer.user, allowed: viewer.guildIDs != nil)
+        }
+        let member = await server.testSeedSession(memberRole: true, userID: "member")
+        let viewer = await server.testSeedSession(viewerRole: true)
+        let admin = await server.testSeedSession()
+        let path = "/api/member/expressions"
+        let upload = "/api/expressions/import"
+        let submit = Data(#"{"action":"submit","id":"new","guildID":"g","userID":"other"}"#.utf8)
+        let review = Data(#"{"action":"approve","id":"new","guildID":"g"}"#.utf8)
+        let anonymous = await server.testProcessRequest(makeRequest(path: path))
+        XCTAssertEqual(statusCode(from: anonymous), 401)
+        let missing = await server.testProcessRequest(makeRequest(method: "POST", path: path, cookie: member.id, body: submit))
+        XCTAssertEqual(statusCode(from: missing), 403)
+        let readOnly = await server.testProcessRequest(makeRequest(method: "POST", path: path, cookie: viewer.id, csrf: viewer.csrf, body: submit))
+        XCTAssertEqual(statusCode(from: readOnly), 403)
+        let accepted = await server.testProcessRequest(makeRequest(method: "POST", path: path, cookie: member.id, csrf: member.csrf, body: submit))
+        XCTAssertEqual(statusCode(from: accepted), 200)
+        XCTAssertTrue(bodyString(from: accepted).contains(#""guildID":"member""#))
+        XCTAssertTrue(bodyString(from: accepted).contains(#""allowed":true"#))
+        for route in [path, upload, "/api/expressions/action"] {
+            let denied = await server.testProcessRequest(makeRequest(method: "POST", path: route, cookie: member.id, csrf: member.csrf, body: review))
+            XCTAssertEqual(statusCode(from: denied), 403)
+        }
+        let approved = await server.testProcessRequest(makeRequest(method: "POST", path: upload, cookie: admin.id, csrf: admin.csrf, body: review))
+        XCTAssertEqual(statusCode(from: approved), 200)
+        await server.testSetStatusProvider { Self.nodeStatus(managed: true) }
+        let passive = await server.testProcessRequest(makeRequest(method: "POST", path: path, cookie: member.id, csrf: member.csrf, body: submit))
+        XCTAssertEqual(statusCode(from: passive), 409)
+    }
+}
+
+extension AdminWebServerAuthTests {
+    func testDiscoveryMediaByteRanges() async {
+        let server = AdminWebServer()
+        let clip = ExpressionProviderHub.Preview(bytes: Data("preview".utf8), mime: "audio/mpeg")
+        let probe = await server.discoveryMediaResponse(clip, range: "bytes=0-1")
+        XCTAssertEqual(statusCode(from: probe), 206)
+        XCTAssertEqual(bodyString(from: probe), "pr")
+        XCTAssertTrue(String(decoding: probe, as: UTF8.self).contains("Content-Range: bytes 0-1/7"))
+        let beyond = await server.discoveryMediaResponse(clip, range: "bytes=7-8")
+        XCTAssertEqual(statusCode(from: beyond), 416)
+    }
+
+    func testDiscoveryRequiresActiveAdminAndRejectsInventedSources() async {
+        let server = AdminWebServer()
+        let member = await server.testSeedSession(memberRole: true, userID: "member")
+        let viewer = await server.testSeedSession(viewerRole: true)
+        let admin = await server.testSeedSession()
+        let path = "/api/expressions/discover"
+        for route in [path, path + "/media"] {
+            let anonymous = await server.testProcessRequest(makeRequest(path: route))
+            XCTAssertEqual(statusCode(from: anonymous), 401)
+            for identity in [member, viewer] {
+                let refused = await server.testProcessRequest(makeRequest(path: route, cookie: identity.id))
+                XCTAssertEqual(statusCode(from: refused), 403)
+            }
+            let invalid = await server.testProcessRequest(makeRequest(path: route, cookie: admin.id))
+            XCTAssertEqual(statusCode(from: invalid), 400)
+        }
+        let fake = Data(#"{"action":"import","id":"new","guildID":"g","discoveryID":"https://localhost/","rightsConfirmed":true}"#.utf8)
+        let rejected = await server.testProcessRequest(makeRequest(method: "POST", path: "/api/expressions/import", cookie: admin.id, csrf: admin.csrf, body: fake))
+        XCTAssertEqual(statusCode(from: rejected), 409)
+        let stale = Data(#"{"action":"import","id":"new","guildID":"g","kind":"emoji","discoveryID":"expired","rightsConfirmed":true}"#.utf8)
+        let noCSRF = await server.testProcessRequest(makeRequest(method: "POST", path: "/api/expressions/import", cookie: admin.id, body: stale))
+        XCTAssertEqual(statusCode(from: noCSRF), 403)
+        let expired = await server.testProcessRequest(makeRequest(method: "POST", path: "/api/expressions/import", cookie: admin.id, csrf: admin.csrf, body: stale))
+        XCTAssertEqual(statusCode(from: expired), 410)
+        XCTAssertFalse(bodyString(from: expired).contains("localhost"))
+        await server.testSetStatusProvider { Self.nodeStatus(managed: true) }
+        let standby = await server.testProcessRequest(makeRequest(path: path, cookie: admin.id))
+        XCTAssertEqual(statusCode(from: standby), 403)
+    }
+}

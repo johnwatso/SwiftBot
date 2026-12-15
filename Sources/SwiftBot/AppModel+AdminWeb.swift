@@ -997,7 +997,12 @@ extension AppModel {
         let previous = period.previousWindow(now: now)
 
         async let voiceReport = voiceSessionStore.report(period: period, now: now)
-        async let community = communityStatsStore.summary(buckets: buckets, in: window)
+        // Command totals are stored by whole days. Step back seven calendar
+        // days even at midnight or when a daylight saving change falls in the week.
+        let comparisonStart = period == .week
+            ? Calendar.current.date(byAdding: .day, value: -7, to: window.start)
+            : Calendar.current.startOfDay(for: previous.start)
+        async let community = communityStatsStore.summary(buckets: buckets, in: window, previousStart: comparisonStart)
         async let ranks = communityStatsStore.rankHistory(since: window.start)
         let rewindOn = settings.rewind.isEnabled
         let messages: RewindPeriodSummary? = rewindOn
@@ -1027,8 +1032,20 @@ extension AppModel {
         // Clips per game from this Mac's library only, so a refresh never
         // waits on other mesh nodes.
         let library = await localMediaLibrarySnapshot()
-        let clips = Dictionary(grouping: library.items.filter { window.contains($0.modifiedAt) }, by: { resolvedMediaGameName(for: $0, nodeName: library.nodeName) })
-            .mapValues(\.count)
+        var clips: [String: Int] = [:]
+        var recordings = Array(repeating: 0, count: buckets.count)
+        var previousRecordings = 0
+        for item in library.items {
+            let date = item.modifiedAt
+            if window.contains(date) {
+                clips[resolvedMediaGameName(for: item, nodeName: library.nodeName), default: 0] += 1
+                if let index = buckets.firstIndex(where: { $0.contains(date) }) {
+                    recordings[index] += 1
+                }
+            } else if previous.contains(date) {
+                previousRecordings += 1
+            }
+        }
 
         return AdminWebAnalyticsPeriodPayload(
             period: period.rawValue,
@@ -1041,6 +1058,7 @@ extension AppModel {
                     voiceSessions: voiceBucket?.sessions ?? 0,
                     voiceMinutes: (voiceBucket?.seconds ?? 0) / 60,
                     commands: stats.commandsPerBucket[index],
+                    recordings: recordings[index],
                     messages: messages?.bucketCounts[index] ?? 0,
                     joins: stats.joinsPerBucket[index],
                     leaves: stats.leavesPerBucket[index]
@@ -1059,6 +1077,8 @@ extension AppModel {
                 leaves: stats.leaves,
                 previousVoiceSessions: voice.previousSessionCount,
                 previousVoiceSeconds: voice.previousTotalSeconds,
+                previousCommands: stats.previousCommandCount,
+                previousRecordings: previousRecordings,
                 previousMessages: messages?.previousMessages ?? 0
             ),
             topVoiceUsers: voice.topUsers.map { .init(name: $0.username, seconds: $0.seconds, sessions: $0.sessions, inVoiceNow: inVoiceNow.contains($0.userId)) },
@@ -2340,9 +2360,10 @@ extension AppModel {
                 guard let model = self else {
                     return AdminWebGameTrackerStylePreview(rankUpdate: "{}", session: "{}")
                 }
-                let channelID = await MainActor.run { model.gameTrackerSamplePlayer(id: playerID)?.destinationChannelID ?? "" }
-                let aliases = channelID.isEmpty ? [:] : await model.gameRankEmojiAliases(channelID: channelID)
-                return await MainActor.run { model.gameTrackerStylePreview(style: style, playerID: playerID, rankEmojis: aliases) }
+                let player = await model.gameTrackerSamplePlayer(id: playerID)
+                var aliases: [String: String] = [:]
+                if let player, !player.destinationChannelID.isEmpty { aliases = await model.gameRankEmojiAliases(for: player) }
+                return await model.gameTrackerStylePreview(style: style, playerID: playerID, rankEmojis: aliases)
             },
             mediaGameArtworkProvider: { gameName in
                 await RecordingGameArtworkResponder.response(for: gameName)
@@ -2543,6 +2564,10 @@ extension AppModel {
             runSwiftMeshAction: { [weak self] action in
                 guard let model = self else { return "unavailable" }
                 return await model.runAdminWebSwiftMeshAction(action)
+            },
+            communityProvider: { [weak self] viewer, action in
+                guard let self else { throw ExpressionVaultStore.Problem("Unavailable.") }
+                return try await self.expressionCommunity(viewer, request: action)
             },
             expressionsProvider: { [weak self] guildID in
                 guard let model = self else { return nil }
@@ -3921,7 +3946,7 @@ extension AppModel {
         .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
 
         let catalog = AdminWebGameTrackerCatalog(
-            games: GameID.allCases.map { .init(id: $0.rawValue, displayName: $0.displayName, symbolName: $0.symbolName) },
+            games: GameID.allCases.map { .init(id: $0.rawValue, displayName: $0.displayName, symbolName: $0.symbolName, scoreUnit: $0.scoreUnit) },
             providers: GameProviderID.allCases.map { provider in
                 let descriptor = GameProviderCatalog.descriptor(for: provider)
                 let supported = descriptor?.supportedMetrics ?? []
@@ -3929,6 +3954,10 @@ extension AppModel {
                     id: provider.rawValue,
                     displayName: provider.displayName,
                     supportedGames: provider.supportedGames.map(\.rawValue).sorted(),
+                    playerIDHint: descriptor?.playerIDHint ?? "Player ID",
+                    capabilities: descriptor?.capabilities.map(\.rawValue).sorted() ?? [],
+                    clubGame: descriptor?.clubGame?.rawValue,
+                    badgeGame: descriptor?.badgeGame?.rawValue,
                     metrics: GameMetricID.allCases.filter { supported.contains($0) }.map {
                         .init(id: $0.rawValue, displayName: $0.displayName, canTrigger: $0.canTriggerAnnouncement)
                     },
@@ -3937,7 +3966,7 @@ extension AppModel {
                     hasCredential: settings.gameProviders[provider].hasPersonalCredential,
                     credentialHint: settings.gameProviders[provider].credentialHint,
                     credentialUpdatedAt: settings.gameProviders[provider].credentialUpdatedAt,
-                    supportsTeamCredential: provider == .finalsID,
+                    supportsTeamCredential: descriptor?.supportsTeamCredential == true,
                     hasTeamCredential: settings.gameProviders[provider].hasTeamCredential,
                     teamCredentialHint: settings.gameProviders[provider].teamCredentialHint,
                     teamCredentialUpdatedAt: settings.gameProviders[provider].teamCredentialUpdatedAt,
@@ -4004,6 +4033,7 @@ extension AppModel {
             channels: channels,
             members: discordMemberOptions.map { .init(id: $0.id, name: $0.displayName, username: $0.username) },
             announcementStyle: tracking.announcementStyle,
+            postStyles: tracking.postStyles,
             stylePreview: gameTrackerStylePreview(style: tracking.announcementStyle),
             clubSync: AdminWebGameTrackerClubSyncPayload(
                 enabled: tracking.clubSync.isEnabled,
@@ -4051,6 +4081,9 @@ extension AppModel {
         let baseline = player.flatMap { gameTrackingBaselines[$0.id] }
         let name = player?.resolvedDisplayName ?? "Player"
 
+        let descriptor = GameProviderCatalog.descriptor(for: provider)
+        let ranked = descriptor?.capabilities.contains(.rankedScore) == true
+        let sessionStats = descriptor?.capabilities.contains(.latestSession) == true
         let score = (baseline?.score).flatMap { $0 > 0 ? $0 : nil } ?? 28_160
         let previousScore = max(0, score - 340)
         let currentTier = game.rankTier(index: nil, score: score, league: nil)
@@ -4113,11 +4146,11 @@ extension AppModel {
             ),
             displayName: name,
             game: game,
-            providerName: provider.displayName,
-            totals: totals,
-            rankName: currentTier?.name,
-            score: score,
-            rankIndex: currentTier?.ladderPosition,
+            providerName: sessionStats ? provider.displayName : nil,
+            totals: sessionStats ? totals : nil,
+            rankName: ranked ? currentTier?.name : nil,
+            score: ranked ? score : nil,
+            rankIndex: ranked ? currentTier?.ladderPosition : nil,
             discordUserID: player?.discordUserID ?? "",
             season: baseline?.season ?? "s12"
         )
@@ -4135,7 +4168,10 @@ extension AppModel {
                   let text = String(data: data, encoding: .utf8) else { return "{}" }
             return text
         }
-        let combined = GameAnnouncementRenderer.rankUpdateMessages(changes: GameAnnouncementRenderer.combinedSamples(first: samples.change), checkedAt: Date(), style: style, rankEmojis: rankEmojis).first?.payload ?? [:]
+        let combined = GameAnnouncementRenderer.rankUpdateMessages(
+            changes: GameAnnouncementRenderer.combinedSamples(first: samples.change),
+            checkedAt: Date(), style: style, rankEmojis: rankEmojis
+        ).first?.payload ?? [:]
         return AdminWebGameTrackerStylePreview(rankUpdate: json(rank), session: json(session), combinedRankUpdate: json(combined))
     }
 
@@ -4145,15 +4181,19 @@ extension AppModel {
         guard let player = gameTrackerSamplePlayer(id: playerID),
               !player.destinationChannelID.isEmpty else { return false }
         // The editor tests its unsaved draft, so what's posted matches the preview.
-        var style = draft ?? settings.gameTracking.announcementStyle
+        var style = draft ?? settings.gameTracking.style(game: player.game, provider: player.provider)
         style.normalize()
         let samples = gameTrackerSamples(for: player)
-        let aliases = await gameRankEmojiAliases(channelID: player.destinationChannelID)
+        let aliases = await gameRankEmojiAliases(for: player)
+        guard gameTrackerSamplePlayer(id: player.id) == player else { return false }
         var ok = true
-        for message in GameAnnouncementRenderer.rankUpdateMessages(
-            changes: combined ? GameAnnouncementRenderer.combinedSamples(first: samples.change) : [samples.change], checkedAt: Date(), style: style, isTest: true, rankEmojis: aliases
-        ) {
-            ok = await sendPayload(channelId: player.destinationChannelID, payload: message.payload, action: "gameTrackerRankUpdate") && ok
+        if GameProviderCatalog.supports(.rankedScore, provider: player.provider) {
+            for message in GameAnnouncementRenderer.rankUpdateMessages(
+                changes: combined ? GameAnnouncementRenderer.combinedSamples(first: samples.change) : [samples.change],
+                checkedAt: Date(), style: style, isTest: true, rankEmojis: aliases
+            ) {
+                ok = await sendPayload(channelId: player.destinationChannelID, payload: message.payload, action: "gameTrackerRankUpdate") && ok
+            }
         }
         ok = await sendPayload(
             channelId: player.destinationChannelID,
@@ -4175,10 +4215,14 @@ extension AppModel {
         case .upsertPlayer:
             guard let input = update.player,
                   let game = GameID(rawValue: input.game),
-                  let provider = GameProviderID(rawValue: input.provider) else { return false }
-            var player = input.id.flatMap(UUID.init(uuidString:))
-                .flatMap { id in settings.gameTracking.players.first { $0.id == id } }
-                ?? GameTrackedPlayer()
+                  let provider = GameProviderID(rawValue: input.provider),
+                  provider.supportedGames.contains(game) else { return false }
+            var player = GameTrackedPlayer()
+            if let rawID = input.id {
+                guard let id = UUID(uuidString: rawID),
+                      let existing = settings.gameTracking.players.first(where: { $0.id == id }) else { return false }
+                player = existing
+            }
             player.game = game
             player.provider = provider
             player.playerID = input.playerID.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -4237,9 +4281,17 @@ extension AppModel {
                 Task { await self.syncGameTrackingClub() }
             }
         case .updateStyle:
-            guard var style = update.style else { return false }
-            style.normalize()
-            settings.gameTracking.announcementStyle = style
+            guard (try? update.validate()) != nil else { return false }
+            var style = update.style
+            style?.normalize()
+            if let game = update.styleGame, let provider = update.styleProvider {
+                let key = GameTrackingSettings.styleKey(game: game, provider: provider)
+                settings.gameTracking.postStyles[key] = update.resetStyle == true ? nil : style
+            } else if let style {
+                settings.gameTracking.announcementStyle = style
+            } else {
+                return false
+            }
             gameTrackingSettingsDidChange()
         case .installRankEmojis:
             guard let guildID = update.emojiGuildID else { return false }
@@ -4248,9 +4300,9 @@ extension AppModel {
             guard let nonce = update.deliveryNonce, let resolution = update.deliveryResolution else { return false }
             return await resolveGameRankDelivery(nonce: nonce, resolution: resolution)
         case .sendTest:
-            guard gameTrackerSamplePlayer(id: update.playerID.flatMap(UUID.init(uuidString:)))?
-                .destinationChannelID.isEmpty == false else { return false }
-            let id = update.playerID.flatMap(UUID.init(uuidString:))
+            guard let id = update.playerID.flatMap(UUID.init(uuidString:)),
+                  let target = gameTrackerSamplePlayer(id: id), !target.destinationChannelID.isEmpty,
+                  update.testChannelID == nil || update.testChannelID == target.destinationChannelID else { return false }
             let draft = update.style
             return await sendGameTrackerTestAnnouncement(playerID: id, style: draft, combined: update.combinedPreview == true)
         case .postClubRecap:

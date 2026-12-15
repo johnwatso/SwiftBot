@@ -51,6 +51,20 @@ final class CommunityStatsStoreTests: XCTestCase {
         XCTAssertEqual(summary.leavesPerBucket[buckets.count - 2], 1)
     }
 
+    func testPreviousCommandsExcludeCurrentWeekAndOlderDays() async throws {
+        let store = CommunityStatsStore(url: url)
+        let now = Date()
+        let window = AnalyticsPeriod.week.window(now: now)
+        let start = try XCTUnwrap(Calendar.current.date(byAdding: .day, value: -7, to: window.start))
+        for date in [start.addingTimeInterval(-1), start, window.start.addingTimeInterval(-1), window.start] {
+            await store.recordCommand(command("/rank", at: date))
+        }
+        let summary = await store.summary(buckets: AnalyticsPeriod.week.buckets(now: now), in: window, previousStart: start)
+        XCTAssertEqual(summary.previousCommandCount, 2)
+        XCTAssertEqual(summary.commandCount, 1)
+        XCTAssertEqual(summary.commandsPerBucket.first, 1)
+    }
+
     func testFeatureUsageFiltersDatesAndSurvivesReload() async {
         let store = CommunityStatsStore(url: url)
         let now = Date()

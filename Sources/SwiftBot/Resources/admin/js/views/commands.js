@@ -37,9 +37,8 @@
     function renderCommandsView() {
       if (!commandsCatalog) return;
       const top = document.getElementById('commandsTop');
-      const settings = document.getElementById('commandsSettings');
       const catalog = document.getElementById('commandsCatalog');
-      if (!top || !settings || !catalog) return;
+      if (!top || !catalog) return;
 
       const items = commandsCatalog.items || [];
       const on = items.filter(i => i.enabled).length;
@@ -50,23 +49,17 @@
       const watchCount = (watch.channelIDs || []).length;
       const watchText = watch.isEnabled ? `${watchCount} ${watchCount === 1 ? 'channel' : 'channels'}` : 'Off';
 
-      top.innerHTML = [
-        ubStatusCell(master ? `${on} of ${items.length} on` : 'Commands off', master ? 'Registered with Discord' : 'Nothing shows in Discord’s / menu', master ? (on ? 'healthy' : 'warning') : 'critical')
-      ].join('');
-
-      const toggle = settings.querySelector('#cmdMaster');
+      // Keep the master switch mounted while filtering or saving.
+      const summary = master
+        ? `${on} of ${items.length} on. Turn off to remove all commands from Discord’s / menu.`
+        : 'Commands are hidden from Discord’s / menu.';
+      const toggle = top.querySelector('#cmdMaster');
       if (!toggle) {
-        settings.innerHTML = `
-          <section class="ub-group">
-            <div class="ub-group-head"><h2>Settings</h2></div>
-            <div class="ub-group-card glass">
-              ${switchRow('cmdMaster', 'Commands', 'Turn off to remove every command from Discord’s / menu.', master)}
-            </div>
-          </section>`;
-        settings.querySelector('#cmdMaster')?.addEventListener('change', (e) => saveConfigSwitch(e.currentTarget, { commandsEnabled: e.target.checked, slashCommandsEnabled: e.target.checked }));
-      } else if (!toggle.disabled) {
-        // Searching and navigating must not replace a save in flight.
-        toggle.checked = master;
+        top.innerHTML = switchRow('cmdMaster', 'Discord commands', summary, master);
+        top.querySelector('#cmdMaster').addEventListener('change', (e) => saveConfigSwitch(e.currentTarget, { commandsEnabled: e.target.checked, slashCommandsEnabled: e.target.checked }));
+      } else {
+        if (!toggle.disabled) toggle.checked = master;
+        top.querySelector('#cmdMaster-desc').textContent = summary;
       }
       const search = commandsSearchText.trim().toLowerCase();
       const matches = items.filter(item => !search

@@ -51,6 +51,7 @@ struct CommunityRankSeries: Codable, Sendable {
 struct CommunityStatsSummary: Sendable {
     var featureUses: [String: Int] = [:]
     var commandCount = 0
+    var previousCommandCount = 0
     var failedCommands = 0
     var joins = 0
     var leaves = 0
@@ -207,7 +208,7 @@ actor CommunityStatsStore {
 
     // MARK: - Reading
 
-    func summary(buckets: [AnalyticsBucket], in window: DateInterval) -> CommunityStatsSummary {
+    func summary(buckets: [AnalyticsBucket], in window: DateInterval, previousStart: Date? = nil) -> CommunityStatsSummary {
         load()
         var summary = CommunityStatsSummary(
             commandsPerBucket: Array(repeating: 0, count: buckets.count),
@@ -215,7 +216,11 @@ actor CommunityStatsStore {
             leavesPerBucket: Array(repeating: 0, count: buckets.count)
         )
         for (key, day) in contents.days {
-            guard let date = Self.dayFormatter.date(from: key), date >= window.start, date <= window.end else { continue }
+            guard let date = Self.dayFormatter.date(from: key), date <= window.end else { continue }
+            if date < window.start {
+                if let previousStart, date >= previousStart { summary.previousCommandCount += day.commandCount }
+                continue
+            }
             (day.featureUses ?? [:]).forEach { summary.featureUses[$0.key, default: 0] += $0.value }
             summary.commandCount += day.commandCount
             summary.failedCommands += day.failedCommands

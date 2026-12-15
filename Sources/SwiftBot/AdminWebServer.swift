@@ -241,6 +241,7 @@ struct AdminWebExpressionsPayload: Codable {
         let animatedLimit: Int
     }
     struct SoundboardCapacity: Codable {
+        var available: Bool? = nil
         let used: Int
         let limit: Int
     }
@@ -306,6 +307,7 @@ struct AdminWebExpressionsPayload: Codable {
         let emojiName: String?
         let mediaURL: String
         let byteCount: Int
+        var source: ExpressionSource?
         var contentHash: String = ""
         var durationSeconds: Double?
         var waveformPeaks: [Double]?
@@ -336,6 +338,10 @@ struct AdminWebExpressionsPayload: Codable {
     let sounds: [SoundItem]
     var vault: [VaultItem] = []
     var collections: [CollectionItem] = []
+    var providers: [ExpressionProviderInfo]?
+    var community: ExpressionCommunity?
+    var schedules: [ExpressionVaultStore.Schedule]?
+    var revisions: [String: UUID]?
     var emojiInsights: [ExpressionIntelligence.Insight] = []
     var soundInsights: [ExpressionIntelligence.Insight] = []
     var lastSyncedAt: Date?
@@ -361,13 +367,56 @@ struct AdminWebExpressionsAction: Codable {
     var boolValue: Bool?
     var collectionIDs: [String]?
     var itemIDs: [String]?
+    var discoveryID: String?
+    var rightsConfirmed: Bool?
+    var mediaBase64: String?
+    var cropX: Double?
+    var cropY: Double?
+    var zoom: Double?
+    var removeBackground: Bool?
+    var policy: ExpressionVaultStore.Policy?
+    var date: Double?
     var audioBase64: String?
     var mimeType: String?
+}
+
+struct ExpressionCommunity: Codable {
+    struct Submission: Codable {
+        let id: UUID
+        let author: String
+        let mine: Bool
+        let kind: ExpressionVaultStore.Kind
+        let name: String
+        let status: String
+        let votes: Int
+        let voted: Bool
+        let volume: Double?
+        let emojiName: String?
+    }
+    var servers: [AdminWebSimpleOption] = []
+    var guildID: String?
+    var allowed = false
+    var dailyLimit: Int?
+    var policy: ExpressionVaultStore.Policy?
+    var roles: [AdminWebSimpleOption]?
+    var submissions: [Submission] = []
+    var savedID: UUID?
+    var publish: Bool?
+    var media: ExpressionVaultStore.Prepared? = nil
+    enum CodingKeys: CodingKey { case servers, guildID, allowed, dailyLimit, policy, roles, submissions, savedID, publish }
+}
+
+struct ExpressionViewer: Sendable {
+    var source: ExpressionSource?
+    let user: String
+    let name: String
+    let guildIDs: [String]?
 }
 
 struct AdminWebExpressionsAnalyzeRequest: Codable {
     let guildID: String
     let kind: String
+    var targetID: String?
 }
 
 struct AdminWebExpressionsAnalyzeResponse: Codable {
@@ -713,8 +762,8 @@ struct AdminWebGameTrackerCatalog: Codable {
     struct Game: Codable {
         let id: String
         let displayName: String
-        /// SF Symbol name; the web UI maps it to a Lucide icon.
         let symbolName: String
+        let scoreUnit: String
     }
 
     struct Metric: Codable {
@@ -728,6 +777,10 @@ struct AdminWebGameTrackerCatalog: Codable {
         let id: String
         let displayName: String
         let supportedGames: [String]
+        let playerIDHint: String
+        let capabilities: [String]
+        let clubGame: String?
+        let badgeGame: String?
         let metrics: [Metric]
         let isConfigured: Bool
         /// "API Token" or "API Key". The credential itself never leaves the
@@ -780,6 +833,7 @@ struct AdminWebGameTrackerPayload: Codable {
     /// How announcements look, and sample Discord payloads rendered with it
     /// by the same code that posts them.
     var announcementStyle: GameAnnouncementStyle = GameAnnouncementStyle()
+    var postStyles: [String: GameAnnouncementStyle] = [:]
     var stylePreview: AdminWebGameTrackerStylePreview?
     var clubSync: AdminWebGameTrackerClubSyncPayload = AdminWebGameTrackerClubSyncPayload()
     var clubRecap: AdminWebGameTrackerClubRecapPayload = AdminWebGameTrackerClubRecapPayload()
@@ -886,6 +940,10 @@ struct AdminWebGameTrackerUpdate: Codable, Validatable {
     var sessionTrackingEnabled: Bool?
     var checkHour: Int?
     var style: GameAnnouncementStyle?
+    var styleGame: GameID?
+    var styleProvider: GameProviderID?
+    var resetStyle: Bool?
+    var testChannelID: String?
     var combinedPreview: Bool?
     var emojiGuildID: String?
     var deliveryNonce: String?
@@ -939,11 +997,24 @@ struct AdminWebGameTrackerUpdate: Codable, Validatable {
                 throw ValidationError.outOfRange("clubRecapWeekday", min: 1, max: 7)
             }
         case .updateStyle:
+            var descriptor: GameProviderDescriptor?
+            if styleGame != nil || styleProvider != nil || resetStyle == true {
+                guard let styleGame, let styleProvider,
+                      let scope = GameProviderCatalog.descriptor(for: styleProvider),
+                      scope.supportedGames.contains(styleGame) else {
+                    throw ValidationError.invalidValue("Choose a supported game and provider")
+                }
+                if resetStyle == true { return }
+                descriptor = scope
+            }
             guard let style else { throw ValidationError.invalidValue("Style is required") }
             if style.accent == .custom, style.customColorValue == nil {
                 throw ValidationError.invalidValue("Custom colour must be a hex value like #D21F3C")
             }
-            if style.effectiveAnnounceOn.isEmpty {
+            if let descriptor, !style.sharedStats.union(style.announceOn).isSubset(of: descriptor.supportedMetrics) {
+                throw ValidationError.invalidValue("Choose stats supported by this provider")
+            }
+            if descriptor?.capabilities.contains(.rankedScore) != false && style.effectiveAnnounceOn.isEmpty {
                 throw ValidationError.invalidValue("Pick at least one change to post on")
             }
             let limit = GameAnnouncementStyle.maxTemplateLength
@@ -1142,6 +1213,7 @@ struct AdminWebAnalyticsPeriodPayload: Codable {
         let voiceSessions: Int
         let voiceMinutes: Int
         let commands: Int
+        let recordings: Int
         let messages: Int
         let joins: Int
         let leaves: Int
@@ -1157,6 +1229,8 @@ struct AdminWebAnalyticsPeriodPayload: Codable {
         let leaves: Int
         let previousVoiceSessions: Int
         let previousVoiceSeconds: Int
+        let previousCommands: Int
+        let previousRecordings: Int
         let previousMessages: Int
     }
     struct VoiceUser: Codable {
@@ -2167,6 +2241,7 @@ actor AdminWebServer {
     private var setMediaSourceOwner: (@Sendable (String, String) async -> Bool)?
     private var fixMediaGameMatch: (@Sendable (AdminWebMediaGameMatchPatch) async -> Bool)?
     private var runSwiftMeshAction: (@Sendable (AdminWebSwiftMeshAction) async -> String?)?
+    private var communityProvider: (@Sendable (ExpressionViewer, AdminWebExpressionsAction) async throws -> ExpressionCommunity)?
     private var expressionsProvider: (@Sendable (String?) async -> AdminWebExpressionsPayload?)?
     private var runExpressionsAction: (@Sendable (AdminWebExpressionsAction) async -> String?)?
     private var expressionVaultMediaProvider: (@Sendable (UUID) async -> (data: Data, mimeType: String)?)?
@@ -2317,6 +2392,7 @@ actor AdminWebServer {
         setMediaSourceOwner: (@Sendable (String, String) async -> Bool)? = nil,
         fixMediaGameMatch: (@Sendable (AdminWebMediaGameMatchPatch) async -> Bool)? = nil,
         runSwiftMeshAction: (@Sendable (AdminWebSwiftMeshAction) async -> String?)? = nil,
+        communityProvider: (@Sendable (ExpressionViewer, AdminWebExpressionsAction) async throws -> ExpressionCommunity)? = nil,
         expressionsProvider: (@Sendable (String?) async -> AdminWebExpressionsPayload?)? = nil,
         runExpressionsAction: (@Sendable (AdminWebExpressionsAction) async -> String?)? = nil,
         expressionVaultMediaProvider: (@Sendable (UUID) async -> (data: Data, mimeType: String)?)? = nil,
@@ -2428,6 +2504,7 @@ actor AdminWebServer {
         self.setMediaSourceOwner = setMediaSourceOwner
         self.fixMediaGameMatch = fixMediaGameMatch
         self.runSwiftMeshAction = runSwiftMeshAction
+        self.communityProvider = communityProvider
         self.expressionsProvider = expressionsProvider
         self.runExpressionsAction = runExpressionsAction
         self.expressionVaultMediaProvider = expressionVaultMediaProvider
@@ -4739,6 +4816,50 @@ actor AdminWebServer {
             _ = await refreshSwiftMesh?()
             await logger?("Admin Web UI requested SwiftMesh refresh")
             return jsonResponse(["ok": true])
+        case ("GET", "/api/member/expressions"), ("GET", "/api/member/expressions/media"),
+             ("POST", "/api/member/expressions"), ("POST", "/api/expressions/import"):
+            guard let session = authenticatedSession(for: request) else { return unauthorizedResponse() }
+            guard session.role != .viewer else { return forbiddenResponse() }
+            var viewer = ExpressionViewer(user: session.userID, name: session.globalName ?? session.username,
+                                          guildIDs: session.role == .member ? (session.guildIDs ?? []) : nil)
+            let action: AdminWebExpressionsAction
+            if request.method == "POST" {
+                guard validateCSRF(session: session, request: request),
+                      let body = try? decoder.decode(AdminWebExpressionsAction.self, from: request.body) else { return forbiddenResponse() }
+                if request.path == "/api/expressions/import" {
+                    guard session.role == .admin, ["import", "approve"].contains(body.action) else { return forbiddenResponse() }
+                    if let token = body.discoveryID {
+                        guard body.action == "import", body.rightsConfirmed == true, body.targetVaultID == nil, body.kind != nil else {
+                            return jsonResponse(["error": "Confirm the source licence before importing."], status: "409 Conflict")
+                        }
+                        guard let source = try? await ExpressionProviderHub.shared.attribution(token, session: session.id, kind: body.kind) else {
+                            return jsonResponse(["error": "discovery_expired", "message": "This result expired or the provider was disabled. Refresh Discover and choose it again."], status: "410 Gone")
+                        }
+                        viewer.source = source
+                    }
+                } else {
+                    guard session.role == .member, ["submit", "vote"].contains(body.action) else { return forbiddenResponse() }
+                }
+                action = body
+            } else {
+                action = AdminWebExpressionsAction(action: request.path.hasSuffix("/media") ? "media" : "list",
+                                                   guildID: request.query["guild"] ?? "", id: request.query["id"] ?? "")
+            }
+            do {
+                guard let communityProvider else { return jsonResponse(["error": "unavailable"], status: "503 Service Unavailable") }
+                let result = try await communityProvider(viewer, action)
+                if let media = result.media {
+                    return httpResponse(status: "200 OK", body: media.bytes, contentType: media.mime,
+                                        headers: ["Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"])
+                }
+                if request.method == "POST" {
+                    let credit = viewer.source.map { " from " + $0.provider + " #" + $0.itemID } ?? ""
+                    audit(source: "Expressions", actor: actorLabel(session), action: action.action + credit + " in " + action.guildID)
+                }
+                return codableResponse(result)
+            } catch {
+                return jsonResponse(["error": error.localizedDescription], status: "409 Conflict")
+            }
         case ("GET", "/api/member/replay"):
             guard let session = authenticatedSession(for: request) else {
                 return unauthorizedResponse()
@@ -4863,14 +4984,41 @@ actor AdminWebServer {
             }
             audit(source: "Web Config", actor: actorLabel(session), action: "SwiftMesh \(action.action)\(action.node.map { " \($0)" } ?? "")")
             return jsonResponse(["ok": true])
+        case ("GET", "/api/expressions/discover"), ("GET", "/api/expressions/discover/media"):
+            guard let session = authenticatedSession(for: request) else { return unauthorizedResponse() }
+            guard session.role == .admin, (await statusProvider?())?.isFailoverManagedNode != true else { return forbiddenResponse() }
+            do {
+                if request.path.hasSuffix("/media") {
+                    guard let id = request.query["id"], UUID(uuidString: id) != nil else { throw DiscoveryFailure.invalid }
+                    let media = try await ExpressionProviderHub.shared.preview(id, session: session.id)
+                    return discoveryMediaResponse(media, range: request.headers["range"])
+                }
+                guard let duration = ExpressionQuery.Duration(rawValue: request.query["duration"] ?? "reaction") else {
+                    throw DiscoveryFailure.invalid
+                }
+                let query = ExpressionQuery(
+                    text: request.query["q"] ?? "", category: request.query["category"] ?? "",
+                    popular: request.query["sort"] == "popular", page: Int(request.query["page"] ?? "1") ?? 0,
+                    duration: duration, animated: request.query["animated"].flatMap(Bool.init)
+                )
+                let page = try await ExpressionProviderHub.shared.search(request.query["provider"] ?? "", query: query, session: session.id)
+                return codableResponse(page)
+            } catch {
+                let failure = error as? DiscoveryFailure ?? .unavailable
+                if case .expired = failure { return jsonResponse(["error": failure.message], status: "410 Gone") }
+                if case .throttle = failure { return jsonResponse(["error": failure.message], status: "429 Too Many Requests") }
+                return jsonResponse(["error": failure.message], status: "400 Bad Request")
+            }
         case ("GET", "/api/expressions"):
             guard authenticatedSession(for: request) != nil else {
                 return unauthorizedResponse()
             }
             let guildID = request.query["guildId"]
-            guard let payload = await expressionsProvider?(guildID) else {
+            guard var payload = await expressionsProvider?(guildID) else {
                 return jsonResponse(["error": "unavailable"], status: "503 Service Unavailable")
             }
+            if authenticatedSession(for: request)?.role != .admin { payload.community = nil }
+            else if !payload.isFailoverManagedNode { payload.providers = await ExpressionProviderHub.shared.available() }
             return codableResponse(payload)
         case ("GET", "/api/expressions/vault-media"):
             guard authenticatedSession(for: request) != nil else {
@@ -6278,6 +6426,9 @@ actor AdminWebServer {
         }
 
         let isTeam = update.team == true
+        guard !isTeam || GameProviderCatalog.descriptor(for: providerID)?.supportsTeamCredential == true else {
+            return jsonResponse(["error": "unsupported"], status: "400 Bad Request")
+        }
         let result = await updater(isTeam ? providerID.rawValue + ".team" : providerID.rawValue, removing ? nil : update.token)
         let label = "\(providerID.displayName) \(isTeam ? "Team " : "")\(GameProviderCatalog.descriptor(for: providerID)?.auth.credentialLabel ?? "credential")"
         switch result {
@@ -6606,6 +6757,23 @@ actor AdminWebServer {
         case .ok: return jsonResponse(["ok": true])
         case .failure(let code): return jsonResponse(["error": code], status: "400 Bad Request")
         }
+    }
+
+    // Safari probes audio with a small range before requesting the rest of the preview.
+    func discoveryMediaResponse(_ media: ExpressionProviderHub.Preview, range: String?) -> Data {
+        var headers = ["Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff", "Accept-Ranges": "bytes"]
+        let size = media.bytes.count
+        guard let range else {
+            return httpResponse(status: "200 OK", body: media.bytes, contentType: media.mime, headers: headers)
+        }
+        guard let part = AppModel.parseByteRange(range, fileSize: UInt64(size)) else {
+            headers["Content-Range"] = "bytes */\(size)"
+            return httpResponse(status: "416 Range Not Satisfiable", body: Data(), headers: headers)
+        }
+        let start = Int(part.offset), end = start + Int(part.length)
+        headers["Content-Range"] = "bytes \(start)-\(end - 1)/\(size)"
+        return httpResponse(status: "206 Partial Content", body: media.bytes.subdata(in: start..<end),
+                            contentType: media.mime, headers: headers)
     }
 
     private func codableResponse<T: Encodable>(_ value: T) -> Data {
@@ -7360,6 +7528,10 @@ private final class AdminWebNIOHTTPHandler: ChannelInboundHandler, @unchecked Se
 // tests drive real HTTP bytes through the real router and assert on real
 // responses, so they keep holding after a refactor of anything behind them.
 extension AdminWebServer {
+    func testSetCommunityProvider(_ provider: @escaping @Sendable (ExpressionViewer, AdminWebExpressionsAction) async throws -> ExpressionCommunity) {
+        communityProvider = provider
+    }
+
     func testSetStatusProvider(_ provider: @escaping @Sendable () async -> AdminWebStatusPayload) {
         statusProvider = provider
     }

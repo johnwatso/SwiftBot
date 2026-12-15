@@ -8,6 +8,7 @@ for (const engine of [undefined, webkit]) {
     const { open } = await fixture(t, { engine });
     const p = await open(390);
     await p.goto('/#gametracker');
+    await p.click('[data-gt-mode=defaults]');
     await p.click('#gtStyleOpen');
     await p.click('[data-seg=layout] [data-value=compact]');
     if (await p.isVisible('#gtStyleBody details:not([open]) summary')) await p.click('#gtStyleBody details summary');
@@ -34,6 +35,7 @@ for (const engine of [undefined, webkit]) {
     const { open } = await fixture(t, { engine });
     const p = await open(1440);
     await p.goto('/#gametracker');
+    await p.click('[data-gt-mode=games]');
     const remove = p.locator('[data-conn-remove]').first();
     await remove.click();
     await p.keyboard.press('Escape');

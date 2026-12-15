@@ -968,6 +968,7 @@ final class AppModel: ObservableObject {
                     )
                 }
                 let outputAllowed = await self.service.outputAllowed
+                let setup = await ExpressionProviderHub.shared.meshSetup()
                 return await MainActor.run { [weak self] in
                     guard let self else {
                         return FollowerStateSummary(
@@ -984,13 +985,13 @@ final class AppModel: ObservableObject {
                             discordGatewayLatencyMs: nil
                         )
                     }
-                    let tail = Array(self.logs.lines.suffix(8))
+                    let tail = self.logs.lines.suffix(8).map(SwiftBotLogRedactor.redact)
                     return FollowerStateSummary(
                         nodeName: self.settings.clusterNodeName.isEmpty
                             ? (Host.current().localizedName ?? "SwiftBot Node")
                             : self.settings.clusterNodeName,
                         baseURL: "http://127.0.0.1:\(self.settings.clusterListenPort)",
-                        mode: self.settings.clusterMode.rawValue,
+                        mode: self.runtimeClusterMode.rawValue,
                         leaderTerm: self.settings.clusterLeaderTerm,
                         gatewayConnected: self.status == .running,
                         outputAllowed: outputAllowed,
@@ -998,7 +999,8 @@ final class AppModel: ObservableObject {
                         recentLogTail: tail,
                         activeVoiceMembers: self.voiceStateEventCount,
                         collectedAt: Date(),
-                        discordGatewayLatencyMs: self.connectionDiagnostics.heartbeatLatencyMs
+                        discordGatewayLatencyMs: self.connectionDiagnostics.heartbeatLatencyMs,
+                        configuredExpressionProviders: self.runtimeClusterMode == .standby ? setup : nil
                     )
                 }
             }

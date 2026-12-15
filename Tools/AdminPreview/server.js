@@ -188,6 +188,9 @@ function analyticsPeriodFixture(period) {
   }
   const sum = key => buckets.reduce((t, b) => t + b[key], 0);
   const scale = { '7d': 1, '30d': 4, '365d': 50 }[p];
+  buckets.forEach((bucket, i) => {
+    bucket.recordings = p === '7d' ? [1, 2, 0, 2, 1, 1, 3][i] : wave(i, scale, scale / 2);
+  });
   const rankPoints = (start, deltas) => deltas.map((d, i) => ({ date: new Date(now.getTime() - (deltas.length - i) * 86400000 * (p === '365d' ? 20 : p === '30d' ? 3 : 1)).toISOString(), score: start += d, rankName: 'Gold' }));
   return {
     period: p, label: { '7d': 'last 7 days', '30d': 'last 30 days', '365d': 'last 12 months' }[p], buckets,
@@ -195,7 +198,8 @@ function analyticsPeriodFixture(period) {
     hourlyMessages: [20,8,3,1,0,1,4,12,25,30,34,40,52,48,45,50,58,66,72,80,90,95,70,40].map(v => v * scale),
     totals: { voiceSessions: sum('voiceSessions'), voiceSeconds: sum('voiceMinutes') * 60, averageSessionSeconds: 2460, commands: sum('commands'), failedCommands: 3 * scale,
       messages: sum('messages'), joins: sum('joins'), leaves: sum('leaves'), previousVoiceSessions: Math.round(sum('voiceSessions') * 0.88),
-      previousVoiceSeconds: Math.round(sum('voiceMinutes') * 60 * 1.05), previousMessages: Math.round(sum('messages') * 0.9) },
+      previousVoiceSeconds: Math.round(sum('voiceMinutes') * 60 * 1.05), previousMessages: Math.round(sum('messages') * 0.9),
+      previousCommands: Math.round(sum('commands') * 0.92), previousRecordings: 8 * scale },
     topVoiceUsers: [['sam', 50400, true], ['jonwatso', 41000, true], ['alex', 34860, false], ['jordan', 21900, true], ['Taylor', 9100, false]]
       .map(([name, s, live]) => ({ name, seconds: s * scale, sessions: Math.round(s / 2400) * scale, inVoiceNow: live })),
     voiceChannels: [['General Voice', 1900], ['Stream Room', 760], ['AFK', 40]].map(([title, c]) => ({ title, count: c * scale })),
@@ -472,6 +476,37 @@ async function handleAPI(req, res, pathname, query) {
         ];
         return sendJSON(res, { ...gametracker, emojiServers, stylePreview: renderGamePostPreview(gametracker.announcementStyle || {}) });
       }
+      case '/api/member/expressions':
+        return sendJSON(res, { servers: [{ id: '123456789012345678', name: 'Preview server' }],
+          guildID: '123456789012345678', allowed: true, dailyLimit: 3,
+          submissions: [{ id: 'preview-bell', kind: 'emoji', author: 'Alex', name: 'bell', status: 'pending', votes: 2, mine: false }] });
+      case '/api/expressions/discover': {
+        const sound = query.get('provider') === 'freesound';
+        const source = { provider: sound ? 'Freesound' : 'Emoji.gg', itemID: '1', author: 'Fixture artist',
+          page: sound ? 'https://freesound.org/s/1/' : 'https://emoji.gg/emoji/fixture', license: sound ? 'CC0 1.0' : 'Check item licence',
+          title: sound ? 'applause.wav' : 'happy_bell' };
+        const duration = query.get('duration') === 'quick' ? 2 : query.get('duration') === 'all' ? 6 : 5.2;
+        const id = sound ? duration === 2 ? 'short' : duration === 6 ? 'long' : 'sound' : 'bell';
+        return sendJSON(res, { results: [{ id, source, duration: sound ? duration : null, animated: false }],
+          more: query.get('page') === '1' });
+      }
+      case '/api/expressions/discover/media':
+        if (['short', 'sound', 'long'].includes(query.get('id'))) {
+          const duration = query.get('id') === 'short' ? 2 : query.get('id') === 'long' ? 6 : 5.2;
+          const wave = Buffer.alloc(44 + 16000 * duration);
+          wave.write('RIFF'); wave.writeUInt32LE(wave.length - 8, 4); wave.write('WAVEfmt ', 8);
+          wave.writeUInt32LE(16, 16); wave.writeUInt16LE(1, 20); wave.writeUInt16LE(1, 22);
+          wave.writeUInt32LE(8000, 24); wave.writeUInt32LE(16000, 28); wave.writeUInt16LE(2, 32);
+          wave.writeUInt16LE(16, 34); wave.write('data', 36); wave.writeUInt32LE(wave.length - 44, 40);
+          for (let i = 44; i < wave.length; i += 2) wave.writeInt16LE(Math.sin(i / 6) * 300, i);
+          res.writeHead(200, { 'Content-Type': 'audio/wav' });
+          return res.end(wave);
+        }
+        res.writeHead(200, { 'Content-Type': 'image/png' });
+        return res.end(fs.readFileSync(path.join(ROOT, 'assets/ranks/the-finals/gold-1.png')));
+      case '/api/member/expressions/media':
+        res.writeHead(200, { 'Content-Type': 'image/png' });
+        return res.end(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64'));
       case '/api/expressions': {
         const guildID = (query.get ? query.get('guildId') : query.guildId) || '123456789012345678';
         if (!globalThis.__previewExpressions) {
@@ -555,6 +590,13 @@ async function handleAPI(req, res, pathname, query) {
             { id: '234567890123456789', name: 'Second server' }
           ],
           selectedGuildID: guildID,
+          providers: [
+            { id: 'emojigg', name: 'Emoji.gg', kind: 'emoji', categories: ['Gaming', 'Meme'] },
+            { id: 'freesound', name: 'Freesound', kind: 'sound', categories: ['Applause', 'Voice'] }
+          ].map(p => ({ ...p, capabilities: ['browse', 'search', 'preview', 'importing', 'popular', 'pagination', ...(p.kind === 'sound' ? ['duration'] : [])] })),
+          community: { guildID, policy: { enabled: true, roles: [], dailyLimit: 3, publish: false },
+            roles: [{ id: 'r1', name: 'Members' }],
+            submissions: [{ id: 'preview-bell', kind: 'emoji', author: 'Alex', name: 'bell', status: 'pending', votes: 2 }] },
           emojiCapacity: { staticUsed, staticLimit: 50, animatedUsed, animatedLimit: 50 },
           soundboardCapacity: { used: sounds.length, limit: 24 },
           emojis,
@@ -815,15 +857,16 @@ async function handleAPI(req, res, pathname, query) {
       // Like handleGameProviderCredential: write-only, and a key starting
       // "bad" is rejected the way finals.id's 401 is. The key is never logged.
       const provider = gametracker.catalog.providers.find((p) => p.id === body.provider);
-      if (!provider) return sendJSON(res, { error: 'invalid_payload' }, 400);
-      if (body.remove) {
-        Object.assign(provider, { hasCredential: false, credentialHint: null, isConfigured: false, credentialUpdatedAt: new Date().toISOString() });
-        return sendJSON(res, { ok: true });
-      }
-      const token = String(body.token || '').trim();
-      if (/^bad/i.test(token)) return sendJSON(res, { error: 'rejected', message: 'finals.id didn’t accept that key. Nothing was changed.' }, 400);
+      if (!provider || (body.team && !provider.supportsTeamCredential)) return sendJSON(res, { error: 'invalid_payload' }, 400);
+      const token = body.remove ? '' : String(body.token || '').trim();
+      if (/^bad/i.test(token)) return sendJSON(res, { error: 'rejected', message: provider.displayName + ' didn’t accept that key. Nothing was changed.' }, 400);
       if (/^old/i.test(token)) return sendJSON(res, { error: 'reauth_required', message: 'For security, sign out and back in to change API keys. You signed in more than 15 minutes ago.' }, 401);
-      Object.assign(provider, { hasCredential: true, credentialHint: token.length >= 12 ? token.slice(-4) : null, isConfigured: true, credentialUpdatedAt: new Date().toISOString() });
+      const hint = token.length >= 12 ? token.slice(-4) : null;
+      const updatedAt = new Date().toISOString();
+      if (body.team) Object.assign(provider, { hasTeamCredential: !!token, teamCredentialHint: hint, teamCredentialUpdatedAt: updatedAt });
+      else Object.assign(provider, { hasCredential: !!token, credentialHint: hint, credentialUpdatedAt: updatedAt });
+      provider.isConfigured = !!(provider.hasCredential || provider.hasTeamCredential);
+      if (provider.clubGame && gametracker.clubSync) gametracker.clubSync.hasCredential = provider.hasCredential;
       return sendJSON(res, { ok: true });
     }
     if (pathname === '/api/gametracker/preview') {
@@ -842,7 +885,8 @@ async function handleAPI(req, res, pathname, query) {
           ...input,
           id: index >= 0 ? players[index].id : `p-${Date.now()}`,
           displayName: input.displayName || input.playerID,
-          gameDisplayName: 'THE FINALS', providerDisplayName: 'Finals ID',
+          gameDisplayName: gametracker.catalog.games.find(g => g.id === input.game)?.displayName,
+          providerDisplayName: gametracker.catalog.providers.find(p => p.id === input.provider)?.displayName,
           destinationChannelName: channel ? channel.name.split('#').pop() : input.destinationChannelID
         };
         if (index >= 0) players[index] = next; else players.push(next);
@@ -856,7 +900,12 @@ async function handleAPI(req, res, pathname, query) {
         if (body.emojiGuildID) installedSet.add(body.emojiGuildID);
         gametracker.rankEmojiStatus = 'Preview only: 6 rank badges ready. No Discord server was changed.';
       } else if (body.action === 'updateStyle') {
-        gametracker.announcementStyle = { ...body.style };
+        if (body.styleGame && body.styleProvider) {
+          const styles = gametracker.postStyles ||= {};
+          const key = `${body.styleGame}/${body.styleProvider}`;
+          if (body.resetStyle) delete styles[key];
+          else styles[key] = body.style;
+        } else gametracker.announcementStyle = { ...body.style };
       } else if (body.action === 'postClubRecap') {
         console.log('[gametracker] would post the weekly club recap');
         gametracker.clubRecap.lastPostedAt = new Date().toISOString();

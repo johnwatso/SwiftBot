@@ -38,50 +38,44 @@
 
     // One row per provider. Keys are write-only: the page only ever learns
     // whether one is set, its last four characters and when it changed.
-    function renderGameTrackerConnections(data, readOnly) {
-      const host = document.getElementById('gametrackerConnections');
-      if (!host) return;
-      const providers = data.catalog?.providers || [];
-      if (!providers.length) { host.innerHTML = ''; return; }
+    function gtConnectionRows(p, readOnly) {
       const secure = gtSecureContext();
-      host.innerHTML = `
-        <section class="ub-group">
-          <div class="ub-group-head"><h2>Connections</h2></div>
-          <div class="ub-group-card glass">
-            ${providers.map(p => {
-              const label = p.credentialLabel || 'API Key';
-              const state = p.isConfigured ? 'healthy' : p.hasCredential ? 'warning' : 'neutral';
-              const desc = p.hasCredential
-                ? `${escapeHTML(label)}${p.credentialHint ? ` ending in <code>…${escapeHTML(p.credentialHint)}</code>` : ' set'}${p.credentialUpdatedAt ? ` · changed ${escapeHTML(relativeTime(p.credentialUpdatedAt))}` : ''}${p.issue ? ` · ${escapeHTML(p.issue)}` : ''}`
-                : `Not connected. SwiftBot needs a ${escapeHTML(label)} to check ranks.`;
-              return `
-                <div class="ub-row" data-provider="${escapeHTML(p.id)}">
-                  <div class="ub-row-text">
-                    <div class="ub-row-title gt-conn-title"><span class="ops-dot" data-state="${state}"></span>${escapeHTML(p.displayName)}</div>
-                    <div class="ub-row-desc">${desc}</div>
-                  </div>
-                  <div class="gt-conn-actions">
-                    ${p.hasCredential && !readOnly ? `<button class="secondary-action" type="button" data-conn-remove ${secure ? '' : 'disabled'}>Remove</button>` : ''}
-                    ${readOnly ? '' : `<button class="${p.hasCredential ? 'secondary-action' : 'primary-action'}" type="button" data-conn-set ${secure ? '' : 'disabled'}>${p.hasCredential ? 'Replace' : 'Connect'}</button>`}
-                  </div>
-                </div>
-                ${p.supportsTeamCredential ? `
-                <div class="ub-row" data-provider="${escapeHTML(p.id)}" data-team="true">
-                  <div class="ub-row-text">
-                    <div class="ub-row-title gt-conn-title"><span class="ops-dot" data-state="${p.hasTeamCredential ? 'healthy' : 'neutral'}"></span>${escapeHTML(p.displayName)} Team Key</div>
-                    <div class="ub-row-desc">${p.hasTeamCredential
-                      ? `Team Key${p.teamCredentialHint ? ` ending in <code>…${escapeHTML(p.teamCredentialHint)}</code>` : ' set'}${p.teamCredentialUpdatedAt ? ` · changed ${escapeHTML(relativeTime(p.teamCredentialUpdatedAt))}` : ''}`
-                      : 'Optional. Reads full stats, including play sessions, for members of your team who agreed to share them. The personal key above still handles your own account and club sync.'}</div>
-                  </div>
-                  <div class="gt-conn-actions">
-                    ${p.hasTeamCredential && !readOnly ? `<button class="secondary-action" type="button" data-conn-remove ${secure ? '' : 'disabled'}>Remove</button>` : ''}
-                    ${readOnly ? '' : `<button class="secondary-action" type="button" data-conn-set ${secure ? '' : 'disabled'}>${p.hasTeamCredential ? 'Replace' : 'Add'}</button>`}
-                  </div>
-                </div>` : ''}`;
-            }).join('')}
+      const label = p.credentialLabel || 'API Key';
+      if (!gtNeedsKey(p) && !p.hasCredential) {
+        return `<div class="ub-row"><div class="ub-row-text"><div class="ub-row-title">${escapeHTML(p.displayName)}</div><div class="ub-row-desc">Discord presence · No key required</div></div></div>`;
+      }
+      const state = p.isConfigured ? 'healthy' : p.hasCredential ? 'warning' : 'neutral';
+      const desc = p.hasCredential
+        ? `${p.isConfigured ? 'Connected' : 'Needs setup'} · ${escapeHTML(label)}${p.credentialHint ? ` ending in <code>…${escapeHTML(p.credentialHint)}</code>` : ' set'}${p.credentialUpdatedAt ? ` · changed ${escapeHTML(relativeTime(p.credentialUpdatedAt))}` : ''}${p.issue ? ` · ${escapeHTML(p.issue)}` : ''}`
+        : p.isConfigured ? 'Connected via team key' : `Not connected. Add your ${escapeHTML(label)} to read player stats.`;
+      const shared = p.supportedGames.length > 1 ? ' Keys are shared across games using this provider.' : '';
+      return `
+        <div class="ub-row" data-provider="${escapeHTML(p.id)}">
+          <div class="ub-row-text">
+            <div class="ub-row-title gt-conn-title"><span class="ops-dot" data-state="${state}"></span>${escapeHTML(p.displayName)}</div>
+            <div class="ub-row-desc">${desc}${shared}</div>
           </div>
-          ${!readOnly && !secure ? '<p class="ub-help settings-host-note"><i class="lucide" data-lucide="lock"></i> Open the WebUI over https to change API keys. Over plain http a key could be read by anyone on the network.</p>' : ''}
-        </section>`;
+          <div class="gt-conn-actions">
+            ${p.hasCredential && !readOnly ? `<button class="secondary-action" type="button" data-conn-remove ${secure ? '' : 'disabled'}>Remove</button>` : ''}
+            ${readOnly ? '' : `<button class="${p.hasCredential ? 'secondary-action' : 'primary-action'}" type="button" data-conn-set ${secure ? '' : 'disabled'}>${p.hasCredential ? 'Replace' : 'Connect'}</button>`}
+          </div>
+        </div>
+        ${p.supportsTeamCredential ? `
+        <div class="ub-row" data-provider="${escapeHTML(p.id)}" data-team="true">
+          <div class="ub-row-text">
+            <div class="ub-row-title gt-conn-title"><span class="ops-dot" data-state="${p.hasTeamCredential ? 'healthy' : 'neutral'}"></span>${escapeHTML(p.displayName)} Team Key</div>
+            <div class="ub-row-desc">${p.hasTeamCredential
+              ? `Team Key${p.teamCredentialHint ? ` ending in <code>…${escapeHTML(p.teamCredentialHint)}</code>` : ' set'}${p.teamCredentialUpdatedAt ? ` · changed ${escapeHTML(relativeTime(p.teamCredentialUpdatedAt))}` : ''}`
+              : 'Optional. Reads full stats and sessions for teammates who agreed to share them.'}</div>
+          </div>
+          <div class="gt-conn-actions">
+            ${p.hasTeamCredential && !readOnly ? `<button class="secondary-action" type="button" data-conn-remove ${secure ? '' : 'disabled'}>Remove</button>` : ''}
+            ${readOnly ? '' : `<button class="secondary-action" type="button" data-conn-set ${secure ? '' : 'disabled'}>${p.hasTeamCredential ? 'Replace' : 'Add'}</button>`}
+          </div>
+        </div>` : ''}`;
+    }
+
+    function bindGameTrackerConnections(host, providers) {
       host.querySelectorAll('[data-provider]').forEach(row => {
         const base = providers.find(p => p.id === row.dataset.provider);
         // The team row edits the same provider's second key, so present it
@@ -102,8 +96,9 @@
     async function postProviderCredential(body, hintEl) {
       try {
         await postJSON('/api/gametracker/credential', body);
-        if (hintEl.closest('#modalOverlay.active')) hideModal();
+        if (hintEl.closest('#modalOverlay.active')) hintEl.textContent = 'Saved. Refreshing…';
         await loadGameTracker().catch(() => {}); // The read notice offers a GET-only retry.
+        if (hintEl.closest('#modalOverlay.active')) hideModal();
         return true;
       } catch (error) {
         const info = gtCredentialError(error);
@@ -114,7 +109,8 @@
       }
     }
 
-    function openProviderKeyEditor(p) {
+    function openProviderKeyEditor(p, resume = null) {
+      setMessage('');
       const label = p.credentialLabel || 'API Key';
       showModal(`${p.hasCredential ? 'Replace' : 'Connect'} ${p.displayName}`, `
         <p class="ub-help">Paste the ${escapeHTML(label)} from ${escapeHTML(p.displayName)}. SwiftBot tries it with ${escapeHTML(p.displayName)} first and only saves it if it works${p.hasCredential ? ', replacing the current one' : ''}.</p>
@@ -129,6 +125,9 @@
         <button id="gtKeySave" class="primary-action" type="button">Check &amp; save</button>
       `);
       refreshIcons();
+      if (resume) modalDismissHandler = () => {
+        if (currentView === 'gametracker') resume();
+      };
       const input = document.getElementById('gtKeyInput');
       const save = document.getElementById('gtKeySave');
       const hint = document.getElementById('gtKeyHint');
@@ -141,7 +140,7 @@
         save.disabled = true;
         hint.textContent = `Checking with ${p.displayName}…`;
         if (await postProviderCredential({ provider: p.id, token, ...(p.team ? { team: true } : {}) }, hint)) {
-          setMessage(`${p.displayName} connected.`, 'success');
+          if (!resume) setMessage(`${p.displayName} connected.`, 'success');
         } else {
           save.disabled = false;
         }
@@ -154,7 +153,8 @@
       showModal(`Remove the ${p.displayName} key?`, `
         <p class="ub-help">${p.team
           ? 'Team members go back to rank only, read from the club roster with the personal key. Play-session stats for them stop. Tracked players and their history stay.'
-          : `Game Tracker stops checking ${escapeHTML(p.displayName)} ranks until a new ${escapeHTML(p.credentialLabel || 'API Key')} is added. Tracked players and their history stay.`}</p>
+          : p.hasTeamCredential ? 'The team key will still work for players who share their stats. Club features need a personal key.'
+          : `Game Tracker stops checking ${escapeHTML(p.displayName)} stats until you reconnect. Tracked players and their history stay.`}</p>
       `, `
         <span id="gtKeyHint" class="modal-hint"></span>
         <button class="secondary-action" type="button" data-action="hideModal">Cancel</button>
@@ -171,34 +171,56 @@
       });
     }
 
-    async function postGameTrackerUpdate(update) {
-      await postJSON('/api/gametracker/update', update);
-      await loadGameTracker();
+    // The persistent read notice owns recovery after acceptance. A second
+    // floating error would cover the next dialog's actions on a phone.
+    function refreshGameTrackerAfterWrite() {
+      return loadGameTracker().catch(() => false);
     }
 
-    // Game Tracker: players with switches, the two automations, and recent
-    // activity. Adding and editing players mirrors the native editor sheet.
+    async function postGameTrackerUpdate(update) {
+      await postJSON('/api/gametracker/update', update);
+      await refreshGameTrackerAfterWrite();
+    }
+
+    function gtProviders(gameID) {
+      return (gameTrackerData.catalog?.providers || []).filter(p => p.supportedGames.includes(gameID));
+    }
+
+    function gtRanked(provider) {
+      return provider?.capabilities?.includes('rankedScore') ?? provider?.metrics?.some(m => m.id === 'rankedScore') ?? false;
+    }
+
+    function gtNeedsKey(provider) {
+      return gtRanked(provider) || !!provider?.capabilities?.includes('latestSession');
+    }
+
+    function gtStyleKey(game, provider) {
+      return `${game.id}/${provider.id}`;
+    }
+
     function renderGameTrackerView() {
       if (!gameTrackerData) return;
       const metrics = document.getElementById('gametrackerMetrics');
       const notice = document.getElementById('gametrackerNotice');
       const playersList = document.getElementById('gametrackerPlayers');
-      const automation = document.getElementById('gametrackerAutomation');
+      const modes = document.getElementById('gtModes');
       const historyList = document.getElementById('gametrackerHistory');
       const checkButton = document.getElementById('gametrackerCheckNow');
       const addButton = document.getElementById('gametrackerAddPlayer');
-      if (!metrics || !notice || !playersList || !automation || !historyList || !checkButton || !addButton) return;
+      if (!metrics || !notice || !playersList || !modes || !historyList || !checkButton || !addButton) return;
 
       const data = gameTrackerData;
       const readOnly = !!data.isFailoverManagedNode;
 
-      const cannotCheck = () => !!gameTrackerData?.checkInProgress || !gameTrackerData?.isPollingRuntime;
+      const hasRanks = data.catalog?.providers?.some(gtRanked);
+      const cannotCheck = () => readOnly || !!gameTrackerData?.checkInProgress || !gameTrackerData?.isPollingRuntime;
+      checkButton.classList.toggle('hidden', !hasRanks);
       checkButton.disabled = cannotCheck();
       checkButton.onclick = async () => {
         checkButton.disabled = true;
         try {
           await postJSON('/api/gametracker/check', {});
-          await loadGameTracker();
+          await refreshGameTrackerAfterWrite();
         } catch (e) {
           console.error(e);
           setMessage('Game Tracker check failed.', 'error');
@@ -206,21 +228,66 @@
           checkButton.disabled = cannotCheck();
         }
       };
-      addButton.disabled = readOnly;
-      addButton.onclick = () => openGameTrackerPlayerEditor(null);
-      document.getElementById('gametrackerPostSettings').onclick = () => openGameTrackerStyleEditor();
+      const games = data.catalog?.games || [];
+      const players = data.players || [];
+      const filter = document.getElementById('gtGameFilter');
+      const search = document.getElementById('gtSearch');
+      const selected = filter.value;
+      const choices = new Map(games.map(g => [g.id, g.displayName]));
+      for (const player of players) {
+        if (!choices.has(player.game)) choices.set(player.game, player.gameDisplayName || player.game);
+      }
+      filter.innerHTML = '<option value="">All games</option>' + [...choices].map(([id, name]) =>
+        `<option value="${escapeHTML(id)}">${escapeHTML(name)}</option>`).join('');
+      if (choices.size > 1 && choices.has(selected)) filter.value = selected;
+      filter.classList.toggle('hidden', choices.size < 2);
+      const mode = modes.querySelector('.active').dataset.gtMode;
+      addButton.disabled = readOnly || !games.some(game => gtProviders(game.id).length);
+      addButton.onclick = () => openGameTrackerPlayerEditor(null, mode === 'players' ? filter.value : null);
+      const renderRoster = () => {
+        renderGameTrackerPlayers(playersList, data, readOnly, filter.value, search.value.trim().toLocaleLowerCase());
+        refreshIcons();
+      };
+      search.oninput = filter.onchange = renderRoster;
+      modes.onclick = event => {
+        const button = event.target.closest('[data-gt-mode]');
+        if (!button || button.classList.contains('active')) return;
+        for (const choice of modes.children) {
+          choice.classList.toggle('active', choice === button);
+          choice.setAttribute('aria-pressed', String(choice === button));
+        }
+        renderGameTrackerView();
+      };
+      for (const button of modes.children) button.disabled = false;
+      bindChoiceKeys(modes);
+      document.getElementById('gtFilters').classList.toggle('hidden', mode !== 'players');
+      historyList.classList.toggle('hidden', mode !== 'players');
 
-      const features = [data.dailyCheckEnabled ? 'Daily check' : null, data.sessionTrackingEnabled ? 'Play sessions' : null].filter(Boolean).join(' + ') || 'Nothing turned on';
+      const features = [hasRanks && data.dailyCheckEnabled ? 'Daily check' : null, data.sessionTrackingEnabled ? 'Play sessions' : null].filter(Boolean).join(' + ') || 'Nothing turned on';
       metrics.innerHTML = [
-        ubStatusCell(escapeHTML(data.statusText || 'Unknown'), escapeHTML(features), data.enabled ? toneToState(data.statusTone) : 'neutral'),
-        ubStatusCell(data.nextCheckAt ? `Next check ${new Date(data.nextCheckAt).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}` : 'No check scheduled',
-          data.isPollingRuntime ? 'Runs on this node' : 'Runs on the primary node'),
-        ubStatusCell(data.lastCheckAt ? `Last check ${relativeTime(data.lastCheckAt)}` : 'Never checked', '')
+        ubStatusCell(`${players.length} profile${players.length === 1 ? '' : 's'} · ${choices.size} game${choices.size === 1 ? '' : 's'}`, escapeHTML(features), data.enabled ? toneToState(data.statusTone) : 'neutral'),
+        hasRanks ? ubStatusCell(data.nextCheckAt ? `Next check ${new Date(data.nextCheckAt).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}` : 'No check scheduled',
+          data.isPollingRuntime ? 'Runs on this node' : 'Runs on the primary node') : '',
+        hasRanks ? ubStatusCell(data.lastCheckAt ? `Last check ${relativeTime(data.lastCheckAt)}` : 'Never checked', escapeHTML(data.statusText || 'Unknown'))
+          : ubStatusCell(`${players.filter(p => p.isEnabled && p.discordUserID).length} linked`, 'Enabled profiles with a Discord member')
       ].join('');
 
       const notes = [];
-      if (readOnly) notes.push({ icon: 'lock', tone: '#ffcc00', title: 'Managed by the SwiftMesh leader', body: 'Game Tracker settings sync from the primary node, so they are read-only here.' });
-      if (data.configurationIssue) notes.push({ icon: 'triangle-alert', tone: '#f59e0b', title: 'Game Tracker needs attention', body: data.configurationIssue });
+      if (readOnly) notes.push({ icon: 'lock', tone: 'var(--status-info)', title: 'Managed by the SwiftMesh leader', body: 'Game Tracker settings sync from the primary node, so they are read-only here.' });
+      if (data.configurationIssue) notes.push({ icon: 'triangle-alert', tone: 'var(--status-degraded)', title: 'Game Tracker needs attention', body: data.configurationIssue });
+      if (data.sessionTrackingEnabled) {
+        const links = new Set();
+        for (const player of players) {
+          if (!player.isEnabled || !player.discordUserID) continue;
+          const key = player.game + '/' + player.discordUserID;
+          if (links.has(key)) {
+            notes.push({ icon: 'triangle-alert', tone: 'var(--status-degraded)', title: 'Duplicate session link',
+              body: `Sessions for ${gameTrackerPlayerName(player)} in ${player.gameDisplayName || player.game} are skipped. Keep one enabled profile linked to this member for this game.` });
+            break;
+          }
+          links.add(key);
+        }
+      }
       notice.classList.toggle('hidden', !notes.length);
       notice.innerHTML = notes.map(n => `
         <div class="ub-notice glass" style="--notice:${n.tone};">
@@ -257,17 +324,21 @@
             }), () => {
               gameTrackerData.pendingRankDeliveries = gameTrackerData.pendingRankDeliveries.filter(item => item.nonce !== pending.nonce);
               if (currentView === 'gametracker') renderGameTrackerView();
-              return loadGameTracker();
+              return refreshGameTrackerAfterWrite();
             });
           }));
         }));
       }
 
-      renderGameTrackerPlayers(playersList, data, readOnly);
-      renderGameTrackerConnections(data, readOnly);
-
-      renderGameTrackerAutomation(automation, data, readOnly);
-      renderGameTrackerStyle(data, readOnly);
+      if (mode === 'games') {
+        renderGameTrackerGames(playersList, data, readOnly);
+      } else if (mode === 'defaults') {
+        playersList.innerHTML = '<div id="gametrackerAutomation"></div><div id="gametrackerStyle"></div>';
+        renderGameTrackerAutomation(playersList.firstElementChild, data, readOnly);
+        renderGameTrackerStyle(data, readOnly);
+      } else {
+        renderRoster();
+      }
 
       // Recent activity
       const history = (data.history || []).slice(0, 10);
@@ -289,13 +360,16 @@
       refreshIcons();
     }
 
-    function renderGameTrackerPlayers(playersList, data, readOnly) {
-      const players = data.players || [];
+    function renderGameTrackerPlayers(playersList, data, readOnly, selectedGame, query) {
+      const players = (data.players || []).filter(p => (!selectedGame || p.game === selectedGame) &&
+        [p.discordName, p.displayName, p.playerID, p.destinationChannelName, p.gameDisplayName]
+          .some(value => String(value || '').toLocaleLowerCase().includes(query)));
       if (!players.length) {
+        const filtered = query || selectedGame;
         playersList.innerHTML = `
           <div class="ub-empty glass">
-            <div class="ub-empty-title">No players tracked yet</div>
-            <div class="ub-empty-sub">Add a game profile and SwiftBot records a silent ranked-score baseline on its first check, then posts when it changes.</div>
+            <div class="ub-empty-title">${filtered ? 'No matching players' : 'No players tracked yet'}</div>
+            <div class="ub-empty-sub">${filtered ? 'Try another name or game.' : 'Choose a game in Games or add a player to start tracking.'}</div>
           </div>`;
       } else {
         // One section per game, in catalog order; games the catalog no longer
@@ -304,11 +378,13 @@
         const gameIDs = [...new Set([...catalogGames.map(g => g.id), ...players.map(p => p.game)])]
           .filter(id => players.some(p => p.game === id));
         const playerRow = (player) => {
-          const score = player.rankUnavailable
+          const game = catalogGames.find(g => g.id === player.game);
+          const provider = game && gtProviders(player.game).find(p => p.id === player.provider);
+          const score = !provider ? 'Unavailable' : !gtRanked(provider) ? 'Sessions only' : player.rankUnavailable
             || (player.score === null || player.score === undefined
-              ? (player.supportsRankedScore ? 'Awaiting first check' : 'Rank not tracked')
-              : `${player.score.toLocaleString()} SR`);
-          const rank = [player.rankName, player.season].filter(Boolean).join(' · ');
+              ? (provider.isConfigured ? 'Awaiting first check' : 'Not connected')
+              : `${player.score.toLocaleString()} ${game?.scoreUnit || ''}`.trim());
+          const rank = gtRanked(provider) ? [player.rankName, player.season].filter(Boolean).join(' · ') : '';
           const name = gameTrackerPlayerName(player);
           const initial = escapeHTML((name || '?').trim().charAt(0).toUpperCase());
           return `
@@ -319,7 +395,7 @@
                   : initial}</span>
                 <span class="ub-item-text">
                   <span class="ub-item-title">${escapeHTML(name)}</span>
-                  <span class="ub-item-sub">${escapeHTML(player.playerID)} → #${escapeHTML(player.destinationChannelName)}</span>
+                  <span class="ub-item-sub"><span class="gt-profile-id">${escapeHTML(player.playerID)} · </span>#${escapeHTML(player.destinationChannelName)}</span>
                 </span>
                 <span class="gt-score">
                   <strong>${escapeHTML(score)}</strong>
@@ -328,7 +404,7 @@
                 <i class="lucide ub-item-chevron" data-lucide="chevron-right"></i>
               </button>
               <label class="switch" title="${player.isEnabled ? 'On' : 'Off'}">
-                <input class="gt-player-enabled" type="checkbox" ${player.isEnabled ? 'checked' : ''} ${readOnly ? 'disabled' : ''} aria-label="Track this player">
+                <input class="gt-player-enabled" type="checkbox" ${player.isEnabled ? 'checked' : ''} ${readOnly ? 'disabled' : ''} aria-label="Track ${escapeHTML(name)} in ${escapeHTML(game?.displayName || player.gameDisplayName || player.game)}">
                 <span class="switch-track"><span class="switch-knob"></span></span>
               </label>
             </div>`;
@@ -344,7 +420,7 @@
             <section class="ub-group gt-game" data-game="${escapeHTML(gameID)}">
               <div class="ub-group-head">
                 <h2>${escapeHTML(name)} · ${on === gamePlayers.length ? `${gamePlayers.length} ${gamePlayers.length === 1 ? 'player' : 'players'}` : `${on} of ${gamePlayers.length} on`}</h2>
-                ${readOnly ? '' : `<button class="mini-btn" type="button" data-add-game="${escapeHTML(gameID)}" title="Add a ${escapeHTML(name)} player"><i class="lucide" data-lucide="plus"></i> Add</button>`}
+                ${readOnly || !game || !gtProviders(gameID).length ? '' : `<button class="mini-btn" type="button" data-add-game="${escapeHTML(gameID)}" title="Add a ${escapeHTML(name)} player"><i class="lucide" data-lucide="plus"></i> Add</button>`}
               </div>
               <div class="ub-list glass">${gamePlayers.map(playerRow).join('')}</div>
             </section>`;
@@ -358,23 +434,69 @@
             const input = e.currentTarget;
             saveSwitch(input, () => postJSON('/api/gametracker/update', {
               action: 'setPlayerEnabled', playerID: id, enabled: input.checked
-            }), loadGameTracker);
+            }), refreshGameTrackerAfterWrite);
           });
         });
       }
     }
 
-    function renderGameTrackerAutomation(automation, data, readOnly) {
+    function renderGameTrackerGames(host, data, readOnly) {
+      const games = data.catalog?.games || [];
+      const open = new Set([...host.querySelectorAll('details[open]')].map(el => el.id));
+      host.innerHTML = games.map(game => {
+        const providers = gtProviders(game.id);
+        const count = (data.players || []).filter(p => p.game === game.id).length;
+        return `<section class="ub-group gt-setup" data-game="${escapeHTML(game.id)}">
+          <div class="ub-group-head">
+            <h2>${escapeHTML(game.displayName)} · ${count} ${count === 1 ? 'player' : 'players'}</h2>
+            ${readOnly || !providers.length ? '' : `<button class="mini-btn" type="button" data-add-game="${escapeHTML(game.id)}" aria-label="Add player to ${escapeHTML(game.displayName)}"><i class="lucide" data-lucide="plus"></i> Add player</button>`}
+          </div>
+          <div class="ub-group-card glass">
+            ${providers.map(p => {
+              const custom = data.postStyles?.[gtStyleKey(game, p)];
+              const unit = gtRanked(p) ? (game.scoreUnit || 'Ranked') : 'Sessions only';
+              return `${gtConnectionRows(p, readOnly)}
+                <div class="ub-row">
+                  <div class="ub-row-text"><div class="ub-row-title">Discord posts${providers.length > 1 ? ' · ' + escapeHTML(p.displayName) : ''}</div>
+                    <div class="ub-row-desc">${escapeHTML(unit)} · ${custom ? 'Custom' : 'Using defaults'} · ${escapeHTML(GT_LAYOUTS[(custom || data.announcementStyle)?.layout] || 'Card')}</div>
+                  </div>
+                  <button type="button" class="secondary-action" aria-label="${readOnly ? 'View' : 'Edit'} ${escapeHTML(game.displayName)} posts with ${escapeHTML(p.displayName)}" data-gt-posts="${escapeHTML(p.id)}">${readOnly ? 'View' : 'Edit'}</button>
+                </div>
+                ${p.clubGame === game.id ? '<div class="ub-row"><details id="gtClubTools"><summary>Club sync and weekly recap</summary><div data-club-settings></div></details></div>' : ''}
+                ${p.badgeGame === game.id ? '<div data-badge-settings></div>' : ''}`;
+            }).join('') || '<div class="ub-row">No provider available</div>'}
+          </div>
+        </section>`;
+      }).join('') || '<div class="ub-empty glass">No games available.</div>';
+      if (!readOnly && !gtSecureContext()) host.insertAdjacentHTML('afterbegin', '<p class="ub-help">Open the WebUI over HTTPS to change API keys.</p>');
+      bindGameTrackerConnections(host, data.catalog?.providers || []);
+      host.querySelectorAll('[data-game]').forEach(section => {
+        const game = games.find(g => g.id === section.dataset.game);
+        section.querySelector('[data-add-game]')?.addEventListener('click', () => openGameTrackerPlayerEditor(null, game.id));
+        section.querySelectorAll('[data-gt-posts]').forEach(button => {
+          const provider = gtProviders(game.id).find(p => p.id === button.dataset.gtPosts);
+          button.onclick = () => openGameTrackerStyleEditor(game, provider);
+        });
+        const club = section.querySelector('[data-club-settings]');
+        if (club) renderGameTrackerAutomation(club, data, readOnly, true);
+        const badges = section.querySelector('[data-badge-settings]');
+        if (badges) renderGameTrackerBadges(badges, data, readOnly);
+      });
+      for (const details of host.querySelectorAll('details')) details.open = open.has(details.id);
+    }
+
+    function renderGameTrackerAutomation(automation, data, readOnly, clubTools = false) {
       const hourOptions = Array.from({ length: 24 }, (_, h) => `<option value="${h}" ${h === data.checkHour ? 'selected' : ''}>${gameTrackerHourLabel(h)}</option>`).join('');
       const linked = data.linkedPlayerCount || 0;
       const off = readOnly ? 'disabled' : '';
       const club = data.clubSync || {};
       const recap = data.clubRecap || {};
-      automation.innerHTML = `
+      const ranked = data.catalog?.providers?.some(gtRanked);
+      const defaults = `
         <section class="ub-group">
-          <div class="ub-group-head"><h2>Automation</h2></div>
+          <div class="ub-group-head"><h2>Schedule and sessions</h2></div>
           <div class="ub-group-card glass">
-            <div class="ub-row">
+            ${ranked ? `<div class="ub-row">
               <div class="ub-row-text">
                 <div class="ub-row-title">Daily ranked check</div>
                 <div class="ub-row-desc">A missed check catches up when SwiftBot next starts. First results and new seasons set a silent baseline.</div>
@@ -387,7 +509,7 @@
                 <div class="ub-row-desc">${escapeHTML(data.timeZoneIdentifier || '')}</div>
               </div>
               <select id="gtHour" class="field-select prefs-control" aria-label="Daily check time" ${data.dailyCheckEnabled && !readOnly ? '' : 'disabled'}>${hourOptions}</select>
-            </div>
+            </div>` : ''}
             <div class="ub-row">
               <div class="ub-row-text">
                 <div class="ub-row-title">Play session announcements</div>
@@ -396,16 +518,19 @@
               </div>
               <label class="switch"><input id="gtSessions" aria-label="Play session announcements" type="checkbox" ${data.sessionTrackingEnabled ? 'checked' : ''} ${off}><span class="switch-track"><span class="switch-knob"></span></span></label>
             </div>
+          </div>
+        </section>`;
+      automation.innerHTML = !clubTools ? defaults : `
             <div class="ub-row">
               <div class="ub-row-text">
-                <div class="ub-row-title">Sync finals.id club</div>
-                <div class="ub-row-desc">Adds members of the club your finals.id key's account is in, before every check. Synced players who leave are paused; deleting one stops it coming back.
-                  ${!club.hasCredential ? '<br><span class="gt-warn">Add a finals.id key under Connections first.</span>' : ''}
+                <div class="ub-row-title">Sync club members</div>
+                <div class="ub-row-desc">Adds members of the connected account’s club, before every check. Synced players who leave are paused; deleting one stops it coming back.
+                  ${!club.hasCredential ? '<br><span class="gt-warn">Add a personal key for this game first.</span>' : ''}
                   ${club.enabled && !club.destinationChannelID ? '<br><span class="gt-warn">Choose a channel for new members.</span>' : ''}
                   ${club.lastSyncedAt ? `<br>${escapeHTML(club.clubName || 'Club')} · synced ${escapeHTML(relativeTime(club.lastSyncedAt))}${club.lastSyncNote ? ` · ${escapeHTML(club.lastSyncNote)}` : ''}` : ''}
                   ${club.syncedPlayerCount ? `<br>${club.syncedPlayerCount} synced player${club.syncedPlayerCount === 1 ? '' : 's'}${club.pausedPlayerCount ? `, ${club.pausedPlayerCount} paused` : ''}.` : ''}</div>
               </div>
-              <label class="switch"><input id="gtClubSync" aria-label="Sync finals.id club" type="checkbox" ${club.enabled ? 'checked' : ''} ${off}><span class="switch-track"><span class="switch-knob"></span></span></label>
+              <label class="switch"><input id="gtClubSync" aria-label="Sync club members" type="checkbox" ${club.enabled ? 'checked' : ''} ${off}><span class="switch-track"><span class="switch-knob"></span></span></label>
             </div>
             <div class="ub-row${club.enabled ? '' : ' is-dimmed'}">
               <div class="ub-row-text">
@@ -416,14 +541,14 @@
             <div class="ub-row${club.enabled ? '' : ' is-dimmed'}">
               <div class="ub-row-text">
                 <div class="ub-row-title">Include leaderboard names</div>
-                <div class="ub-row-desc">Club members finals.id only knows from the top-10,000 leaderboard. Opted-out "Anonymous" members are never added.</div>
+                <div class="ub-row-desc">Include members known only from the top-10,000 leaderboard. Opted-out "Anonymous" members are never added.</div>
               </div>
               <label class="switch"><input id="gtClubLeaderboard" aria-label="Include leaderboard names" type="checkbox" ${club.includeLeaderboardMembers !== false ? 'checked' : ''} ${off}><span class="switch-track"><span class="switch-knob"></span></span></label>
             </div>
             <div class="ub-row">
               <div class="ub-row-text">
                 <div class="ub-row-title">Weekly club recap</div>
-                <div class="ub-row-desc">Posts the club's last 7 days from finals.id: club rank and movement, combined SR, matches, wins, K/D, top weapons and top-ranked members. Sent with the daily check on the chosen day.
+                <div class="ub-row-desc">Summarises the last seven days of club rankings, matches and player stats. Sent with the daily check on the chosen day.
                   ${recap.enabled && !data.dailyCheckEnabled ? '<br><span class="gt-warn">Turn on the daily ranked check, which sends the recap.</span>' : ''}
                   ${recap.enabled && !recap.destinationChannelID ? '<br><span class="gt-warn">Choose a channel for the recap.</span>' : ''}
                   ${recap.lastPostedAt ? `<br>Last posted ${escapeHTML(relativeTime(recap.lastPostedAt))}.` : ''}</div>
@@ -445,12 +570,11 @@
                 ${readOnly ? '' : `<button id="gtRecapNow" class="secondary-action" type="button" ${recap.destinationChannelID ? '' : 'disabled'}>Post now</button>`}
               </div>
             </div>
-          </div>
-        </section>`;
+        `;
       const saveSettings = (patch) => postGameTrackerUpdate({ action: 'updateSettings', ...patch })
         .catch(error => setMessage(error.message || 'Could not save Game Tracker settings.', 'error'));
       const saveToggle = (input, patch) => saveSwitch(input,
-        () => postJSON('/api/gametracker/update', { action: 'updateSettings', ...patch }), loadGameTracker);
+        () => postJSON('/api/gametracker/update', { action: 'updateSettings', ...patch }), refreshGameTrackerAfterWrite);
       for (const [id, key] of [['gtDaily', 'dailyCheckEnabled'], ['gtSessions', 'sessionTrackingEnabled'], ['gtClubLeaderboard', 'clubSyncIncludeLeaderboard']]) {
         automation.querySelector('#' + id)?.addEventListener('change', e => saveToggle(e.target, { [key]: e.target.checked }));
       }
@@ -487,13 +611,11 @@
     }
 
     const GT_LAYOUTS = { card: 'Card', compact: 'Compact', minimal: 'Minimal' };
-    const GT_ACCENTS = { rank: 'League colour', direction: 'Green up, red down', custom: 'Custom colour' };
+    const GT_ACCENTS = { rank: 'Automatic colour', direction: 'Green up, red down', custom: 'Custom colour' };
 
     function gameTrackerStyleSummary(style) {
       const parts = [GT_LAYOUTS[style.layout || 'card']];
       if (style.layout !== 'minimal') parts.push(GT_ACCENTS[style.accent || 'rank']);
-      const shared = (style.sharedStats || []).length;
-      if (style.sharedStats) parts.push(`${shared} stat${shared === 1 ? '' : 's'} shared`);
       if (style.mentionPlayer) parts.push('mentions on');
       if (style.rankTitleTemplate || style.sessionTitleTemplate || style.footerText) parts.push('custom text');
       return parts.join(' · ');
@@ -515,33 +637,36 @@
               <button class="ub-item-main" type="button" id="gtStyleOpen">
                 <span class="gt-style-swatch" style="--gt-swatch:${escapeHTML(swatch)};" aria-hidden="true"><i class="lucide" data-lucide="${style.layout === 'minimal' ? 'align-left' : 'panels-top-left'}"></i></span>
                 <span class="ub-item-text">
-                  <span class="ub-item-title">Rank updates &amp; play-session posts</span>
-                  <span class="ub-item-sub">Layout, grouped rank updates, shared stats and custom text.</span>
+                  <span class="ub-item-title">Default Discord posts</span>
+                  <span class="ub-item-sub">Applies to every game without a custom style. Choose stats for each game in Games.</span>
                   <span class="ub-item-sub">${escapeHTML(gameTrackerStyleSummary(style))}</span>
                 </span>
                 <i class="lucide ub-item-chevron" data-lucide="chevron-right"></i>
               </button>
             </div>
-            <div class="ub-item rank-install">
-              <div class="ub-item-text">
-                <div class="ub-item-title">THE FINALS rank badges</div>
-                <div class="ub-item-sub">Install 6 league badges using official rank artwork for inline player icons. Needs Create Expressions permission and free emoji slots. Existing SwiftBot badges are reused.</div>
-                <div class="ub-item-sub" role="status">${escapeHTML(data.rankEmojiStatus || '')}</div>
-              </div>
-              <select id="gtEmojiServer" aria-label="Server for rank badges" ${readOnly ? 'disabled' : ''}>
-                ${(data.emojiServers || []).map(server => `<option value="${escapeHTML(server.id)}">${escapeHTML(server.name)}</option>`).join('')}
-              </select>
-              <span id="gtEmojiAction"></span>
-            </div>
           </div>
         </section>`;
       host.querySelector('#gtStyleOpen').addEventListener('click', () => openGameTrackerStyleEditor());
+    }
+
+    function renderGameTrackerBadges(host, data, readOnly) {
+      host.innerHTML = `<div class="ub-row rank-install">
+              <div class="ub-item-text">
+                <div class="ub-item-title">Rank badges</div>
+                <div class="ub-item-sub">Adds league icons to Discord posts. Requires Create Expressions and free emoji slots.</div>
+                <div class="ub-item-sub" role="status">${escapeHTML(data.rankEmojiStatus || '')}</div>
+              </div>
+              <select id="gtEmojiServer" class="field-select prefs-control" aria-label="Server for rank badges" ${readOnly ? 'disabled' : ''}>
+                ${(data.emojiServers || []).map(server => `<option value="${escapeHTML(server.id)}">${escapeHTML(server.name)}</option>`).join('')}
+              </select>
+              <span id="gtEmojiAction"></span>
+            </div>`;
       const emojiServerSelect = host.querySelector('#gtEmojiServer');
       const emojiActionHost = host.querySelector('#gtEmojiAction');
       const renderEmojiAction = () => {
         const serverID = emojiServerSelect?.value;
         const server = (data.emojiServers || []).find(item => item.id === serverID);
-        const expected = Number(server?.expectedCount ?? 6);
+        const expected = Number(server?.expectedCount || 0);
         const installed = typeof server?.installedCount === 'number' ? server.installedCount : null;
         if (server && installed != null && expected > 0 && installed >= expected) {
           emojiActionHost.innerHTML = operationalStatusBadge('healthy', 'Installed');
@@ -553,13 +678,15 @@
           emojiActionHost.innerHTML = `${partialBadge}<button id="gtEmojiInstall" class="secondary-action" type="button" ${readOnly || !(data.emojiServers || []).length ? 'disabled' : ''}>${label}</button>`;
           emojiActionHost.querySelector('#gtEmojiInstall')?.addEventListener('click', async (event) => {
             const button = event.currentTarget;
-            if (!server || !await confirmDialog({ title: `Install rank badges in ${server.name}?`, message: 'SwiftBot will add up to 6 static emojis (one per league). Existing SwiftBot badges are reused and no emojis are deleted.', confirmLabel: 'Install' })) return;
+            if (!server || !await confirmDialog({ title: `Install rank badges in ${server.name}?`, message: `SwiftBot will add ${expected ? 'up to ' + expected + ' ' : ''}static emojis. Existing badges are reused and no emojis are deleted.`, confirmLabel: 'Install' })) return;
             button.disabled = true;
             try {
               await postGameTrackerUpdate({ action: 'installRankEmojis', emojiGuildID: serverID });
             } catch (error) {
-              await loadGameTracker();
-              host.querySelector('[role="status"]').textContent = gameTrackerData.rankEmojiStatus || requestErrorText(error, 'Could not install rank badges.');
+              await refreshGameTrackerAfterWrite();
+              if (button.isConnected) button.disabled = false;
+              const status = document.querySelector('[data-badge-settings] [role="status"]');
+              if (status) status.textContent = gameTrackerData.rankEmojiStatus || requestErrorText(error, 'Could not install rank badges.');
             }
           });
         }
@@ -569,27 +696,48 @@
       renderEmojiAction();
     }
 
-    function openGameTrackerStyleEditor() {
+    function openGameTrackerStyleEditor(game = null, provider = null) {
+      setMessage('');
       const data = gameTrackerData;
       const readOnly = !!data.isFailoverManagedNode;
       const off = readOnly ? 'disabled' : '';
-      const draft = { layout: 'card', accent: 'rank', customColor: '#D21F3C', announceOn: ['rankedScore', 'rankTier'], sharedStats: [], showProgress: true, showSeason: true, mentionPlayer: false, rankTitleTemplate: '', sessionTitleTemplate: '', footerText: '', ...(data.announcementStyle || {}) };
+      const scope = provider ? { styleGame: game.id, styleProvider: provider.id } : {};
+      const custom = provider && data.postStyles?.[gtStyleKey(game, provider)];
+      const draft = { layout: 'card', accent: 'rank', customColor: '#D21F3C', announceOn: ['rankedScore', 'rankTier'], sharedStats: [], showProgress: true, showSeason: true, mentionPlayer: false, rankTitleTemplate: '', sessionTitleTemplate: '', footerText: '', ...(custom || data.announcementStyle || {}) };
       draft.announceOn = [...(draft.announceOn || [])];
       draft.sharedStats = [...(draft.sharedStats || [])];
-      // Every stat any connected provider can report, in catalog order.
-      const allStats = [];
-      (data.catalog?.providers || []).forEach(p => (p.metrics || []).forEach(m => { if (!allStats.some(x => x.id === m.id)) allStats.push(m); }));
-      const testable = (data.players || []).filter(p => p.destinationChannelID);
+      const allStats = provider?.metrics || [];
+      const supports = id => provider ? allStats.some(m => m.id === id)
+        : data.catalog?.providers?.every(p => p.metrics?.some(m => m.id === id));
+      const triggers = allStats.filter(m => m.canTrigger);
+      if (provider) {
+        draft.sharedStats = draft.sharedStats.filter(supports);
+        draft.announceOn = draft.announceOn.filter(id => triggers.some(m => m.id === id));
+        if (!custom && gtRanked(provider) && !draft.announceOn.length && triggers.length) draft.announceOn = [triggers[0].id];
+      }
+      const testable = (data.players || []).filter(p => p.destinationChannelID &&
+        gtProviders(p.game).some(item => item.id === p.provider) &&
+        (!game || (p.game === game.id && p.provider === provider.id)));
+      const profileName = p => [p.gameDisplayName || p.game, gameTrackerPlayerName(p), p.playerID].join(' · ');
+      const destination = p => (data.channels || []).find(c => c.id === p.destinationChannelID)?.name
+        || '#' + (p.destinationChannelName || p.destinationChannelID);
+      const targetName = p => profileName(p) + ' · ' + destination(p);
+      const targetProvider = () => {
+        const player = testable.find(p => p.id === selectedTestPlayer);
+        return provider || (player && gtProviders(player.game).find(p => p.id === player.provider));
+      };
       let tab = 'rank';
       let sample = 'combined';
       let selectedTestPlayer = testable[0]?.id || '';
-      let preview = data.stylePreview || {};
+      if (!gtRanked(targetProvider())) tab = 'session';
+      let preview = {};
       let previewSeq = 0;
 
-      showModal('Game Tracker post settings', '<div id="gtStyleBody" class="gt-style-editor"></div>', `
+      showModal(game ? `${game.displayName} · ${provider.displayName} posts` : 'Default Discord posts', '<div id="gtStyleBody" class="gt-style-editor"></div>', `
         <div class="modal-footer-start">
+          ${custom && !readOnly ? '<button id="gtResetStyle" type="button" class="secondary-action">Use defaults</button>' : ''}
           <button id="gtSendTest" class="secondary-action" type="button" ${testable.length && !readOnly ? '' : 'disabled'}
-            title="${testable.length ? 'Posts both samples, in this style, to the player’s channel' : 'Add a player with a channel first'}"><i class="lucide" data-lucide="send"></i> Send test</button>
+            title="${testable.length ? 'Review test destination' : 'Add a player with a channel first'}"><i class="lucide" data-lucide="send"></i> Send test</button>
         </div>
         <span id="gtStyleHint" class="modal-hint"></span>
         <button class="secondary-action" type="button" data-action="hideModal">${readOnly ? 'Close' : 'Cancel'}</button>
@@ -607,13 +755,16 @@
       const statChips = (list, key) => `<div class="patchy-role-list">${list.map(m => `
         <label class="patchy-role-chip"><input type="checkbox" data-stat-list="${key}" value="${escapeHTML(m.id)}" ${draft[key].includes(m.id) ? 'checked' : ''} ${off}><span>${escapeHTML(m.displayName)}</span></label>`).join('')}</div>`;
       const textRow = (key, label, placeholder, vars) => editorRow(label, `
-        <input class="field-input" data-text="${key}" maxlength="200" value="${escapeHTML(draft[key] || '')}" placeholder="${escapeHTML(placeholder)}" ${off}>
+        <input class="field-input" aria-label="${escapeHTML(label)}" data-text="${key}" maxlength="200" value="${escapeHTML(draft[key] || '')}" placeholder="${escapeHTML(placeholder)}" ${off}>
         <div class="gt-vars" data-vars-for="${key}">${vars.map(v => `<button type="button" data-insert="{${v}}">{${v}}</button>`).join('')}</div>`);
 
       const previewHTML = () => {
+        if (!selectedTestPlayer) return '<div class="placeholder">Add a player with a channel to preview and test posts.</div>';
         let payload = {};
         try { payload = JSON.parse((tab === 'session' ? preview.session : sample === 'combined' ? preview.combinedRankUpdate : preview.rankUpdate) || '{}'); } catch {}
-        if (!payload.content && !payload.embeds?.length) return '<div class="placeholder">Loading rendered sample…</div>';
+        if (!payload.content && !payload.embeds?.length) return Object.keys(preview).length
+          ? '<div class="placeholder">Sample unavailable. Change a setting to retry.</div>'
+          : '<div class="placeholder">Loading rendered sample…</div>';
         return discordMessageHTML(payload, data.members);
       };
       const paintPreview = () => {
@@ -622,17 +773,19 @@
       };
       // Ask the bot to render the draft; the newest request wins.
       const refreshPreview = async () => {
+        if (!selectedTestPlayer) return;
         const seq = ++previewSeq;
         try {
           const next = await postJSON('/api/gametracker/preview', { ...draft, previewPlayerID: selectedTestPlayer });
           if (ownsEditor() && seq === previewSeq && next && typeof next === 'object') {
             preview = next;
-            const hint = document.getElementById('gtStyleHint');
-            if (hint.textContent.startsWith('Preview could not refresh')) hint.textContent = '';
             paintPreview();
           }
         } catch (e) {
-          if (ownsEditor() && seq === previewSeq) document.getElementById('gtStyleHint').textContent = 'Preview could not refresh. Try again before saving.';
+          if (ownsEditor() && seq === previewSeq) {
+            preview = { unavailable: true };
+            paintPreview();
+          }
         }
       };
 
@@ -640,40 +793,48 @@
       // silently saving a dead setup.
       const validateDraft = () => {
         const save = document.getElementById('gtStyleSave');
-        const message = draft.announceOn.length ? '' : 'Pick at least one change to post on.';
+        const message = gtRanked(provider) && !draft.announceOn.length ? 'Pick at least one change to post on.' : '';
         if (save) save.disabled = !!message;
         document.getElementById('gtStyleHint').textContent = message;
       };
       const render = () => {
         const minimal = draft.layout === 'minimal';
         const card = draft.layout === 'card';
+        const ranked = gtRanked(targetProvider());
+        const showRankOptions = provider ? gtRanked(provider) : data.catalog?.providers?.some(gtRanked);
+        const tier = showRankOptions && supports('rankTier');
+        const rankVars = ['player', 'game', ...(tier ? ['rank', 'previousRank'] : []), 'delta', 'score', 'unit',
+          ...(supports('leaderboardPosition') ? ['leaderboard'] : [])];
+        const sessionVars = ['player', 'game', 'duration', ...(tier ? ['rank'] : [])];
+        if (provider ? provider.capabilities?.includes('latestSession') : data.catalog?.providers?.every(p => p.capabilities?.includes('latestSession'))) {
+          for (const [metric, token] of [['matchesPlayed', 'matches'], ['wins', 'wins'], ['killDeathRatio', 'kd'], ['rankedScore', 'sr']]) {
+            if (supports(metric)) sessionVars.push(token);
+          }
+        }
         body.innerHTML = `
           <div>
             ${editorSection('palette', 'Look',
               editorRow('Layout', seg('layout', draft.layout, GT_LAYOUTS)
-                + `<div class="ub-help">${card
-                  ? 'One ranked post with a concise section for each player and a progress bar.'
-                  : minimal ? 'A short text update listing the players whose ranks changed.'
-                  : 'One combined rank-update card listing all players whose ranks changed.'} Changes are grouped by game and channel within the same check; players do not need to have played together.</div>`)
-              + (minimal ? '' : editorRow('Accent', `<div class="gt-color">${seg('accent', draft.accent, { rank: 'League', direction: 'Up / Down', custom: 'Custom' })}
+                + `<div class="ub-help">${game ? 'Saving creates a custom style for this game and provider.' : 'Applies to games without a custom style. Edit game-specific stats in Games.'}</div>`)
+              + (minimal ? '' : editorRow('Accent', `<div class="gt-color">${seg('accent', draft.accent, { rank: tier ? 'League' : 'Automatic', ...(showRankOptions ? { direction: 'Up / Down' } : {}), custom: 'Custom' })}
                   ${draft.accent === 'custom' ? `<input type="color" data-color value="${escapeHTML(draft.customColor)}" aria-label="Custom colour" ${off}>` : ''}</div>`)))}
-            ${editorSection('bell-ring', 'Post when these change',
-              statChips(allStats.filter(m => m.canTrigger), 'announceOn')
-              + '<div class="ub-help">Checked daily. Totals like kills only ever go up, so they can’t trigger a post. Play-session posts are separate.</div>')}
+            ${provider && showRankOptions ? editorSection('bell-ring', 'Post when these change',
+              statChips(triggers, 'announceOn')
+              + '<div class="ub-help">Applies to ranked checks. Play sessions are announced separately.</div>') : ''}
             ${editorSection('share-2', 'Share on posts',
-              statChips(allStats, 'sharedStats')
+              (allStats.length ? statChips(allStats, 'sharedStats') : '')
               + `<div class="patchy-role-list is-separated">
-                ${chip('showProgress', 'Progress bar', card)}
-                ${chip('showSeason', 'Season', !minimal)}
+                ${chip('showProgress', 'Progress bar', card && tier)}
+                ${chip('showSeason', 'Season', !minimal && showRankOptions)}
                 ${chip('mentionPlayer', 'Mention player')}
               </div>
-              <div class="ub-help">Everything is recorded either way; this only decides what appears in Discord.</div>`)}
+              <div class="ub-help">${draft.layout === 'compact' && showRankOptions ? 'Compact groups rank changes from the same check, game, provider and channel into one card.' : 'These choices control what appears in Discord.'}</div>`)}
             ${minimal ? '' : `
             <details class="wiki-advanced automation-editor-section" ${draft.rankTitleTemplate || draft.sessionTitleTemplate || draft.footerText ? 'open' : ''}>
               <summary><i class="lucide" data-lucide="type"></i> Custom text</summary>
-              ${card ? textRow('rankTitleTemplate', 'Single-player title', 'Automatic, e.g. ▲ Ranked up to Gold 1', ['player', 'rank', 'previousRank', 'delta', 'score', 'unit', 'leaderboard']) : ''}
-              ${card ? textRow('sessionTitleTemplate', 'Session title', '{player} played for {duration}', ['player', 'game', 'duration', 'matches', 'wins', 'kd', 'sr', 'rank']) : ''}
-              ${textRow('footerText', 'Footer', 'Season 11 · Data provided by finals.id', ['game', 'provider', 'season'])}
+              ${card && showRankOptions ? textRow('rankTitleTemplate', 'Single-player title', 'Automatic', rankVars) : ''}
+              ${card ? textRow('sessionTitleTemplate', 'Session title', '{player} played for {duration}', sessionVars) : ''}
+              ${textRow('footerText', 'Footer', 'Data provided by {provider}', ['game', 'provider', ...(showRankOptions ? ['season'] : [])])}
             </details>`}
           </div>
           <div class="gt-preview-wrap">
@@ -681,11 +842,12 @@
               <strong>Preview</strong>
               <span class="gt-preview-note">Sample data · not live results</span>
             </div>
-            ${seg('tab', tab, { rank: 'Rank update', session: 'Session' }, '')}
-            <p class="ub-help is-flush">Switching this preview does not turn posts on or off. Layout, accent and sharing apply to both post types. Posting is controlled separately under Automation.</p>
+            ${ranked ? seg('tab', tab, { rank: 'Rank update', session: 'Session' }, '') : ''}
+            <p class="ub-help is-flush">${ranked ? 'Send test posts both a rank update and a session summary.' : 'Send test posts a session summary.'} Schedule and session tracking are controlled in Defaults.</p>
             ${tab === 'rank' ? seg('sample', sample, { single: 'One player', combined: 'Combined players' }, '') : ''}
             <div id="gtStylePreview">${previewHTML()}</div>
-            ${testable.length > 1 ? `<select id="gtTestPlayer" class="field-select" aria-label="Send the test to">${testable.map(p => `<option value="${escapeHTML(p.id)}" ${p.id === selectedTestPlayer ? 'selected' : ''}>Test with ${escapeHTML(gameTrackerPlayerName(p))} → #${escapeHTML(p.destinationChannelName)}</option>`).join('')}</select>` : ''}
+            ${testable.length ? `<select id="gtTestPlayer" class="field-select" aria-label="Test profile" aria-describedby="gtTestDestination">${testable.map(p => `<option value="${escapeHTML(p.id)}" ${p.id === selectedTestPlayer ? 'selected' : ''}>${escapeHTML(profileName(p))}</option>`).join('')}</select>
+              <p id="gtTestDestination" class="ub-help is-flush">Send test to ${escapeHTML(destination(testable.find(p => p.id === selectedTestPlayer)))}</p>` : ''}
           </div>`;
 
         body.querySelectorAll('[data-seg]').forEach(group => {
@@ -713,6 +875,10 @@
         }));
         body.querySelector('#gtTestPlayer')?.addEventListener('change', e => {
           selectedTestPlayer = e.target.value;
+          if (!gtRanked(targetProvider())) tab = 'session';
+          preview = {};
+          render();
+          body.querySelector('#gtTestPlayer')?.focus({ preventScroll: true });
           refreshPreview();
         });
         body.querySelectorAll('[data-text]').forEach(input => {
@@ -738,12 +904,24 @@
       validateDraft();
       refreshPreview();
 
+      document.getElementById('gtResetStyle')?.addEventListener('click', async e => {
+        const button = e.currentTarget;
+        if (await confirmDialog({ title: 'Use default Discord posts?', message: `Remove the custom style for ${game.displayName} · ${provider.displayName}?`, confirmLabel: 'Use defaults', destructive: true })) {
+          commitEditor(button, () => postJSON('/api/gametracker/update', { action: 'updateStyle', ...scope, resetStyle: true }), refreshGameTrackerAfterWrite);
+        }
+      });
       document.getElementById('gtSendTest')?.addEventListener('click', async (e) => {
         const button = e.currentTarget;
         const playerID = selectedTestPlayer;
+        const target = testable.find(p => p.id === playerID);
+        if (!target || !await confirmDialog({
+          title: 'Send test to Discord?',
+          message: `${targetName(target)}. This will post ${gtRanked(targetProvider()) ? 'a rank update and a session summary' : 'a session summary'} using the current draft.${draft.mentionPlayer ? ' Mentions are enabled.' : ''}`,
+          confirmLabel: 'Send test'
+        }) || !ownsEditor()) return;
         button.disabled = true;
         try {
-          await postJSON('/api/gametracker/update', { action: 'sendTest', playerID, style: draft, combinedPreview: sample === 'combined' });
+          await postJSON('/api/gametracker/update', { action: 'sendTest', playerID, testChannelID: target.destinationChannelID, style: draft, combinedPreview: sample === 'combined' });
           if (ownsEditor()) document.getElementById('gtStyleHint').textContent = 'Test posts sent.';
         } catch (error) {
           if (ownsEditor()) document.getElementById('gtStyleHint').textContent = requestErrorText(error, 'Could not send the test posts.');
@@ -758,7 +936,7 @@
           sessionTitleTemplate: draft.sessionTitleTemplate.trim(),
           footerText: draft.footerText.trim()
         };
-        commitEditor(e.currentTarget, () => postJSON('/api/gametracker/update', { action: 'updateStyle', style }), loadGameTracker);
+        commitEditor(e.currentTarget, () => postJSON('/api/gametracker/update', { action: 'updateStyle', ...scope, style }), refreshGameTrackerAfterWrite);
       });
     }
 
@@ -767,28 +945,30 @@
     function gameTrackerMemberSelect(members, selectedID, off) {
       const known = members.some(m => m.id === selectedID);
       const label = (m) => m.username ? `${m.name} (@${m.username})` : m.name;
-      return `<select id="gtDiscord" class="field-select" ${off}>
+      return `<select id="gtDiscord" aria-label="Discord member" class="field-select" ${off}>
         <option value="">Not linked</option>
         ${selectedID && !known ? `<option value="${escapeHTML(selectedID)}" selected>Unknown member (${escapeHTML(selectedID)})</option>` : ''}
         ${members.map(m => `<option value="${escapeHTML(m.id)}" ${m.id === selectedID ? 'selected' : ''}>${escapeHTML(label(m))}</option>`).join('')}
       </select>`;
     }
 
-    function openGameTrackerPlayerEditor(playerID, gameID = null) {
+    function openGameTrackerPlayerEditor(playerID, gameID = null, resumeDraft = null) {
+      setMessage('');
       const data = gameTrackerData;
       const catalog = data.catalog || { games: [], providers: [] };
       const existing = (data.players || []).find(p => p.id === playerID);
       const readOnly = !!data.isFailoverManagedNode;
-      const firstGame = (gameID && catalog.games.some(g => g.id === gameID) ? gameID : catalog.games[0]?.id) || 'theFinals';
-      const draft = existing ? {
+      if (playerID && !existing) return;
+      const firstGame = (gameID && catalog.games.some(g => g.id === gameID) && gtProviders(gameID).length ? gameID : null) || catalog.games.find(g => gtProviders(g.id).length)?.id || '';
+      const draft = resumeDraft || (existing ? {
         id: existing.id, game: existing.game, provider: existing.provider, playerID: existing.playerID,
         displayName: existing.displayName, destinationChannelID: existing.destinationChannelID, isEnabled: existing.isEnabled,
         discordUserID: existing.discordUserID || ''
       } : {
         id: null, game: firstGame,
-        provider: catalog.providers.find(p => p.supportedGames.includes(firstGame))?.id || 'finalsID',
+        provider: gtProviders(firstGame)[0]?.id || '',
         playerID: '', displayName: '', destinationChannelID: '', isEnabled: true, discordUserID: ''
-      };
+      });
 
       showModal(existing ? `Edit ${existing.displayName}` : 'Add player', '<div id="gtEditorBody"></div>', `
         ${existing && !readOnly ? '<div class="modal-footer-start"><button id="gtEditorDelete" class="secondary-action is-destructive" type="button"><i class="lucide" data-lucide="trash-2"></i> Remove</button></div>' : ''}
@@ -798,12 +978,11 @@
       `, { wide: true });
 
       const off = readOnly ? 'disabled' : '';
-      const providersFor = (game) => catalog.providers.filter(p => p.supportedGames.includes(game));
+      const selectedProvider = () => gtProviders(draft.game).find(p => p.id === draft.provider);
       const read = () => {
         const el = (id) => document.getElementById(id);
         if (el('gtGame')) draft.game = el('gtGame').value;
         if (el('gtProvider')) draft.provider = el('gtProvider').value;
-        if (!providersFor(draft.game).some(p => p.id === draft.provider)) draft.provider = providersFor(draft.game)[0]?.id || draft.provider;
         if (el('gtName')) draft.displayName = el('gtName').value;
         if (el('gtPlayerID')) draft.playerID = el('gtPlayerID').value;
         if (el('gtDiscord')) draft.discordUserID = el('gtDiscord').value.trim();
@@ -811,7 +990,9 @@
         if (el('gtEnabled')) draft.isEnabled = el('gtEnabled').checked;
       };
       const issue = () => {
+        if (!catalog.games.some(g => g.id === draft.game) || !selectedProvider()) return 'Choose an available game and provider.';
         if (!draft.playerID.trim()) return 'Enter the player’s ID for this provider.';
+        if (draft.isEnabled && !gtRanked(selectedProvider()) && !draft.discordUserID) return 'Link a Discord member to track sessions.';
         if (!draft.destinationChannelID) return 'Choose a channel for announcements.';
         if (draft.discordUserID && !/^\d{15,22}$/.test(draft.discordUserID)) return 'Discord user IDs are 15–22 digits.';
         return '';
@@ -823,23 +1004,38 @@
         editorValidity(save, document.getElementById('gtEditorHint'), message);
       };
       const render = () => {
-        const provider = catalog.providers.find(p => p.id === draft.provider);
+        const provider = selectedProvider();
+        const missingGame = !catalog.games.some(g => g.id === draft.game);
+        const unavailable = (id, name) => `<option selected disabled value="${escapeHTML(id)}">${escapeHTML(name || id)} (unavailable)</option>`;
+        const connect = provider && !provider.isConfigured && !readOnly && gtNeedsKey(provider)
+          ? gtSecureContext() ? '<button class="mini-btn" type="button" id="gtConnectDraft">Connect provider</button>'
+            : '<div class="ub-help">Open the WebUI over HTTPS to connect.</div>'
+          : '';
         document.getElementById('gtEditorBody').innerHTML = `
           ${editorSection('user', 'Profile',
-            editorRow('Game', `<select id="gtGame" class="field-select" ${off}>${catalog.games.map(g => `<option value="${escapeHTML(g.id)}" ${g.id === draft.game ? 'selected' : ''}>${escapeHTML(g.displayName)}</option>`).join('')}</select>`)
-            + editorRow('Data provider', `<select id="gtProvider" class="field-select" ${off}>${providersFor(draft.game).map(p => `<option value="${escapeHTML(p.id)}" ${p.id === draft.provider ? 'selected' : ''}>${escapeHTML(p.displayName)}${p.isConfigured ? '' : ' (not connected)'}</option>`).join('')}</select>`
-              + (provider && !provider.isConfigured ? '<div class="ub-help">Connect this provider in the macOS app under Settings › Integrations before checks can run.</div>' : ''))
-            + editorRow('Display name', `<input id="gtName" class="field-input" value="${escapeHTML(draft.displayName)}" placeholder="Shown in announcements" ${off}>`)
-            + editorRow('Player ID', `<input id="gtPlayerID" class="field-input" value="${escapeHTML(draft.playerID)}" placeholder="e.g. name#1234" spellcheck="false" ${off}>`))}
+            editorRow('Game', `<select id="gtGame" aria-label="Game" class="field-select" ${off}>${missingGame ? unavailable(draft.game, existing?.gameDisplayName) : ''}${catalog.games.map(g => `<option value="${escapeHTML(g.id)}" ${g.id === draft.game ? 'selected' : ''}>${escapeHTML(g.displayName)}</option>`).join('')}</select>`)
+            + editorRow('Data provider', `<select id="gtProvider" class="field-select" ${off}>${!provider ? unavailable(draft.provider, existing?.providerDisplayName) : ''}${gtProviders(draft.game).map(p => `<option value="${escapeHTML(p.id)}" ${p.id === draft.provider ? 'selected' : ''}>${escapeHTML(p.displayName)}${p.isConfigured || (!gtNeedsKey(p)) ? '' : ' (not connected)'}</option>`).join('')}</select>`
+              + connect, 'gtProvider')
+            + editorRow('Display name', `<input id="gtName" aria-label="Display name" class="field-input" value="${escapeHTML(draft.displayName)}" placeholder="Shown in announcements" ${off}>`)
+            + editorRow('Player ID', `<input id="gtPlayerID" aria-label="Player ID" class="field-input" value="${escapeHTML(draft.playerID)}" placeholder="${escapeHTML(provider?.playerIDHint || 'Player ID')}" spellcheck="false" ${off}>`))}
           ${editorSection('timer', 'Play sessions',
             editorRow('Discord member', gameTrackerMemberSelect(data.members || [], draft.discordUserID, off)
               + '<div class="ub-help">Links this profile to a Discord account so SwiftBot can spot play sessions from rich presence and post a summary when one ends.</div>'))}
           ${editorSection('megaphone', 'Announcements',
             editorRow('Channel', `<select id="gtChannel" class="field-select" data-channel-picker ${off}><option value="">Select a channel</option>${(data.channels || []).map(c => `<option value="${escapeHTML(c.id)}" ${c.id === draft.destinationChannelID ? 'selected' : ''}>${escapeHTML(c.name)}</option>`).join('')}</select>`)
             + editorToggle('gtEnabled', draft.isEnabled, 'Track this player', '', { disabled: readOnly })
-            + '<div class="ub-help">Every stat is recorded. What gets posted is set once for everyone under Announcements › Discord post style.</div>')}
+            + '<div class="ub-help">Customise this game’s Discord posts in Games. Shared settings are in Defaults.</div>')}
         `;
-        ['gtGame', 'gtProvider'].forEach(id => document.getElementById(id)?.addEventListener('change', () => { read(); render(); }));
+        document.getElementById('gtConnectDraft')?.addEventListener('click', () => {
+          read();
+          openProviderKeyEditor(provider, () => openGameTrackerPlayerEditor(playerID, gameID, draft));
+        });
+        ['gtGame', 'gtProvider'].forEach(id => document.getElementById(id)?.addEventListener('change', () => {
+          read();
+          if (id === 'gtGame' && !selectedProvider()) draft.provider = gtProviders(draft.game)[0]?.id || '';
+          render();
+          document.getElementById(id).focus({ preventScroll: true });
+        }));
         validate();
         refreshIcons();
       };
@@ -847,17 +1043,24 @@
       document.getElementById('gtEditorBody').addEventListener('change', validate);
       render();
 
-      bindEditorDelete('gtEditorDelete', { title: `Remove ${existing.displayName}?`, message: 'Their saved baseline is removed too.', confirmLabel: 'Remove' },
+      if (existing && !readOnly) bindEditorDelete('gtEditorDelete', { title: `Remove ${existing.displayName}?`, message: 'Their saved baseline is removed too.', confirmLabel: 'Remove' },
         () => postJSON('/api/gametracker/update', { action: 'deletePlayer', playerID: existing.id }), () => {
           gameTrackerData.players = gameTrackerData.players.filter(item => item.id !== existing.id);
           if (currentView === 'gametracker') renderGameTrackerView();
-          return loadGameTracker();
+          return refreshGameTrackerAfterWrite();
         });
-      document.getElementById('gtEditorSave')?.addEventListener('click', e => {
+      document.getElementById('gtEditorSave')?.addEventListener('click', async e => {
+        const button = e.currentTarget;
         read();
         if (issue()) return;
-        commitEditor(e.currentTarget, () => postJSON('/api/gametracker/update', {
+        if (existing && (existing.game !== draft.game || existing.provider !== draft.provider || existing.playerID !== draft.playerID.trim())) {
+          if (!await confirmDialog({
+            title: 'Change tracked profile?', confirmLabel: 'Change profile', destructive: true,
+            message: 'Changing the game, provider or player ID clears the saved baseline. The next check records a new one without posting.'
+          })) return;
+        }
+        commitEditor(button, () => postJSON('/api/gametracker/update', {
           action: 'upsertPlayer', player: { ...draft, playerID: draft.playerID.trim() }
-        }), loadGameTracker);
+        }), refreshGameTrackerAfterWrite);
       });
     }

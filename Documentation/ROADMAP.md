@@ -9,6 +9,22 @@
 
 ## Recent Engineering Log
 
+### 2026-12-15 — WebUI Overview
+
+- Working tree on base `99ea7ab5` puts critical issues first, brings voice and activity forward, and adds weekly trends and daily totals above expandable diagnostics. See the [phone](WebUI-Audit/remediation/overview-2026-12-15/overview-390.webp) and [desktop](WebUI-Audit/remediation/overview-2026-12-15/overview-1440.webp) comparisons.
+
+### 2026-12-15 — Expressions reliability review
+
+- Working tree on base `99ea7ab5` tightens [Discord backup verification and capacity checks](EXPRESSIONS.md#discover-external-expressions), filters replacements before pagination and keeps discovery usable after a provider change.
+
+### 2026-12-15 — WebUI space and density
+
+- Combined the Commands switch and count, used two columns on wide lists and tightened Activity, Overview, Expressions and laptop navigation. [Compact density](WEBUI_DESIGN.md#density) now reduces row and summary padding while preserving control sizes.
+
+### 2026-12-15 — Game Tracker redesign
+
+- Implemented Players, Games and Defaults following the [GUI audit](WebUI-Audit/GAME-TRACKER-2026-12-15.md). Fixed profile creation, scoped Discord posts to game and provider, matched sessions by member and game, and isolated incomplete providers. See the [screenshots and guide to adding a game](WebUI-Audit/GAME-TRACKER-IMPLEMENTATION-2026-12-15.md).
+
 ### 2026-12-15 — WebUI enters maintenance mode
 
 - Adopted the [verified playback, session and startup results](WebUI-Audit/LIFECYCLE-2026-12-15.md) from `6c612f5f` as the maintenance baseline. Use the [WebUI change workflow](WEBUI_DESIGN.md#11-enforcement--change-workflow) for fixes and requested features.
@@ -1310,6 +1326,15 @@ All implemented types live in `Sources/SwiftBot/Services/SwiftMinerDMEmbedBuilde
 ---
 
 ## Session log
+
+### 2026-12-15 — Expression discovery
+
+- Working tree on base `99ea7ab5` adds [host-local provider settings, discovery and confirmed replacements](EXPRESSIONS.md#discover-external-expressions). Emoji.gg uses its public catalogue. Freesound uses each host’s own key for CC0 previews.
+- Refined reaction search, saved-item reuse and full-server swaps. Added media integrity checks and [advisory SwiftMesh provider readiness](EXPRESSIONS.md#swiftmesh-readiness).
+
+### 2026-12-15 — Expressions uploads and community library
+
+- `_working-tree_` (base `99ea7ab5`) added [media editing, member review and voting, versioned Vault sounds, packs and scheduled publishing](EXPRESSIONS.md). Member access and publishing on approval are opt-in. Rotation stays manual.
 
 ### 2026-11-27 — Sweep ownership and Discord gateway recovery
 

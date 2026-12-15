@@ -1,4 +1,5 @@
 import Foundation
+import LocalAuthentication
 import Synchronization
 
 /// The only place SwiftBot touches the Keychain (`SecItem*`). Keep it that way:
@@ -100,6 +101,22 @@ enum KeychainHelper {
         }
 
         return nil
+    }
+
+    /// A setup indicator only. Do not request the secret or trigger an unlock prompt.
+    static func contains(account: String) -> Bool {
+        if usesInMemoryStore { return testStore.withLock { $0[account] != nil } }
+        noteRealAccess()
+        let context = LAContext()
+        context.interactionNotAllowed = true
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+            kSecUseAuthenticationContext as String: context
+        ]
+        return SecItemCopyMatching(query as CFDictionary, nil) == errSecSuccess
     }
 
     /// Deletes the token from the Keychain.

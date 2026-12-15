@@ -176,7 +176,7 @@
   <section class="ub-group-card glass">
     <div class="gallery-section-head" style="padding-top:14px">
       <h2>6. Grouped List Rows &amp; Data Table</h2>
-      <span>Active row · WCAG-AA disabled row · Failed row · Data table</span>
+      <button class="mini-btn" type="button" id="sampleDensity" aria-pressed="false">Compact density</button>
     </div>
     <div class="ub-list glass" id="sampleRows">
     <div class="ub-item">
@@ -287,6 +287,11 @@
     clone.disabled = true;
     disabledRow.append(clone);
   }
+
+  document.querySelector('#sampleDensity').onclick = ({ currentTarget }) => {
+    const compact = document.body.classList.toggle('compact-density');
+    currentTarget.setAttribute('aria-pressed', String(compact));
+  };
 
   // Appearance switcher
   const setTheme = (val) => {
