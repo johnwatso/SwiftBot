@@ -9,6 +9,11 @@
 
 ## Recent Engineering Log
 
+### 2026-12-15 — WebUI requests, shared editors and navigation
+
+- `da4da0a8` centralises API requests and session expiry. `01889caa` makes failed Recordings filters recoverable and defers export availability checks to Recordings. `47259cf0` keeps the Commands switch mounted across navigation and measures retained browser resources.
+- `199c6763` removes conflicting dialog styles. `1fdba7f9` and `2444b7c6` share editor controls and separate rendering from event handling. `d434d518` prevents overlapping notices. `440a36d2` enforces request and template ownership and startup limits. See [verification, limits and screenshots](WebUI-Audit/RELIABILITY-2026-12-15.md).
+
 ### 2026-12-15 — Voice startup and Rewind backup exclusion
 
 - `ca3728d6` configures the text watcher before the first message. `8410fe33` replaces timed backup retries with a synchronous directory marker and fresh Foundation verification. See [failure reproduction and repeat tests](WebUI-Audit/SURFACES-2026-12-15.md#native-follow-up).

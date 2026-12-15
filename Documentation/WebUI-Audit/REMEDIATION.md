@@ -1,5 +1,7 @@
 # WebUI audit remediation checklist
 
+[WebUI reliability and shared components](RELIABILITY-2026-12-15.md) records the latest work on H6, M2, M4, M6 and M11, including failed filters, session expiry, Game Tracker rollback, editor reuse, repeat navigation and automated checks. It supersedes the older transport, dialog and controller notes. The final runs passed 16 Node tests, 145 browser and performance checks, and 1,048 Xcode tests. The report includes 32 before-and-after comparisons.
+
 [Overview, authentication and member follow-up](SURFACES-2026-12-15.md) covers H4, H6, M2, M4 and M7, with the controller changes, browser evidence and limits. It supersedes the earlier notes on inline ownership and sign-in behaviour. The report includes 36 before-and-after comparisons. The final runs passed 126 browser, 14 Node and 1,045 Xcode tests. The [native follow-up](SURFACES-2026-12-15.md#native-follow-up) covers the voice startup and Rewind backup fixes, with 90 voice and 300 backup test executions.
 
 [Shell and feature ownership](SHELL-2026-12-15.md) records the six verified batches, tests, remaining risks and paired screenshots for H2, H6, M11 and the follow-up audit’s M01, M02 and M04. The final suite passed all 106 browser, 14 Node and 1,045 Xcode tests. The report includes 42 before-and-after comparisons.
@@ -190,17 +192,14 @@ The Sweep digest's collapsed line breaks, listed as an open question earlier, ar
 
 ### Remaining debt
 
-This table records the earlier checkpoint. The [shell follow-up](SHELL-2026-12-15.md) supersedes its controller, route and Diagnostics notes. The stale panel selectors are also gone. The old pages are gone. Live Overview still uses recent commands and voice activity. See the [Recordings and Game Tracker report](VIEWS-2026-12-15.md) for those controllers.
+The [reliability report](RELIABILITY-2026-12-15.md) replaces the earlier estimates. Feature controllers now live under `js/views/`. The shell routes views, `SwiftBotAPI` dispatches requests, and `auth.js` registers the session callback. The old Dashboard routes and stale panel selectors were removed in earlier batches. Live Overview still needs recent commands and voice activity.
 
-| Item | Why it remains | Further work justified? |
+| Area | Verified on 15 December | Remaining limits |
 |---|---|---|
-| `index.html` still holds most feature controllers | Recurring layout styles now live in the shared and feature sheets. Moving a controller also requires checking its lifecycle, listeners and source contracts. | Move one view at a time alongside feature work. |
-| Oversized functions: `renderRecordingsView` (432 lines), `selectView` (319), `renderGameTrackerView` (292), `renderWikiSourceEditor` (207), `attachRecordingPlayer` (206), `renderAnnouncerEditor` (206) | Splitting them without a behaviour test per branch risks regressions for little gain; they are long rather than tangled. | Only alongside feature work in those views. |
-| One `:is()` list still names `.settings-panel` and `.analytics-panel`, which nothing renders | The guard now accepts narrowed top-level lists (`c54bcc3`), and the other five lists were narrowed. Narrowing inside `:is()` can change specificity, so the guard still flags it. | No: harmless, and an exception would cost more than it saves. |
-| Diagnostics view and the generic section view are unreachable | `#diagnosticsView`, `renderDiagnosticsView` and `renderSectionView` (the only places `.event-item` command rows render) have no sidebar link, so `navigableViews()` sends `#diagnostics` to Overview. The red `.event-item.error .event-title` rule now applies there, but nobody sees it. | Remove the dead views in a dead-code pass, with the `recentCommands`/`recentVoice` rendering that only they use |
-| Recordings comments use their own fetch with status-specific wording | Deliberate 401/403 messages; `SwiftBotAPI` errors carry `status`, so it could move later. | Low value. |
-| `SwiftBotAPI.setUnauthorizedHandler` is never called | 401s are handled by the page's `window.fetch` wrapper; the hook is unit-tested and harmless. | No. |
-| Dialog CSS overrides: 41 selectors shared by `base.css` and `components.css`, 10 by `refinements.css` and an owner sheet | Moving a rule between files creates new drift records; consolidation is safe only by deletion, after a per-selector visual check. | Gradual, when a component is next changed. |
+| H6 and M2 · Recordings | Filter failures preserve rows and have a local Retry. Comments share the API and retain retry identity. | Bootstrap still needs the initial media library for palette counts. Verify real HLS streams and FFmpeg separately from local playback tests. |
+| M4, M6 and M11 · Dialogs | The gallery and production share editor rows. The six feature editors share sections and toggles. Reflow tested at 640 and 641px. | Some child sizing remains in `base.css`. Keep historical overrides frozen. Check peer dialogs before changing any remaining cascade dependency. |
+| Shell and navigation | Commands keeps the same switch across searches and return visits. The measured median node and listener deltas are zero. | One navigation path does not establish long-session heap stability. The player attachment function still owns playback and fallback behaviour. Exercise those paths before splitting it. |
+| Session and action recovery | Only the originating session can expire. Game Tracker restores refused actions and switches, and only the latest bottom notice appears. | Tests inject server responses locally. Live identity, posting and provider behaviour are outside this fixture. |
 
 ## Enforcement (audit §Enforcement 1–6)
 
