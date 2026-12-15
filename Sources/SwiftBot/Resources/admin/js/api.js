@@ -53,17 +53,24 @@ const SwiftBotAPI = (() => {
     return (await send(url, init, false)).response;
   }
 
-  async function getJSON(url, { channel = null, signal = undefined, fallbackError = 'Request failed.' } = {}) {
+  async function getJSON(url, { channel = null, signal = undefined, timeoutMs = 0, fallbackError = 'Request failed.' } = {}) {
     const token = channel && typeof SwiftBotStore !== 'undefined'
       ? SwiftBotStore.nextRequestToken(channel)
       : null;
 
+    // Release the deadline as soon as the response body settles, even on cancellation.
+    let timer;
+    if (timeoutMs > 0) {
+      const deadline = new AbortController();
+      signal = signal ? AbortSignal.any([signal, deadline.signal]) : deadline.signal;
+      timer = setTimeout(() => deadline.abort(new DOMException('Request timed out', 'TimeoutError')), timeoutMs);
+    }
     const { response, payload } = await send(url, {
       method: 'GET',
       headers: { Accept: 'application/json' },
       cache: 'no-store',
       signal
-    }, true);
+    }, true).finally(() => { if (timer !== undefined) clearTimeout(timer); });
 
     if (channel && token !== null && typeof SwiftBotStore !== 'undefined' && !SwiftBotStore.isLatestRequest(channel, token)) {
       const staleErr = new Error('Stale response ignored');

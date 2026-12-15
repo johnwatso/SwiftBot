@@ -164,7 +164,7 @@
     async function fetchOverview() {
       try {
         const data = await SwiftBotAPI.getJSON('/api/overview', {
-          signal: AbortSignal.timeout(12000), fallbackError: 'Overview unavailable'
+          timeoutMs: 12000, fallbackError: 'Overview unavailable'
         });
         renderHomeVitals(data);
         renderActiveVoice(data.activeVoice || []);
@@ -479,7 +479,7 @@
       overviewUsageRequest = (async () => {
         try {
           const usage = await SwiftBotAPI.getJSON('/api/analytics?period=7d', {
-            signal: AbortSignal.timeout(30000), fallbackError: 'Usage unavailable'
+            timeoutMs: 30000, fallbackError: 'Usage unavailable'
           });
           if (!usage) throw new Error('Usage unavailable');
           overviewUsage = usage;

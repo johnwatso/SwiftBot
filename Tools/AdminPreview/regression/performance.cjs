@@ -21,7 +21,7 @@ test('Overview startup, retained JS heap, resize and navigation', async t => {
     const session = await page.context().newCDPSession(page);
     const start = performance.now();
     await page.goto('/#overview');
-    await page.waitForSelector('.weekly-metric, .weekly-steady');
+    await page.locator('.weekly-metric, .weekly-steady').first().waitFor();
     const startupMs = performance.now() - start;
     await page.waitForLoadState('networkidle');
     const apiReads = [...reads.values()].reduce((sum, count) => sum + count, 0);
@@ -40,7 +40,7 @@ test('Overview startup, retained JS heap, resize and navigation', async t => {
     });
     const navigation = performance.now();
     await page.click('#sidebar [data-view=commands]');
-    await page.waitForSelector('#cmdMaster');
+    await page.locator('#cmdMaster').waitFor();
     const navigationMs = performance.now() - navigation;
     const overviewTimers = await page.evaluate(() => SwiftBotLifecycle.activeTimerCount('overview'));
     assert.equal(overviewTimers, 0);
@@ -53,9 +53,9 @@ test('Overview startup, retained JS heap, resize and navigation', async t => {
     }
     async function roundTrip() {
       await page.click('#sidebar [data-view=overview]');
-      await page.waitForSelector('.weekly-metric, .weekly-steady');
+      await page.locator('.weekly-metric, .weekly-steady').first().waitFor();
       await page.click('#sidebar [data-view=commands]');
-      await page.waitForSelector('#cmdMaster');
+      await page.locator('#cmdMaster').waitFor();
     }
     await roundTrip();
     const warm = await retained();

@@ -299,7 +299,7 @@
       let quality = 'original', preparing = false;
       try {
         ({ quality, preparing } = await SwiftBotAPI.getJSON(`/api/media/playback?id=${encodeURIComponent(id)}${mediaAccessQuery()}`,
-          { signal: AbortSignal.any([request.signal, AbortSignal.timeout(10000)]) }));
+          { signal: request.signal, timeoutMs: 10000 }));
       } catch {}
       if (!valid() || fellBack) return;
       note('');
@@ -1490,7 +1490,7 @@
       if (game) params.set('game', game);
       for (let page = 1; currentView === 'recordings' && mediaViewMode === 'player' && selectedMediaItemID === itemID; page++) {
         params.set('page', String(page));
-        const data = await SwiftBotAPI.getJSON(`/api/media?${params}`, { signal: AbortSignal.timeout(10000) });
+        const data = await SwiftBotAPI.getJSON(`/api/media?${params}`, { timeoutMs: 10000 });
         const item = (data.items || []).find(item => item.id === itemID);
         if (item) return item;
         if (page >= (data.totalPages || 1) || !(data.items || []).length) return null;

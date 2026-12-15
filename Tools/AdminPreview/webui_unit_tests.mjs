@@ -449,3 +449,33 @@ test('Raw stream responses survive session checks and JSON writes keep their req
   assert.equal(init.headers['X-Admin-CSRF'], 'fixture');
   assert.deepEqual(JSON.parse(init.body), { event: 'pause' });
 });
+
+test('JSON deadlines release timers on success, error, caller cancellation and timeout', async () => {
+  const timers = new Map();
+  const ctx = loadBrowserScript('js/api.js', {
+    AbortController, AbortSignal, DOMException,
+    setTimeout(fn, delay) { timers.set(0, { fn, delay }); return 0; },
+    clearTimeout(id) { timers.delete(id); },
+    fetch(url, { signal }) {
+      if (url === '/api/pending') return new Promise((_, reject) => {
+        signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+      });
+      return new Response('{}', { status: url.endsWith('/error') ? 503 : 200 });
+    }
+  });
+  const api = vm.runInContext('SwiftBotAPI', ctx);
+  await api.getJSON('/api/ok', { timeoutMs: 12000 });
+  assert.equal(timers.size, 0);
+  await assert.rejects(api.getJSON('/api/error', { timeoutMs: 12000 }), e => e.status === 503);
+  assert.equal(timers.size, 0);
+  const caller = new AbortController();
+  const read = api.getJSON('/api/pending', { signal: caller.signal, timeoutMs: 30000 });
+  caller.abort();
+  await assert.rejects(read, { name: 'AbortError' });
+  assert.equal(timers.size, 0);
+  const late = api.getJSON('/api/pending', { timeoutMs: 12000 });
+  assert.equal(timers.get(0).delay, 12000);
+  timers.get(0).fn();
+  await assert.rejects(late, { name: 'TimeoutError' });
+  assert.equal(timers.size, 0);
+});
