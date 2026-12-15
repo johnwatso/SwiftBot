@@ -9,6 +9,10 @@
 
 ## Recent Engineering Log
 
+### 2026-12-15 — Overview, authentication and member WebUI
+
+- Moved the three controllers out of the shell. Fixed weekly activity recovery, refused sign-out, passkey removal confirmation, launcher focus and stale member reads. See the [browser verification and paired screenshots](WebUI-Audit/SURFACES-2026-12-15.md).
+
 ### 2026-12-15 — WebUI shell and feature ownership
 
 - Removed unreachable pages and retired dashboard controls, consolidated routing and polling, and moved Automations, Settings and Commands into their feature scripts. Fixed retry after refused edits. See the [six-batch verification report](WebUI-Audit/SHELL-2026-12-15.md).

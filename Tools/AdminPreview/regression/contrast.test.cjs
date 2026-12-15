@@ -98,7 +98,7 @@ test('Failed commands read red in Activity in light and dark', async t => {
   }
 });
 
-test('M7 bright fills and adaptive status ink in Settings, Expressions and Patchy', async t => {
+test('M7 bright fills and adaptive status ink in Settings, Expressions, Overview and Patchy', async t => {
   const { open } = await fixture(t);
   const sharp = require('sharp');
   for (const [width, theme] of [[1440, 'light'], [390, 'dark'], [390, 'light'], [1440, 'dark']]) {
@@ -107,11 +107,11 @@ test('M7 bright fills and adaptive status ink in Settings, Expressions and Patch
     const badge = p.locator('#settingsPanels .op-status-badge[data-op-status=healthy]').filter({ hasText: /^Ready$/ });
     await badge.waitFor();
     await p.waitForLoadState('networkidle');
-    async function checkInk(indicator) {
+    async function checkInk(indicator, backgroundX = 4) {
       const fg = await indicator.evaluate(el => getComputedStyle(el).color.match(/\d+/g).map(Number));
       const png = await indicator.screenshot({ animations: 'disabled' });
       const { data, info } = await sharp(png).removeAlpha().raw().toBuffer({ resolveWithObject: true });
-      const offset = (Math.floor(info.height / 2) * info.width + 4) * 3;
+      const offset = (Math.floor(info.height / 2) * info.width + backgroundX) * 3;
       const bg = Array.from(data.subarray(offset, offset + 3));
       const contrast = [fg, bg].map(rgb => rgb.map(n => n / 255).map(c => c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)
         .reduce((sum, c, i) => sum + c * [0.2126, 0.7152, 0.0722][i], 0.05)).sort((a, b) => b - a);
@@ -139,6 +139,11 @@ test('M7 bright fills and adaptive status ink in Settings, Expressions and Patch
     await duplicate.first().waitFor();
     assert.equal(await duplicate.count(), 2);
     await checkInk(duplicate.first());
+    await p.goto('/#overview');
+    const health = p.locator('#opsOverall[data-state=critical]');
+    await health.waitFor();
+    // Sample the glass in the gap between the 8px pulse and the text.
+    await checkInk(health, 12);
     await p.close();
   }
 });

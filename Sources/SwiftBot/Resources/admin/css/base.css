@@ -2364,7 +2364,7 @@
     }
     :is(.ops-overall, .ops-tile, .ops-activity, .ops-attention, .ops-dot)[data-state="healthy"] { --ops-color: var(--status-healthy-dot); --ops-ink: var(--status-healthy); }
     :is(.ops-overall, .ops-tile, .ops-activity, .ops-attention, .ops-dot)[data-state="warning"] { --ops-color: var(--status-degraded-fill); --ops-ink: var(--status-degraded); }
-    :is(.ops-overall, .ops-tile, .ops-activity, .ops-attention, .ops-dot)[data-state="critical"] { --ops-color: var(--status-failed-dot); --ops-ink: var(--status-failed); }
+    :is(.ops-overall, .ops-tile, .ops-activity, .ops-attention, .ops-dot)[data-state="critical"] { --ops-color: var(--status-failed-dot); --ops-ink: var(--status-failed-on-tint); }
     :is(.ops-overall, .ops-tile, .ops-activity, .ops-attention, .ops-dot)[data-state="info"] { --ops-color: var(--status-info-fill); --ops-ink: var(--status-info); }
     :is(.ops-overall, .ops-tile, .ops-activity, .ops-attention, .ops-dot)[data-state="neutral"] { --ops-color: var(--muted); }
     .ops-tiles {
