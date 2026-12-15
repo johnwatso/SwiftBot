@@ -748,7 +748,7 @@ select:not([multiple], [size]) {
 :is(#modalOverlay, #confirmOverlay) .modal-hint:empty { display: none; }
 
 /* Existing compact dialog switches use a native checkbox. */
-:is(#modalOverlay, #confirmOverlay) .ac-toggle > input:where([type="checkbox"]) {
+:is(#modalOverlay, #confirmOverlay) .ac-toggle > input[type="checkbox"] {
   appearance: none;
   -webkit-appearance: none;
   position: relative;
@@ -758,9 +758,8 @@ select:not([multiple], [size]) {
   margin: 0;
   border-radius: 999px;
   background: var(--dlg-switch-off);
-  transition: background-color 180ms ease;
 }
-:is(#modalOverlay, #confirmOverlay) .ac-toggle > input:where([type="checkbox"])::before {
+:is(#modalOverlay, #confirmOverlay) .ac-toggle > input[type="checkbox"]::before {
   content: "";
   position: absolute;
   top: 2px;
@@ -770,11 +769,17 @@ select:not([multiple], [size]) {
   border-radius: 50%;
   background: #fff;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25), 0 0 0 0.5px rgba(0, 0, 0, 0.06);
+}
+/* Keep geometry above the dialog checkbox defaults and motion below the user preference. */
+:where(#modalOverlay, #confirmOverlay) .ac-toggle > input[type="checkbox"] {
+  transition: background-color 180ms ease;
+}
+:where(#modalOverlay, #confirmOverlay) .ac-toggle > input[type="checkbox"]::before {
   transition: transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
-:is(#modalOverlay, #confirmOverlay) .ac-toggle > input:where([type="checkbox"]):checked { background: var(--status-healthy-fill); }
-:is(#modalOverlay, #confirmOverlay) .ac-toggle > input:where([type="checkbox"]):checked::before { transform: translateX(16px); }
-:is(#modalOverlay, #confirmOverlay) .ac-toggle > input:where([type="checkbox"]):disabled { opacity: 0.5; }
+:is(#modalOverlay, #confirmOverlay) .ac-toggle > input[type="checkbox"]:checked { background: var(--status-healthy-fill); }
+:is(#modalOverlay, #confirmOverlay) .ac-toggle > input[type="checkbox"]:checked::before { transform: translateX(16px); }
+:is(#modalOverlay, #confirmOverlay) .ac-toggle > input[type="checkbox"]:disabled { opacity: 0.5; }
 
 /* Status ink and fills for existing compact indicators. */
 .ops-chip { color: var(--ops-ink, var(--ops-color)); background: color-mix(in srgb, var(--ops-color) 14%, transparent); }

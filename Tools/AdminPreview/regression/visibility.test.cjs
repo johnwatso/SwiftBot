@@ -50,6 +50,10 @@ for (const engine of [undefined, webkit]) {
     await p.keyboard.press('Escape');
     await p.goto('/#announcer');
     await p.locator('[data-config-edit]').first().click();
+    const switches = p.locator('#modalOverlay .ac-toggle > input[type="checkbox"]');
+    assert.ok(await switches.count() > 0);
+    assert.deepEqual(await switches.evaluateAll(nodes => [...new Set(nodes.map(el =>
+      [el.offsetWidth, el.offsetHeight].join('x')))]), ['38x22']);
     for (const pseudo of [null, '::before']) {
       assert.equal(await p.locator('#acAutoJoin').evaluate((el, part) => getComputedStyle(el, part).transitionDuration, pseudo), '0s');
     }
