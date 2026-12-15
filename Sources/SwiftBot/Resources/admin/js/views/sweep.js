@@ -1,6 +1,13 @@
 // Sweep: channel clean-up rules, suggestions, the rule editor and run reports.
-// Loaded before index.html's inline script; uses its globals (sweepData, loadSweep, showModal, postJSON…)
-// only when called.
+    let sweepData = null;
+
+    async function loadSweep() {
+      return readWithNotice('sweepRulesList', 'Sweep rules', async () => {
+        sweepData = await SwiftBotAPI.getJSON('/api/sweep', { channel: 'sweep' });
+        return sweepData;
+      }, { hasData: () => !!sweepData, rerender: () => { if (currentView === 'sweep') renderSweepView(); } });
+    }
+
     // ---- Sweep ----------------------------------------------------------
     // Rules list, suggestions, recent runs, and one editor for new and
     // existing rules (the server's update call inserts unknown IDs).

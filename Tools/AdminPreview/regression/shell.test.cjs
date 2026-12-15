@@ -129,4 +129,29 @@ for (const engine of [undefined, webkit]) {
     assert.equal(await master.isChecked(), before);
     assert.equal(p.writes.length, 2);
   });
+
+  test('Obsolete dashboard data cannot block live Overview or override account preferences ' + name, async t => {
+    const { open } = await fixture(t, { engine });
+    const p = await open(390);
+    const reads = [];
+    p.on('request', request => reads.push(new URL(request.url()).pathname));
+    await p.goto('/');
+    await p.waitForSelector('#opsActivity > *');
+    const legacyKey = await p.evaluate(() => {
+      const id = JSON.parse(localStorage.getItem('swiftbot.webui.lastUser')).id;
+      const key = 'swiftbot.webui.overview.layout.' + id;
+      localStorage.setItem(key, '{"cardsOrder":"obsolete"}');
+      localStorage.setItem('swiftbot.webui.prefs', JSON.stringify({ theme: 'light' }));
+      localStorage.setItem('swiftbot.webui.prefs.' + id, JSON.stringify({ theme: 'dark', startPage: 'overview' }));
+      return key;
+    });
+    await p.reload();
+    await p.waitForSelector('#opsActivity > *');
+    await p.waitForSelector('#weeklyMetrics > .weekly-metric, .weekly-steady');
+    assert.equal(await p.locator('html').getAttribute('data-theme'), 'dark');
+    assert.equal(await p.evaluate(key => localStorage.getItem(key), legacyKey), '{"cardsOrder":"obsolete"}');
+    assert.equal(await p.locator('#overviewPanels, .stat-card, [data-countup]').count(), 0);
+    assert.equal(reads.includes('/api/settings'), false);
+    assert.equal(p.writes.length, 0);
+  });
 }

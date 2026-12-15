@@ -10,8 +10,9 @@
         if (window.location.protocol === 'file:') {
           document.documentElement.setAttribute('data-static-auth', 'true');
         }
-        const storageKey = 'swiftbot.webui.prefs';
-        const parsed = JSON.parse(localStorage.getItem(storageKey) || '{}');
+        // Match the account preference used by the sign-in view before the first paint.
+        const id = JSON.parse(localStorage.getItem('swiftbot.webui.lastUser') || 'null')?.id;
+        const parsed = id ? JSON.parse(localStorage.getItem(`swiftbot.webui.prefs.${id}`) || '{}') : {};
         const theme = ['light', 'dark'].includes(parsed.theme) ? parsed.theme : (window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
         document.documentElement.setAttribute('data-theme', theme);
       } catch (e) {}
@@ -282,7 +283,6 @@
             </article>
 
           </section>
-          <section id="overviewPanels" class="hidden"></section>
         </section>
 
         <section id="commandsView" class="view hidden">
@@ -641,15 +641,6 @@
     let dashboardStatus = null;
     let dashboardOverview = null;
     let dashboardConfig = null;
-    let sweepData = null;
-    let isOverviewEditing = false;
-    let draggingOverviewPanelID = null;
-    let overviewLayout = {
-      cardsOrder: [],
-      cardsHidden: [],
-      panelsOrder: ['voice', 'commands'],
-      panelsHidden: []
-    };
 
     // Get Lucide icon for SF Symbol name (best-effort mapping)
     function sfSymbolToLucide(sfName) {
@@ -794,57 +785,6 @@
 
     function lastViewStorageKey() {
       return currentUser?.id ? `swiftbot.webui.lastview.${currentUser.id}` : null;
-    }
-
-    function overviewLayoutStorageKey() {
-      return currentUser?.id ? `swiftbot.webui.overview.layout.${currentUser.id}` : null;
-    }
-
-    function metricID(metric) {
-      return `metric:${(metric.title || 'metric').toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
-    }
-
-    function defaultOverviewLayout() {
-      return {
-        cardsOrder: [],
-        cardsHidden: [],
-        panelsOrder: ['voice', 'commands'],
-        panelsHidden: []
-      };
-    }
-
-    function loadOverviewLayout() {
-      const key = overviewLayoutStorageKey();
-      if (!key) {
-        overviewLayout = defaultOverviewLayout();
-        return;
-      }
-      try {
-        const raw = localStorage.getItem(key);
-        overviewLayout = raw ? { ...defaultOverviewLayout(), ...JSON.parse(raw) } : defaultOverviewLayout();
-      } catch {
-        overviewLayout = defaultOverviewLayout();
-      }
-    }
-
-    function saveOverviewLayout() {
-      const key = overviewLayoutStorageKey();
-      if (!key) return;
-      localStorage.setItem(key, JSON.stringify(overviewLayout));
-    }
-
-    function normalizeOverviewLayout(metrics) {
-      const defaultPanels = ['voice', 'commands'];
-      const metricIDs = metrics.map(metricID);
-      const knownMetricIDs = new Set(metricIDs);
-      const orderedCards = (overviewLayout.cardsOrder || []).filter(id => knownMetricIDs.has(id));
-      overviewLayout.cardsOrder = [...orderedCards, ...metricIDs.filter(id => !orderedCards.includes(id))];
-      overviewLayout.cardsHidden = (overviewLayout.cardsHidden || []).filter(id => knownMetricIDs.has(id));
-
-      const knownPanelIDs = new Set(defaultPanels);
-      const orderedPanels = (overviewLayout.panelsOrder || []).filter(id => knownPanelIDs.has(id));
-      overviewLayout.panelsOrder = [...orderedPanels, ...defaultPanels.filter(id => !orderedPanels.includes(id))];
-      overviewLayout.panelsHidden = (overviewLayout.panelsHidden || []).filter(id => knownPanelIDs.has(id));
     }
 
     function loadUserPrefs() {
@@ -1281,121 +1221,6 @@
       }, 8000);
     });
 
-    function renderOverviewPanels() {
-      const panelHost = document.getElementById('overviewPanels');
-      if (!panelHost) return;
-
-      const panelNodeByID = {
-        // 'usage' and 'invoice' are pinned to the top row above stats.
-        // 'cluster' and 'controls' were removed from the overview.
-        voice: document.getElementById('overviewPanelVoiceEvents'),
-        commands: document.getElementById('overviewPanelRecentCommands')
-      };
-
-      const visibleOrder = (overviewLayout.panelsOrder || []).filter(id => !overviewLayout.panelsHidden.includes(id));
-      visibleOrder.forEach(id => {
-        const node = panelNodeByID[id];
-        if (!node) return;
-        node.classList.remove('hidden');
-        panelHost.appendChild(node);
-      });
-
-      Object.entries(panelNodeByID).forEach(([id, node]) => {
-        if (!node) return;
-        const isVisible = visibleOrder.includes(id);
-        const seed = [...id].reduce((acc, ch) => ((acc * 33) + ch.charCodeAt(0)) >>> 0, 11);
-        node.classList.toggle('hidden', !isVisible);
-        node.setAttribute('draggable', isOverviewEditing ? 'true' : 'false');
-        node.dataset.overviewPanel = id;
-        node.style.setProperty('--wiggle-duration', isOverviewEditing ? `${(0.16 + ((seed % 7) * 0.012)).toFixed(3)}s` : '');
-        node.style.setProperty('--wiggle-delay', isOverviewEditing ? `-${((seed % 8) * 0.03).toFixed(2)}s` : '');
-        const prior = node.querySelector('[data-remove-panel]');
-        if (prior) prior.remove();
-        if (isOverviewEditing) {
-          const remove = document.createElement('button');
-          remove.className = 'widget-remove';
-          remove.type = 'button';
-          remove.dataset.removePanel = '1';
-          remove.textContent = 'remove';
-          remove.addEventListener('click', (event) => {
-            event.stopPropagation();
-            if (!overviewLayout.panelsHidden.includes(id)) {
-              overviewLayout.panelsHidden.push(id);
-              saveOverviewLayout();
-              renderOverviewPanels();
-              renderOverviewAddList();
-            }
-          });
-          node.appendChild(remove);
-        }
-      });
-
-      bindOverviewPanelInteractions();
-      panelHost.closest('.view')?.classList.toggle('dashboard-editing', isOverviewEditing);
-      renderOverviewAddList();
-    }
-
-    function bindOverviewPanelInteractions() {
-      document.querySelectorAll('[data-overview-panel]').forEach(panel => {
-        const id = panel.dataset.overviewPanel;
-        panel.addEventListener('dragstart', (event) => {
-          if (!isOverviewEditing) return event.preventDefault();
-          draggingOverviewPanelID = id;
-          event.dataTransfer.setData('text/plain', id);
-          event.dataTransfer.effectAllowed = 'move';
-        });
-        panel.addEventListener('dragend', () => { draggingOverviewPanelID = null; });
-        panel.addEventListener('dragover', (event) => {
-          if (!isOverviewEditing) return;
-          event.preventDefault();
-          event.dataTransfer.dropEffect = 'move';
-        });
-        panel.addEventListener('drop', (event) => {
-          if (!isOverviewEditing) return;
-          event.preventDefault();
-          const fromID = draggingOverviewPanelID;
-          const toID = id;
-          if (!fromID || fromID === toID) return;
-          const from = overviewLayout.panelsOrder.indexOf(fromID);
-          const to = overviewLayout.panelsOrder.indexOf(toID);
-          if (from < 0 || to < 0) return;
-          const next = [...overviewLayout.panelsOrder];
-          const [moved] = next.splice(from, 1);
-          next.splice(to, 0, moved);
-          overviewLayout.panelsOrder = next;
-          saveOverviewLayout();
-          renderOverviewPanels();
-        });
-      });
-
-      refreshIcons();
-    }
-
-    function renderOverviewAddList() {
-      const controls = document.getElementById('overviewEditControls');
-      const select = document.getElementById('overviewAddSelect');
-      const addButton = document.getElementById('overviewAddApply');
-      if (!controls || !select || !addButton) return;
-
-      controls.classList.toggle('hidden', !isOverviewEditing);
-      if (!isOverviewEditing) return;
-
-      const hiddenCards = (dashboardOverview?.metrics || [])
-        .map(metric => ({ id: metricID(metric), label: `${metric.title} (Card)`, kind: 'card' }))
-        .filter(item => overviewLayout.cardsHidden.includes(item.id));
-      const panelLabels = {
-        voice: 'Recent Voice Panel',
-        commands: 'Recent Commands Panel'
-      };
-      const hiddenPanels = (overviewLayout.panelsHidden || []).map(id => ({ id, label: panelLabels[id] || `${id} Panel`, kind: 'panel' }));
-      const entries = [...hiddenCards, ...hiddenPanels];
-
-      select.innerHTML = entries.length
-        ? entries.map(item => `<option value="${item.kind}:${item.id}">${item.label}</option>`).join('')
-        : '<option value="">No hidden widgets</option>';
-      addButton.disabled = entries.length === 0;
-    }
-
     function voiceDuration(timestamp) {
       const minutes = Math.max(0, Math.floor((Date.now() - Date.parse(timestamp)) / 60000));
       if (!Number.isFinite(minutes)) return 'Duration unavailable';
@@ -1610,14 +1435,11 @@
         const data = await SwiftBotAPI.getJSON('/api/overview', {
           signal: AbortSignal.timeout(12000), fallbackError: 'Overview unavailable'
         });
-        normalizeOverviewLayout(data.metrics || []);
-        saveOverviewLayout();
         renderHomeVitals(data);
         renderActiveVoice(data.activeVoice || []);
         dashboardOverview = data;
         renderOverviewHealth(data.health);
         renderOverviewActivity();
-        renderOverviewPanels();
         updateSidebarAlerts();
         overviewUpdatedAt = Date.now();
         overviewRefreshFailed = false;
@@ -1867,13 +1689,6 @@
       const data = await SwiftBotAPI.getJSON('/api/config', { fallbackError: 'Config unavailable' });
       dashboardConfig = data;
       return data;
-    }
-
-    async function loadSweep() {
-      return readWithNotice('sweepRulesList', 'Sweep rules', async () => {
-        sweepData = await SwiftBotAPI.getJSON('/api/sweep', { channel: 'sweep' });
-        return sweepData;
-      }, { hasData: () => !!sweepData, rerender: () => { if (currentView === 'sweep') renderSweepView(); } });
     }
 
     // Mutations go through SwiftBotAPI with this session's CSRF token. A failure's message is the
@@ -2142,7 +1957,7 @@
 
       const lastKey = lastViewStorageKey();
       if (lastKey && view !== 'userprefs') {
-        localStorage.setItem(lastKey, route);
+        try { localStorage.setItem(lastKey, route); } catch {}
       }
 
       const fromDrawer = document.getElementById('sidebar').classList.contains('open');
@@ -2679,7 +2494,6 @@
         return;
       }
       
-      loadOverviewLayout();
       showDashboard();
       // allSettled: one unavailable feature must not keep the whole dashboard
       // from opening. Only Overview and Analytics request usage data, on entry.
@@ -2758,14 +2572,6 @@
     });
 
     document.getElementById('localAuthForm')?.addEventListener('submit', loginLocal);
-
-    document.getElementById('overviewEditToggle')?.addEventListener('click', () => {
-      isOverviewEditing = !isOverviewEditing;
-      const btn = document.getElementById('overviewEditToggle');
-      if (btn) btn.textContent = isOverviewEditing ? 'Done' : 'Edit';
-      renderOverviewPanels();
-      renderOverviewAddList();
-    });
 
     async function logout() {
       await fetch('/auth/logout', {
@@ -3004,109 +2810,6 @@
       selectView('analytics', { period: '7d' });
     });
 
-    // ============================================================
-    // CANVAS DESIGN SYSTEM — count-up and stagger replay
-    // ============================================================
-    (function () {
-      const EASE = (p) => (p === 1 ? 1 : 1 - Math.pow(2, -10 * p));
-      const DURATION = 1400;
-
-      function parseTarget(text) {
-        if (!text) return null;
-        const cleaned = String(text).replace(/,/g, '').trim();
-        const match = cleaned.match(/^(-?\d+(?:\.\d+)?)\s*([^\d.\s-].*)?$/);
-        if (!match) return null;
-        const value = parseFloat(match[1]);
-        if (!Number.isFinite(value)) return null;
-        const suffix = match[2] || '';
-        const decimalMatch = cleaned.match(/\.(\d+)/);
-        const decimals = decimalMatch ? decimalMatch[1].length : 0;
-        return { value, suffix, decimals };
-      }
-
-      function animateElement(el, target, delayMs) {
-        const start = Date.now() + delayMs;
-        const startValue = 0;
-        const fmt = (n) => n.toLocaleString(undefined, {
-          minimumFractionDigits: target.decimals,
-          maximumFractionDigits: target.decimals,
-        });
-        function tick() {
-          const now = Date.now();
-          if (now < start) { requestAnimationFrame(tick); return; }
-          const progress = Math.min((now - start) / DURATION, 1);
-          const eased = EASE(progress);
-          const current = startValue + (target.value - startValue) * eased;
-          el.textContent = fmt(current) + target.suffix;
-          if (progress < 1) requestAnimationFrame(tick);
-        }
-        requestAnimationFrame(tick);
-      }
-
-      // Animate any element matching common stat-value selectors inside the
-      // active view. Idempotent — uses a data flag so we don't re-animate.
-      function runCountUp(root) {
-        const scope = root || document.getElementById('appShell');
-        if (!scope || prefersReducedMotion()) return;
-        const selectors = [
-          '.stat-card .stat-value',
-          '.stat-card .value',
-          '.stat-card strong',
-          '[data-countup]'
-        ];
-        const nodes = scope.querySelectorAll(selectors.join(','));
-        let i = 0;
-        nodes.forEach((el) => {
-          if (el.dataset.cvAnimated === '1') return;
-          const target = parseTarget(el.textContent);
-          if (!target) return;
-          el.dataset.cvAnimated = '1';
-          animateElement(el, target, i * 60);
-          i += 1;
-        });
-      }
-
-      // Reset flag so a re-render re-animates new content.
-      function resetCountUp(root) {
-        const scope = root || document.getElementById('appShell');
-        if (!scope) return;
-        scope.querySelectorAll('[data-cv-animated="1"]').forEach((el) => {
-          delete el.dataset.cvAnimated;
-        });
-      }
-
-      // Watch for tile/grid mutations and (re)run count-up.
-      function observe(target) {
-        if (!target) return;
-        const observer = new MutationObserver(() => {
-          runCountUp(target);
-        });
-        observer.observe(target, { childList: true, subtree: true });
-      }
-
-      function init() {
-        const shell = document.getElementById('appShell');
-        if (!shell) return;
-        runCountUp(shell);
-        observe(shell.querySelector('#homeVitals'));
-        observe(shell.querySelector('#overviewPanels'));
-        // Refresh counters on navigation.
-        shell.querySelectorAll('.nav-link').forEach((link) => {
-          link.addEventListener('click', () => {
-            requestAnimationFrame(() => {
-              resetCountUp(shell);
-              runCountUp(shell);
-            });
-          });
-        });
-      }
-
-      if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', init);
-      } else {
-        init();
-      }
-    })();
   </script>
   <div id="modalOverlay" class="modal-overlay" aria-hidden="true">
     <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle" tabindex="-1">

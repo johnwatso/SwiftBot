@@ -761,65 +761,6 @@
     }
     .mobile-menu .lucide { width: 20px; height: 20px; }
 
-    .stats-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-      gap: 16px;
-      margin-bottom: 20px;
-    }
-
-    .stat-card {
-      border-radius: var(--radius-xl);
-      padding: 18px;
-      background: var(--glass-top);
-      border: 1px solid var(--glass-stroke);
-      box-shadow: 0 4px 12px rgba(0,0,0,0.08);
-    }
-
-    .stat-card h3 {
-      margin: 0;
-      font-size: 11px;
-      font-weight: 700;
-      letter-spacing: 0.04em;
-      text-transform: uppercase;
-      color: var(--muted);
-    }
-
-    .stat-value {
-      margin-top: 8px;
-      font-size: clamp(22px, 2.2vw, 28px);
-      line-height: 1;
-      letter-spacing: -0.03em;
-      font-weight: 700;
-    }
-
-    .control-group {
-      display: grid;
-      gap: 10px;
-    }
-
-    .control-row {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-      padding: 10px 12px;
-      border-radius: 14px;
-      background: rgba(255,255,255,0.05);
-      border: 1px solid rgba(255,255,255,0.08);
-    }
-
-    .control-label {
-      font-size: 13px;
-      color: var(--text);
-    }
-
-    .control-row input[type="checkbox"] {
-      inline-size: 34px;
-      block-size: 20px;
-      accent-color: #5dbaff;
-    }
-
     .section-sticky {
       position: sticky;
       top: 0;
@@ -850,65 +791,8 @@
       color: var(--muted);
     }
 
-    .dashboard-editing :is(.stat-card, .overview-panel) { cursor: grab; }
-    .dashboard-editing :is(.stat-card, .overview-panel):not(.glass) {
-      animation: wiggle var(--wiggle-duration, 0.16s) ease-in-out var(--wiggle-delay, 0s) infinite alternate;
-    }
-
-    .stat-card[draggable="true"],
-    .overview-panel[draggable="true"] {
-      user-select: none;
-    }
-
-    .widget-remove {
-      position: absolute;
-      top: 8px;
-      right: 8px;
-      width: 26px;
-      height: 26px;
-      border-radius: 999px;
-      border: 1px solid rgba(255,255,255,0.24);
-      background: rgba(15,16,23,0.55);
-      color: var(--danger-on-overlay);
-      display: grid;
-      place-items: center;
-      cursor: pointer;
-      backdrop-filter: blur(12px);
-      -webkit-backdrop-filter: blur(12px);
-    }
-
-    .stat-card,
     .overview-panel {
       position: relative;
-    }
-
-    @keyframes wiggle {
-      from { transform: rotate(-1deg); }
-      to { transform: rotate(1deg); }
-    }
-
-    .commands-toggle-card {
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-      border-radius: var(--radius-md);
-      padding: 12px;
-      background: var(--glass-top);
-      border: 1px solid var(--glass-stroke);
-      box-shadow: 0 2px 8px rgba(0,0,0,0.06);
-    }
-
-    .commands-toggle-card .label {
-      font-size: 11px;
-      color: var(--muted);
-      font-weight: 700;
-      letter-spacing: 0.04em;
-      text-transform: uppercase;
-    }
-
-    .commands-toggle-card .value {
-      font-size: 14px;
-      font-weight: 600;
     }
 
     .command-desc {
@@ -1231,13 +1115,6 @@
       padding: 12px 0 4px;
     }
 
-    .detail-actions {
-      display: flex;
-      gap: 10px;
-      flex-wrap: wrap;
-      margin-top: 16px;
-    }
-
     .message {
       position: fixed;
       left: 50%;
@@ -1444,7 +1321,6 @@
 
     /* Glass cards — recolored toward Canvas tokens */
     #appShell .glass,
-    #appShell .stat-card,
     #appShell .diagnostics-panel,
     #appShell .overview-panel {
       background: var(--cv-glass-bg);
@@ -1456,7 +1332,6 @@
                   box-shadow 0.3s ease, background 0.3s ease;
     }
     #appShell .glass:hover,
-    #appShell .stat-card:hover,
     #appShell .diagnostics-panel:hover,
     #appShell .overview-panel:hover {
       border-color: var(--cv-border-hover, rgba(0, 0, 0, 0.18));
@@ -1691,45 +1566,6 @@
       letter-spacing: -0.01em;
     }
 
-    /* Stat tile grid — denser cards, tighter min-width */
-    #appShell .stats-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-      gap: 12px;
-    }
-    #appShell .stat-card {
-      padding: 14px 14px 12px;
-      display: flex;
-      flex-direction: column;
-      gap: 6px;
-      min-height: 0;
-    }
-    #appShell .stat-card:hover { transform: translateY(-1px); }
-    #appShell .stat-card h3 {
-      font-size: 10px;
-      font-weight: 600;
-      letter-spacing: 0.08em;
-      text-transform: uppercase;
-      color: var(--cv-text-muted);
-      margin: 0;
-      line-height: 1.3;
-    }
-    #appShell .stat-card .stat-value,
-    #appShell .stat-card .value,
-    #appShell .stat-card > strong {
-      font-size: 22px;
-      font-weight: 700;
-      color: var(--cv-text-strong);
-      letter-spacing: -0.02em;
-      line-height: 1.15;
-      word-break: break-word;
-    }
-    #appShell .stat-card small {
-      font-size: 11px;
-      color: var(--cv-text-subtle);
-      line-height: 1.3;
-    }
-
 
     /* Panel titles inside overview/diagnostics cards */
     #appShell .panel-title {
@@ -1746,7 +1582,7 @@
     }
     #appShell .panel-title i.lucide { color: rgb(96, 165, 250); }
 
-    /* Event/info lists inside cards */
+    /* Event lists inside cards */
     #appShell .event-list > * {
       transition: background 0.2s ease;
       border-radius: 10px;
@@ -1789,14 +1625,10 @@
     /* ------------------------------------------------------------
        Recent Voice / Recent Commands — Canvas-style rows + headers
        ------------------------------------------------------------ */
-    #appShell #overviewPanelVoiceEvents .panel-title,
-    #appShell #overviewPanelRecentCommands .panel-title,
     #appShell #overviewPanelActiveVoice .panel-title {
       gap: 12px;
       align-items: center;
     }
-    #appShell #overviewPanelVoiceEvents .panel-title i.lucide,
-    #appShell #overviewPanelRecentCommands .panel-title i.lucide,
     #appShell #overviewPanelActiveVoice .panel-title i.lucide {
       width: 32px;
       height: 32px;
@@ -1806,14 +1638,9 @@
       justify-content: center;
       padding: 7px;
     }
-    #appShell #overviewPanelVoiceEvents .panel-title i.lucide,
     #appShell #overviewPanelActiveVoice .panel-title i.lucide {
       background: rgba(59, 130, 246, 0.18);
       color: rgb(96, 165, 250);
-    }
-    #appShell #overviewPanelRecentCommands .panel-title i.lucide {
-      background: rgba(168, 85, 247, 0.18);
-      color: rgb(192, 132, 252);
     }
 
     #appShell .event-list { padding: 0; }
@@ -2199,26 +2026,6 @@
       margin-right: 5px;
     }
 
-    #appShell .stats-grid {
-      grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
-      gap: 8px;
-      margin-bottom: 12px;
-    }
-    #appShell .stat-card {
-      padding: 10px 11px;
-      gap: 4px;
-    }
-    #appShell .stat-card .stat-value,
-    #appShell .stat-card .value,
-    #appShell .stat-card > strong {
-      font-size: 19px;
-      line-height: 1.1;
-    }
-    #appShell .stat-card h3 {
-      font-size: 9px;
-      letter-spacing: 0.05em;
-    }
-
     #appShell .cv-overview-top {
       gap: 10px;
       margin-bottom: 12px;
@@ -2232,8 +2039,6 @@
       font-size: 12px;
       gap: 8px;
     }
-    #appShell #overviewPanelVoiceEvents .panel-title i.lucide,
-    #appShell #overviewPanelRecentCommands .panel-title i.lucide,
     #appShell #overviewPanelActiveVoice .panel-title i.lucide {
       width: 24px;
       height: 24px;
@@ -2348,7 +2153,6 @@
       --cv-glass-bg: var(--home-tile-bg);
     }
 
-    /* ---- Overview hero ---- */
     .home-hero {
       display: flex;
       align-items: center;
@@ -2404,7 +2208,6 @@
       font-family: inherit;
     }
 
-    #appShell #overviewView .stat-card,
     #appShell #overviewView .overview-panel {
       border-radius: 20px;
       backdrop-filter: blur(28px) saturate(170%);
@@ -2720,16 +2523,12 @@
 
     /* Cards: one radius family, soft frosted fill, no hard shadows. */
     #appShell .glass,
-    #appShell .stat-card,
     #appShell .diagnostics-panel,
     #appShell .overview-panel {
       box-shadow: none;
     }
 
     /* Sentence-case labels instead of tracked all-caps. */
-    #appShell .commands-toggle-card .label,
-    #appShell .stat-card h3,
-    #appShell .control-label,
     #appShell .field-label {
       text-transform: none;
       letter-spacing: 0;
@@ -2758,37 +2557,6 @@
       flex: 0 0 auto;
       color: var(--cv-sidebar-accent, #64d2ff);
       background: var(--ub-fill);
-    }
-
-    /* Summary tiles at the top of a view. */
-    #appShell .commands-toggle-card {
-      border-radius: 16px;
-      background: var(--ub-fill);
-      border: 1px solid var(--ub-divider);
-      box-shadow: none;
-      padding: 14px 16px;
-      gap: 6px;
-    }
-    #appShell .commands-toggle-card .value { font-size: 17px; font-weight: 700; letter-spacing: -0.01em; }
-
-    /* A strip of summary tiles stands on its own — no frosted box around it. */
-    #appShell .glass:has(> .commands-toggle-card) {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(min(160px, 100%), 1fr));
-      gap: 12px;
-      background: transparent;
-      border: 0;
-      box-shadow: none;
-      backdrop-filter: none;
-      -webkit-backdrop-filter: none;
-      padding: 0;
-    }
-    #appShell .glass:has(> .commands-toggle-card) > .commands-toggle-card {
-      background: var(--home-tile-bg);
-      border: 1px solid var(--home-tile-stroke);
-      backdrop-filter: blur(28px) saturate(170%);
-      -webkit-backdrop-filter: blur(28px) saturate(170%);
-      border-radius: 18px;
     }
 
     /* Lists inside a card (info rows, health rows, ranked lists): hairline
