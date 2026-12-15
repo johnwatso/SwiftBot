@@ -233,8 +233,6 @@
     // Reads /api/swiftmesh (the native SwiftMesh view's state) and refreshes
     // every 10 seconds while open, like the native view's polling.
     let swiftMeshData = null;
-    let swiftMeshPollTimer = null;
-    let swiftMeshTickTimer = null;
     let swiftMeshRuruTimer = null;
     let swiftMeshDiagnosticsOpen = false;
 
@@ -287,16 +285,11 @@
     }
 
     function startSwiftMeshPolling() {
-      clearInterval(swiftMeshPollTimer);
-      clearInterval(swiftMeshTickTimer);
-      swiftMeshPollTimer = setInterval(async () => {
-        if (currentView !== 'swiftmesh') { clearInterval(swiftMeshPollTimer); return; }
-        // Don't redraw under an open dialog.
-        if (document.getElementById('modalOverlay')?.classList.contains('active')) return;
-        await loadSwiftMesh().catch(() => {});
+      SwiftBotLifecycle.setViewInterval('swiftmesh', () => {
+        if (!swiftMeshData || document.getElementById('modalOverlay')?.classList.contains('active')) return;
+        loadSwiftMesh().catch(() => {});
       }, 10000);
-      swiftMeshTickTimer = setInterval(() => {
-        if (currentView !== 'swiftmesh') { clearInterval(swiftMeshTickTimer); return; }
+      SwiftBotLifecycle.setViewInterval('swiftmesh', () => {
         document.querySelectorAll('[data-countdown]').forEach(el => { el.textContent = meshCountdown(el.dataset.countdown); });
       }, 1000);
     }
@@ -331,7 +324,6 @@
         loadSwiftMesh().catch(() => {});
         return;
       }
-      if (!swiftMeshPollTimer) startSwiftMeshPolling();
 
       const configured = mesh.configuredMode;
       const isStandalone = configured === 'Standalone';
@@ -755,14 +747,10 @@
       });
 
       // Check back quickly while a pairing waits for approval in Ruru.
-      clearTimeout(swiftMeshRuruTimer);
-      if (mesh.ruruPairing?.state === 'waiting') {
-        swiftMeshRuruTimer = setTimeout(async () => {
-          if (currentView !== 'swiftmesh' || document.getElementById('modalOverlay')?.classList.contains('active')) return;
-          try {
-            await loadSwiftMesh();
-            if (currentView === 'swiftmesh' && !isUserEditingModalOrInput('swiftmeshView')) renderSwiftMeshView();
-          } catch {}
+      SwiftBotLifecycle.cancelViewTimer('swiftmesh', swiftMeshRuruTimer);
+      if (mesh.ruruPairing?.state === 'waiting' && SwiftBotLifecycle.getActiveView() === 'swiftmesh') {
+        swiftMeshRuruTimer = SwiftBotLifecycle.setViewTimeout('swiftmesh', () => {
+          if (!document.getElementById('modalOverlay')?.classList.contains('active')) loadSwiftMesh().catch(() => {});
         }, 2000);
       }
 
@@ -836,8 +824,8 @@
 
 if (typeof SwiftBotLifecycle !== "undefined") {
   SwiftBotLifecycle.registerView("swiftmesh", {
+    activate: startSwiftMeshPolling,
     deactivate() {
-      if (typeof stopSwiftMeshPolling === "function") stopSwiftMeshPolling();
       if (meshMapObserver) { meshMapObserver.disconnect(); meshMapObserver = null; }
     }
   });

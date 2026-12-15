@@ -10,8 +10,7 @@ const SwiftBotLifecycle = (() => {
   function registerView(name, hooks = {}) {
     views.set(name, {
       activate: typeof hooks.activate === 'function' ? hooks.activate : null,
-      deactivate: typeof hooks.deactivate === 'function' ? hooks.deactivate : null,
-      refresh: typeof hooks.refresh === 'function' ? hooks.refresh : null
+      deactivate: typeof hooks.deactivate === 'function' ? hooks.deactivate : null
     });
   }
 
@@ -37,14 +36,16 @@ const SwiftBotLifecycle = (() => {
     return trackTimer(viewName, id, true);
   }
 
+  function cancelViewTimer(viewName, entry) {
+    if (!timers.get(viewName)?.delete(entry)) return;
+    if (entry.interval) clearInterval(entry.id);
+    else clearTimeout(entry.id);
+  }
+
   function clearViewTimers(viewName) {
     const set = timers.get(viewName);
     if (!set) return;
-    set.forEach(({ id, isInterval }) => {
-      if (isInterval) clearInterval(id);
-      else clearTimeout(id);
-    });
-    set.clear();
+    set.forEach(entry => cancelViewTimer(viewName, entry));
   }
 
   function deactivateView(name) {
@@ -57,7 +58,8 @@ const SwiftBotLifecycle = (() => {
   }
 
   function transitionTo(nextView) {
-    if (activeView && activeView !== nextView) {
+    if (activeView === nextView) return;
+    if (activeView) {
       deactivateView(activeView);
     }
     activeView = nextView;
@@ -78,6 +80,7 @@ const SwiftBotLifecycle = (() => {
     registerView,
     setViewTimeout,
     setViewInterval,
+    cancelViewTimer,
     clearViewTimers,
     deactivateView,
     transitionTo,

@@ -1373,6 +1373,7 @@
     }
 
     function showAuthScreen() {
+      SwiftBotLifecycle.transitionTo(null);
       document.getElementById('memberHome')?.classList.add('hidden');
       loadUserPrefs();
       applyUserPrefs();
@@ -1420,6 +1421,7 @@
     try { memberState.clipLayout = localStorage.getItem('swiftbot.member.clipLayout') === 'recent' ? 'recent' : 'games'; } catch {}
 
     async function showMemberHome() {
+      SwiftBotLifecycle.transitionTo(null);
       document.getElementById('authScreen').classList.add('hidden');
       document.getElementById('bgSymbols').replaceChildren();
       document.getElementById('appShell').classList.remove('active');
@@ -2496,7 +2498,7 @@
       try {
         await postJSON('/api/config', patch);
         await Promise.all([loadConfig(), loadOverview(), currentView === 'analytics' && loadAnalytics(), loadStatus(), loadSettings(), loadCommandsCatalog(), loadPatchy(), loadWikiBridge(), loadAIBots(), loadMediaData(), loadAnnouncer()]);
-        if (!isUserEditingModalOrInput()) refreshCurrentView();
+        if (!isUserEditingModalOrInput()) viewRoutes[currentView]?.render?.();
         showSaveStatus('saved', 'Saved');
       } catch (error) {
         showSaveStatus('error', error?.message || 'Could not save setting');
@@ -2517,59 +2519,6 @@
       } catch (error) {
         showSaveStatus('error', error?.message || 'Could not update command');
         throw error;
-      }
-    }
-
-    function refreshCurrentView() {
-      if (currentView === 'overview') return;
-      if (currentView === 'commands') {
-        renderCommandsView();
-        return;
-      }
-      if (currentView === 'analytics') {
-        renderAnalyticsView();
-        return;
-      }
-      if (currentView === 'patchy') {
-        renderPatchyView();
-        return;
-      }
-      if (currentView === 'sweep') {
-        renderSweepView();
-        return;
-      }
-      if (currentView === 'events') { renderAutomationsView('events'); return; }
-      if (currentView === 'automations') {
-        renderAutomationsView('automation');
-        return;
-      }
-      if (currentView === 'moderation') {
-        renderAutomationsView('moderation');
-        return;
-      }
-      if (currentView === 'wikibridge') {
-        renderWikiBridgeView();
-        return;
-      }
-      if (currentView === 'settings') {
-        renderSettingsView();
-        return;
-      }
-      if (currentView === 'recordings') {
-        renderRecordingsView();
-        return;
-      }
-      if (currentView === 'activity') {
-        renderActivityView();
-        return;
-      }
-      if (currentView === 'swiftmesh') {
-        renderSwiftMeshView();
-        return;
-      }
-      if (currentView === 'userprefs') {
-        renderUserPrefsView();
-        return;
       }
     }
 
@@ -3429,28 +3378,69 @@
       return currentView === 'automations' && automationsHubMode === 'all' ? 'automations/all' : currentView;
     }
 
+    // render repaints cached data. enter may fetch data or select a hub tab.
+    const viewRoutes = {
+      overview: { title: 'Overview', enter({ initial }) {
+        updateHomeGreeting();
+        if (!currentUser) return;
+        if (initial && dashboardOverview && !overviewRefreshFailed) loadOverviewUsage();
+        else refreshOverview();
+      } },
+      analytics: { title: 'Analytics', render: renderAnalyticsView, enter({ period }) {
+        renderAnalyticsView();
+        loadAnalytics(period);
+      } },
+      rewind: { title: 'Rewind', enter: () => loadRewind() },
+      commands: { title: 'Commands', render: renderCommandsView },
+      patchy: { title: 'Patchy', render: renderPatchyView },
+      sweep: { title: 'Sweep', render: renderSweepView },
+      gametracker: { title: 'Game Tracker', enter() {
+        renderGameTrackerView();
+        loadGameTracker().catch(() => {});
+      } },
+      automations: { title: 'Automations', render: () => renderAutomationsView('automation'),
+        enter: ({ route }) => syncAutomationsHubShell(route === 'automations/all' ? 'all' : 'rules') },
+      moderation: { title: 'Automations · Moderation', nav: 'automations', render: () => renderAutomationsView('moderation'),
+        enter() { syncAutomationsHubShell('moderation'); refreshRuleList('moderation'); } },
+      events: { title: 'Automations · Events', nav: 'automations', render: () => renderAutomationsView('events'),
+        enter() { syncAutomationsHubShell('events'); showEventAnnouncements(); } },
+      welcome: { title: 'Automations · Welcome Flow', nav: 'automations',
+        enter() { syncAutomationsHubShell('welcome'); refreshWelcomeFlow().catch(() => {}); } },
+      announcer: { title: 'Announcer', enter({ initial }) {
+        if (announcerData) renderAnnouncerView();
+        if (!initial || !announcerData) loadAnnouncer().catch(() => {});
+      } },
+      wikibridge: { title: 'Lookup', render: renderWikiBridgeView },
+      settings: { title: 'Settings', render: renderSettingsView },
+      recordings: { title: 'Recordings', render: renderRecordingsView },
+      activity: { title: 'Activity', render: renderActivityView },
+      swiftmesh: { title: 'SwiftMesh', render: renderSwiftMeshView, enter() {
+        const cached = !!swiftMeshData;
+        renderSwiftMeshView();
+        // A cold render starts its own request. readWithNotice repaints once on success.
+        if (cached) loadSwiftMesh().catch(() => {});
+      } },
+      expressions: { title: 'Expressions', enter: () => window.renderExpressionsView() },
+      userprefs: { title: 'Preferences', page: 'userPrefs', render: renderUserPrefsView }
+    };
+
     function selectView(view, { history = 'push', period, initial = false } = {}) {
       // Apple Intelligence moved into Settings.
       if (view === 'aibots') view = 'settings';
-      if (!navigableViews().has(view) && !['emojis', 'soundboard'].includes(view)) view = 'overview';
+      const expressionTab = view === 'emojis' || view === 'soundboard' ? view : null;
+      if (expressionTab) view = 'expressions';
+      if (!navigableViews().has(view)) view = 'overview';
       const route = view;
       const changingPage = currentRoute() !== route;
       if (route === 'automations/all') view = 'automations';
       if (changingPage) dismissRouteDialogs();
       currentView = view;
-      if (typeof SwiftBotLifecycle !== 'undefined') SwiftBotLifecycle.transitionTo(view);
+      SwiftBotLifecycle.transitionTo(view);
       syncViewLocation(route, history);
-      if (view === 'overview') {
-        updateHomeGreeting();
-        if (currentUser) {
-          // Bootstrap already read the dashboard. Retry a failed read and refresh on re-entry.
-          if (initial && dashboardOverview && !overviewRefreshFailed) loadOverviewUsage();
-          else refreshOverview();
-        }
-      }
       updateSidebarAlerts();
       updateSwiftMeshSidebarVisibility();
-      const navView = ['automations', 'moderation', 'welcome', 'events'].includes(view) ? 'automations' : view;
+      const config = viewRoutes[view];
+      const navView = config.nav || view;
       document.querySelectorAll('.nav-link').forEach(link => {
         link.classList.toggle('active', link.dataset.view === navView);
         if (link.dataset.view === navView) link.setAttribute('aria-current', 'page');
@@ -3458,7 +3448,7 @@
       });
       const mobileSubtitle = document.querySelector('.mobile-topbar .brand-subtitle');
       const scroller = document.querySelector('#appShell > .content');
-      const page = { userprefs: 'userPrefs', emojis: 'expressions', soundboard: 'expressions' }[navView] || navView;
+      const page = config.page || navView;
       const destination = document.getElementById(page + 'View');
       scroller.querySelectorAll(':scope > .view').forEach(node => node.classList.toggle('hidden', node !== destination));
       if (changingPage) scroller.scrollTop = 0;
@@ -3471,78 +3461,10 @@
       }
 
       setMessage('', '');
-      if (view === 'overview') {
-        if (mobileSubtitle) mobileSubtitle.textContent = 'Overview';
-      } else if (view === 'analytics') {
-        renderAnalyticsView();
-        // Shows what's loaded now, then refreshes (cheap: the server caches it).
-        loadAnalytics(period);
-        if (mobileSubtitle) mobileSubtitle.textContent = 'Analytics';
-      } else if (view === 'rewind') {
-        loadRewind();
-        if (mobileSubtitle) mobileSubtitle.textContent = 'Rewind';
-      } else if (view === 'commands') {
-        renderCommandsView();
-        if (mobileSubtitle) mobileSubtitle.textContent = 'Commands';
-      } else if (view === 'patchy') {
-        renderPatchyView();
-        if (mobileSubtitle) mobileSubtitle.textContent = 'Patchy';
-      } else if (view === 'sweep') {
-        renderSweepView();
-        if (mobileSubtitle) mobileSubtitle.textContent = 'Sweep';
-      } else if (view === 'gametracker') {
-        renderGameTrackerView();
-        loadGameTracker().catch(() => {});
-        if (mobileSubtitle) mobileSubtitle.textContent = 'Game Tracker';
-      } else if (view === 'events') {
-        syncAutomationsHubShell('events');
-        showEventAnnouncements();
-        if (mobileSubtitle) mobileSubtitle.textContent = 'Automations · Events';
-      } else if (view === 'automations') {
-        syncAutomationsHubShell(route === 'automations/all' ? 'all' : 'rules');
-        if (mobileSubtitle) mobileSubtitle.textContent = 'Automations';
-      } else if (view === 'moderation') {
-        syncAutomationsHubShell('moderation');
-        refreshRuleList('moderation');
-        if (mobileSubtitle) mobileSubtitle.textContent = 'Automations · Moderation';
-      } else if (view === 'welcome') {
-        syncAutomationsHubShell('welcome');
-        refreshWelcomeFlow().catch(() => {});
-        if (mobileSubtitle) mobileSubtitle.textContent = 'Automations · Welcome Flow';
-      } else if (view === 'announcer') {
-        if (announcerData) renderAnnouncerView();
-        if (!initial || !announcerData) loadAnnouncer().catch(() => {});
-        if (mobileSubtitle) mobileSubtitle.textContent = 'Announcer';
-      } else if (view === 'wikibridge') {
-        renderWikiBridgeView();
-        if (mobileSubtitle) mobileSubtitle.textContent = 'Lookup';
-      } else if (view === 'settings') {
-        renderSettingsView();
-        if (mobileSubtitle) mobileSubtitle.textContent = 'Settings';
-      } else if (view === 'recordings') {
-        renderRecordingsView();
-        if (mobileSubtitle) mobileSubtitle.textContent = 'Recordings';
-      } else if (view === 'activity') {
-        renderActivityView();
-        if (mobileSubtitle) mobileSubtitle.textContent = 'Activity';
-      } else if (view === 'swiftmesh') {
-        // With nothing loaded yet, renderSwiftMeshView starts the first load
-        // itself; only refresh here when it drew cached data.
-        const meshCached = !!swiftMeshData;
-        renderSwiftMeshView();
-        if (meshCached) loadSwiftMesh().then(() => { if (currentView === 'swiftmesh') { renderSwiftMeshView(); startSwiftMeshPolling(); } }).catch(() => {});
-        if (mobileSubtitle) mobileSubtitle.textContent = 'SwiftMesh';
-      } else if (view === 'expressions' || view === 'emojis' || view === 'soundboard') {
-        if (view === 'emojis' || view === 'soundboard') {
-          window.setExpressionsTab?.(view);
-        } else {
-          window.renderExpressionsView?.();
-        }
-        if (mobileSubtitle) mobileSubtitle.textContent = 'Expressions';
-      } else if (view === 'userprefs') {
-        renderUserPrefsView();
-        if (mobileSubtitle) mobileSubtitle.textContent = 'Preferences';
-      }
+      if (mobileSubtitle) mobileSubtitle.textContent = config.title;
+      if (expressionTab) window.setExpressionsTab(expressionTab);
+      else if (config.enter) config.enter({ route, period, initial });
+      else config.render();
 
       const lastKey = lastViewStorageKey();
       if (lastKey && view !== 'userprefs') {

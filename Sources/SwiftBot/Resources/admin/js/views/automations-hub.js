@@ -444,13 +444,18 @@ function moderationRulesMatching(rules) {
 }
 
 function renderModerationOverview(data) {
-  clearTimeout(moderationRefreshTimer);
-  moderationRefreshTimer = setTimeout(async () => {
-    if (currentView !== 'moderation') return;
-    if (document.hidden) { renderModerationOverview(data); return; }
-    try { await loadAutomations('moderation'); if (currentView === 'moderation') renderAutomationsView('moderation'); }
-    catch { if (currentView === 'moderation') renderModerationOverview(data); }
-  }, 15000);
+  if (SwiftBotLifecycle.getActiveView() === 'moderation') {
+    SwiftBotLifecycle.cancelViewTimer('moderation', moderationRefreshTimer);
+    moderationRefreshTimer = SwiftBotLifecycle.setViewTimeout('moderation', async () => {
+      if (document.hidden) { renderModerationOverview(data); return; }
+      try {
+        await loadAutomations('moderation');
+        if (currentView === 'moderation') renderAutomationsView('moderation');
+      } catch (error) {
+        if (!error.stale && currentView === 'moderation') renderModerationOverview(data);
+      }
+    }, 15000);
+  }
   const rules = data.rules || [];
   const enabled = rules.filter(rule => rule.enabled);
   const recent = data.recentModeration || [];

@@ -201,10 +201,3 @@
       }
       refreshIcons();
     }
-
-
-if (typeof SwiftBotLifecycle !== "undefined") {
-  SwiftBotLifecycle.registerView("activity", {
-    deactivate() { SwiftBotLifecycle.clearViewTimers('activity'); }
-  });
-}

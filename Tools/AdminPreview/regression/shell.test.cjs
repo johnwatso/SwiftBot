@@ -48,4 +48,35 @@ for (const engine of [undefined, webkit]) {
     await p.keyboard.press('Escape');
     assert.equal(p.writes.length, 0);
   });
+
+  test('SwiftMesh and Moderation polling belongs to the current route ' + name, async t => {
+    const { open } = await fixture(t, { engine });
+    const p = await open();
+    const count = view => p.evaluate(key => SwiftBotLifecycle.activeTimerCount(key), view);
+    await p.goto('/#swiftmesh');
+    await p.locator('#swiftmeshView .ub-group-head').first().waitFor();
+    assert.equal(await count('swiftmesh'), 2);
+    await p.goto('/#moderation');
+    await p.locator('#moderationTop > *').first().waitFor();
+    assert.equal(await count('swiftmesh'), 0);
+    assert.equal(await count('moderation'), 1);
+    await p.click('#moderationRefresh');
+    await p.waitForSelector('#moderationRefresh:enabled');
+    assert.equal(await count('moderation'), 1);
+    await p.click('#hub-all');
+    await p.waitForSelector('#autoAllSearch');
+    assert.equal(await count('moderation'), 0);
+    await p.goBack();
+    await p.waitForSelector('#hub-moderation[aria-selected=true]');
+    assert.equal(await count('moderation'), 1);
+    await p.goto('/#swiftmesh');
+    await p.waitForSelector('#swiftmeshView:visible');
+    assert.equal(await count('moderation'), 0);
+    assert.equal(await count('swiftmesh'), 2);
+    assert.equal(p.writes.length, 0);
+    await p.click('#sidebarLogout');
+    await p.waitForSelector('#authScreen:visible');
+    assert.equal(await count('swiftmesh'), 0);
+    assert.equal(await p.evaluate(() => SwiftBotLifecycle.getActiveView()), null);
+  });
 }

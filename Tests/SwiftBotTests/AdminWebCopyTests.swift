@@ -33,7 +33,7 @@ final class AdminWebCopyTests: XCTestCase {
         for webView in webOnlyViews {
             XCTAssertTrue(html.contains(#"data-view="\#(webView)""#), "\(webView) is missing from WebUI navigation")
             XCTAssertTrue(html.contains(#"id="\#(webView)View""#), "\(webView) is missing a WebUI view section")
-            XCTAssertTrue(html.contains(#"view === '\#(webView)'"#), "\(webView) is missing a WebUI selection branch")
+            XCTAssertTrue(html.contains(#"      \#(webView): { title: "#), "\(webView) is missing a WebUI route")
         }
 
         // Native-only host pages (this Mac's Discord, Web Interface and Integrations
@@ -42,7 +42,7 @@ final class AdminWebCopyTests: XCTestCase {
             let webView = try XCTUnwrap(webViewsBySidebarItem[item], "Missing WebUI mapping for \(item.rawValue)")
             XCTAssertTrue(html.contains(#"data-view="\#(webView)""#), "\(item.rawValue) is missing from WebUI navigation")
             XCTAssertTrue(html.contains(#"id="\#(webView)View""#), "\(item.rawValue) is missing a WebUI view section")
-            XCTAssertTrue(html.contains(#"view === '\#(webView)'"#), "\(item.rawValue) is missing a WebUI selection branch")
+            XCTAssertTrue(html.contains(#"      \#(webView): { title: "#), "\(item.rawValue) is missing a WebUI route")
         }
     }
 
