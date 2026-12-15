@@ -315,6 +315,8 @@ Recordings retains the selected clip separately from its player. Background libr
 
 ## 11. Enforcement & Change Workflow
 
+**Maintenance mode.** The current design and behaviour are the baseline. Scope changes to a reported or reproduced defect, a measured regression, an accessibility gap or a requested feature. Keep cleanup local to that work. For a defect, capture the failing interaction and add a regression test. For performance work, compare the same workload before and after. Use the [latest verification report](WebUI-Audit/LIFECYCLE-2026-12-15.md) for the baseline and known limits.
+
 The [WebUI audit](WebUI-Audit/README.md) and its [remediation checklist](WebUI-Audit/REMEDIATION.md) are the history behind these rules. Each decision has exactly one reference:
 
 | Decision | Single reference |

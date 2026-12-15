@@ -1,5 +1,7 @@
 # WebUI audit remediation checklist
 
+**Maintenance mode since 15 December 2026.** Follow the [change workflow](../WEBUI_DESIGN.md#11-enforcement--change-workflow). When a finding recurs, update its original ID with the reproduction, affected files, test results and remaining limits. The coverage gaps below are reference points for future work.
+
 [Playback, session and startup verification](LIFECYCLE-2026-12-15.md) covers H3, H6, M2, M6, M7 and M11. It replaces the earlier notes about eager library loading, FFmpeg, editor sizing and the limits of the navigation test. The final local runs passed 18 Node tests, 154 browser and performance checks, and 1,049 Xcode tests. The report includes the streaming failure reproduction, native export test, heap measurements and 26 paired screenshots.
 
 [WebUI reliability and shared components](RELIABILITY-2026-12-15.md) records the preceding work on H6, M2, M4, M6 and M11, including failed filters, session expiry, Game Tracker rollback, editor reuse, repeat navigation and automated checks. It supersedes the older transport, dialog and controller notes. The final runs passed 16 Node tests, 145 browser and performance checks, and 1,048 Xcode tests. The report includes 32 before-and-after comparisons.

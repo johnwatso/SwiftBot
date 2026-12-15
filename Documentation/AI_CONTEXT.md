@@ -189,6 +189,8 @@ All UI in SwiftBot **must** follow:
 
 ### Admin WebUI (`Resources/admin/`)
 
+The WebUI is in [maintenance mode](WEBUI_DESIGN.md#11-enforcement--change-workflow). Tie refactoring to a concrete issue or requested feature and keep the existing regression checks in place.
+
 The rules above are for native SwiftUI. The WebUI is vanilla HTML, CSS and JavaScript with its own reference, `Documentation/WEBUI_DESIGN.md`; read it before any WebUI change. In short:
 
 - Preserve Aurora, the five sidebar groups plus the Preferences footer, and the Automations hub tabs. No frontend framework, build step, new stylesheet or catch-all override file.

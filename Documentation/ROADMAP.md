@@ -9,6 +9,10 @@
 
 ## Recent Engineering Log
 
+### 2026-12-15 — WebUI enters maintenance mode
+
+- Adopted the [verified playback, session and startup results](WebUI-Audit/LIFECYCLE-2026-12-15.md) from `6c612f5f` as the maintenance baseline. Use the [WebUI change workflow](WEBUI_DESIGN.md#11-enforcement--change-workflow) for fixes and requested features.
+
 ### 2026-12-15 — Streaming timeline, request cleanup and startup
 
 - `735e105d` keeps the source duration through a delayed probe and tests playback and native clip export. `7b347eef` clears JSON deadlines and adds repeated-session coverage. `e435dd56` shares the first media read on demand, reducing Overview startup from 14 API reads to 12.
