@@ -594,7 +594,7 @@ async function handleAPI(req, res, pathname, query) {
         return sendJSON(res, term ? previewSteamGames.filter(g => g.name.toLowerCase().replace(/[^a-z0-9]/g, '').includes(term)) : []);
       }
       case '/api/media/exports': return sendJSON(res, fixtures.mediaExports);
-      case '/api/media/export-status': return sendJSON(res, { installed: true, version: '7.1' });
+      case '/api/media/export-status': return sendJSON(res, { installed: true, version: 'Apple AVFoundation' });
       default:
         // Everything the announcer work does not exercise (patchy, sweep,
         // media, aibots, …) gets a benign empty payload.

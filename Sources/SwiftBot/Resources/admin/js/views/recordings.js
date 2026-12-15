@@ -23,6 +23,7 @@
       mediaViewMode = 'library';
       mediaSuggestionSearch = '';
       mediaGameDetails.clear();
+      mediaDurationCache.clear();
       mediaAccessToken = null;
       mediaAccessTokenExpiresAt = 0;
       mediaAccessTokenPromise = null;
@@ -86,30 +87,88 @@
       return video._requestedPosition ?? ((video._recordingOffset || 0) + (Number.isFinite(video.currentTime) ? video.currentTime : 0));
     }
 
+    function recordingPlaybackNote(video, text, retry) {
+      const main = video.closest('.media-watch-main');
+      (main || video.closest('.media-stage, #modalBody'))?.querySelector('.media-playback-note')?.remove();
+      if (!text || !video.isConnected) return;
+      const el = document.createElement('div');
+      el.className = 'media-playback-note';
+      el.setAttribute('role', 'status');
+      el.textContent = text;
+      if (retry) {
+        const button = document.createElement('button');
+        button.className = 'secondary-action';
+        button.type = 'button';
+        button.textContent = 'Try again';
+        button.addEventListener('click', retry, { once: true });
+        el.appendChild(button);
+      }
+      (main ? video.closest('.media-stage') : video).after(el);
+    }
+
+    function readRecordingDuration(video, item, response) {
+      const duration = Number(response.headers.get('X-SwiftBot-Duration'));
+      if (!Number.isFinite(duration) || duration <= 0) return;
+      video._recordingDuration = duration;
+      rememberRecordingDuration(item, duration);
+      video.dispatchEvent(new Event('recordingtimelinechange'));
+    }
+
+    // Keep the current player intact until AVFoundation publishes the new seek window.
+    async function prepareRecordingSeek(playlist, level, signal) {
+      const master = await SwiftBotAPI.request(playlist, { signal });
+      if (!master.ok) throw new Error('Stream unavailable');
+      const paths = (await master.text()).split(/\r?\n/).filter(line => line && !line.startsWith('#'));
+      if (!paths.length) throw new Error('Missing rendition');
+      const path = paths[Math.min(level >= 0 ? level : 0, paths.length - 1)];
+      const rendition = new URL(path, new URL(playlist, location.href));
+      if (rendition.origin !== location.origin || rendition.pathname !== '/api/media/hls-segment') throw new Error('Invalid stream');
+      for (;;) {
+        signal.throwIfAborted();
+        const ready = await SwiftBotAPI.request(rendition, { signal });
+        if (ready.ok) return master;
+        if (ready.status !== 503) throw new Error('Encoding failed');
+        await new Promise((resolve, reject) => {
+          const timer = setTimeout(done, 500);
+          function done() { signal.removeEventListener('abort', aborted); resolve(); }
+          function aborted() { clearTimeout(timer); reject(signal.reason); }
+          signal.addEventListener('abort', aborted, { once: true });
+          if (signal.aborted) aborted();
+        });
+      }
+    }
+
+    function seekBufferedRecording(video, position) {
+      const target = position - video._recordingOffset;
+      for (let i = 0; i < video.seekable.length; i++) {
+        if (target >= video.seekable.start(i) && target < video.seekable.end(i) - 0.05) {
+          video.currentTime = target;
+          return true;
+        }
+      }
+      return false;
+    }
+
     // AVFoundation encodes a new HLS timeline from the requested source offset.
     // Original playback remains an error fallback, rather than the seek path.
     async function attachRecordingPlayer(video, item) {
       if (!video || !item) return;
       destroyActiveMediaHls();
-      video._disposePlayback?.();
       const request = new AbortController();
       let hls = null, usingHls = false, fellBack = false, pendingOriginalPosition = null, pendingResume = false;
       let streamRequest = null, sequence = 0, seekTimer = null, desiredPosition = null, desiredResume = false, changingSource = false;
       const valid = () => video.isConnected && !request.signal.aborted;
       const id = mediaTokenFromURL(item.streamURL);
       video._recordingOffset = 0;
-      const note = (text, retry = false) => {
-        (video.closest('.media-watch-main') || video.closest('.media-stage, #modalBody'))?.querySelector('.media-playback-note')?.remove();
-        if (!text || !valid()) return;
-        const el = document.createElement('div');
-        el.className = 'media-playback-note'; el.setAttribute('role', 'status'); el.textContent = text;
-        if (retry) {
-          const button = document.createElement('button'); button.className = 'secondary-action';
-          button.type = 'button'; button.textContent = 'Try again';
-          button.addEventListener('click', typeof retry === 'function' ? retry : () => attachRecordingPlayer(video, item), { once: true }); el.appendChild(button);
-        }
-        if (video.closest('.media-watch-main')) video.closest('.media-stage').after(el);
-        else video.after(el);
+      const note = (text, retry) => recordingPlaybackNote(video, text, retry);
+      const cancelSeek = () => {
+        clearTimeout(seekTimer);
+        streamRequest?.abort();
+        sequence++;
+      };
+      const queuePosition = (position, resume) => {
+        desiredPosition = video._requestedPosition = position;
+        desiredResume = resume;
       };
       const playOriginal = (position, message) => {
         if (!valid()) return;
@@ -121,7 +180,7 @@
         pendingResume = desiredPosition !== null ? desiredResume : !video.paused;
         pendingOriginalPosition = position;
         video._requestedPosition = position;
-        desiredPosition = null; clearTimeout(seekTimer); streamRequest?.abort(); sequence++;
+        desiredPosition = null; cancelSeek();
         fellBack = true; usingHls = false; hls?.destroy(); hls = null;
         video._recordingOffset = 0;
         note(message); video.pause();
@@ -143,19 +202,13 @@
         if (pendingResume) video.play().catch(() => {});
       }, { signal: request.signal });
 
-      const readDuration = response => {
-        const duration = Number(response.headers.get('X-SwiftBot-Duration'));
-        if (Number.isFinite(duration) && duration > 0) {
-          video._recordingDuration = duration;
-          video.dispatchEvent(new Event('recordingtimelinechange'));
-        }
-      };
+      const isCurrent = serial => valid() && serial === sequence && !fellBack;
       const startHls = async (playlist, offset, position, resume, serial) => {
-        const current = () => valid() && serial === sequence && !fellBack;
-        let Hls = null;
-        if (!video.canPlayType('application/vnd.apple.mpegurl')) Hls = await loadMediaHlsLibrary();
+        const current = () => isCurrent(serial);
+        const native = !!video.canPlayType('application/vnd.apple.mpegurl');
+        const Hls = native ? null : await loadMediaHlsLibrary();
         if (!current()) return;
-        if (!video.canPlayType('application/vnd.apple.mpegurl') && !Hls?.isSupported()) { fallback(); return; }
+        if (!native && !Hls?.isSupported()) { fallback(); return; }
         const level = hls?.currentLevel >= 0 ? hls.currentLevel : 0;
         hls?.destroy(); hls = null;
         changingSource = true; video.pause(); video._recordingOffset = offset;
@@ -170,7 +223,7 @@
         }, { once: true, signal: streamRequest?.signal || request.signal });
         video.addEventListener('loadeddata', () => { if (current()) note(''); },
           { once: true, signal: streamRequest?.signal || request.signal });
-        if (video.canPlayType('application/vnd.apple.mpegurl')) { video.src = playlist; video.load(); }
+        if (native) { video.src = playlist; video.load(); }
         else {
           hls = new Hls({ startPosition: relative, startLevel: level, enableWorker: false,
             maxBufferLength: 20, maxMaxBufferLength: 30, backBufferLength: 30,
@@ -183,39 +236,19 @@
         streamRequest?.abort(); streamRequest = new AbortController();
         const serial = ++sequence;
         const offset = Math.max(0, Math.floor(position / 2) * 2);
-        desiredPosition = position; desiredResume = resume; video._requestedPosition = position;
+        queuePosition(position, resume);
         note('Preparing playback from this point on the recording’s Mac…');
-        const current = () => valid() && serial === sequence && !fellBack;
         try {
           await ensureMediaAccessToken();
+          if (!isCurrent(serial)) return;
           const signal = AbortSignal.any([request.signal, streamRequest.signal, AbortSignal.timeout(45000)]);
           const playlist = `/api/media/hls-segment?id=${encodeURIComponent(id)}&seg=seek-${offset}-master.m3u8${mediaAccessQuery()}`;
-          const master = await SwiftBotAPI.request(playlist, { signal });
-          if (!master.ok) throw new Error('Stream unavailable');
-          if (!current()) return;
-          readDuration(master);
-          const lines = (await master.text()).split('\n');
-          const renditionURLs = lines.filter(line => line && !line.startsWith('#'));
-          const level = hls?.currentLevel >= 0 ? hls.currentLevel : 0;
-          const rendition = new URL(renditionURLs[Math.min(level, renditionURLs.length - 1)], new URL(playlist, location.href));
-          if (rendition.origin !== location.origin || rendition.pathname !== '/api/media/hls-segment') throw new Error('Invalid stream');
-          // Wait for a playable first chunk while the old stream stays intact.
-          // A busy Mac returns 503; that is a retry, not an original-file switch.
-          while (current()) {
-            const ready = await SwiftBotAPI.request(rendition, { signal });
-            if (ready.ok) break;
-            if (ready.status !== 503) throw new Error('Encoding failed');
-            await new Promise((resolve, reject) => {
-              const timer = setTimeout(done, 500);
-              function done() { signal.removeEventListener('abort', aborted); resolve(); }
-              function aborted() { clearTimeout(timer); reject(signal.reason); }
-              signal.addEventListener('abort', aborted, { once: true });
-              if (signal.aborted) aborted();
-            });
-          }
-          if (current()) await startHls(playlist, offset, position, desiredResume, serial);
+          const master = await prepareRecordingSeek(playlist, hls?.currentLevel, signal);
+          if (!isCurrent(serial)) return;
+          readRecordingDuration(video, item, master);
+          await startHls(playlist, offset, position, desiredResume, serial);
         } catch {
-          if (!current()) return;
+          if (!isCurrent(serial)) return;
           desiredPosition = null; video._requestedPosition = null;
           video.dispatchEvent(new Event('recordingtimelinechange'));
           note('The Mac couldn’t prepare playback from this point. ', () => restartStream(position, resume));
@@ -224,21 +257,16 @@
       video._seekRecording = position => {
         if (!valid()) return;
         if (usingHls) {
-          const relative = position - (video._recordingOffset || 0);
-          if (desiredPosition === null) {
-            for (let i = 0; i < video.seekable.length; i++) {
-              if (relative >= video.seekable.start(i) && relative < video.seekable.end(i) - 0.05) { video.currentTime = relative; return; }
-            }
-          }
+          if (desiredPosition === null && seekBufferedRecording(video, position)) return;
           const resume = desiredPosition !== null ? desiredResume : !video.paused;
-          desiredPosition = position; desiredResume = resume; video._requestedPosition = position;
-          streamRequest?.abort(); sequence++; clearTimeout(seekTimer);
+          queuePosition(position, resume);
+          cancelSeek();
           // Coalesce drag events into one seek instead of starting many encoders.
           seekTimer = setTimeout(() => restartStream(position, desiredResume), 180);
         } else if (fellBack) playOriginal(position, '');
         else if (video.readyState >= 1) video.currentTime = position;
         else {
-          desiredPosition = position; desiredResume = !video.paused; video._requestedPosition = position;
+          queuePosition(position, !video.paused);
         }
       };
       video._setPlaybackIntent = resume => {
@@ -255,15 +283,16 @@
         if (usingHls && valid() && desiredPosition === null && video._recordingDuration > position + 0.25) restartStream(position, true);
       }, { signal: request.signal });
       const playback = { destroy: () => {
-        request.abort(); streamRequest?.abort(); clearTimeout(seekTimer); sequence++;
-        hls?.destroy(); hls = null; video._seekRecording = null; video._setPlaybackIntent = null; video._playbackIntent = null; video._requestedPosition = null; video._recordingOffset = 0;
+        request.abort(); cancelSeek();
+        hls?.destroy(); hls = null; video._disposePlayback = null;
+        video._seekRecording = null; video._setPlaybackIntent = null; video._playbackIntent = null; video._requestedPosition = null; video._recordingOffset = 0;
         if (activeMediaHls === playback) activeMediaHls = null;
       } };
       activeMediaHls = playback; video._disposePlayback = playback.destroy;
       video.addEventListener('error', () => {
         if (!valid()) return;
         if (usingHls && !fellBack) fallback();
-        else note('This recording couldn’t play. Check that its Mac and recordings folder are available. ', true);
+        else note('This recording couldn’t play. Check that its Mac and recordings folder are available. ', () => attachRecordingPlayer(video, item));
       }, { signal: request.signal });
       await ensureMediaAccessToken();
       if (!valid()) return;
@@ -278,15 +307,15 @@
         usingHls = true;
         if (desiredPosition !== null) { await restartStream(desiredPosition, desiredResume); return; }
         note('Preparing the stream on the recording’s Mac…');
+        const serial = sequence;
         try {
-          const serial = sequence;
           const playlist = `/api/media/hls?id=${encodeURIComponent(id)}${mediaAccessQuery()}`;
           const response = await SwiftBotAPI.request(playlist, { signal: AbortSignal.any([request.signal, AbortSignal.timeout(15000)]) });
-          if (!valid() || serial !== sequence || fellBack) return;
+          if (!isCurrent(serial)) return;
           if (!response.ok) throw new Error('Stream unavailable');
-          readDuration(response);
+          readRecordingDuration(video, item, response);
           await startHls(playlist, 0, 0, false, serial);
-        } catch { if (valid() && desiredPosition === null) fallback(); }
+        } catch { if (isCurrent(serial)) fallback(); }
       } else {
         if (desiredPosition !== null) { playOriginal(desiredPosition, ''); return; }
         video.src = `${item.streamURL}&quality=${encodeURIComponent(quality || 'original')}${mediaAccessQuery()}`; video.load();
@@ -470,6 +499,7 @@
     // until it's garbage-collected, fighting the clip you actually opened.
     function releaseVideos(container) {
       container?._disposeSuggestions?.();
+      if (container) container._disposeSuggestions = container._disposeSuggestionDurations = null;
       container?._disposeComments?.();
       if (container) container._disposeComments = null;
       container?.querySelectorAll('video').forEach(video => {
@@ -1168,6 +1198,12 @@
 
     function recordingDurationKey(item) { return `${item.id}|${item.modifiedAt}|${item.sizeBytes}`; }
 
+    function rememberRecordingDuration(item, duration) {
+      const key = recordingDurationKey(item);
+      if (!mediaDurationCache.has(key) && mediaDurationCache.size >= 200) mediaDurationCache.delete(mediaDurationCache.keys().next().value);
+      mediaDurationCache.set(key, duration);
+    }
+
     function recordingDurationLabel(seconds) {
       if (!Number.isFinite(seconds) || seconds <= 0) return '';
       const total = Math.floor(seconds), hours = Math.floor(total / 3600), minutes = Math.floor(total / 60) % 60;
@@ -1294,10 +1330,10 @@
       else {
         probe = document.createElement('video'); probe.preload = 'metadata'; probe.muted = true;
         listen(probe, 'loadedmetadata', () => {
-          if (Number.isFinite(probe?.duration) && probe.duration > 0) {
+          // The owner's full timeline takes precedence over a late local probe.
+          if (!video._recordingDuration && Number.isFinite(probe?.duration) && probe.duration > 0) {
             video._recordingDuration = probe.duration;
-            if (mediaDurationCache.size >= 200) mediaDurationCache.delete(mediaDurationCache.keys().next().value);
-            mediaDurationCache.set(recordingDurationKey(item), probe.duration);
+            rememberRecordingDuration(item, probe.duration);
             video.dispatchEvent(new Event('recordingtimelinechange'));
           }
           releaseProbe();
@@ -1306,7 +1342,7 @@
         probeTimer = setTimeout(releaseProbe, 15000);
         ensureMediaAccessToken().then(() => { if (!events.signal.aborted && probe) probe.src = mediaMP4URL(item); });
       }
-      video._disposeControls = () => { events.abort(); releaseProbe(); video.controls = true; controls.classList.add('hidden'); };
+      video._disposeControls = () => { video._disposeControls = null; events.abort(); releaseProbe(); video.controls = true; controls.classList.add('hidden'); };
       update();
       controls.classList.remove('hidden');
       video.controls = false;
@@ -1425,8 +1461,7 @@
             probe.load();
             running--;
             if (!disposed && row.isConnected && Number.isFinite(duration) && duration > 0) {
-              if (mediaDurationCache.size >= 200) mediaDurationCache.delete(mediaDurationCache.keys().next().value);
-              mediaDurationCache.set(recordingDurationKey(item), duration);
+              rememberRecordingDuration(item, duration);
               const badge = row.querySelector('[data-media-duration]');
               badge.textContent = recordingDurationLabel(duration);
               badge.classList.remove('hidden');

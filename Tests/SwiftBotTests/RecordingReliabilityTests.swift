@@ -268,6 +268,38 @@ final class RecordingReliabilityTests: XCTestCase {
         }
     }
 
+    func testNativeClipExportFinishesWithPlayableRequestedRange() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = root.appendingPathComponent("source.mov")
+        try await Self.writeStreamingFixture(to: source)
+        let item = MediaLibraryItem(
+            id: "fixture", sourceID: UUID(), sourceName: "Local", fileName: "source.mov",
+            relativePath: "source.mov", absolutePath: source.path, fileExtension: "mov",
+            sizeBytes: Int64(try source.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0), modifiedAt: Date(), ownerNodeName: "Local"
+        )
+        let coordinator = MediaExportCoordinator()
+        let status = await coordinator.exportStatus()
+        XCTAssertTrue(status.installed)
+        let finished = expectation(description: "Clip export completed")
+        await coordinator.setOnJobFinished { _ in finished.fulfill() }
+        let queued = await coordinator.startClip(
+            item: item, request: .init(token: "fixture", startSeconds: 2, endSeconds: 6, name: "trimmed"),
+            exportRoot: root, nodeName: "Local"
+        )
+        await fulfillment(of: [finished], timeout: 30)
+        let jobs = await coordinator.listJobs()
+        let job = try XCTUnwrap(jobs.first { $0.id == queued.id })
+        XCTAssertEqual(job.status, .finished, job.message ?? "")
+        let output = URL(fileURLWithPath: try XCTUnwrap(job.outputPath))
+        let asset = AVURLAsset(url: output)
+        let duration = try await asset.load(.duration)
+        let playable = try await asset.load(.isPlayable)
+        XCTAssertTrue(playable)
+        XCTAssertEqual(duration.seconds, 4, accuracy: 0.2)
+    }
+
     func testHardwareStreamPublishesPlayableAudioVideoChunksAndReusesCache() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
