@@ -1,6 +1,8 @@
 # WebUI audit remediation checklist
 
-[WebUI reliability and shared components](RELIABILITY-2026-12-15.md) records the latest work on H6, M2, M4, M6 and M11, including failed filters, session expiry, Game Tracker rollback, editor reuse, repeat navigation and automated checks. It supersedes the older transport, dialog and controller notes. The final runs passed 16 Node tests, 145 browser and performance checks, and 1,048 Xcode tests. The report includes 32 before-and-after comparisons.
+[Playback, session and startup verification](LIFECYCLE-2026-12-15.md) covers H3, H6, M2, M6, M7 and M11. It replaces the earlier notes about eager library loading, FFmpeg, editor sizing and the limits of the navigation test. The final local runs passed 18 Node tests, 154 browser and performance checks, and 1,049 Xcode tests. The report includes the streaming failure reproduction, native export test, heap measurements and 26 paired screenshots.
+
+[WebUI reliability and shared components](RELIABILITY-2026-12-15.md) records the preceding work on H6, M2, M4, M6 and M11, including failed filters, session expiry, Game Tracker rollback, editor reuse, repeat navigation and automated checks. It supersedes the older transport, dialog and controller notes. The final runs passed 16 Node tests, 145 browser and performance checks, and 1,048 Xcode tests. The report includes 32 before-and-after comparisons.
 
 [Overview, authentication and member follow-up](SURFACES-2026-12-15.md) covers H4, H6, M2, M4 and M7, with the controller changes, browser evidence and limits. It supersedes the earlier notes on inline ownership and sign-in behaviour. The report includes 36 before-and-after comparisons. The final runs passed 126 browser, 14 Node and 1,045 Xcode tests. The [native follow-up](SURFACES-2026-12-15.md#native-follow-up) covers the voice startup and Rewind backup fixes, with 90 voice and 300 backup test executions.
 
@@ -192,14 +194,15 @@ The Sweep digest's collapsed line breaks, listed as an open question earlier, ar
 
 ### Remaining debt
 
-The [reliability report](RELIABILITY-2026-12-15.md) replaces the earlier estimates. Feature controllers now live under `js/views/`. The shell routes views, `SwiftBotAPI` dispatches requests, and `auth.js` registers the session callback. The old Dashboard routes and stale panel selectors were removed in earlier batches. Live Overview still needs recent commands and voice activity.
+The [playback and session report](LIFECYCLE-2026-12-15.md) documents the current limits. The [previous report](RELIABILITY-2026-12-15.md) records the transport and editor migrations.
 
 | Area | Verified on 15 December | Remaining limits |
 |---|---|---|
-| H6 and M2 · Recordings | Filter failures preserve rows and have a local Retry. Comments share the API and retain retry identity. | Bootstrap still needs the initial media library for palette counts. Verify real HLS streams and FFmpeg separately from local playback tests. |
-| M4, M6 and M11 · Dialogs | The gallery and production share editor rows. The six feature editors share sections and toggles. Reflow tested at 640 and 641px. | Some child sizing remains in `base.css`. Keep historical overrides frozen. Check peer dialogs before changing any remaining cascade dependency. |
-| Shell and navigation | Commands keeps the same switch across searches and return visits. The measured median node and listener deltas are zero. | One navigation path does not establish long-session heap stability. The player attachment function still owns playback and fallback behaviour. Exercise those paths before splitting it. |
-| Session and action recovery | Only the originating session can expire. Game Tracker restores refused actions and switches, and only the latest bottom notice appears. | Tests inject server responses locally. Live identity, posting and provider behaviour are outside this fixture. |
+| H6 and M2 · Recordings | A late probe preserves the full HLS timeline. Seeking waits for busy encoders, supports explicit Retry and releases the player on exit. A local AVFoundation clip export produced the requested playable range. | Browser tests use the bundled Hls.js player and synthetic media. Native Safari playback, live remote Macs and multi-view export remain separate checks. |
+| H3 · Palette | Cold Overview starts 12 API reads. The palette and Recordings share a single on-demand first page. A delayed count preserves keyboard selection and focus. | A cold palette uses the existing static hint while the first page loads. |
+| M6, M7 and M11 · Shared styles | Flexible fields, switch contents, scope, save feedback and connection notices moved to `design-system.css`. The gallery and peer dialogs passed browser comparisons. | `refinements.css` still carries active sidebar, hub and responsive rules. Review these with their owning pages before further removal. |
+| Session and navigation | Long runs covered repeated navigation, editor dismissal, playback, logout and login. JSON read deadlines are cleared on settlement. | Heap measurements include engine compilation and browser instrumentation. The checks cover specific routes and resources, without a universal heap limit. |
+| Visual checks | The comparison suite includes 39 states per appearance and width. | GitHub creates the visual review artifact on pull requests. Pushes run contracts, drift and browser checks. |
 
 ## Enforcement (audit §Enforcement 1–6)
 

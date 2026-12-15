@@ -9,6 +9,11 @@
 
 ## Recent Engineering Log
 
+### 2026-12-15 — Streaming timeline, request cleanup and startup
+
+- `735e105d` keeps the source duration through a delayed probe and tests playback and native clip export. `7b347eef` clears JSON deadlines and adds repeated-session coverage. `e435dd56` shares the first media read on demand, reducing Overview startup from 14 API reads to 12.
+- `ffc8ce7a` consolidates shared status and dialog styling. `a129a70d` adds six permanent visual scenarios. See [measurements, tests and screenshots](WebUI-Audit/LIFECYCLE-2026-12-15.md).
+
 ### 2026-12-15 — WebUI requests, shared editors and navigation
 
 - `da4da0a8` centralises API requests and session expiry. `01889caa` makes failed Recordings filters recoverable and defers export availability checks to Recordings. `47259cf0` keeps the Commands switch mounted across navigation and measures retained browser resources.
