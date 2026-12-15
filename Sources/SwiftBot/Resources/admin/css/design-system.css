@@ -1002,7 +1002,7 @@ select:not([multiple], [size]) {
   place-items: center;
   border-radius: var(--feature-radius);
   color: var(--brand);
-  background: color-mix(in srgb, var(--brand) 16%, transparent);
+  background: var(--icon-fill, color-mix(in srgb, var(--brand) 16%, transparent));
 }
 .ub-item-icon svg {
   width: var(--feature-glyph);

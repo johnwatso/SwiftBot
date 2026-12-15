@@ -2110,12 +2110,12 @@
         .filter(g => g && g !== 'Unlabeled' && g !== item.gameName);
       let selection = null;
       let searchTimer = null;
-      let searchSeq = 0;
+      let searchRequest;
 
       const row = (game, sub) => `
         <div class="ub-item">
           <button class="ub-item-main" type="button" aria-pressed="false" data-fix-name="${escapeHTML(game.name)}" data-fix-app="${escapeHTML(game.steamAppID || '')}">
-            <span class="ub-item-icon" style="background:${gameColor(game.name)};">${escapeHTML(gameInitials(game.name))}</span>
+            <span class="ub-item-icon" style="--icon-fill:${gameColor(game.name)};">${escapeHTML(gameInitials(game.name))}</span>
             <span class="ub-item-text">
               <span class="ub-item-title">${escapeHTML(game.name)}</span>
               ${sub ? `<span class="ub-item-sub">${escapeHTML(sub)}</span>` : ''}
@@ -2128,7 +2128,7 @@
           ? `Move every clip filed under <strong>${escapeHTML(item.gameName)}</strong> to the right game. New clips detected the same way follow.`
           : `Filed under <strong>${escapeHTML(item.gameName || 'Unknown game')}</strong>${item.gameMatch ? ` · the filename says <strong>${escapeHTML(detected)}</strong>` : ''}.`} Search for the right game, or type its name.</p>
         <input id="fixMatchSearch" class="field-input" type="search" placeholder="Search games" autocomplete="off" spellcheck="false" aria-label="Search games">
-        <div id="fixMatchResults" class="ub-list fix-match-results" role="listbox" aria-label="Games"></div>
+        <div id="fixMatchResults" class="ub-list fix-match-results" role="group" aria-label="Games"></div>
         ${canApplyToAll ? `
           <label class="fix-match-scope">
             <input id="fixMatchAll" type="checkbox" ${item.gameMatch === 'detected' ? 'checked' : ''}>
@@ -2174,26 +2174,28 @@
         bindRows();
       };
 
-      input.addEventListener('input', () => {
+      const cancelSearch = () => {
         clearTimeout(searchTimer);
+        searchRequest?.abort();
+      };
+      modalDismissHandler = cancelSearch;
+      input.addEventListener('input', () => {
+        cancelSearch();
         const term = input.value.trim();
         render([], term.length >= 2);
         if (term.length < 2) return;
-        const seq = ++searchSeq;
+        const request = new AbortController();
+        searchRequest = request;
         searchTimer = setTimeout(async () => {
-          let games = [];
-          try {
-            const response = await fetch(`/api/media/game-search?q=${encodeURIComponent(term)}`);
-            if (response.ok) {
-              const data = await response.json();
-              if (Array.isArray(data)) games = data;
-            }
-          } catch {}
-          if (seq === searchSeq) render(games, false);
+          const games = await SwiftBotAPI.getJSON(`/api/media/game-search?q=${encodeURIComponent(term)}`, {
+            signal: request.signal
+          }).catch(() => []);
+          if (!request.signal.aborted && input.isConnected) render(Array.isArray(games) ? games : [], false);
         }, 300);
       });
 
       const submit = async (gameName, steamAppID) => {
+        cancelSearch();
         save.disabled = true;
         try {
           await postJSON('/api/media/game-match', wholeGame ? {
@@ -5020,6 +5022,14 @@
       return true;
     }
 
+    SwiftBotLifecycle.registerView('recordings', {
+      deactivate() {
+        const panels = document.getElementById('mediaPanels');
+        flushActiveMediaPlayback(panels.querySelector('#mediaPlayer'));
+        releaseVideos(panels);
+      }
+    });
+
     // Fully stops videos before their elements are replaced. A <video> that's
     // just removed from the page keeps downloading (and can keep playing)
     // until it's garbage-collected, fighting the clip you actually opened.
@@ -5028,6 +5038,8 @@
       container?.querySelectorAll('video').forEach(video => {
         video._disposePlayback?.();
         video._disposeControls?.();
+        // A released player no longer owns its clip. Re-entry must attach a fresh source.
+        delete video.dataset.itemID;
         if (video._hoverTimer) { clearTimeout(video._hoverTimer); video._hoverTimer = null; }
         try { video.pause(); } catch {}
         video.removeAttribute('src');
@@ -8076,8 +8088,6 @@
       const changingPage = currentRoute() !== route;
       if (route === 'automations/all') view = 'automations';
       if (changingPage) dismissRouteDialogs();
-      // Leaving Recordings stops its player and any hover previews.
-      if (currentView === 'recordings' && view !== 'recordings') releaseVideos(document.getElementById('mediaPanels'));
       currentView = view;
       if (typeof SwiftBotLifecycle !== 'undefined') SwiftBotLifecycle.transitionTo(view);
       syncViewLocation(route, history);
