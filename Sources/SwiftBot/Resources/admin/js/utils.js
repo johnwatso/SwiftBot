@@ -93,16 +93,39 @@ function allowedSendTargetsForTrigger(triggerKind) {
   ];
 }
 
+// Both notices use the bottom of the viewport. Only the latest may occupy it.
 let saveStatusTimer = null;
+let messageTimer = null;
+function hideSaveStatus() {
+  const pill = document.getElementById('saveStatusPill');
+  if (!pill) return;
+  clearTimeout(saveStatusTimer);
+  pill.classList.remove('is-visible');
+  pill.textContent = '';
+}
+
+function setMessage(text, kind) {
+  const node = document.getElementById('message');
+  if (!node) return;
+  clearTimeout(messageTimer);
+  if (text) hideSaveStatus();
+  node.textContent = text || '';
+  node.className = 'message' + (kind ? ` ${kind}` : '');
+  node.setAttribute('role', kind === 'error' ? 'alert' : 'status');
+  node.onclick = () => setMessage('', '');
+  if (text) messageTimer = setTimeout(() => { node.textContent = ''; }, kind === 'error' ? 10000 : 5000);
+}
+
 function showSaveStatus(state, text) {
   const pill = document.getElementById('saveStatusPill');
   if (!pill) return;
+  setMessage('', '');
   clearTimeout(saveStatusTimer);
   pill.dataset.state = state;
   pill.textContent = text;
   pill.classList.add('is-visible');
   if (state !== 'saving') {
-    saveStatusTimer = setTimeout(() => { pill.classList.remove('is-visible'); }, state === 'error' ? 3200 : 1800);
+    saveStatusTimer = setTimeout(hideSaveStatus, state === 'error' ? 3200 : 1800);
   }
 }
 

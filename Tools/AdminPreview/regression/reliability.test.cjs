@@ -43,10 +43,7 @@ for (const engine of [undefined, webkit]) {
     assert.equal(refreshes, 1);
     assert.equal(p.writes.length, 0);
   });
-}
 
-for (const engine of [undefined, webkit]) {
-  const name = engine ? 'WebKit' : 'Chromium';
   test('Commands keeps one switch and a pending save through search and navigation ' + name, async t => {
     const { open } = await fixture(t, { engine });
     const p = await open();
@@ -75,10 +72,7 @@ for (const engine of [undefined, webkit]) {
     assert.equal(await toggle.isChecked(), initial);
     assert.equal(writes, 1);
   });
-}
 
-for (const engine of [undefined, webkit]) {
-  const name = engine ? 'WebKit' : 'Chromium';
   test('Dialog rows follow the same breakpoint in the gallery and production editors ' + name, async t => {
     const { open } = await fixture(t, { engine });
     for (const [url, trigger] of [['/components', '#openEditor'], ['/#announcer', '[data-config-edit]'], ['/#wikibridge', '[data-wiki-edit]']]) {
@@ -103,10 +97,7 @@ for (const engine of [undefined, webkit]) {
       await p.close();
     }
   });
-}
 
-for (const engine of [undefined, webkit]) {
-  const name = engine ? 'WebKit' : 'Chromium';
   test('Lookup and Announcer rebuild dependent fields once and retain drafts ' + name, async t => {
     const { open } = await fixture(t, { engine });
     const p = await open(390);
@@ -134,7 +125,7 @@ for (const engine of [undefined, webkit]) {
 
   test('Game Tracker refuses each action once and restores its controls ' + name, async t => {
     const { open } = await fixture(t, { engine });
-    const p = await open();
+    const p = await open(390);
     await p.route('**/api/gametracker', async r => {
       const data = await (await r.fetch()).json();
       await r.fulfill({ json: { ...data, isPollingRuntime: true, clubRecap: { destinationChannelID: 'fixture' } } });
@@ -157,8 +148,14 @@ for (const engine of [undefined, webkit]) {
         return !el.disabled && el.checked === before;
       }, [selector, before]);
     }
-    assert.equal(p.writes.length, 6);
-    assert.deepEqual(p.writes.slice(1).map(r => r.postDataJSON().action),
+    assert.equal(await p.textContent('#message'), '');
+    assert.ok(await p.isVisible('#saveStatusPill.is-visible'));
+    await p.click('#gametrackerCheckNow');
+    await p.waitForSelector('#gametrackerCheckNow:enabled');
+    await p.waitForSelector('#message.error');
+    assert.equal(await p.locator('#saveStatusPill.is-visible').count(), 0);
+    assert.equal(p.writes.length, 7);
+    assert.deepEqual(p.writes.slice(1, 6).map(r => r.postDataJSON().action),
       ['postClubRecap', 'setPlayerEnabled', 'updateSettings', 'updateSettings', 'updateSettings']);
   });
 }

@@ -880,20 +880,6 @@
     });
 
     // Shared dialogs (showModal, hideModal, confirmDialog) are provided by /js/components/dialogs.js.
-    // A toast at the bottom of the window. Errors stay longer than other
-    // messages; clicking dismisses it.
-    let messageTimer = null;
-    function setMessage(text, kind) {
-      const node = document.getElementById('message');
-      if (!node) return;
-      clearTimeout(messageTimer);
-      node.textContent = text || '';
-      node.className = 'message' + (kind ? ` ${kind}` : '');
-      node.setAttribute('role', kind === 'error' ? 'alert' : 'status');
-      node.onclick = () => setMessage('', '');
-      if (text) messageTimer = setTimeout(() => { node.textContent = ''; }, kind === 'error' ? 10000 : 5000);
-    }
-
     // The one "time ago" format used across the WebUI. Empty for missing or
     // invalid values so callers can supply their own "Never".
     function relativeTime(value) {
