@@ -49,10 +49,10 @@ final class AdminWebCopyTests: XCTestCase {
     /// Apple Intelligence is a group in Settings: reply switches,
     /// personality (with Try it), member activity answers, and memory.
     func testAppleIntelligenceSettingsCoverTheNativeControls() throws {
-        let adminHTML = try XCTUnwrap(
-            Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: "admin")
+        let settings = try XCTUnwrap(
+            Bundle.main.url(forResource: "settings", withExtension: "js", subdirectory: "admin/js/views")
         )
-        let html = try String(contentsOf: adminHTML, encoding: .utf8)
+        let html = try String(contentsOf: settings, encoding: .utf8)
 
         XCTAssertTrue(html.contains("/api/aibots"), "Settings must read the Apple Intelligence snapshot endpoint")
         XCTAssertTrue(html.contains("/api/aibots/memory/clear"), "Conversation memory must be clearable from the web")
@@ -299,6 +299,8 @@ final class AdminWebCopyTests: XCTestCase {
             ("wikibridge", "admin/js/views", "/js/views/wikibridge.js"),
             ("recordings", "admin/js/views", "/js/views/recordings.js"),
             ("gametracker", "admin/js/views", "/js/views/gametracker.js"),
+            ("commands", "admin/js/views", "/js/views/commands.js"),
+            ("settings", "admin/js/views", "/js/views/settings.js"),
             ("welcome", "admin/js/views", "/js/views/welcome.js")
         ]
         for (name, subdir, ref) in expectedJS {
@@ -322,7 +324,8 @@ final class AdminWebCopyTests: XCTestCase {
         let standbyHTML = try String(contentsOf: XCTUnwrap(Bundle.main.url(forResource: "standby", withExtension: "html", subdirectory: "admin")), encoding: .utf8)
 
         // Prevent #modalBody listener leak from Music Link Watcher.
-        XCTAssertFalse(html.contains("getElementById('musicWatchChannels').parentElement.addEventListener"),
+        let commandsJS = try String(contentsOf: XCTUnwrap(Bundle.main.url(forResource: "commands", withExtension: "js", subdirectory: "admin/js/views")), encoding: .utf8)
+        XCTAssertFalse((html + commandsJS).contains("getElementById('musicWatchChannels').parentElement.addEventListener"),
                        "Music Link Watcher must not attach persistent listeners to shared #modalBody")
 
         // Defensive recording playback URL & passkey JSON error handling.

@@ -106,6 +106,29 @@ function showSaveStatus(state, text) {
   }
 }
 
+// Only a refused write rolls back a switch. Read owners retry without replaying the change.
+async function saveSwitch(input, write, refresh) {
+  const checked = input.checked;
+  input.disabled = true;
+  showSaveStatus('saving', 'Saving…');
+  try {
+    await write();
+  } catch (error) {
+    input.disabled = false;
+    input.checked = !checked;
+    showSaveStatus('error', requestErrorText(error, 'Could not save setting'));
+    return;
+  }
+  showSaveStatus('saved', 'Saved');
+  try {
+    await refresh();
+  } catch (error) {
+    if (!error.stale) showSaveStatus('error', 'Saved. Could not refresh the view.');
+  } finally {
+    input.disabled = false;
+  }
+}
+
 function isUserEditingModalOrInput(containerId) {
   if (document.getElementById('modalOverlay')?.classList.contains('active')) return true;
   const active = document.activeElement;

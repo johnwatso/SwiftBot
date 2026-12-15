@@ -79,4 +79,54 @@ for (const engine of [undefined, webkit]) {
     assert.equal(await count('swiftmesh'), 0);
     assert.equal(await p.evaluate(() => SwiftBotLifecycle.getActiveView()), null);
   });
+
+  test('Settings access and personality keep a refused draft retryable ' + name, async t => {
+    const { open } = await fixture(t, { engine });
+    const p = await open();
+    await p.goto('/#settings');
+    await p.waitForSelector('#setEditAccess');
+    await p.waitForLoadState('networkidle');
+    await p.click('#setEditAccess');
+    await p.route('**/api/access/update', route => route.fulfill({ status: 503, json: { error: 'update_failed' } }), { times: 1 });
+    await p.click('#accessSave');
+    await p.waitForSelector('#editorError:has-text("SwiftMesh primary")');
+    await p.waitForSelector('#accessSave:enabled');
+    await p.route('**/api/access', route => route.fulfill({ status: 503, json: { error: 'Offline' } }), { times: 1 });
+    await p.click('#accessSave');
+    await p.click('#settingsPanelsReadNotice button');
+    await p.waitForSelector('#settingsPanelsReadNotice', { state: 'detached' });
+    assert.equal(p.writes.length, 1);
+    assert.equal(p.writes[0].postDataJSON().restrictToListedUsers, false);
+    await p.click('#setAIPersonality');
+    await p.fill('#aiPromptInput', 'Retain this personality');
+    p.writeStatus = 503;
+    await p.click('#aiPromptSave');
+    await p.waitForSelector('#editorError:visible');
+    assert.equal(await p.inputValue('#aiPromptInput'), 'Retain this personality');
+    assert.ok(await p.isEnabled('#aiPromptSave'));
+    await p.keyboard.press('Escape');
+  });
+
+  test('Commands search and music settings survive refusal and cancel ' + name, async t => {
+    const { open } = await fixture(t, { engine });
+    const p = await open(390);
+    await p.goto('/#commands');
+    await p.waitForSelector('#cmdMaster');
+    await p.fill('#commandsSearch', 'music');
+    await p.locator('.music-watch-link:visible').first().click();
+    p.writeStatus = 503;
+    await p.click('#musicWatchSave');
+    await p.waitForSelector('#editorError:visible');
+    assert.ok(await p.isEnabled('#musicWatchSave'));
+    assert.equal(p.writes.length, 1);
+    await p.keyboard.press('Escape');
+    assert.equal(await p.inputValue('#commandsSearch'), 'music');
+    const master = p.locator('#cmdMaster');
+    const before = await master.isChecked();
+    await master.focus();
+    await p.keyboard.press('Space');
+    await p.waitForFunction(() => document.querySelector('#saveStatusPill').textContent.includes('Fixture refused'));
+    assert.equal(await master.isChecked(), before);
+    assert.equal(p.writes.length, 2);
+  });
 }
