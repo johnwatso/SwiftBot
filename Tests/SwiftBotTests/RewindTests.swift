@@ -590,6 +590,51 @@ final class RewindTests: XCTestCase {
         }
     }
 
+    func testBackupMarkerMatchesFoundationAndSurvivesReopening() async throws {
+        let directory = makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        var reference = directory.appendingPathComponent("reference", isDirectory: true)
+        try FileManager.default.createDirectory(at: reference, withIntermediateDirectories: false)
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try reference.setResourceValues(values)
+
+        // Compare with a system-created exclusion, independent of the store's reader.
+        func marker(at url: URL) throws -> Data {
+            let key = "com.apple.metadata:com_apple_backup_excludeItem"
+            let count = getxattr(url.path, key, nil, 0, 0, 0)
+            guard count > 0 else { throw CocoaError(.fileReadUnknown) }
+            var data = Data(count: count)
+            let read = data.withUnsafeMutableBytes { getxattr(url.path, key, $0.baseAddress, count, 0, 0) }
+            XCTAssertEqual(read, count)
+            return data
+        }
+
+        let archive = directory.appendingPathComponent("archive", isDirectory: true)
+        let store = RewindStore(rootURL: archive)
+        for flag in [false, true, true, false, false, true] {
+            let applied = await store.setBackupExclusion(flag)
+            XCTAssertTrue(applied)
+            let persisted = await RewindStore(rootURL: archive).isExcludedFromBackup()
+            XCTAssertEqual(persisted, flag)
+        }
+        XCTAssertEqual(try marker(at: archive), try marker(at: reference))
+    }
+
+    func testBackupExclusionDoesNotFollowDirectorySymlinks() async throws {
+        let directory = makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let target = directory.appendingPathComponent("other", isDirectory: true)
+        try FileManager.default.createDirectory(at: target, withIntermediateDirectories: false)
+        let link = directory.appendingPathComponent("archive", isDirectory: true)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
+
+        let applied = await RewindStore(rootURL: link).setBackupExclusion(true)
+        XCTAssertFalse(applied)
+        let values = try target.resourceValues(forKeys: [.isExcludedFromBackupKey])
+        XCTAssertEqual(values.isExcludedFromBackup, false)
+    }
+
     func testBackupExclusionRejectsAFileInPlaceOfTheArchiveDirectory() async throws {
         let directory = makeDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }

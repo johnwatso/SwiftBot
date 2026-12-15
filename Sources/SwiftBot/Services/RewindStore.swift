@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import OSLog
 
@@ -932,30 +933,47 @@ actor RewindStore {
     @discardableResult
     func setBackupExclusion(_ excluded: Bool) -> Bool {
         let logger = Logger(subsystem: "com.swiftbot", category: "rewind.store")
-        var values = URLResourceValues()
-        values.isExcludedFromBackup = excluded
         do {
             try FileManager.default.createDirectory(
                 at: rootURL, withIntermediateDirectories: true, attributes: Self.directoryAttributes
             )
-            // The first read can match and then revert on a rapid toggle. Require
-            // two fresh reads separated in time before reporting success. Keep
-            // both in this actor turn so a later toggle cannot overtake the write.
-            // Requested waits total 4 ms normally and at most 124 ms on mismatch.
-            for milliseconds in [2, 4, 8, 16, 32] {
-                var url = rootURL
-                try url.setResourceValues(values)
-                let interval = Double(milliseconds) / 1_000
-                Thread.sleep(forTimeInterval: interval)
-                guard try backupExclusionFlag() == excluded else { continue }
-                Thread.sleep(forTimeInterval: interval)
-                if try backupExclusionFlag() == excluded { return true }
-            }
-            logger.error("Rewind backup exclusion did not match the requested value after bounded retries")
+            try writeBackupMarker(excluded)
+            if try backupExclusionFlag() == excluded { return true }
+
+            // If macOS changes its marker format, let Foundation apply the
+            // preference and still require a fresh, independent readback.
+            var url = rootURL
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = excluded
+            try url.setResourceValues(values)
+            if try backupExclusionFlag() == excluded { return true }
+            logger.error("Rewind backup exclusion did not match the requested value")
         } catch {
             logger.error("Could not apply Rewind backup exclusion: \(error.localizedDescription, privacy: .private)")
         }
         return false
+    }
+
+    /// Rapid URL resource writes can revert even after two matching reads.
+    /// Write the same per-directory marker synchronously in this actor turn.
+    /// Pin the directory so a file or symlink cannot redirect the change.
+    private func writeBackupMarker(_ excluded: Bool) throws {
+        let directory = open(rootURL.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard directory >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        defer { close(directory) }
+
+        let key = "com.apple.metadata:com_apple_backup_excludeItem"
+        if excluded {
+            let marker = try PropertyListSerialization.data(
+                fromPropertyList: "com.apple.backupd", format: .binary, options: 0
+            )
+            let result = marker.withUnsafeBytes {
+                fsetxattr(directory, key, $0.baseAddress, $0.count, 0, 0)
+            }
+            guard result == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        } else if fremovexattr(directory, key, 0) != 0, errno != ENOATTR {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
     }
 
     private func backupExclusionFlag() throws -> Bool {
