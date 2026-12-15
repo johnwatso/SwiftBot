@@ -297,6 +297,7 @@ final class AdminWebCopyTests: XCTestCase {
             ("announcer", "admin/js/views", "/js/views/announcer.js"),
             ("patchy", "admin/js/views", "/js/views/patchy.js"),
             ("wikibridge", "admin/js/views", "/js/views/wikibridge.js"),
+            ("recordings", "admin/js/views", "/js/views/recordings.js"),
             ("welcome", "admin/js/views", "/js/views/welcome.js")
         ]
         for (name, subdir, ref) in expectedJS {

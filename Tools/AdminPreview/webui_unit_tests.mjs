@@ -243,8 +243,10 @@ test('Standard 6-region page anatomy and uniform page headers remain intact', ()
   assert.match(html, /<section id="settingsView"[\s\S]{0,160}<div class="section-sticky-row">/, 'settingsView must use .section-sticky-row');
   assert.match(html, /<section id="userPrefsView"[\s\S]{0,160}<div class="section-sticky-row">/, 'userPrefsView must use .section-sticky-row');
 
-  // Recordings must include its feature icon in .section-mini-title
-  assert.ok(html.includes('<h1 class="section-mini-title" tabindex="-1"><i class="lucide" data-lucide="film"></i> Recordings</h1>'), 'recordingsView header must include its feature icon');
+  // Check the loaded view module for both the loading and library headings.
+  assert.ok(html.includes('src="/js/views/recordings.js"'));
+  const recordings = readFileSync(path.join(ADMIN_DIR, 'js/views/recordings.js'), 'utf8');
+  assert.ok(recordings.includes('<h1 class="section-mini-title" tabindex="-1"><i class="lucide" data-lucide="film"></i> Recordings</h1>'), 'recordingsView header must include its feature icon');
 });
 
 test('Audit contracts: one implementation per shared control (C1, H1, H2, H5, M4, M7)', () => {
