@@ -152,6 +152,26 @@ final class TakeoverApplicationReadinessTests: XCTestCase {
         XCTAssertEqual(model.meshOwnershipDeadline, deadline)
     }
 
+    func testReleaseFencesPendingRenewalAndPreservesReplacementLease() async throws {
+        let model = AppModel()
+        let generation = model.ruruConnectionGeneration
+        let old = try await lease(nodeID: "fixture-node")
+        await model.installRuruLease(old, generation: generation, deadline: old.deadline)
+        let retired = await model.retireRuruLease(term: Int(old.term), generation: generation)
+        XCTAssertEqual(retired, old)
+        XCTAssertNil(model.currentRuruLease)
+        XCTAssertTrue(model.meshOwnershipExpired)
+        let late = await model.installRuruLease(old, generation: generation, deadline: old.deadline, replacing: old)
+        XCTAssertFalse(late)
+
+        let replacement = try await lease(nodeID: "fixture-node")
+        await model.installRuruLease(replacement, generation: generation, deadline: replacement.deadline)
+        let cleared = await model.installRuruLease(nil, generation: generation, deadline: .now, replacing: old)
+        XCTAssertFalse(cleared)
+        XCTAssertEqual(model.currentRuruLease, replacement)
+        XCTAssertEqual(model.meshOwnershipDeadline, replacement.deadline)
+    }
+
     func testRepeatedConnectionSetupPreservesAnUnexpiredLocalGrant() async throws {
         let previous = MeshWitnessSettingsStore.load()
         defer { _ = MeshWitnessSettingsStore.save(previous) }

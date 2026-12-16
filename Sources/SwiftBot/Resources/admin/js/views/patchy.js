@@ -90,6 +90,7 @@
       const server = (patchyData.servers || []).find(s => s.id === target.serverId);
       const channel = textChannelsForServer(target.serverId).find(c => c.id === target.channelId);
       const parts = [channel ? `#${channel.name}` : 'No channel set'];
+      if (target.source === 'GitHub') parts.push(target.githubWatchAllCommits ? 'Commits' : 'Releases only');
       if (server) parts.push(server.name);
       parts.push(target.source === 'SwiftMiner' ? 'on campaign events' : `every ${target.pollingIntervalMinutes || 15} min`);
       if ((target.roleIDs || []).length) parts.push(`pings ${asRoleNames(target.serverId, target.roleIDs)}`);
@@ -206,7 +207,7 @@
       'Intel Arc': 'Arc graphics driver releases',
       'Apple': 'macOS, iOS, Xcode and more',
       'Steam': 'Patch notes for a Steam game',
-      'GitHub': 'Releases, tags or commits',
+      'GitHub': 'Published releases or commits',
       'SwiftMiner': 'Twitch Drops for a game'
     };
 
@@ -306,7 +307,7 @@
     function patchyValidationIssue(draft) {
       if (draft.source === 'Steam' && !/^\d+$/.test(draft.steamAppID || '')) return 'Enter the game’s Steam App ID (numbers only).';
       if (draft.source === 'GitHub' && !/^[\w.-]+\/[\w.-]+$/.test(draft.githubRepo || '')) return 'Enter the repository as owner/repo.';
-      if (draft.source === 'GitHub' && draft.githubBranchMode === 'specific' && !(draft.githubBranch || '').trim()) return 'Enter the branch to watch.';
+      if (draft.source === 'GitHub' && draft.githubWatchAllCommits && draft.githubBranchMode === 'specific' && !(draft.githubBranch || '').trim()) return 'Enter the branch to watch.';
       if (draft.source === 'SwiftMiner' && !(draft.swiftMinerGameName || '').trim()) return 'Choose the game to follow.';
       if (draft.source === 'SwiftMiner' && patchySwiftMinerTyping(draft)) {
         const name = draft.swiftMinerGameName.trim();
@@ -435,9 +436,11 @@
       const root = document.getElementById('patchyEditorBody');
       if (!root) return;
       const off = readOnly ? 'disabled' : '';
-      const rerender = () => {
+      const rerender = event => {
+        const id = event.currentTarget.id;
         readPatchyEditorInto(draft);
         renderPatchyEditor(draft, readOnly, isNew);
+        document.getElementById(id)?.focus({ preventScroll: true });
       };
       const toggle = (id, on, title, description) =>
         editorToggle(id, on, title, description, { disabled: readOnly });
@@ -464,10 +467,15 @@
           + toggle('peAppleBetas', draft.appleIncludeBetas, 'Include betas', 'Also post developer and public beta releases.');
       } else if (draft.source === 'GitHub') {
         const modes = [['main', 'Default branch'], ['specific', 'A specific branch'], ['all', 'All branches']];
-        sourceFields = editorRow('Repository', input('peGithubRepo', draft.githubRepo, 'owner/repo', 'autocomplete="off" spellcheck="false"'))
-          + editorRow('Branch', `<select id="peGithubMode" class="field-select" ${off}>${modes.map(([v, l]) => `<option value="${v}" ${v === draft.githubBranchMode ? 'selected' : ''}>${l}</option>`).join('')}</select>`)
-          + (draft.githubBranchMode === 'specific' ? editorRow('Branch name', input('peGithubBranch', draft.githubBranch, 'main', 'autocomplete="off" spellcheck="false"')) : '')
-          + toggle('peGithubAll', draft.githubWatchAllCommits, 'Watch every commit', 'Post on each commit, not only tags and releases.');
+        sourceFields = editorRow('Repository', input('peGithubRepo', draft.githubRepo, 'owner/repo', 'autocomplete="off" spellcheck="false"'), 'peGithubRepo')
+          + editorRow('Post', `<select id="peGithubUpdates" class="field-select" ${off}>
+              <option value="releases" ${!draft.githubWatchAllCommits ? 'selected' : ''}>Releases only</option>
+              <option value="commits" ${draft.githubWatchAllCommits ? 'selected' : ''}>Commits</option>
+            </select>` + (draft.githubWatchAllCommits ? '' : '<div class="ub-help">Only published releases trigger posts. Commits and standalone tags are ignored.</div>'), 'peGithubUpdates')
+          + (draft.githubWatchAllCommits
+            ? editorRow('Branch', `<select id="peGithubMode" class="field-select" ${off}>${modes.map(([v, l]) => `<option value="${v}" ${v === draft.githubBranchMode ? 'selected' : ''}>${l}</option>`).join('')}</select>`, 'peGithubMode')
+              + (draft.githubBranchMode === 'specific' ? editorRow('Branch name', input('peGithubBranch', draft.githubBranch, 'main', 'autocomplete="off" spellcheck="false"'), 'peGithubBranch') : '')
+            : '');
       } else if (draft.source === 'SwiftMiner') {
         // Games come from the campaigns SwiftMiner has announced; "Another
         // game" covers one it hasn't seen Drops for yet.
@@ -549,7 +557,7 @@
         ${status}
       `;
 
-      ['peSource', 'peGithubMode', 'peServer', 'peSwiftMinerGamePick'].forEach(id => document.getElementById(id)?.addEventListener('change', rerender));
+      ['peSource', 'peGithubUpdates', 'peGithubMode', 'peServer', 'peSwiftMinerGamePick'].forEach(id => document.getElementById(id)?.addEventListener('change', rerender));
       const colours = root.querySelector('#peColours');
       const custom = root.querySelector('#peAccentCustom');
       if (colours) {
@@ -623,7 +631,7 @@
       text('peGithubRepo', 'githubRepo');
       if (el('peGithubMode')) draft.githubBranchMode = el('peGithubMode').value;
       text('peGithubBranch', 'githubBranch');
-      check('peGithubAll', 'githubWatchAllCommits');
+      if (el('peGithubUpdates')) draft.githubWatchAllCommits = el('peGithubUpdates').value === 'commits';
       if (el('peSwiftMinerGamePick')) {
         draft.swiftMinerCustomGame = !el('peSwiftMinerGamePick').value;
         if (!draft.swiftMinerCustomGame) draft.swiftMinerGameName = el('peSwiftMinerGamePick').value;

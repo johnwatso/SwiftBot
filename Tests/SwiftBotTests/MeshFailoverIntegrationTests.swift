@@ -90,6 +90,41 @@ final class MeshFailoverIntegrationTests: XCTestCase {
         await node.stopAll()
     }
 
+    func testLateGrantIsReturnedToOriginalWitnessAfterConfigurationChange() async {
+        actor Gate {
+            var open = false
+            var released: [Int] = []
+            func wait() async -> Int {
+                while !open { try? await Task.sleep(for: .milliseconds(5)) }
+                return 12
+            }
+            func finish() { open = true }
+            func release(_ term: Int) { released.append(term) }
+        }
+        let gate = Gate()
+        let node = ClusterCoordinator()
+        let requested = expectation(description: "First witness received the request")
+        await node.setOwnershipHandlers(acquire: { _ in
+            requested.fulfill()
+            return await gate.wait()
+        }, renew: { _ in .renewed }, release: { await gate.release($0) }, witnessFingerprint: "first")
+        let applying = Task {
+            await node.applySettings(mode: .leader, nodeName: "Replacement", leaderAddress: "", listenPort: 0, sharedSecret: "mesh")
+        }
+        await fulfillment(of: [requested], timeout: 3)
+        await node.setOwnershipHandlers(acquire: { _ in 9 }, renew: { _ in .renewed },
+                                        release: { _ in }, witnessFingerprint: "second")
+        await gate.finish()
+        await applying.value
+        let released = await gate.released
+        let snapshot = await node.currentSnapshot()
+        let owns = await node.hasActiveOwnership()
+        XCTAssertEqual(released, [12])
+        XCTAssertEqual(snapshot.leaderTerm, 9)
+        XCTAssertTrue(owns)
+        await node.stopAll()
+    }
+
     func testRecoveryActivationSurvivesSettingsRestartingItsPollingTask() async {
         actor State {
             var acquisitions = 0

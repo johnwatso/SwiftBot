@@ -310,6 +310,8 @@ actor ClusterCoordinator {
     private var ownershipRenew: (@Sendable (Int) async -> MeshOwnershipRenewal)?
     private var ownershipRelease: (@Sendable (Int) async -> Void)?
     private var ownershipTask: Task<Void, Never>?
+    /// Ignore outstanding lease replies after changing authority, placement or run intent.
+    private var ownershipGeneration = 0
     /// One serial retry loop for started Ruru candidates. Peer observations and
     /// Preferred Primary never grant or reserve ownership.
     private var ownershipRecoveryTask: Task<Void, Never>?
@@ -386,6 +388,7 @@ actor ClusterCoordinator {
     }
 
     func setDesiredBotRunning(_ running: Bool) {
+        if desiredBotRunning && !running { ownershipGeneration += 1 }
         desiredBotRunning = running
         if !running {
             promotionTask?.cancel()
@@ -418,6 +421,9 @@ actor ClusterCoordinator {
     ) async {
         let keepsOwnership = preservingOwnership && ownershipGranted && ownershipAcquire != nil && acquire != nil
             && localWitnessFingerprint == witnessFingerprint
+        if !preservingOwnership || localWitnessFingerprint != witnessFingerprint || (ownershipAcquire == nil) != (acquire == nil) {
+            ownershipGeneration += 1
+        }
         if localWitnessFingerprint != witnessFingerprint {
             serviceDecision = nil
             decisionValidUntil = nil
@@ -438,7 +444,10 @@ actor ClusterCoordinator {
                 return
             }
             ownershipGranted = false
-            if await acquireOwnership(minimumTerm: leaderTerm) {
+            let generation = ownershipGeneration
+            let acquired = await acquireOwnership(minimumTerm: leaderTerm)
+            guard generation == ownershipGeneration else { return }
+            if acquired {
                 startOwnershipRenewal()
             } else {
                 await demoteToStandby(observedTerm: leaderTerm, newLeaderAddress: nil)
@@ -469,10 +478,12 @@ actor ClusterCoordinator {
     private func acquireOwnership(minimumTerm: Int) async -> Bool {
         let grantedTerm: Int
         if let acquire = ownershipAcquire {
-            guard let granted = await acquire(minimumTerm), granted >= minimumTerm,
-                  granted >= leaderTerm else { return false }
-            guard desiredBotRunning else {
-                await ownershipRelease?(granted)
+            let generation = ownershipGeneration
+            let release = ownershipRelease
+            guard let granted = await acquire(minimumTerm) else { return false }
+            guard generation == ownershipGeneration, desiredBotRunning, !Task.isCancelled,
+                  granted >= minimumTerm, granted >= leaderTerm else {
+                await release?(granted)
                 return false
             }
             grantedTerm = granted
@@ -508,8 +519,9 @@ actor ClusterCoordinator {
     private func renewOwnership() async -> Duration {
         guard mode == .leader, ownershipGranted, let renew = ownershipRenew else { return ownershipRenewalInterval }
         let expectedTerm = leaderTerm
+        let generation = ownershipGeneration
         let result = await renew(expectedTerm)
-        guard mode == .leader, leaderTerm == expectedTerm else { return ownershipRenewalInterval }
+        guard generation == ownershipGeneration, mode == .leader, leaderTerm == expectedTerm else { return ownershipRenewalInterval }
         switch result {
         case .renewed:
             return ownershipRenewalInterval
@@ -1698,6 +1710,7 @@ actor ClusterCoordinator {
         self.leaderPort = resolvedLeaderPort
         let previousLeaderAddress = self.leaderAddress
         if placementChanged {
+            ownershipGeneration += 1
             self.leaderAddress = normalizedConfiguredAddress
         }
         self.sharedSecret = sharedSecret.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1714,7 +1727,10 @@ actor ClusterCoordinator {
             configuredLeaderAddress = normalizedConfiguredAddress
             self.mode = mode
             if self.mode == .leader, desiredBotRunning {
-                if await acquireOwnership(minimumTerm: self.leaderTerm) {
+                let generation = ownershipGeneration
+                let acquired = await acquireOwnership(minimumTerm: self.leaderTerm)
+                guard generation == ownershipGeneration else { return }
+                if acquired {
                     startOwnershipRenewal()
                     await onTermChanged?(self.leaderTerm)
                 } else {
@@ -1736,7 +1752,10 @@ actor ClusterCoordinator {
         // Start after Stop may keep the same configured role. A settings save
         // alone must not reacquire, but an explicit Start still needs a grant.
         if self.mode == .leader, desiredBotRunning, !ownershipGranted {
-            if await acquireOwnership(minimumTerm: self.leaderTerm) {
+            let generation = ownershipGeneration
+            let acquired = await acquireOwnership(minimumTerm: self.leaderTerm)
+            guard generation == ownershipGeneration else { return }
+            if acquired {
                 startOwnershipRenewal()
                 await onTermChanged?(self.leaderTerm)
             } else {
@@ -1819,6 +1838,7 @@ actor ClusterCoordinator {
 
     func stopAll(releaseOwnership: Bool = true) async {
         meshLogger.notice("Stopping all cluster services")
+        ownershipGeneration += 1
         desiredBotRunning = false
         promotionTask?.cancel()
         promotionBlockReason = nil
@@ -3210,6 +3230,7 @@ actor ClusterCoordinator {
             await demoteToStandby(observedTerm: newTerm, newLeaderAddress: nil)
             return
         }
+        ownershipGeneration += 1
         meshLogger.notice("Adopting higher leader term \(newTerm, privacy: .public) from peer (was \(self.leaderTerm, privacy: .public))")
         leaderTerm = newTerm
         persistRecoveryState()
@@ -3299,6 +3320,7 @@ actor ClusterCoordinator {
     /// then restarts standby monitoring against the new leader address (if any).
     private func demoteToStandby(observedTerm: Int, newLeaderAddress: String?) async {
         guard mode == .leader else { return }
+        ownershipGeneration += 1
 
         // Cancel any in-flight handover test task before demoting.
         handoverTestTask?.cancel()

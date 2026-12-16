@@ -117,6 +117,8 @@ A renewal Ruru doesn't answer (a timeout, a network drop, or its restart quarant
 
 Both Macs must use the same Ruru service. Each node reports its Ruru fingerprint (cluster ID and endpoint host, never the token) in its mesh health, and a Standby remembers the owner's. A Standby with no Ruru, or a different one, refuses to take over or hand back, and SwiftMesh shows why. New pairings inherit the Primary’s Ruru connection through credential sync; legacy pairs can be re-paired to migrate. Builds from before this check report no fingerprint and are not held to it.
 
+SwiftBot clears local permission before sending a lease release to Ruru. A late renewal can only update the grant it started with. If the Mac changes witnesses while waiting for a grant, SwiftBot discards the old reply and uses the original connection to return the grant when possible.
+
 The protocol fences ownership decisions; already-sent Discord HTTP requests can still complete. Discord does not enforce SwiftMesh fencing tokens. This is not a guarantee of exactly-once external effects.
 
 ## What is shared

@@ -9,6 +9,12 @@
 
 ## Recent Engineering Log
 
+### 2026-12-17 — Patchy GitHub posts and Ruru lease changes
+
+- Patchy shows whether each GitHub target follows published releases or commits. Only commit targets require a branch choice. Switching back to commits restores the branch draft.
+- SwiftBot retires the local lease before sending a release to Ruru. Delayed renewals can only update the lease they started with. A grant from a replaced witness goes back to the original witness.
+- The current Game Tracker already groups rank changes by destination and splits large posts at Discord’s limits. SwiftMesh keeps its existing readiness checks and Ruru recovery loop.
+
 ### 2026-12-17 — Lease-bound Discord REST writes
 
 - Each mutating request checks its generation after rate limiting and reserves one second before lease expiry. The shorter of the existing timeout and the remaining budget limits the request. An independent timer cancels a held attempt even if the lease renews. Standalone sends keep their original timeout.

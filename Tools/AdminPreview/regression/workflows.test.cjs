@@ -15,6 +15,41 @@ async function overrideRead(p, path, change) {
 
 for (const engine of [undefined, webkit]) {
   const browser = engine ? 'WebKit' : 'Chromium';
+  test('Patchy keeps the GitHub branch draft but only requires it for commits ' + browser, async t => {
+    const { open } = await fixture(t, { engine });
+    const p = await open(engine ? 390 : 1440);
+    await p.goto('/#patchy');
+    const row = p.locator('[data-patchy-id^="33333333"] [data-patchy-edit]').first();
+    await row.waitFor();
+    assert.match(await row.innerText(), /Releases only/);
+    await row.click();
+    const updates = p.getByRole('combobox', { name: 'Post', exact: true });
+    assert.equal(await updates.inputValue(), 'releases');
+    assert.equal(await p.locator('#peGithubMode').count(), 0);
+    await updates.focus();
+    await updates.selectOption('commits');
+    assert.equal(await p.locator('#peGithubUpdates:focus').count(), 1);
+    await p.selectOption('#peGithubMode', 'specific');
+    await p.waitForSelector('#patchyEditorSave:disabled');
+    await updates.selectOption('releases');
+    await p.waitForSelector('#patchyEditorSave:enabled');
+    await updates.selectOption('commits');
+    await p.locator('#peGithubBranch').pressSequentially('feature/example');
+    await updates.selectOption('releases');
+    assert.equal(await p.locator('#peGithubBranch').count(), 0);
+    await updates.selectOption('commits');
+    assert.equal(await p.inputValue('#peGithubBranch'), 'feature/example');
+    assert.equal(p.writes.length, 0);
+    await p.click('#patchyEditorSave');
+    await p.waitForSelector('#patchyEditorSave', { state: 'hidden' });
+    const writes = p.writes.filter(r => r.url().endsWith('/patchy/target/upsert'));
+    assert.equal(writes.length, 1);
+    const { target } = writes[0].postDataJSON();
+    assert.equal(target.githubWatchAllCommits, true);
+    assert.equal(target.githubBranchMode, 'specific');
+    assert.equal(target.githubBranch, 'feature/example');
+  });
+
   test('Lookup opts in only selected channels and previews both views ' + browser, async t => {
     const { open } = await fixture(t, { engine });
     const p = await open(390);

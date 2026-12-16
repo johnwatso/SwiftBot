@@ -125,27 +125,21 @@ extension AppModel {
                           await self.ruruConnectionGeneration == generation else { return .lost }
                     do {
                         let renewed = try await leaseClient.renew(lease)
-                        guard lease.isValid, await self.currentRuruLease?.deadline == lease.deadline,
-                              await self.installRuruLease(renewed, generation: generation, deadline: renewed.deadline) else {
+                        guard lease.isValid, renewed.term == lease.term,
+                              await self.installRuruLease(renewed, generation: generation, deadline: renewed.deadline, replacing: lease) else {
                             try? await leaseClient.release(renewed)
                             return .lost
                         }
                         return .renewed
                     } catch RuruError.ownershipLost, RuruError.unauthorized, RuruError.forbidden {
-                        _ = await self.installRuruLease(nil, generation: generation, deadline: ContinuousClock.now)
+                        _ = await self.installRuruLease(nil, generation: generation, deadline: .now, replacing: lease)
                         return .lost
                     } catch {
                         return .unreachable(stillValid: lease.isValid)
                     }
                 }, release: { [weak self] term in
-                    guard let self, await self.ruruConnectionGeneration == generation,
-                          let lease = await self.currentRuruLease, lease.term == Int64(term) else { return }
-                    await self.service.setOutputAllowed(false)
-                    await self.service.drainDiscordWrites()
+                    guard let self, let lease = await self.retireRuruLease(term: term, generation: generation) else { return }
                     if let leaseClient { try? await leaseClient.release(lease) }
-                    if await self.currentRuruLease?.term == lease.term {
-                        _ = await self.installRuruLease(nil, generation: generation, deadline: .now)
-                    }
                 }, witnessFingerprint: witness.ownershipFingerprint, preservingOwnership: sameConnection)
             } else {
                 await cluster.setOwnershipHandlers(acquire: nil, renew: nil, release: nil)
@@ -328,11 +322,23 @@ extension AppModel {
     /// Drops replies from a replaced connection or a stopped session. A delayed
     /// grant must be released by its original client rather than installed here.
     @discardableResult
-    func installRuruLease(_ lease: RuruLease?, generation: UUID, deadline: ContinuousClock.Instant?) async -> Bool {
-        guard generation == ruruConnectionGeneration else { return false }
+    func installRuruLease(_ lease: RuruLease?, generation: UUID, deadline: ContinuousClock.Instant?,
+                          replacing previous: RuruLease? = nil) async -> Bool {
+        guard generation == ruruConnectionGeneration, previous == nil || currentRuruLease == previous else { return false }
         currentRuruLease = lease
         await updateMeshOwnershipDeadline(deadline)
-        return generation == ruruConnectionGeneration
+        return generation == ruruConnectionGeneration && currentRuruLease == lease
+    }
+
+    /// Withdraw permission before suspending. A pending renewal cannot reinstall
+    /// the retired grant, and the remote release has no local state left to clear.
+    func retireRuruLease(term: Int, generation: UUID) async -> RuruLease? {
+        guard generation == ruruConnectionGeneration, let lease = currentRuruLease, lease.term == Int64(term) else { return nil }
+        currentRuruLease = nil
+        await updateMeshOwnershipDeadline(.now)
+        await service.setOutputAllowed(false)
+        await service.drainDiscordWrites()
+        return lease
     }
 
     var meshOwnershipExpired: Bool {
@@ -348,6 +354,7 @@ extension AppModel {
     func updateMeshOwnershipDeadline(_ deadline: ContinuousClock.Instant?) async {
         meshOwnershipDeadline = deadline
         await service.setOutputLeaseDeadline(deadline)
+        guard meshOwnershipDeadline == deadline else { return }
         await cluster.setOwnershipDeadline(deadline)
     }
 
