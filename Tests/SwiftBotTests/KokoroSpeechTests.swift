@@ -99,6 +99,10 @@ final class KokoroSpeechTests: XCTestCase {
         XCTAssertEqual(String(decoding: wave.prefix(4), as: UTF8.self), "RIFF")
         XCTAssertGreaterThan(wave.count, 48_000)
         XCTAssertEqual(wave.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 24, as: UInt32.self) }, 48_000)
+        let shortPreview = try await VoiceTTSSource.browserPreview(identifier: "kokoro:bm_george", text: "Hello.", kokoro: speech)
+        let short = try XCTUnwrap(shortPreview)
+        XCTAssertTrue(short.starts(with: "RIFF".utf8))
+        XCTAssertLessThan(short.count, wave.count)
         // Invalidating a live connection must finish pending work exactly once.
         // Start synchronously on the main actor so the request is installed before disable.
         let interrupted = Task.immediate { @MainActor in

@@ -29,26 +29,121 @@ final class DiscordRESTTransportTests: XCTestCase {
         XCTAssertEqual(attempts.value, 0)
     }
 
-    func testPendingWriteIsCancelledAtExpiryWithoutCoordinatorUpdate() async throws {
+    func testPendingWriteIsCancelledBeforeExpiryWithoutCoordinatorUpdate() async throws {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [HeldDiscordRequest.self]
         configuration.timeoutIntervalForRequest = 4
         let session = URLSession(configuration: configuration)
         defer { session.invalidateAndCancel() }
         let gate = DiscordWritePermit()
-        gate.update(enabled: true, deadline: .now + .milliseconds(500))
+        let deadline = ContinuousClock.now + .milliseconds(1500)
+        gate.update(enabled: true, deadline: deadline)
         let generation = try gate.capture()
         let start = ContinuousClock.now
         do {
             _ = try await gate.send(request("POST", "https://fixture.invalid/messages"), session: session, generation: generation)
             XCTFail("Expired write succeeded")
         } catch let error as URLError {
-            XCTAssertEqual(error.code, .cancelled)
+            XCTAssertTrue([URLError.Code.cancelled, .timedOut].contains(error.code))
         } catch is CancellationError {}
-        XCTAssertLessThan(start.duration(to: .now), .seconds(3))
+        XCTAssertLessThan(ContinuousClock.now, deadline)
+        XCTAssertGreaterThan(start.duration(to: .now), .milliseconds(200))
+        XCTAssertEqual(try gate.capture(), generation)
+        try await Task.sleep(until: deadline + .milliseconds(50), clock: .continuous)
         XCTAssertThrowsError(try gate.capture())
         gate.update(enabled: true, deadline: .now + .seconds(10))
         XCTAssertNotEqual(try gate.capture(), generation)
+    }
+
+    func testTighterDeadlineRevokesEarlierWritePermission() throws {
+        for old in [nil, ContinuousClock.now + .seconds(30)] {
+            let gate = DiscordWritePermit()
+            gate.update(enabled: true, deadline: old)
+            let previous = try gate.capture()
+            gate.update(enabled: true, deadline: .now + .seconds(10))
+            XCTAssertNotEqual(try gate.capture(), previous)
+        }
+    }
+
+    func testRenewalDoesNotExtendPendingAttempt() async throws {
+        let gate = DiscordWritePermit()
+        let deadline = ContinuousClock.now + .seconds(2)
+        gate.update(enabled: true, deadline: deadline)
+        let generation = try gate.capture()
+        let attempts = Counter()
+        TransportMockURLProtocol.setHandler { req in
+            _ = attempts.increment()
+            gate.update(enabled: true, deadline: .now + .seconds(20))
+            // Respond inside the lease but after the original write cutoff.
+            Thread.sleep(forTimeInterval: 1.2)
+            return (HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data())
+        }
+        do {
+            _ = try await gate.send(request("POST", "https://fixture.invalid/messages"),
+                                    session: makeMockSession(), generation: generation)
+            XCTFail("A renewal extended an in-flight attempt")
+        } catch let error as URLError {
+            XCTAssertTrue([URLError.Code.cancelled, .timedOut].contains(error.code))
+        } catch is CancellationError {}
+        XCTAssertEqual(attempts.value, 1)
+        XCTAssertEqual(try gate.capture(), generation)
+    }
+
+    func testRESTReserveBlocksDispatchWhileVoicePermitIsStillLive() async throws {
+        let attempts = Counter()
+        TransportMockURLProtocol.setHandler { req in
+            _ = attempts.increment()
+            return (HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data())
+        }
+        let gate = DiscordWritePermit()
+        gate.update(enabled: true, deadline: .now + .milliseconds(800))
+        let transport = DiscordRESTTransport(session: makeMockSession(), limiter: DiscordRateLimiter(), writePermit: gate)
+        do {
+            _ = try await transport.perform(request("POST", "https://fixture.invalid/messages"))
+            XCTFail("A write was dispatched inside the reserve")
+        } catch is CancellationError {}
+        XCTAssertNoThrow(try gate.capture())
+        XCTAssertEqual(attempts.value, 0)
+    }
+
+    func testRequestTimeoutUsesSmallerOfCallerAndLeaseBudget() async throws {
+        let gate = DiscordWritePermit()
+        let transport = DiscordRESTTransport(session: makeMockSession(), limiter: DiscordRateLimiter(), writePermit: gate)
+        for (lease, timeout, upper) in [(true, 30.0, 4.0), (true, 1.0, 1.0), (false, 30.0, 30.0)] {
+            gate.update(enabled: true, deadline: lease ? .now + .seconds(5) : nil)
+            TransportMockURLProtocol.setHandler { req in
+                XCTAssertGreaterThan(req.timeoutInterval, upper - 1)
+                XCTAssertLessThanOrEqual(req.timeoutInterval, upper)
+                return (HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data())
+            }
+            var message = request("POST", "https://fixture.invalid/messages")
+            message.timeoutInterval = timeout
+            _ = try await transport.perform(message)
+        }
+    }
+
+    func testRateLimitRetryCannotUseAReplacementGrant() async throws {
+        let attempts = Counter()
+        let gate = DiscordWritePermit()
+        gate.update(enabled: true, deadline: .now + .seconds(30))
+        TransportMockURLProtocol.setHandler { req in
+            _ = attempts.increment()
+            return (HTTPURLResponse(url: req.url!, statusCode: 429, httpVersion: nil,
+                                    headerFields: ["Retry-After": "0"])!, Data(#"{"retry_after":0.01}"#.utf8))
+        }
+        let checks = Counter()
+        let transport = DiscordRESTTransport(session: makeMockSession(), limiter: DiscordRateLimiter(), writePermit: gate)
+        do {
+            _ = try await transport.perform(request("POST", "https://fixture.invalid/messages")) {
+                if checks.increment() == 2 {
+                    gate.update(enabled: false, deadline: nil)
+                    gate.update(enabled: true, deadline: .now + .seconds(30))
+                }
+                return true
+            }
+            XCTFail("Retry crossed generations")
+        } catch is CancellationError {}
+        XCTAssertEqual(attempts.value, 1)
     }
 
     func testRenewalSupersedesEarlierCancellationTimer() async throws {

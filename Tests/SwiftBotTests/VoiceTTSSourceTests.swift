@@ -3,6 +3,14 @@ import XCTest
 @testable import SwiftBot
 
 final class VoiceTTSSourceTests: XCTestCase {
+    func testPreviewRejectsAudioLongerThanFifteenSeconds() throws {
+        let format = try XCTUnwrap(AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48_000, channels: 2, interleaved: true))
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 720_001))
+        buffer.frameLength = buffer.frameCapacity
+        XCTAssertThrowsError(try VoiceTTSSource.previewWAV(buffer)) { error in
+            XCTAssertEqual(error as? VoiceTTSSource.PreviewError, .tooLong)
+        }
+    }
 
     /// Stand-in for an installed voice. `AVSpeechSynthesisVoice` can't be
     /// constructed with arbitrary identifiers, so voice selection is tested

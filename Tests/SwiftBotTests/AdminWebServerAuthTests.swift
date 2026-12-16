@@ -12,21 +12,30 @@ import CryptoKit
 /// separates "the CSRF gate let me through" from "the gate rejected me".
 final class AdminWebServerAuthTests: XCTestCase {
 
-    func testVoicePreviewRequiresActiveAdminAndOnlyAcceptsAVoice() async throws {
+    func testVoicePreviewRequiresActiveAdminAndLimitsCustomText() async throws {
         let server = AdminWebServer()
         let admin = await server.testSeedSession()
         let viewer = await server.testSeedSession(viewerRole: true)
         let path = "/api/announcer/voice-preview"
-        let body = Data(#"{"voiceID":"kokoro:unknown"}"#.utf8)
+        let body = try JSONEncoder().encode(["voiceID": "kokoro:unknown", "text": String(repeating: "🎵", count: 60)])
         let anonymous = await server.testProcessRequest(makeRequest(method: "POST", path: path, body: body))
         XCTAssertEqual(statusCode(from: anonymous), 401)
         let denied = await server.testProcessRequest(makeRequest(method: "POST", path: path, cookie: viewer.id, csrf: viewer.csrf, body: body))
         XCTAssertEqual(statusCode(from: denied), 403)
         let missing = await server.testProcessRequest(makeRequest(method: "POST", path: path, cookie: admin.id, body: body))
         XCTAssertEqual(statusCode(from: missing), 403)
-        let arbitraryText = Data(#"{"voiceID":"","text":"not accepted"}"#.utf8)
-        let invalid = await server.testProcessRequest(makeRequest(method: "POST", path: path, cookie: admin.id, csrf: admin.csrf, body: arbitraryText))
-        XCTAssertEqual(statusCode(from: invalid), 400)
+        for fields in [
+            ["text": "Missing voice"],
+            ["voiceID": "", "text": "Hi", "channel": "123"],
+            ["voiceID": "", "text": String(repeating: "a", count: 121)],
+            ["voiceID": "", "text": String(repeating: "🎵", count: 61)],
+            ["voiceID": "", "text": "One\nTwo"],
+            ["voiceID": "", "text": "Test\u{0}"]
+        ] {
+            let payload = try JSONEncoder().encode(fields)
+            let invalid = await server.testProcessRequest(makeRequest(method: "POST", path: path, cookie: admin.id, csrf: admin.csrf, body: payload))
+            XCTAssertEqual(statusCode(from: invalid), 400)
+        }
         let raw = makeRequest(method: "POST", path: path, cookie: admin.id, csrf: admin.csrf, body: body)
         let unavailable = await server.testProcessRequest(raw)
         XCTAssertEqual(statusCode(from: unavailable), 422)
@@ -56,6 +65,19 @@ final class AdminWebServerAuthTests: XCTestCase {
         XCTAssertGreaterThan(wav.count, 48_000)
         guard wav.count >= 44 else { return }
         XCTAssertEqual(wav.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 40, as: UInt32.self) }, UInt32(wav.count - 44))
+
+        // Use a separate server to avoid depending on the preview throttle's clock.
+        let other = AdminWebServer()
+        let user = await other.testSeedSession()
+        let custom = try JSONEncoder().encode(["voiceID": voice.identifier, "text": "Hello."])
+        let request = makeRequest(method: "POST", path: "/api/announcer/voice-preview", cookie: user.id, csrf: user.csrf, body: custom)
+        let spoken = await other.testProcessRequest(request)
+        XCTAssertEqual(statusCode(from: spoken), 200)
+        let separator = try XCTUnwrap(spoken.range(of: Data("\r\n\r\n".utf8)))
+        let short = spoken[separator.upperBound...]
+        XCTAssertTrue(short.starts(with: "RIFF".utf8))
+        XCTAssertGreaterThan(short.count, 10_000)
+        XCTAssertLessThan(short.count, wav.count)
     }
 
     // MARK: - Helpers

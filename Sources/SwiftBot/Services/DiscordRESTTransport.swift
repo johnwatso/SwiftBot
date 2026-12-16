@@ -4,6 +4,10 @@ import os
 /// Each request captures its generation before spending time in a rate-limit
 /// queue. A later grant cannot authorise work queued by an earlier owner.
 final class DiscordWritePermit: Sendable {
+    // Leave one second for cancellation and scheduling before the client
+    // deadline. This REST-only reserve does not change voice eligibility.
+    private static let writeReserve: Duration = .seconds(1)
+
     private struct State {
         var enabled = false
         var deadline: ContinuousClock.Instant?
@@ -17,6 +21,7 @@ final class DiscordWritePermit: Sendable {
     func update(enabled: Bool, deadline: ContinuousClock.Instant?) {
         let cancelled = state.withLock { s -> [Task<(Data, URLResponse), Error>] in
             let expired = s.enabled && !s.valid
+            let shortened = deadline.map { next in s.deadline.map { next < $0 } ?? true } ?? false
             s.expiry?.cancel()
             s.expiry = nil
             s.enabled = enabled
@@ -29,7 +34,9 @@ final class DiscordWritePermit: Sendable {
                     self?.expire(deadline)
                 }
             }
-            guard expired || !s.valid else { return [] }
+            // Work admitted without a deadline or under a longer lease must
+            // never retain that budget when a tighter deadline is installed.
+            guard expired || !s.valid || shortened else { return [] }
             s.generation &+= 1
             return Array(s.pending.values)
         }
@@ -55,17 +62,49 @@ final class DiscordWritePermit: Sendable {
         }
     }
 
+    private func budget(_ request: URLRequest, generation: UInt64) throws -> (URLRequest, ContinuousClock.Instant?) {
+        try state.withLock { s in
+            guard s.valid, s.generation == generation else { throw CancellationError() }
+            guard let deadline = s.deadline else { return (request, nil) }
+            let cutoff = deadline - Self.writeReserve
+            let remaining = ContinuousClock.now.duration(to: cutoff)
+            guard remaining > .zero else { throw CancellationError() }
+            let parts = remaining.components
+            let seconds = Double(parts.seconds) + Double(parts.attoseconds) / 1e18
+            var bounded = request
+            bounded.timeoutInterval = min(request.timeoutInterval, seconds)
+            return (bounded, cutoff)
+        }
+    }
+
+    private func cancelWrite(_ id: UUID, at cutoff: ContinuousClock.Instant) -> Task<Void, Never> {
+        Task.detached(priority: .userInitiated) { [weak self] in
+            do { try await Task.sleep(until: cutoff, clock: .continuous) } catch { return }
+            let pending = self?.state.withLock { $0.pending[id] }
+            pending?.cancel()
+        }
+    }
+
     func send(_ request: URLRequest, session: URLSession, generation: UInt64) async throws -> (Data, URLResponse) {
         let id = UUID()
         let task = try state.withLock { s -> Task<(Data, URLResponse), Error> in
             guard s.valid, s.generation == generation else { throw CancellationError() }
             let task = Task {
                 try Task.checkCancellation()
+                // Recompute after queueing on every attempt, including 429s.
+                // URLSession's idle timeout alone cannot bound a trickling
+                // response. A renewal must not extend an in-flight attempt.
+                let (bounded, cutoff) = try self.budget(request, generation: generation)
+                let timer = cutoff.map { self.cancelWrite(id, at: $0) }
+                defer { timer?.cancel() }
+                try Task.checkCancellation()
+                if let cutoff, ContinuousClock.now >= cutoff { throw CancellationError() }
                 guard try self.capture() == generation else { throw CancellationError() }
-                let response = try await session.data(for: request)
+                let response = try await session.data(for: bounded)
                 // A suspended process can resume after the deadline, before its
                 // timer has run. Never treat an old response as current success.
                 try Task.checkCancellation()
+                if let cutoff, ContinuousClock.now >= cutoff { throw CancellationError() }
                 guard try self.capture() == generation else { throw CancellationError() }
                 return response
             }

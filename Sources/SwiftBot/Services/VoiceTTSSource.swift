@@ -187,17 +187,20 @@ final class VoiceTTSSource: @unchecked Sendable {
 
 extension VoiceTTSSource {
     static let previewSentence = "Welcome to SwiftBot. This is how your announcements will sound."
+    enum PreviewError: Error { case tooLong }
 
     /// Preview the requested voice itself. A fallback would mislabel the recording.
     /// Keep synthesis separate from the Discord queue and local speaker playback.
-    static func browserPreview(identifier: String, kokoro: KokoroSpeech? = nil) async throws -> Data? {
-        try await withThrowingTaskGroup(of: Data?.self) { group in
+    static func browserPreview(identifier: String, text: String = "", kokoro: KokoroSpeech? = nil) async throws -> Data? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let sentence = trimmed.isEmpty ? previewSentence : trimmed
+        return try await withThrowingTaskGroup(of: Data?.self) { group in
             group.addTask {
                 let source = try VoiceTTSSource()
                 let speech = await MainActor.run { kokoro ?? KokoroSpeech.shared }
                 let pcm: AVAudioPCMBuffer
                 if let name = await speech.selection(for: identifier) {
-                    let samples = try await speech.samples(text: previewSentence, voice: name)
+                    let samples = try await speech.samples(text: sentence, voice: name)
                     pcm = try source.renderKokoro(samples).buffer
                 } else {
                     let voice: AVSpeechSynthesisVoice?
@@ -209,7 +212,7 @@ extension VoiceTTSSource {
                         voice = AVSpeechSynthesisVoice(identifier: identifier)
                     }
                     guard let voice else { return nil }
-                    pcm = try await source.render(text: previewSentence, voice: voice)
+                    pcm = try await source.render(text: sentence, voice: voice)
                 }
                 try Task.checkCancellation()
                 return try previewWAV(pcm)
@@ -226,7 +229,8 @@ extension VoiceTTSSource {
 
     /// Fixed, bounded 48 kHz stereo PCM16 WAV. No temporary file or audio URL.
     static func previewWAV(_ pcm: AVAudioPCMBuffer) throws -> Data {
-        guard pcm.format.isInterleaved, pcm.stride == 2, pcm.frameLength <= 48_000 * 15 else {
+        guard pcm.frameLength <= 48_000 * 15 else { throw PreviewError.tooLong }
+        guard pcm.format.isInterleaved, pcm.stride == 2 else {
             throw VoicePipelineError.audioFormatUnsupported
         }
         let audio = try AnnouncerAudioGuardrails.validateAndRepair(pcm).buffer

@@ -130,20 +130,25 @@ for (const engine of [undefined, webkit]) {
     await p.fill('#acName', 'Unsaved draft');
     const button = p.locator('#acPreviewVoice');
     const status = p.locator('#acPreviewStatus');
+    const input = p.getByLabel('Preview text', { exact: true });
+    await input.fill('   ');
     await button.click();
     await status.filter({ hasText: 'Try again' }).waitFor();
     assert.equal(requests.length, 1);
     assert.equal(requests[0].method(), 'POST');
     assert.equal(requests[0].headers()['x-admin-csrf'], 'preview-csrf-token');
     assert.deepEqual(requests[0].postDataJSON(), { voiceID: '' });
-    await button.click();
+    await input.fill('');
+    await input.pressSequentially('Welcome, Pat!');
+    await input.press('Enter');
     await status.filter({ hasText: 'Playing' }).waitFor();
+    assert.deepEqual(requests[1].postDataJSON(), { voiceID: '', text: 'Welcome, Pat!' });
     assert.equal(await button.innerText(), 'Stop');
     await p.selectOption('#acPreferredVoice', { index: 1 });
     assert.equal(await button.innerText(), 'Preview');
     await button.click();
     await status.filter({ hasText: 'Playing' }).waitFor();
-    assert.deepEqual(requests[2].postDataJSON(), { voiceID: await p.inputValue('#acPreferredVoice') });
+    assert.deepEqual(requests[2].postDataJSON(), { voiceID: await p.inputValue('#acPreferredVoice'), text: 'Welcome, Pat!' });
     await button.click();
     assert.equal(await status.textContent(), '');
     assert.equal(await p.inputValue('#acName'), 'Unsaved draft');
@@ -152,14 +157,53 @@ for (const engine of [undefined, webkit]) {
     await started;
     await p.keyboard.press('Escape');
     await p.waitForSelector('#acPreviewVoice', { state: 'hidden' });
+    assert.equal(await p.locator('#acPreviewText').inputValue(), '');
     release();
     await edit.click();
+    assert.equal(await input.inputValue(), '');
+    await button.click();
+    await status.filter({ hasText: 'Playing' }).waitFor();
+    await input.fill('Changed');
+    assert.equal(await button.innerText(), 'Preview');
     await button.click();
     await status.filter({ hasText: 'Playing' }).waitFor();
     await p.goto('/#commands');
     await p.waitForSelector('#commandsView h1:visible');
     assert.equal(await p.evaluate(() => SwiftBotLifecycle.activeTimerCount('announcer')), 0);
     assert.deepEqual(p.writes, []);
+  });
+
+  test('Announcer keeps preview text private across edits and refused saves ' + browser, async t => {
+    const { open } = await fixture(t, { engine });
+    const p = await open(320, 'dark');
+    await p.goto('/#announcer');
+    const edit = p.locator('#announcerView .ub-item-main').first();
+    await edit.click();
+    const input = p.locator('#acPreviewText');
+    await input.fill('a'.repeat(121));
+    assert.equal((await input.inputValue()).length, 120);
+    const phrase = 'Kia ora, Tūī! <b>Test</b> & "friends"';
+    await input.fill(phrase);
+    await p.selectOption('#acConnectionMode', { index: 1 });
+    assert.equal(await input.inputValue(), phrase);
+    for (const selector of ['.ac-voice-picker', '#modalOverlay .modal-body']) {
+      assert.ok(await p.locator(selector).evaluate(el => el.scrollWidth <= el.clientWidth), selector);
+    }
+    await p.route('**/api/announcer/voice-preview', route => route.fulfill({ status: 413, json: { error: 'preview_too_long' } }));
+    await p.click('#acPreviewVoice');
+    await p.locator('#acPreviewStatus').filter({ hasText: 'shorter phrase' }).waitFor();
+    p.writeStatus = 503;
+    await p.click('#announcerEditorSave');
+    await p.waitForSelector('#editorError[role=alert]:visible');
+    assert.equal(await input.inputValue(), phrase);
+    p.writeStatus = 0;
+    await p.click('#announcerEditorSave');
+    await p.waitForSelector('#announcerEditorSave', { state: 'hidden' });
+    assert.equal(await input.inputValue(), '');
+    assert.equal(p.writes.length, 2);
+    for (const write of p.writes) assert.ok(!write.postData().includes('Kia ora'));
+    await edit.click();
+    assert.equal(await input.inputValue(), '');
   });
 
   test('Announcer keeps per-channel Kokoro choices across unavailable nodes and refused writes ' + browser, async t => {

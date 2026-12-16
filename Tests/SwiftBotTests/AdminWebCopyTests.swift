@@ -113,6 +113,8 @@ final class AdminWebCopyTests: XCTestCase {
             XCTAssertTrue(html.contains(label), "Announcer editor is missing the '\(label)' control")
         }
 
+        XCTAssertTrue(html.contains("acPreviewText"))
+        XCTAssertTrue(html.contains("acPreviewVoice"))
         // Every persisted field on AnnouncerVoiceChannelConfig must be reachable.
         for field in [
             "acEnabled", "acName", "acVoiceChannel", "acSymbol", "acTint", "acPreferredVoice",

@@ -9,8 +9,9 @@
 
     // Start Web Audio from the click so mobile browsers can unlock playback
     // immediately, even when the Mac needs a few seconds to render the voice.
-    async function previewAnnouncerVoice(button, picker, status) {
+    async function previewAnnouncerVoice(button, picker, input, status) {
       if (announcerPreview) { stopAnnouncerPreview(); return; }
+      const text = input.value.trim();
       const abort = new AbortController();
       let context, source, timer;
       const preview = {
@@ -35,12 +36,14 @@
           SwiftBotAPI.request('/api/announcer/voice-preview', {
             method: 'POST', signal: abort.signal, cache: 'no-store',
             headers: { 'Content-Type': 'application/json', 'X-Admin-CSRF': csrfToken || '', Accept: 'audio/wav' },
-            body: JSON.stringify({ voiceID: picker.value })
+            body: JSON.stringify({ voiceID: picker.value, text: text || undefined })
           }),
           context.resume()
         ]);
         if (!response.ok) {
           const reason = response.status === 429 ? 'Another preview is being prepared. Try again shortly.'
+            : response.status === 413 ? 'This preview exceeds 15 seconds. Try a shorter phrase.'
+            : response.status === 400 ? 'Enter a single line of up to 120 characters.'
             : response.status === 422 ? 'This voice is unavailable. Choose another voice.'
               : 'Couldn’t prepare this preview. Try again.';
           preview.stop(reason);
@@ -305,10 +308,21 @@
         <button id="announcerEditorSave" class="primary-action" type="button">Save</button>
       `, { wide: true });
 
-      modalDismissHandler = stopAnnouncerPreview;
+      // The shared modal hides its contents on close. Clear this editor's field
+      // on dismissal and accepted writes, even if a subsequent refresh fails.
+      const editor = document.getElementById('announcerEditorBody');
+      const clearPreviewText = () => {
+        const field = editor.querySelector('#acPreviewText');
+        if (field) field.value = '';
+      };
+      modalDismissHandler = () => {
+        stopAnnouncerPreview();
+        clearPreviewText();
+      };
       document.getElementById('announcerEditorDelete')?.addEventListener('click', stopAnnouncerPreview);
       bindEditorDelete('announcerEditorDelete', { title: `Delete “${config.name || 'this voice channel'}”?`, message: 'This can’t be undone.' },
         () => postJSON('/api/announcer/config/delete', { id: config.id }), () => {
+          clearPreviewText();
           announcerData.configs = announcerData.configs.filter(item => item.id !== config.id);
           if (currentView === 'announcer') renderAnnouncerView();
           return loadAnnouncer();
@@ -320,11 +334,14 @@
         stopAnnouncerPreview();
         readAnnouncerEditorInto(config);
         if (!config.name) config.name = 'Voice Channel';
-        commitEditor(e.currentTarget, () => postJSON('/api/announcer/config/upsert', { config }), loadAnnouncer);
+        commitEditor(e.currentTarget, () => postJSON('/api/announcer/config/upsert', { config }), () => {
+          clearPreviewText();
+          return loadAnnouncer();
+        });
       };
     }
 
-    // Pulls every field currently in the DOM back into `config`. Rows that are
+    // Pulls persisted fields currently in the DOM back into `config`. Rows that are
     // conditionally hidden (stream intro, duration vs grace) are simply absent,
     // so their existing value is left untouched.
     function readAnnouncerEditorInto(config) {
@@ -407,6 +424,8 @@
       stopAnnouncerPreview();
       const root = document.getElementById('announcerEditorBody');
       if (!root) return;
+      // Preserve the phrase across conditional row changes without adding it to the saved config.
+      const previewDraft = root.querySelector('#acPreviewText')?.value ?? '';
 
       const allVoiceChannels = [];
       Object.entries(announcerData.voiceChannelsByServer).forEach(([serverId, channels]) => {
@@ -474,12 +493,16 @@
               ${allVoiceChannels.map(vc => `<option value="${escapeHTML(vc.id)}" data-channel-name="${escapeHTML(vc.name)}" ${vc.id === config.voiceChannelID ? 'selected' : ''}>${escapeHTML(vc.label)}</option>`).join('')}
             </select>
           `)) +
-          editorRow('Reading Voice', '<div class="ac-voice-picker">' + select(
+          editorRow('Reading Voice', select(
             'acPreferredVoice',
             [{ value: '', label: defaultName ? `Auto · ${defaultName}` : 'Auto (best English voice)' }].concat(readingVoiceOptions),
             config.preferredVoiceIdentifier
-          ) + '<button type="button" class="secondary-action" id="acPreviewVoice" title="Preview this voice in your browser only">Preview</button></div>' +
-            '<div id="acPreviewStatus" class="ub-help" role="status"></div>', 'acPreferredVoice') +
+          ), 'acPreferredVoice') +
+          editorRow('Preview text', '<div class="ac-voice-picker">' +
+            '<input class="field-input" id="acPreviewText" maxlength="120" autocomplete="off" spellcheck="false" placeholder="Leave blank for a sample" aria-describedby="acPreviewHelp acPreviewStatus">' +
+            '<button type="button" class="secondary-action" id="acPreviewVoice" title="Preview this voice in your browser only">Preview</button></div>' +
+            '<div id="acPreviewHelp" class="ub-help">Up to 120 characters or 15 seconds. This text isn’t saved.</div>' +
+            '<div id="acPreviewStatus" class="ub-help" role="status"></div>', 'acPreviewText') +
           '<div class="ac-note" id="acVoiceNote" aria-live="polite"></div>';
 
       const voiceChannelSection = editorSection('volume-2', 'Voice Channel', voiceChannelBody);
@@ -554,7 +577,19 @@
         const note = root.querySelector('#acVoiceNote');
         const preview = root.querySelector('#acPreviewVoice');
         const status = root.querySelector('#acPreviewStatus');
-        preview.onclick = () => previewAnnouncerVoice(preview, readingVoice, status);
+        const input = root.querySelector('#acPreviewText');
+        input.value = previewDraft;
+        input.addEventListener('input', () => {
+          stopAnnouncerPreview();
+          status.textContent = '';
+        });
+        input.addEventListener('keydown', event => {
+          if (event.key !== 'Enter' || event.isComposing) return;
+          event.preventDefault();
+          event.stopPropagation();
+          if (!event.repeat) preview.click();
+        });
+        preview.onclick = () => previewAnnouncerVoice(preview, readingVoice, input, status);
         const updateNote = () => {
           stopAnnouncerPreview();
           status.textContent = '';

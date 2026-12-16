@@ -6337,11 +6337,17 @@ actor AdminWebServer {
         guard validateCSRF(session: session, request: request) else {
             return jsonResponse(["error": "csrf_mismatch"], status: "403 Forbidden")
         }
-        // Only accept a voice selector. The sentence is fixed on the Mac.
-        guard request.body.count <= 1024,
+        // Match the single-line browser input and its UTF-16 maxlength.
+        guard request.body.count <= 2048,
               let fields = try? decoder.decode([String: String].self, from: request.body),
-              fields.count == 1, let selected = fields["voiceID"], selected.utf8.count <= 512 else {
+              fields.keys.allSatisfy({ $0 == "voiceID" || $0 == "text" }),
+              let selected = fields["voiceID"], selected.utf8.count <= 512 else {
             return jsonResponse(["error": "invalid_payload"], status: "400 Bad Request")
+        }
+        let text = fields["text"] ?? ""
+        guard text.utf16.count <= 120,
+              !text.unicodeScalars.contains(where: { $0.properties.generalCategory == .control || CharacterSet.newlines.contains($0) }) else {
+            return jsonResponse(["error": "invalid_preview_text"], status: "400 Bad Request")
         }
         guard !voicePreviewActive, ContinuousClock.now >= nextVoicePreview else {
             return jsonResponse(["error": "preview_busy"], status: "429 Too Many Requests")
@@ -6354,10 +6360,12 @@ actor AdminWebServer {
             if selected.isEmpty {
                 identifier = await announcerProvider?().preferredVoiceIdentifier ?? ""
             }
-            guard let wav = try await VoiceTTSSource.browserPreview(identifier: identifier) else {
+            guard let wav = try await VoiceTTSSource.browserPreview(identifier: identifier, text: text) else {
                 return jsonResponse(["error": "voice_unavailable"], status: "422 Unprocessable Content")
             }
             return httpResponse(status: "200 OK", body: wav, contentType: "audio/wav")
+        } catch VoiceTTSSource.PreviewError.tooLong {
+            return jsonResponse(["error": "preview_too_long"], status: "413 Content Too Large")
         } catch {
             return jsonResponse(["error": "preview_failed"], status: "503 Service Unavailable")
         }

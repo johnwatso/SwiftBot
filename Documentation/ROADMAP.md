@@ -9,6 +9,19 @@
 
 ## Recent Engineering Log
 
+### 2026-12-17 — Lease-bound Discord REST writes
+
+- Each mutating request checks its generation after rate limiting and reserves one second before lease expiry. The shorter of the existing timeout and the remaining budget limits the request. An independent timer cancels a held attempt even if the lease renews. Standalone sends keep their original timeout.
+- The isolated SwiftBot suite passed 1,184 tests and skipped four speech and voice tests. A separate two-coordinator rehearsal transferred 64 KiB, advanced from term 1 to 2 and stopped both instances. A suspended sender using this transport rejected a delayed success without replay after takeover. The receiver already had the POST. External effects after dispatch and real two-site behaviour remain unverified. No live bot was restarted.
+
+### 2026-12-17 — README screenshots
+
+- Refreshed both appearances of the macOS console and admin WebUI with sample data. The [README](../README.md) now covers local sign-in, the five WebUI sidebar groups and optional SwiftMesh failover.
+
+### 2026-12-17 — Custom Announcer voice previews
+
+- Type a phrase in the WebUI channel editor to compare voices. The active Mac synthesizes the audio and the browser plays it. The field stays out of saved channel settings and resets when the editor closes. [Usage and validation](VOICE_AUDIO_VALIDATION.md#voice-previews-in-the-webui).
+
 ### 2026-12-16 — Compact wiki cards and inline links
 
 - Lookup ranks short facts using page type and infobox labels. Details shows the longer summary, larger image and remaining fields. The requester can switch views in place. Other readers and alternative page selections get private replies. SwiftBot keeps up to 128 button sessions in memory for one hour. Wiki links continue to work after a restart.
