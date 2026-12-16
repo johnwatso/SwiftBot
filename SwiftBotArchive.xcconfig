@@ -1,3 +1,9 @@
 // Pass this file to xcodebuild with XCODE_XCCONFIG_FILE so the architecture
 // applies to Swift package targets too. KokoroCoreML requires Float16.
 ARCHS = arm64
+
+// The speech packages contain data-only bundles. SwiftBotSpeech.xpc seals
+// these resources in its signature. Keep normal signing for all code.
+SWIFTBOT_SIGN_swift_bart_g2p_BARTG2P = NO
+SWIFTBOT_SIGN_KokoroCoreML_KokoroCoreML = NO
+CODE_SIGNING_ALLOWED = $(SWIFTBOT_SIGN_$(PRODUCT_NAME:identifier):default=$(inherited))
