@@ -5,84 +5,142 @@
 <h1 align="center">SwiftBot</h1>
 
 <p align="center">
-  Host a Discord bot on your Mac and manage it from a browser.
+  A native macOS Discord bot host and browser dashboard, built for a friends' server.
 </p>
 
 <p align="center">
-  <a href="https://github.com/johnwatso/SwiftBot/releases/latest">Download for macOS</a> ·
-  <a href="https://swiftbot.dev/help/">Setup guides</a> ·
-  <a href="https://github.com/johnwatso/SwiftBot/releases">Release notes</a>
+  <a href="https://github.com/johnwatso/SwiftBot/releases/latest"><img src="https://img.shields.io/github/v/release/johnwatso/SwiftBot?label=release&style=flat-square&color=5865F2" alt="Latest release"></a> <img src="https://img.shields.io/badge/macOS-26%2B-000000?style=flat-square&logo=apple&logoColor=white" alt="macOS 26 or later"> <img src="https://img.shields.io/badge/Apple%20Silicon-arm64-555555?style=flat-square&logo=apple&logoColor=white" alt="Apple Silicon"> <img src="https://img.shields.io/badge/Swift-6.0-F05138?style=flat-square&logo=swift&logoColor=white" alt="Swift 6.0"> <a href="https://github.com/johnwatso/SwiftBot/actions/workflows/webui.yml"><img src="https://img.shields.io/github/actions/workflow/status/johnwatso/SwiftBot/webui.yml?label=WebUI%20checks&style=flat-square" alt="WebUI checks"></a> <a href="LICENSE"><img src="https://img.shields.io/github/license/johnwatso/SwiftBot?style=flat-square&color=3b82f6" alt="MIT License"></a>
 </p>
-
-SwiftBot runs on **Apple silicon Macs with macOS 26 or later**. The native SwiftUI app connects to Discord and serves the admin WebUI. You can keep the dashboard local or set up remote access. The bot keeps running when you close the browser.
-
-## macOS console
-
-Connect your bot, check service health and review logs on the Mac that runs SwiftBot. Select a service card to open its settings, or choose **Open Web Interface** to manage your server.
 
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/ui-preview-dark.png">
-    <img src="assets/readme/ui-preview-light.png" alt="SwiftBot on macOS showing uptime, Discord and Web Interface connections, SwiftMesh, Cloudflare Tunnel and host details">
-  </picture>
+  <a href="https://github.com/johnwatso/SwiftBot/releases/latest">Download for macOS</a> · <a href="https://swiftbot.dev">Website</a> · <a href="https://swiftbot.dev/help/">Setup guides</a> · <a href="https://github.com/johnwatso/SwiftBot/releases">Release notes</a>
 </p>
 
-## Admin WebUI
+---
 
-Overview shows who's in voice channels, which commands people have run and how activity has changed this week. Press **⌘K** to jump to a section.
+## Built for a personal server
+
+SwiftBot started as a self-hosted bot for a Discord server shared by me and my friends. Because it grew out of what a tight-knit voice and gaming group actually wanted day to day, its feature set looks a bit different from a typical public Discord bot.
+
+Alongside slash commands, visual automations, moderation, and welcome flows, SwiftBot ships with things a friend group gets real mileage out of: a shared library for game **Recordings**, an end-of-year **Rewind** that tracks inside-joke words and voice hours, daily **Game Tracker** rank and play-session posts, an emoji and soundboard **Expressions** Vault with member voting, voice-channel TTS (**Announcer**), GPU and game patch alerts (**Patchy**), and optional two-Mac home failover (**SwiftMesh**).
+
+Everything is modular — turn on only the pieces your server wants. SwiftBot runs natively on **Apple silicon Macs with macOS 26 or later**, connects to Discord over the gateway, and serves its WebUI locally or remotely (such as through a Cloudflare Tunnel). The bot keeps running after you close your browser.
+
+---
+
+## Previews
+
+### Admin WebUI
+
+Manage the bot from any browser with Discord OAuth or passkey sign-in. **Overview** shows who is currently in voice channels, recent server events, and weekly activity trends. Press **⌘K** from anywhere to jump between sections, or enable the **Member Portal** so friends can browse clips, watch their Rewind Replay, and submit or vote on server emojis and soundboard clips.
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/readme/webui-preview-dark.png">
-    <img src="assets/readme/webui-preview-light.png" alt="SwiftBot WebUI showing six people in two voice channels, recent server activity and weekly trends for voice time, commands and recordings">
+    <img src="assets/readme/webui-preview-light.png" alt="SwiftBot Admin WebUI Overview showing active voice channels, recent server activity, and weekly trends for voice time, commands, and recordings">
   </picture>
 </p>
 
-| Sidebar group | What you can do |
-| --- | --- |
-| **Monitor** | Check bot health in Overview, inspect events in Activity and compare usage in Analytics. |
-| **Discord** | Configure Commands, build rules in Automations, set up Announcer for voice channels and manage emoji and soundboard clips in Expressions. |
-| **Services** | Follow player ranks with Game Tracker, post updates with Patchy, schedule channel cleanup with Sweep and connect game wikis to Lookup. |
-| **Media** | Browse and play clips in Recordings and review server recaps in Rewind. |
-| **System** | Check SwiftMesh status and configure Apple Intelligence replies in Settings. |
+<details>
+  <summary>More WebUI previews — Expressions, Recordings, Rewind, and Game Tracker</summary>
 
-In **Automations**, use **Rules** to respond to events such as a member joining a voice channel. The same page has tabs for **Moderation**, **Welcome Flow** and **Events**.
+  <h4>Expressions — Emojis &amp; Soundboard Vault</h4>
+  <p>Monitor 30-day usage and server slot capacity, archive items to a local Vault, review member submissions and votes, or swap expressions cleanly.</p>
+  <p align="center">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="assets/readme/webui-expressions-dark.webp">
+      <img src="assets/readme/webui-expressions-light.webp" alt="SwiftBot WebUI Expressions showing server emoji capacity, Vault archive, and 30-day usage counts">
+    </picture>
+  </p>
 
-## Get started
+  <h4>Recordings — Shared Clip Library (Beta)</h4>
+  <p>Point SwiftBot at clip folders to organize highlights by game and who was playing, with artwork and browser playback.</p>
+  <p align="center">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="assets/readme/webui-recordings-dark.webp">
+      <img src="assets/readme/webui-recordings-light.webp" alt="SwiftBot WebUI Recordings showing recent clips and game cards for THE FINALS, Deep Rock Galactic, Apex Legends, Helldivers 2, and Counter-Strike 2">
+    </picture>
+  </p>
 
-1. [Install SwiftBot](https://swiftbot.dev/help/install/) on a Mac that can stay awake while the bot runs.
-2. [Create a Discord application](https://swiftbot.dev/help/bot-setup/) and enable the gateway intents your features need. Paste the bot token into SwiftBot, verify it and invite the bot to a server you manage.
-3. Create your local web sign-in during setup. Choose whether to keep the dashboard local or [configure remote access](https://swiftbot.dev/help/web-ui/).
-4. In the Mac app, choose **Overview → Open Web Interface** and sign in. Start with **Commands** or **Automations**.
+  <h4>Rewind — Server Year in Review</h4>
+  <p>Celebrate your group's year with message and voice totals, busiest days, phrase counters, leaderboards, and individual member Replays.</p>
+  <p align="center">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="assets/readme/webui-rewind-dark.webp">
+      <img src="assets/readme/webui-rewind-light.webp" alt="SwiftBot WebUI Rewind showing annual message and voice summaries, monthly bar chart, and top server members">
+    </picture>
+  </p>
 
-One Mac is enough. For automatic failover, [set up SwiftMesh](Documentation/SWIFTMESH_RELIABILITY.md) with a standby Mac. New deployments use an independent Ruru service to decide which Mac can send messages to Discord.
+  <h4>Game Tracker — Ranked &amp; Play-Session Posts</h4>
+  <p>Run daily ranked checks, announce rich-presence play sessions, and preview custom Discord post layouts before sending.</p>
+  <p align="center">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="assets/readme/webui-gametracker-dark.webp">
+      <img src="assets/readme/webui-gametracker-light.webp" alt="SwiftBot WebUI Game Tracker showing tracked players, SR ranks, automation toggles, and recent rank posts">
+    </picture>
+  </p>
+</details>
 
-## Data and credentials
+### macOS Console
 
-SwiftBot stores the bot token and other credentials in macOS Keychain. Settings, automation rules and cached Discord metadata live in `~/Library/Application Support/SwiftBot/` as `settings.json`, `automations.json` and `discord-cache.json`.
+A lightweight native SwiftUI app lives on the Mac hosting your bot. Inspect service health cards (**Discord**, **Web Interface**, **SwiftMesh**, **Cloudflare Tunnel**), run quick actions, review runtime logs, or click **Open Web Interface** to configure your server.
 
-## Development
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/ui-preview-dark.png">
+    <img src="assets/readme/ui-preview-light.png" alt="SwiftBot native macOS console showing uptime, service health cards for Discord, Web Interface, SwiftMesh, and Cloudflare Tunnel, quick actions, and host system details">
+  </picture>
+</p>
 
-Open `SwiftBot.xcodeproj` in Xcode and select the **SwiftBot** scheme. The project is generated from `project.yml` with XcodeGen.
+---
 
-| Directory | Contents |
-| --- | --- |
-| [SwiftBot](Sources/SwiftBot/) | SwiftUI console, Discord runtime, admin server and SwiftMesh |
-| [admin](Sources/SwiftBot/Resources/admin/) | WebUI for administrators and members |
-| [UpdateEngine](Sources/UpdateEngine/) | Swift package for Patchy update checks |
-| [SwiftBotTests](Tests/SwiftBotTests/) | App tests |
-| [AdminPreview](Tools/AdminPreview/) | Local WebUI preview with sample data and browser tests |
-| [public](Website/public/) | Website, help guides and beta appcast |
-| [docs](docs/) | Stable appcast and release notes published by ShipHook |
+## Features
 
-See the [architecture overview](Documentation/ARCHITECTURE.md), [WebUI design guide](Documentation/WEBUI_DESIGN.md) and [AI guide](Documentation/AI_GUIDE.md).
+All server configuration lives in the WebUI, organized into five sidebar groups:
 
-## Support and updates
+| Sidebar group | Feature | What it does |
+| --- | --- | --- |
+| **Monitor** | **Overview**, **Activity**, **Analytics** | Live voice presence, recent event feed, gateway/REST health, command history, and usage trends. |
+| **Discord** | **Commands** | Toggle built-in slash commands, route channels, and control moderation command access. |
+| | **Automations** | Visual rule builder (**WHEN → IF → THEN**) with tabs for **Rules**, **Moderation**, **Welcome Flow**, and **Events**. |
+| | **Announcer** *(Beta)* | Joins voice channels to announce arrivals and read selected text channels aloud with on-device TTS. |
+| | **Expressions** | Manage server emojis and soundboard clips, keep a local Vault backup, import audio/GIFs, and let members submit and vote. |
+| **Services** | **Game Tracker** | Daily ranked checks, rich-presence play-session announcements, and customizable Discord embed styles. |
+| | **Patchy** | Watch AMD, NVIDIA, Intel, Steam, GitHub, and Apple releases and post update alerts to Discord. |
+| | **Sweep** | Schedule automated channel cleanup and message housekeeping. |
+| | **Lookup** | Connect game wikis and knowledge sources to Discord lookup commands. |
+| **Media** | **Recordings** *(Beta)* | Shared clip library organized by game and player, accessible to admins and members. |
+| | **Rewind** | Yearly server stats, inside-joke word counts, Discord summary posts, and per-member Replays. |
+| **System** | **SwiftMesh** | Primary/standby failover across two Macs with live topology, health checks, and an independent **Ruru** witness *(Beta)*. |
+| | **Settings** | Configure AI replies via on-device **Apple Intelligence**, **Ollama**, or **OpenAI**, plus integrations and server defaults. |
 
-[Report an issue](https://github.com/johnwatso/SwiftBot/issues/new) with your SwiftBot and macOS versions, steps to reproduce the problem and relevant log excerpts. Remove tokens, credentials and private server details before posting.
+---
 
-Sparkle delivers updates through the [stable](https://johnwatso.github.io/SwiftBot/appcast.xml) and [beta](https://johnwatso.github.io/SwiftBot/beta/appcast.xml) feeds.
+## Getting started
 
-## License
+1. [Install SwiftBot](https://swiftbot.dev/help/install/) on an Apple silicon Mac (macOS 26+) that can stay awake while the bot runs.
+2. [Create a Discord application](https://swiftbot.dev/help/bot-setup/), paste your bot token into SwiftBot, verify the connection, and invite the bot to a server you manage.
+3. Create your local web sign-in during setup, then decide whether to keep the WebUI local or [enable remote access](https://swiftbot.dev/help/web-ui/).
+4. In the macOS app, click **Open Web Interface**, sign in, and start turning on features in **Commands** or **Automations**.
 
-SwiftBot is available under the [MIT license](LICENSE). Bundled dependencies are listed in [Third-party notices](THIRD-PARTY-NOTICES.md). After changing a dependency, regenerate the notices with `python3 scripts/generate_third_party_notices.py`.
+> [!NOTE]
+> Enable the Discord privileged gateway intents and channel permissions needed by the features you turn on (for example, message content, server members, or voice/expression permissions). Missing intents or permissions can prevent commands, welcome flows, or rule triggers from firing.
+
+One Mac is enough for everyday use. If you want automatic failover between two Macs, see the [SwiftMesh reliability guide](Documentation/SWIFTMESH_RELIABILITY.md) to pair a standby Mac with an independent Ruru ownership witness.
+
+---
+
+## Privacy & data
+
+- **Secrets stay in Keychain:** Your Discord bot token, API keys, Cloudflare Tunnel token, WebAuthn passkeys, Discord OAuth tokens, and automation webhook URLs are stored in **macOS Keychain** — never written as plain JSON files.
+- **Local app state:** Non-sensitive settings, automation rules, and cached Discord metadata live locally under `~/Library/Application Support/SwiftBot/` (`settings.json`, `automations.json`, `discord-cache.json`).
+- **Security reports:** See [SECURITY.md](SECURITY.md) for responsible disclosure instructions.
+
+---
+
+## Updates, support & license
+
+- **Auto-updates:** Sparkle delivers updates via the [stable](https://johnwatso.github.io/SwiftBot/appcast.xml) and [beta](https://johnwatso.github.io/SwiftBot/beta/appcast.xml) appcast feeds.
+- **Building from source:** See the [development guide](Documentation/DEVELOPMENT.md) for prerequisites, build commands, repository layout, and architecture docs.
+- **Issues:** [Open an issue on GitHub](https://github.com/johnwatso/SwiftBot/issues/new) with your SwiftBot and macOS versions, steps to reproduce, and relevant log excerpts. Please scrub bot tokens, credentials, and private server details before posting.
+- **License:** SwiftBot is released under the [MIT License](LICENSE). Bundled dependencies are documented in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) (regenerate after dependency changes with `python3 scripts/generate_third_party_notices.py`).
