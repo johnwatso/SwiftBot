@@ -1,6 +1,8 @@
 import AVFoundation
+import CryptoKit
 import XCTest
 import libdave_swift
+import Opus
 @testable import SwiftBot
 
 final class VoicePlaybackServiceTests: XCTestCase {
@@ -84,6 +86,306 @@ final class VoicePlaybackServiceTests: XCTestCase {
         )
     }
 
+    /// Real MLS and Opus, fake Voice gateway and in-memory UDP. No Discord I/O.
+    func testFounderProposalAndEncryptedRTPWithLocalMLSPeer() async throws {
+        try await exerciseNativeVoice(rekey: false)
+    }
+
+    func testEncryptedPlaybackAfterParticipantRekey() async throws {
+        try await exerciseNativeVoice(rekey: true)
+    }
+
+    private func exerciseNativeVoice(rekey: Bool) async throws {
+        guard let helper = ProcessInfo.processInfo.environment["DAVE_EXTERNAL_SENDER_HELPER"] else {
+            throw XCTSkip("Set TEST_RUNNER_DAVE_EXTERNAL_SENDER_HELPER to the pinned libdave test helper")
+        }
+        let process = Process()
+        let input = Pipe()
+        let output = Pipe()
+        process.executableURL = URL(fileURLWithPath: helper)
+        process.arguments = ["300"]
+        // Do not inject the Xcode test runner into the native subprocess.
+        process.environment = [:]
+        process.standardError = FileHandle.nullDevice
+        process.standardInput = input
+        process.standardOutput = output
+        try process.run()
+        let deadline = Task {
+            do { try await Task.sleep(for: .seconds(20)) } catch { return }
+            if process.isRunning { process.terminate() }
+        }
+        defer {
+            deadline.cancel()
+            try? input.fileHandleForWriting.close()
+            if process.isRunning { process.terminate() }
+        }
+        func read(_ name: String) throws -> Data {
+            var line = Data()
+            while line.count < 100_000 {
+                guard let byte = output.fileHandleForReading.readData(ofLength: 1).first else {
+                    throw VoicePipelineError.unexpectedPayload("No helper response for \(name)")
+                }
+                if byte == 10 { break }
+                line.append(byte)
+            }
+            let prefix = Data((name + " ").utf8)
+            guard line.starts(with: prefix) else { throw VoicePipelineError.unexpectedPayload(name) }
+            var bytes = Data()
+            var hex = line.dropFirst(prefix.count)
+            while !hex.isEmpty {
+                guard hex.count >= 2, let value = UInt8(String(decoding: hex.prefix(2), as: UTF8.self), radix: 16)
+                else { throw VoicePipelineError.unexpectedPayload(name) }
+                bytes.append(value)
+                hex = hex.dropFirst(2)
+            }
+            return bytes
+        }
+        func write(_ name: String, _ bytes: Data) throws {
+            let hex = bytes.map { String(format: "%02x", $0) }.joined()
+            try input.fileHandleForWriting.write(contentsOf: Data((name + " " + hex + "\n").utf8))
+        }
+        let sender = try read("EXTERNAL_SENDER")
+        let receiver = DaveSessionCoordinator(limits: .init(unrecognizedRosterMemberPolicy: .failClosed))
+        try await receiver.configureForDiscordVoice(groupId: 300, selfUserId: "400", protocolVersion: 1)
+        try await receiver.updateDiscordRecognizedRoster(.init(userIds: ["200", "400"], revision: 2))
+        _ = try await receiver.registerDiscordExternalSender(sender, publishInitialKeyPackage: false)
+        try write("KEY_PACKAGE", await receiver.getMarshalledKeyPackage())
+        let proposal = try read("PROPOSAL")
+        let gateway = FakeVoiceGateway(server: makeVoiceServerInfo(), requiresDave: true)
+        let transport = FakeVoiceTransport()
+        let service = VoicePlaybackService(gatewayFactory: { _, _ in gateway }, transportFactory: { _, _ in transport })
+        let connect = Task { try await service.connect(server: gateway.server) }
+        defer { connect.cancel() }
+        await waitUntil { await gateway.connectCount == 1 }
+        await gateway.emitReady()
+        await gateway.emitClientsConnect(["400", "400"])
+        await gateway.emitMlsExternalSender(sender)
+        await gateway.emitSessionDescription(daveProtocolVersion: 1)
+        await waitUntil { await gateway.keyPackagesSent == 1 }
+        await gateway.emitClientsConnect(["400"])
+        await gateway.failNextCommitWrite()
+        await gateway.emitMlsProposals(proposal)
+        await gateway.emitMlsProposals(proposal)
+        await waitUntil { await gateway.commitWelcomePayloads.count == 1 }
+        let attempts = await gateway.commitAttempts
+        XCTAssertEqual(attempts.count, 2)
+        XCTAssertTrue(attempts.first == attempts.last, "outbox must retry the identical MLS payload")
+        let combined = await gateway.commitWelcomePayloads.first
+        try write("COMMIT_WELCOME", XCTUnwrap(combined))
+        let commit = try read("COMMIT")
+        let welcome = try read("WELCOME")
+        await gateway.emitMlsAnnounceCommit(commit, transitionId: 0)
+        _ = try await receiver.processDiscordWelcomeForOutbound(welcome, transitionId: 0, rosterRevision: 2)
+        try await connect.value
+        let state = await service.diagnosticsSnapshot()
+        XCTAssertEqual(state.daveRosterRevision, 2)
+        XCTAssertEqual(state.daveRosterMemberCount, 2)
+        let replies = await gateway.commitWelcomePayloads.count
+        XCTAssertEqual(replies, 1)
+        // A tone entirely within the last 5 ms is lost if we jump straight
+        // to Discord's fixed silence packets without draining Opus.
+        let speech = makeRenderedBuffer()
+        let channels = try XCTUnwrap(speech.buffer.floatChannelData)
+        for i in 0..<960 {
+            let tone: Float = i < 720 ? 0 : 0.45 * sin(Float(i) * 2 * .pi / 48)
+            channels[0][i] = tone
+            channels[1][i] = tone
+        }
+        let format = try OpusFrameEncoder().format
+        let decoder = try Opus.Decoder(format: format)
+        try await service.speak(pcm: speech)
+        let packets = await transport.sentPackets.filter { $0.count > 12 }
+        XCTAssertEqual(packets.count, 7)
+        for (index, packet) in packets.enumerated() {
+            let box = try AES.GCM.SealedBox(
+                nonce: AES.GCM.Nonce(data: Data(packet.suffix(4)) + Data(count: 8)),
+                ciphertext: packet.dropFirst(12).dropLast(20), tag: packet.dropLast(4).suffix(16)
+            )
+            let sealed = try AES.GCM.open(box, using: SymmetricKey(data: Data(repeating: 7, count: 32)),
+                                          authenticating: packet.prefix(12))
+            let opus = try await receiver.decryptDiscordAudioFrame(sealed, from: "200")
+            XCTAssertFalse(opus.isEmpty)
+            if index >= 2 {
+                XCTAssertEqual(opus, RTPPacketBuilder.opusSilenceFrame)
+            } else {
+                let decoded = try decoder.decode(opus)
+                if index == 1 {
+                    let samples = try XCTUnwrap(decoded.floatChannelData)[0]
+                    let energy = (0..<960).reduce(Float.zero) { $0 + samples[2 * $1] * samples[2 * $1] }
+                    XCTAssertGreaterThan(energy, 1, "The encrypted final tone must reach the decoder")
+                }
+            }
+        }
+        if rekey {
+            let joining = DaveSessionCoordinator(limits: .init(unrecognizedRosterMemberPolicy: .failClosed))
+            try await joining.configureForDiscordVoice(groupId: 300, selfUserId: "500", protocolVersion: 1)
+            _ = try await joining.registerDiscordExternalSender(sender, publishInitialKeyPackage: false)
+            let roster = DiscordDaveRosterSnapshot(userIds: ["200", "400", "500"], revision: 3)
+            await gateway.emitClientsConnect(["500", "500"])
+            await waitUntil { await service.diagnosticsSnapshot().daveRosterRevision == 3 }
+            try await receiver.updateDiscordRecognizedRoster(roster)
+            try await joining.updateDiscordRecognizedRoster(roster)
+            try write("REKEY_PACKAGE", await joining.getMarshalledKeyPackage())
+            let update = try read("REKEY_PROPOSAL")
+            _ = try await receiver.processDiscordProposalsForOutbound(update, rosterRevision: 3)
+            await gateway.emitMlsProposals(update)
+            await waitUntil { await gateway.commitWelcomePayloads.count == 2 }
+            let replies = await gateway.commitWelcomePayloads
+            guard replies.count == 2 else { return XCTFail("Missing rekey response") }
+            try write("REKEY_COMMIT_WELCOME", replies[1])
+            let nextCommit = try read("REKEY_COMMIT")
+            let nextWelcome = try read("REKEY_WELCOME")
+            _ = try await receiver.processDiscordCommitForOutbound(nextCommit, transitionId: 1, rosterRevision: 3)
+            _ = try await joining.processDiscordWelcomeForOutbound(nextWelcome, transitionId: 1, rosterRevision: 3)
+            await gateway.emitMlsAnnounceCommit(nextCommit, transitionId: 1)
+            await waitUntil { await gateway.transitionReadyIds.contains(1) }
+            await gateway.emitExecuteTransition(1)
+            _ = await receiver.executeDiscordTransition(1)
+            _ = await joining.executeDiscordTransition(1)
+            await waitUntil { await service.diagnosticsSnapshot().daveActiveTransitionId == 1 }
+            await transport.discardPackets()
+            try await service.speak(pcm: makeRenderedBuffer())
+            let nextPackets = await transport.sentPackets.filter { $0.count > 12 }
+            XCTAssertEqual(nextPackets.count, 7)
+            for packet in nextPackets {
+                let box = try AES.GCM.SealedBox(
+                    nonce: AES.GCM.Nonce(data: Data(packet.suffix(4)) + Data(count: 8)),
+                    ciphertext: packet.dropFirst(12).dropLast(20), tag: packet.dropLast(4).suffix(16)
+                )
+                let sealed = try AES.GCM.open(box, using: SymmetricKey(data: Data(repeating: 7, count: 32)),
+                                              authenticating: packet.prefix(12))
+                let a = try await receiver.decryptDiscordAudioFrame(sealed, from: "200")
+                let b = try await joining.decryptDiscordAudioFrame(sealed, from: "200")
+                XCTAssertTrue(!a.isEmpty && a == b, "Both members must decrypt the same post-rekey media")
+            }
+            await joining.reset()
+            await receiver.reset()
+            await service.disconnect()
+            return
+        }
+        await gateway.emitClientDisconnect("400")
+        await gateway.emitClientDisconnect("400")
+        await waitUntil { await service.diagnosticsSnapshot().daveMediaReady == false }
+        let departure = await service.diagnosticsSnapshot()
+        XCTAssertEqual(departure.daveRosterRevision, 3)
+        XCTAssertEqual(departure.status, "connected")
+        await service.disconnect()
+        await receiver.reset()
+    }
+
+    func testDiagnosticSummaryExcludesPayloadsAndURLs() {
+        let marker = "sensitive-test-data"
+        let network = URLError(.badServerResponse, userInfo: [NSLocalizedDescriptionKey: marker])
+        XCTAssertFalse(voiceErrorSummary(network).contains(marker))
+        XCTAssertFalse(voiceErrorSummary(VoicePipelineError.unexpectedPayload(marker)).contains(marker))
+    }
+
+    func testSharedVoiceSequenceRejectsReplaysAndGapsAcrossWrap() {
+        var cursor = VoiceGatewaySequence()
+        XCTAssertEqual(cursor.ack, -1)
+        for sequence in [65534, 65535, 0, 1] {
+            XCTAssertEqual(cursor.accept(sequence), .accepted)
+            XCTAssertEqual(cursor.accept(sequence), .replay)
+        }
+        XCTAssertEqual(cursor.accept(65535), .replay)
+        XCTAssertEqual(cursor.accept(3), .gap)
+        XCTAssertEqual(cursor.accept(-1), .gap)
+        XCTAssertEqual(cursor.ack, 1)
+        XCTAssertEqual(cursor.accept(2), .accepted)
+    }
+
+    func testRapidRosterChurnIsIdempotentAndInvalidBatchesAreAtomic() throws {
+        var roster = VoiceDaveRoster()
+        XCTAssertTrue(try roster.update(joining: ["200"]))
+        for _ in 0..<256 {
+            XCTAssertTrue(try roster.update(joining: ["400", "400"]))
+            XCTAssertFalse(try roster.update(joining: ["400"]))
+            XCTAssertTrue(try roster.update(leaving: "400"))
+            XCTAssertFalse(try roster.update(leaving: "400"))
+        }
+        XCTAssertThrowsError(try roster.update(joining: ["500", "00"]))
+        XCTAssertEqual(roster.snapshot, .init(userIds: ["200"], revision: 513))
+    }
+
+    func testMandatoryDaveRejectsAbsentNegotiationAndDowngrade() async throws {
+        for version: UInt16? in [nil, 0, 1] {
+            let gateway = FakeVoiceGateway(server: makeVoiceServerInfo(), requiresDave: true)
+            let transport = FakeVoiceTransport()
+            let service = VoicePlaybackService(gatewayFactory: { _, _ in gateway }, transportFactory: { _, _ in transport })
+            let task = Task { try await service.connect(server: gateway.server) }
+            await waitUntil { await gateway.connectCount == 1 }
+            await gateway.emitReady()
+            await gateway.emitSessionDescription(daveProtocolVersion: version)
+            if version == 1 {
+                await waitUntil { await service.getDaveDiagnostics() != nil }
+                await gateway.emitPrepareTransition(version: 0, transitionId: 72)
+            }
+            if case .success = await task.result { XCTFail("Transport-only connection") }
+            let retry = await service.failureAllowsRecovery
+            let sent = await transport.sentPackets
+            XCTAssertFalse(retry)
+            XCTAssertTrue(sent.isEmpty)
+            await service.disconnect()
+        }
+    }
+
+    func testResumeGatesMediaAndRepeatedDropsConsumeBudget() async throws {
+        let (playback, gateway, transport) = makePipeline()
+        try await connect(playback, gateway)
+        await gateway.emitClose(1006)
+        do {
+            try await playback.speak(pcm: makeRenderedBuffer())
+            XCTFail("No media during an unconfirmed resume")
+        } catch VoicePipelineError.daveNotReady {}
+        let packets = await transport.sentPackets
+        XCTAssertTrue(packets.isEmpty)
+        await gateway.emitResumed()
+        await waitUntil { await playback.diagnosticsSnapshot().voiceResumeSuccesses == 1 }
+        try await playback.speak(pcm: makeRenderedBuffer())
+        await gateway.emitClose(1006)
+        let count = await gateway.resumeCount
+        XCTAssertEqual(count, 1)
+        guard case .failed = await playback.currentStatus else { return XCTFail("Expected a clean rejoin") }
+    }
+
+    func testMeshRevocationAndRegrantCannotReviveOldAudio() async throws {
+        let permit = DiscordWritePermit()
+        permit.update(enabled: true, deadline: nil)
+        let gateway = FakeVoiceGateway(server: makeVoiceServerInfo())
+        let transport = FakeVoiceTransport()
+        let playback = VoicePlaybackService(outputGeneration: { try? permit.capture() },
+                                            gatewayFactory: { _, _ in gateway }, transportFactory: { _, _ in transport })
+        try await connect(playback, gateway)
+        permit.update(enabled: false, deadline: nil)
+        permit.update(enabled: true, deadline: nil)
+        do {
+            try await playback.speak(pcm: makeRenderedBuffer())
+            XCTFail("Old owner sent audio")
+        } catch VoicePipelineError.notConnected {}
+        let sent = await transport.sentPackets
+        XCTAssertTrue(sent.isEmpty)
+        await playback.disconnect()
+    }
+
+    func testOverlappingPlaybackReservesDistinctTransportNonces() async throws {
+        let (playback, gateway, transport) = makePipeline()
+        try await connect(playback, gateway)
+        await transport.setSendsBlocked(true)
+        let first = Task { try await playback.speak(pcm: makeRenderedBuffer()) }
+        await waitUntil { await transport.blockedSendCount == 1 }
+        let second = Task { try await playback.speak(pcm: makeRenderedBuffer()) }
+        await waitUntil { await transport.blockedSendCount == 2 }
+        await transport.setSendsBlocked(false)
+        await transport.releaseBlockedSends()
+        try await first.value
+        try await second.value
+        let packets = await transport.sentPackets
+        XCTAssertEqual(packets.count, 14)
+        XCTAssertEqual(Set(packets.map { Data($0.suffix(4)) }).count, packets.count)
+        XCTAssertEqual(Set(packets.map { Data($0[2..<4]) }).count, packets.count)
+        await playback.disconnect()
+    }
+
     func testConnectCompletesWithoutDave() async throws {
         let (playback, gateway, transport) = makePipeline()
         try await connect(playback, gateway)
@@ -132,6 +434,21 @@ final class VoicePlaybackServiceTests: XCTestCase {
         let connects = await gateway.connectCount
         XCTAssertEqual(status, .connected)
         XCTAssertEqual(connects, 1, "replayed credentials must not reopen an active voice WebSocket")
+    }
+
+    func testFinalFramePaddingDrainsOpusOnlyWhenNeeded() async throws {
+        let (playback, gateway, transport) = makePipeline()
+        try await connect(playback, gateway)
+        let delay = try OpusFrameEncoder().lookahead
+        XCTAssertGreaterThan(delay, 0)
+        let boundary = OpusFrameEncoder.samplesPerFrame - delay
+        for (length, encoded) in [(boundary, 1), (boundary + 1, 2), (960, 2), (961, 2)] {
+            let before = await transport.sentPackets.count
+            try await playback.speak(pcm: makeRenderedBuffer(frames: length))
+            let after = await transport.sentPackets.count
+            XCTAssertEqual(after - before, encoded + 5, "PCM frames: \(length)")
+        }
+        await playback.disconnect()
     }
 
     func testSpeakSendsFramesOverTransport() async throws {
@@ -1086,5 +1403,326 @@ final class VoicePlaybackServiceTests: XCTestCase {
 
         _ = await staleSpeech.result
         await playback.disconnect()
+    }
+}
+
+extension VoicePlaybackServiceTests {
+    func testOpusStereoLayoutAndReusedFinalFramePadding() throws {
+        let encoder = try OpusFrameEncoder()
+        let frame = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: encoder.format, frameCapacity: 960))
+        for interleaved in [true, false] {
+            let format = try XCTUnwrap(AVAudioFormat(
+                commonFormat: .pcmFormatFloat32, sampleRate: 48_000, channels: 2, interleaved: interleaved
+            ))
+            let source = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 962))
+            source.frameLength = 962
+            let samples = try XCTUnwrap(source.floatChannelData)
+            for i in 0..<962 {
+                let value = Float(i + 1) / 1024
+                samples[0][i * source.stride] = value
+                samples[1][i * source.stride] = -value
+            }
+            try VoicePlaybackService.prepareOpusFrame(from: source, startingAt: 0, into: frame)
+            let output = try XCTUnwrap(frame.floatChannelData)[0]
+            XCTAssertEqual(frame.frameLength, 960)
+            XCTAssertEqual(output[1918], 960.0 / 1024)
+            XCTAssertEqual(output[1919], -960.0 / 1024)
+            XCTAssertFalse(try encoder.encode(frame).isEmpty)
+
+            try VoicePlaybackService.prepareOpusFrame(from: source, startingAt: 960, into: frame)
+            XCTAssertEqual(output[0], 961.0 / 1024)
+            XCTAssertEqual(output[1], -961.0 / 1024)
+            XCTAssertEqual(output[2], 962.0 / 1024)
+            XCTAssertEqual(output[3], -962.0 / 1024)
+            XCTAssertTrue((4..<1920).allSatisfy { output[$0] == 0 })
+            XCTAssertFalse(try encoder.encode(frame).isEmpty)
+            XCTAssertThrowsError(try VoicePlaybackService.prepareOpusFrame(from: source, startingAt: 962, into: frame))
+        }
+        frame.frameLength = 480
+        XCTAssertThrowsError(try encoder.encode(frame))
+    }
+}
+
+extension VoicePlaybackServiceTests {
+    func testPacketPacerBoundsCatchUpEvenAfterSlowWrite() {
+        let start = ContinuousClock.now
+        var metrics = VoiceAudioMetrics()
+        var scheduled = start
+        for i in 0..<10_000 {
+            let late = i.isMultiple(of: 100)
+            let sent = scheduled + (late ? .milliseconds(90) : .milliseconds(i % 5))
+            let stalled = i.isMultiple(of: 25)
+            let completion = sent + (stalled ? .milliseconds(80) : .milliseconds(1))
+            scheduled = metrics.nextDeadline(scheduled: scheduled, sent: sent, completed: completion)
+            XCTAssertGreaterThanOrEqual(scheduled - sent, .milliseconds(18))
+            if stalled { XCTAssertEqual(scheduled - completion, .milliseconds(20)) }
+        }
+        XCTAssertEqual(metrics.latePackets, 100)
+        XCTAssertEqual(metrics.pacingResets, 400)
+        XCTAssertEqual(metrics.worstDispatchDelay, .milliseconds(90))
+    }
+
+    func testSpeechControlsFollowMediaFeedbackAndRecoverToProfile() async throws {
+        let (playback, gateway, transport) = makePipeline()
+        try await connect(playback, gateway)
+        await transport.setMediaFeedback(.init(constrained: true))
+        let loud = makeRenderedBuffer().buffer
+        loud.floatChannelData![0][0] = 2
+        try await playback.speak(pcm: AnnouncerAudioGuardrails.validateAndRepair(loud))
+        var snapshot = await playback.diagnosticsSnapshot()
+        XCTAssertEqual(snapshot.opusSettings?.bitrate, 64_000)
+        XCTAssertEqual(snapshot.opusSettings?.expectedLoss, 10)
+        XCTAssertNil(snapshot.mediaFeedback?.lossPercent)
+        XCTAssertEqual(snapshot.audioMetrics.clippedInputSamples, 1)
+        XCTAssertEqual(snapshot.audioMetrics.normalizedReads, 1)
+        XCTAssertGreaterThan(snapshot.effectiveOpusKbps ?? 0, 0)
+        XCTAssertGreaterThan(snapshot.audioMetrics.maxEncodeNanoseconds, 0)
+        await transport.setMediaFeedback(.init(constrained: false, receiverReport: (40, 200)))
+        try await playback.speak(pcm: makeRenderedBuffer())
+        snapshot = await playback.diagnosticsSnapshot()
+        XCTAssertEqual(snapshot.opusSettings?.expectedLoss, 20)
+        XCTAssertEqual(snapshot.opusSettings?.fec, true)
+        await transport.setMediaFeedback(.init(constrained: false, receiverReport: (1, 200)))
+        try await playback.speak(pcm: makeRenderedBuffer())
+        snapshot = await playback.diagnosticsSnapshot()
+        XCTAssertEqual(snapshot.opusSettings?.bitrate, 96_000)
+        XCTAssertEqual(snapshot.opusSettings?.expectedLoss, 3)
+        await transport.setMediaFeedback(.init(constrained: false, receiverReport: (400, 200)))
+        try await playback.speak(pcm: makeRenderedBuffer())
+        snapshot = await playback.diagnosticsSnapshot()
+        XCTAssertNil(snapshot.mediaFeedback?.lossPercent)
+        XCTAssertEqual(snapshot.opusSettings?.expectedLoss, 10)
+        await playback.disconnect()
+    }
+
+    func testMusicStereoAndPacketOwnershipAcrossBufferReuse() throws {
+        let encoder = try OpusFrameEncoder(profile: .music)
+        let decoder = try Opus.Decoder(format: encoder.format)
+        let pcm = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: encoder.format, frameCapacity: 960))
+        pcm.frameLength = 960
+        let samples = try XCTUnwrap(pcm.floatChannelData)[0]
+        var packets = [Data]()
+        var copies = [[UInt8]]()
+        for i in 0..<60 {
+            for frame in 0..<960 {
+                samples[2 * frame] = 0.3 * sin(Float(frame) * 2 * .pi / 120)
+                samples[2 * frame + 1] = 0.3 * sin(Float(frame) * 2 * .pi / 80)
+            }
+            if i == 30 { try encoder.adapt(to: .init(constrained: true)) }
+            let data = try encoder.encode(pcm)
+            copies.append(Array(data))
+            packets.append(data)
+        }
+        XCTAssertEqual(encoder.settings.bitrate, 96_000)
+        XCTAssertFalse(encoder.settings.fec)
+        var stereoDifference: Float = 0
+        for i in packets.indices {
+            XCTAssertEqual(Array(packets[i]), copies[i])
+            let decoded = try decoder.decode(packets[i])
+            let values = try XCTUnwrap(decoded.floatChannelData)[0]
+            for j in 0..<960 { stereoDifference += abs(values[2 * j] - values[2 * j + 1]) }
+        }
+        XCTAssertGreaterThan(stereoDifference, 100)
+        let speech = try OpusFrameEncoder(profile: .lowLatency)
+        try speech.adapt(to: .init(constrained: false, receiverReport: (16, 200)))
+        XCTAssertTrue(speech.settings.fec)
+        try speech.adapt(to: .init(constrained: false))
+        XCTAssertFalse(speech.settings.fec)
+        for loss in [(-1, 100), (1, 0), (5, 20), (100, 5_000)] {
+            XCTAssertNil(OpusFrameEncoder.Feedback(constrained: false, receiverReport: loss).lossPercent)
+        }
+    }
+}
+
+extension VoicePlaybackServiceTests {
+    /// Advances only media deadlines. Inject a repeatable 85 ms scheduling
+    /// stall, leaving gateway handshakes, encryption and cancellation intact.
+    private final class MediaTestClock: @unchecked Sendable {
+        private let lock = NSLock()
+        private var instant = ContinuousClock.now
+        private var waits = 0
+        func now() -> ContinuousClock.Instant { lock.withLock { instant } }
+        func advance(_ deadline: ContinuousClock.Instant) {
+            lock.withLock {
+                waits += 1
+                instant = deadline + (waits.isMultiple(of: 53) ? .milliseconds(85) : .zero)
+            }
+        }
+    }
+
+    private actor ReadStats {
+        var completed = 0
+        var maximumDepth = 0
+        func spoke(_ count: Int) { completed += count }
+        func queued(_ depth: Int) { maximumDepth = max(maximumDepth, depth) }
+    }
+
+    private func processFootprint() -> UInt64 {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout.size(ofValue: info) / MemoryLayout<integer_t>.size)
+        let result = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
+            }
+        }
+        return result == KERN_SUCCESS ? info.phys_footprint : 0
+    }
+
+    /// Real Announcer, Opus and transport encryption, synthetic voices and
+    /// gateway/UDP. The separate native MLS test exercises real group changes.
+    func testAnnouncerEnduranceThroughResumeAndOwnershipChanges() async throws {
+        let full = ProcessInfo.processInfo.environment["SWIFTBOT_AUDIO_ENDURANCE"] == "1"
+        let cycles = full ? 20 : 2
+        let bursts = full ? 5 : 1
+        let stats = ReadStats()
+        let initial = processFootprint()
+        var peak = initial
+        var encoded: UInt64 = 0
+        var packetCount = 0
+        var resets = 0
+        var resumeCount = 0
+        var rosterPauses = 0
+        var encodeMilliseconds = 0.0
+        let cpuStart = clock()
+        let start = ContinuousClock.now
+        let permit = DiscordWritePermit()
+        for cycle in 0..<cycles {
+            permit.update(enabled: true, deadline: nil)
+            let timer = MediaTestClock()
+            let gateway = FakeVoiceGateway(server: makeVoiceServerInfo())
+            let transport = FakeVoiceTransport()
+            let service = VoicePlaybackService(
+                outputGeneration: { try? permit.capture() },
+                gatewayFactory: { _, _ in gateway },
+                transportFactory: { _, _ in transport },
+                packetClock: VoicePacketClock(now: { timer.now() }, sleepUntil: { deadline in
+                    try Task.checkCancellation()
+                    timer.advance(deadline)
+                })
+            )
+            try await connect(service, gateway)
+            let announcer = try VoiceAnnouncementService(
+                playback: service,
+                renderOverride: { text, _ in
+                    // Vary synthetic pitch, level, duration and final packet padding.
+                    let count = [480, 960, 1400, 3830][text.utf8.count % 4]
+                    let pcm = makeRenderedBuffer(frames: AVAudioFrameCount(count))
+                    let samples = pcm.buffer.floatChannelData!
+                    let amplitude: Float = text.utf8.count.isMultiple(of: 2) ? 0.04 : 0.25
+                    let period = Float(100 + text.utf8.count % 80)
+                    for frame in 0..<count {
+                        let value = amplitude * sin(Float(frame) * 2 * .pi / period)
+                        samples[0][frame] = value
+                        samples[1][frame] = value
+                    }
+                    return pcm
+                },
+                onDidSpeak: { count in await stats.spoke(count) }
+            )
+            await announcer.setOnQueueChange { queue in await stats.queued(queue.count) }
+            for burst in 0..<bursts {
+                if burst == bursts / 2 {
+                    await gateway.emitClose(1006)
+                    let prior = await transport.sentPackets.count
+                    do {
+                        try await service.speak(pcm: makeRenderedBuffer())
+                        XCTFail("Media escaped the resume gate")
+                    } catch VoicePipelineError.daveNotReady {}
+                    let after = await transport.sentPackets.count
+                    XCTAssertEqual(prior, after)
+                    await gateway.emitResumed()
+                    await waitUntil { await service.diagnosticsSnapshot().voiceResumeSuccesses == 1 }
+                }
+                await transport.setMediaFeedback(.init(constrained: burst.isMultiple(of: 2)))
+                await gateway.emitClientsConnect(["401", "402", "401"])
+                for item in 0..<20 {
+                    // Long enough to prevent message coalescing.
+                    await announcer.enqueue("Read \(cycle) \(burst) " + String(repeating: "a", count: 220 + item))
+                }
+                await gateway.emitClientDisconnect("401")
+                await gateway.emitClientDisconnect("401")
+                await gateway.emitClientDisconnect("402")
+                let idle = await announcer.waitUntilIdle(timeout: .seconds(20))
+                guard idle else { return XCTFail("Voice queue stalled") }
+                let completed = await stats.completed
+                XCTAssertEqual(completed, (cycle * bursts + burst + 1) * 20)
+                let health = await announcer.healthSnapshot
+                XCTAssertEqual(health.queueDepth, 0)
+                XCTAssertEqual(health.phase, .idle)
+                let packets = await transport.sentPackets.filter { $0.count > 12 }
+                XCTAssertEqual(Set(packets.map { Data($0.suffix(4)) }).count, packets.count)
+                packetCount += packets.count
+                await transport.discardPackets()
+                peak = max(peak, processFootprint())
+            }
+            let diagnostics = await service.diagnosticsSnapshot()
+            encoded += diagnostics.encodedAudioPacketCount
+            encodeMilliseconds += (diagnostics.averageAudioEncodeMilliseconds ?? 0) * Double(diagnostics.encodedAudioPacketCount)
+            resets += diagnostics.audioMetrics.pacingResets
+            rosterPauses += diagnostics.audioMetrics.rosterPauses
+            resumeCount += diagnostics.voiceResumeSuccesses
+            XCTAssertEqual(diagnostics.audioEncodeFailureCount + diagnostics.audioSendFailureCount, 0)
+            permit.update(enabled: false, deadline: nil)
+            permit.update(enabled: true, deadline: nil)
+            do {
+                try await service.speak(pcm: makeRenderedBuffer())
+                XCTFail("Regrant reactivated stale audio")
+            } catch VoicePipelineError.notConnected {}
+            let stale = await transport.sentPackets
+            XCTAssertTrue(stale.isEmpty)
+            await service.disconnect()
+            let closed = await service.diagnosticsSnapshot()
+            XCTAssertFalse(closed.hasOpusEncoder || closed.hasTransport || closed.hasEncryption)
+        }
+        let completed = await stats.completed
+        let depth = await stats.maximumDepth
+        XCTAssertLessThanOrEqual(depth, 20)
+        XCTAssertEqual(resumeCount, cycles)
+        // Each burst covers the four deterministic lengths five times:
+        // 1, 2, 2 and 5 encoded packets, plus five silence packets per read.
+        XCTAssertEqual(encoded, UInt64(cycles * bursts * 50))
+        XCTAssertEqual(packetCount, Int(encoded) + 5 * completed)
+        XCTAssertGreaterThan(resets, 0)
+        let cpu = Double(clock() - cpuStart) / Double(CLOCKS_PER_SEC)
+        print("Audio endurance reads=\(completed) cycles=\(cycles) resumes=\(resumeCount) packets=\(packetCount) encoded=\(encoded) resets=\(resets) rosterPauses=\(rosterPauses) depth=\(depth)")
+        print("Audio endurance elapsed=\(ContinuousClock.now - start) cpuSeconds=\(cpu) encodeMs=\(encodeMilliseconds / Double(max(1, encoded))) footprintBytes=\(initial),\(peak),\(processFootprint())")
+    }
+}
+
+extension VoicePlaybackServiceTests {
+    func testDepartureMidSilencePausesWithoutReplayingSpeech() async throws {
+        let gateway = FakeVoiceGateway(server: makeVoiceServerInfo())
+        let transport = FakeVoiceTransport()
+        let (release, latch) = AsyncStream<Void>.makeStream()
+        defer { latch.finish() }
+        let service = VoicePlaybackService(
+            gatewayFactory: { _, _ in gateway },
+            transportFactory: { _, _ in transport },
+            packetClock: VoicePacketClock(sleepUntil: { _ in
+                if await transport.sentPackets.count == 3 {
+                    await gateway.emitClientDisconnect("401")
+                }
+            })
+        )
+        try await connect(service, gateway)
+        await gateway.emitClientsConnect(["401"])
+        await waitUntil { await service.diagnosticsSnapshot().daveRosterRevision == 2 }
+        await service.setOnDebug { message in
+            if message.contains("roster revision=3 ") {
+                var it = release.makeAsyncIterator()
+                _ = await it.next()
+            }
+        }
+        let speech = Task { try await service.speak(pcm: makeRenderedBuffer()) }
+        await waitUntil(timeout: 0.8) { await service.diagnosticsSnapshot().audioMetrics.rosterPauses == 1 }
+        let gated = await transport.sentPackets
+        XCTAssertEqual(gated.count, 3)
+        latch.finish()
+        try await speech.value
+        let packets = await transport.sentPackets
+        let diagnostics = await service.diagnosticsSnapshot()
+        XCTAssertEqual(packets.count, 7)
+        XCTAssertEqual(diagnostics.encodedAudioPacketCount, 2)
+        await service.disconnect()
     }
 }

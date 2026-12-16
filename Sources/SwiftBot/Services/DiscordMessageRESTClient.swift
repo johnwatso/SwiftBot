@@ -9,10 +9,10 @@ struct DiscordMessageRESTClient {
     init(
         session: URLSession,
         restBase: URL = DiscordMessageRESTClient.defaultRestBase,
-        limiter: DiscordRateLimiter = .shared
+        limiter: DiscordRateLimiter = .shared, writePermit: DiscordWritePermit? = nil
     ) {
         self.restBase = restBase
-        self.transport = DiscordRESTTransport(session: session, limiter: limiter)
+        self.transport = DiscordRESTTransport(session: session, limiter: limiter, writePermit: writePermit)
     }
 
     func sendMessage(channelId: String, content: String, token: String) async throws {

@@ -217,7 +217,12 @@ final class MeshReliabilityTests: XCTestCase {
         let backup = ClusterCoordinator()
         await primary.configureHandlers(aiHandler: { _, _, _, _ in "local-fallback" }, wikiHandler: { _, _ in nil },
             onSnapshot: { _ in }, onJobLog: { _ in }, onSync: { _ in }, meshHandler: { _ in nil }, conversationFetcher: { _, _ in ([], false) })
-        await backup.configureHandlers(aiHandler: { _, _, _, _ in "outbound-worker-result" }, wikiHandler: { _, _ in nil },
+        await backup.configureHandlers(aiHandler: { _, _, _, input in
+            if let tools = input.tools {
+                return try? await tools.lookup(.voiceHistory("Gabe"))
+            }
+            return input.context.map { "worker received \($0)" } ?? "outbound-worker-result"
+        }, wikiHandler: { _, _ in nil },
             onSnapshot: { _ in }, onJobLog: { _ in }, onSync: { _ in }, meshHandler: { _ in nil }, conversationFetcher: { _, _ in ([], false) })
         await primary.applySettings(mode: .leader, nodeName: "Dispatch", leaderAddress: "", listenPort: primaryPort, sharedSecret: "mesh", leaderTerm: 1)
         let primaryListening = await primary.waitUntilListeningForTesting()
@@ -231,6 +236,11 @@ final class MeshReliabilityTests: XCTestCase {
         }
         let result = await primary.generateAIReply(messages: [])
         XCTAssertEqual(result, "outbound-worker-result")
+        let tools = AIChatTools(enabled: [.voiceHistory], read: { query in
+            .init(context: query == .voiceHistory("Gabe") ? "owner facts" : "unexpected read")
+        })
+        let grounded = await primary.generateAIReply(messages: [], tools: tools)
+        XCTAssertEqual(grounded, "worker received owner facts")
         let role = await backup.currentSnapshot().mode
         XCTAssertEqual(role, .standby)
         await backup.stopAll()
@@ -477,33 +487,14 @@ final class MeshReliabilityTests: XCTestCase {
         XCTAssertTrue(reported)
     }
 
-    func testRuruUnreachablePolicyStayPrimaryKeepsOwnershipPastExpiryOnConfiguredPrimary() async {
+    func testRuruDeadlineClosesWritesEvenBeforeTheRenewalCallback() async {
         let coordinator = ClusterCoordinator()
-
-        await coordinator.setOwnershipTimingForTesting(renewal: .milliseconds(25), retry: .milliseconds(20), recovery: .milliseconds(50))
-        await coordinator.setAutoReclaimPolicy(isConfiguredPrimary: true, afterHours: 0, automaticHandbackEnabled: true)
-        await coordinator.setRuruUnreachablePolicy(.stayPrimary)
-        await coordinator.setDesiredBotRunning(true)
-
-        let renewAttempts = OSAllocatedUnfairLock(initialState: 0)
         await coordinator.applySettings(mode: .leader, nodeName: "Primary", leaderAddress: "", listenPort: MeshTestPorts.free(), sharedSecret: "secret")
-        await coordinator.setOwnershipHandlers(
-            acquire: { term in max(term, 1) },
-            renew: { _ in
-                renewAttempts.withLock { $0 += 1 }
-                return .unreachable(stillValid: false)
-            },
-            release: { _ in },
-            witnessFingerprint: "cluster@ruru.example.com",
-            preservingOwnership: false
-        )
-
-        try? await Task.sleep(for: .milliseconds(120))
-        let snapshot = await coordinator.currentSnapshot()
-        let hasOwnership = await coordinator.hasActiveOwnership()
-        XCTAssertEqual(snapshot.mode, .leader)
-        XCTAssertTrue(hasOwnership)
-        XCTAssertGreaterThanOrEqual(renewAttempts.withLock { $0 }, 2)
+        await coordinator.setOwnershipDeadline(.now - .seconds(1))
+        let owns = await coordinator.hasActiveOwnership()
+        let writes = await coordinator.acceptsClusterWrites()
+        XCTAssertFalse(owns)
+        XCTAssertFalse(writes)
         await coordinator.stopAll()
     }
 
@@ -512,7 +503,6 @@ final class MeshReliabilityTests: XCTestCase {
 
         await coordinator.setOwnershipTimingForTesting(renewal: .milliseconds(25), retry: .milliseconds(20), recovery: .milliseconds(50))
         await coordinator.setAutoReclaimPolicy(isConfiguredPrimary: false, afterHours: 0, automaticHandbackEnabled: true)
-        await coordinator.setRuruUnreachablePolicy(.stayPrimary)
         await coordinator.setDesiredBotRunning(true)
 
         await coordinator.applySettings(mode: .leader, nodeName: "Failover", leaderAddress: "", listenPort: MeshTestPorts.free(), sharedSecret: "secret")
@@ -532,12 +522,11 @@ final class MeshReliabilityTests: XCTestCase {
         await coordinator.stopAll()
     }
 
-    func testRuruUnreachablePolicyStayPrimaryStillDemotesOnExplicitLoss() async {
+    func testRuruUnreachablePolicyDemotesOnExplicitLoss() async {
         let coordinator = ClusterCoordinator()
 
         await coordinator.setOwnershipTimingForTesting(renewal: .milliseconds(25), retry: .milliseconds(20), recovery: .milliseconds(50))
         await coordinator.setAutoReclaimPolicy(isConfiguredPrimary: true, afterHours: 0, automaticHandbackEnabled: true)
-        await coordinator.setRuruUnreachablePolicy(.stayPrimary)
         await coordinator.setDesiredBotRunning(true)
 
         let acquiredOnce = OSAllocatedUnfairLock(initialState: false)
@@ -573,9 +562,9 @@ final class MeshReliabilityTests: XCTestCase {
         let allowedDefault = await service.outputAllowed
         XCTAssertFalse(allowedDefault)
 
-        await service.setAllowsOutputPastLeaseDeadline(true)
-        let allowedWhenStayingPrimary = await service.outputAllowed
-        XCTAssertTrue(allowedWhenStayingPrimary)
+        await service.setOutputAllowed(true)
+        let allowedAfterEnabling = await service.outputAllowed
+        XCTAssertFalse(allowedAfterEnabling)
 
         // Explicit output gate off must always close output regardless of policy.
         await service.setOutputAllowed(false)

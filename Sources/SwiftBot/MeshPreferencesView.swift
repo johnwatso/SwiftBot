@@ -6,12 +6,9 @@ struct MeshPreferencesView: View {
         SettingsForm {
             MeshWitnessPreferencesSection()
 
-            Section {
-                LabeledContent("Add a backup", value: "Not available yet")
-            } header: {
-                Text("SwiftMesh")
-            } footer: {
-                Text("Connecting to Ruru does not yet connect this Mac to another SwiftBot or synchronise its configuration. A Ruru-led backup setup is still being developed.")
+            Section("Running on multiple Macs") {
+                Text("Create a service on the configured Mac. On a second Mac, choose Join Service and approve encrypted sync in Ruru. Both Macs connect out to the same authority.")
+                Text("Use Ruru to choose priority, switch Macs, or stop the service everywhere. Without a valid lease a managed Mac stays passive.")
             }
         }
     }

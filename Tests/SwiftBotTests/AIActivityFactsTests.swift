@@ -41,6 +41,42 @@ final class AIActivityFactsTests: XCTestCase {
         XCTAssertFalse(AIActivityFacts.needsMemberResolution("what time is it?"))
     }
 
+    func testAdviceIsNotMemberActivity() {
+        for question in ["How do I play chess?", "What game should we play?", "How can I split a voice channel into teams?",
+                         "Can you play music?", "What's on TV tonight?", "Tell me a joke"] {
+            XCTAssertFalse(AIActivityFacts.needsMemberResolution(question), question)
+        }
+        XCTAssertFalse(AIActivityFacts.asksForUsualPattern("When did Sam last join voice?"))
+        XCTAssertTrue(AIActivityFacts.asksForUsualPattern("When is Sam usually on?"))
+    }
+
+    func testCurrentGamesAndPossessiveNames() {
+        let query = "What’s Max’s most played game?"
+        XCTAssertTrue(AIActivityFacts.isActivityQuestion(query))
+        XCTAssertEqual(AIActivityFacts.mentionedMembers(in: query, members: members, botUserID: nil).map(\.id), ["3"])
+        XCTAssertFalse(AIActivityFacts.asksAboutCurrentGame(query))
+        XCTAssertTrue(AIActivityFacts.asksAboutCurrentGame("What is Sam playing right now?"))
+    }
+
+    func testActivityFollowUpKeepsTopicOnlyForSameAsker() {
+        let previous = Message(channelID: "room", userID: "jo", username: "Jo", content: "What games does Sam play?", role: .user)
+        XCTAssertEqual(AIActivityFacts.topic(for: "What about Max?", history: [previous], askerID: "jo"), previous.content)
+        XCTAssertNil(AIActivityFacts.topic(for: "What about Max?", history: [previous], askerID: "someoneElse"))
+        XCTAssertNil(AIActivityFacts.topic(for: "Tell me a joke", history: [previous], askerID: "jo"))
+    }
+
+    func testVoiceRosterAndRankingDistinguishLiveAndCompletedSessions() {
+        let now = date(day: 4, hour: 20)
+        var past = VoiceSession(userId: "1", username: "Sam", guildId: "g", channelId: "c", channelName: "General", joinedAt: date(day: 3, hour: 16))
+        past.leftAt = date(day: 3, hour: 20)
+        let live = VoiceSession(userId: "2", username: "Jo", guildId: "g", channelId: "c", channelName: "General", joinedAt: date(day: 4, hour: 19))
+        let roster = AIActivityFacts.serverVoiceFacts(question: "Who's in VC?", sessions: [past, live], now: now)
+        XCTAssertEqual(roster, "Currently in voice (1): Jo")
+        let totals = AIActivityFacts.serverVoiceFacts(question: "Who spends the most time in voice?", sessions: [past, live], now: now)
+        XCTAssertTrue(totals?.hasSuffix("Sam (4.0 h), Jo (1.0 h)") == true)
+        XCTAssertNil(AIActivityFacts.serverVoiceFacts(question: "Who was in voice yesterday?", sessions: [past, live], now: now))
+    }
+
     func testUsableSessionsExcludeBriefDisconnectedEvents() {
         var brief = VoiceSession(userId: "1", username: "Sam", guildId: "g", channelId: "c", channelName: "General", joinedAt: date(day: 1, hour: 20))
         brief.leftAt = date(day: 1, hour: 20, minute: 1)
@@ -48,6 +84,25 @@ final class AIActivityFactsTests: XCTestCase {
         useful.leftAt = date(day: 2, hour: 20, minute: 3)
 
         XCTAssertEqual(AIActivityFacts.usableSessions([brief, useful], now: date(day: 3, hour: 12)).count, 1)
+    }
+
+    func testOverlapUsesSimultaneousSessionsWithinOneServerOnly() {
+        let now = date(day: 5, hour: 23)
+        func visits(_ user: String, guild: String, hour: Int) -> [VoiceSession] {
+            (1...3).map { day in
+                var visit = VoiceSession(userId: user, username: user, guildId: guild,
+                    channelId: user, channelName: user, joinedAt: date(day: day, hour: hour))
+                visit.leftAt = date(day: day, hour: 22)
+                return visit
+            }
+        }
+        let a = visits("a", guild: "1", hour: 18)
+        let b = visits("b", guild: "1", hour: 20)
+        let line = AIActivityFacts.overlap(a, b, now: now, timeZone: utc)
+        XCTAssertTrue(line.contains("6.0 h across 3 overlaps"))
+        XCTAssertTrue(line.contains("8:00 PM"))
+        let other = visits("b", guild: "2", hour: 20)
+        XCTAssertTrue(AIActivityFacts.overlap(a, other, now: now, timeZone: utc).contains("No recorded"))
     }
 
     func testUsualStartFindsTheEveningCluster() throws {

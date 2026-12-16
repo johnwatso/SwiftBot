@@ -1,4 +1,86 @@
 import Foundation
+import os
+
+/// Each request captures its generation before spending time in a rate-limit
+/// queue. A later grant cannot authorise work queued by an earlier owner.
+final class DiscordWritePermit: Sendable {
+    private struct State {
+        var enabled = false
+        var deadline: ContinuousClock.Instant?
+        var generation: UInt64 = 0
+        var expiry: Task<Void, Never>?
+        var pending: [UUID: Task<(Data, URLResponse), Error>] = [:]
+        var valid: Bool { enabled && (deadline.map { ContinuousClock.now < $0 } ?? true) }
+    }
+    private let state = OSAllocatedUnfairLock(initialState: State())
+
+    func update(enabled: Bool, deadline: ContinuousClock.Instant?) {
+        let cancelled = state.withLock { s -> [Task<(Data, URLResponse), Error>] in
+            let expired = s.enabled && !s.valid
+            s.expiry?.cancel()
+            s.expiry = nil
+            s.enabled = enabled
+            s.deadline = deadline
+            // Cancellation must run even if the coordinator is blocked and no
+            // further lease update arrives. A renewal supersedes its old timer.
+            if s.valid, let deadline {
+                s.expiry = Task.detached(priority: .userInitiated) { [weak self] in
+                    do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
+                    self?.expire(deadline)
+                }
+            }
+            guard expired || !s.valid else { return [] }
+            s.generation &+= 1
+            return Array(s.pending.values)
+        }
+        cancelled.forEach { $0.cancel() }
+    }
+
+    private func expire(_ deadline: ContinuousClock.Instant) {
+        let cancelled = state.withLock { s -> [Task<(Data, URLResponse), Error>] in
+            guard s.enabled, s.deadline == deadline, !s.valid else { return [] }
+            s.expiry = nil
+            s.generation &+= 1
+            return Array(s.pending.values)
+        }
+        cancelled.forEach { $0.cancel() }
+    }
+
+    deinit { state.withLock { $0.expiry?.cancel() } }
+
+    func capture() throws -> UInt64 {
+        try state.withLock { s in
+            guard s.valid else { throw CancellationError() }
+            return s.generation
+        }
+    }
+
+    func send(_ request: URLRequest, session: URLSession, generation: UInt64) async throws -> (Data, URLResponse) {
+        let id = UUID()
+        let task = try state.withLock { s -> Task<(Data, URLResponse), Error> in
+            guard s.valid, s.generation == generation else { throw CancellationError() }
+            let task = Task {
+                try Task.checkCancellation()
+                guard try self.capture() == generation else { throw CancellationError() }
+                let response = try await session.data(for: request)
+                // A suspended process can resume after the deadline, before its
+                // timer has run. Never treat an old response as current success.
+                try Task.checkCancellation()
+                guard try self.capture() == generation else { throw CancellationError() }
+                return response
+            }
+            s.pending[id] = task
+            return task
+        }
+        defer { state.withLock { $0.pending[id] = nil } }
+        return try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
+    }
+
+    func drain() async {
+        let writes = state.withLock { Array($0.pending.values) }
+        for write in writes { _ = await write.result }
+    }
+}
 
 /// A Discord REST route reduced to its rate-limit identity.
 ///
@@ -99,6 +181,7 @@ struct DiscordRESTTransport: Sendable {
 
     let session: URLSession
     let limiter: DiscordRateLimiter
+    var writePermit: DiscordWritePermit? = nil
 
     /// Sends `request`, waiting for bucket budget first and retrying through 429s.
     ///
@@ -112,6 +195,8 @@ struct DiscordRESTTransport: Sendable {
         _ request: URLRequest, reserveSlot: Bool = true,
         canSend: (@Sendable () async -> Bool)? = nil
     ) async throws -> (Data, URLResponse) {
+        let permit = ["GET", "HEAD"].contains(request.httpMethod ?? "GET") ? nil : writePermit
+        let generation = try permit?.capture()
         let route = DiscordRoute(request: request)
         var attempt = 0
 
@@ -121,7 +206,13 @@ struct DiscordRESTTransport: Sendable {
             }
 
             if let canSend, !(await canSend()) { throw CancellationError() }
-            let (data, response) = try await session.data(for: request)
+            try Task.checkCancellation()
+            let (data, response): (Data, URLResponse)
+            if let permit, let generation {
+                (data, response) = try await permit.send(request, session: session, generation: generation)
+            } else {
+                (data, response) = try await session.data(for: request)
+            }
             guard let http = response as? HTTPURLResponse else {
                 throw NSError(
                     domain: "DiscordService",

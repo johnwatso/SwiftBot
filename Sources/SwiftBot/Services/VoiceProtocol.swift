@@ -137,4 +137,16 @@ enum VoicePipelineError: LocalizedError {
 
 struct SendableAudioBuffer: @unchecked Sendable {
     let buffer: AVAudioPCMBuffer
+    let speechLevel: SpeechLevel?
+
+    init(buffer: AVAudioPCMBuffer, speechLevel: SpeechLevel? = nil) {
+        self.buffer = buffer
+        self.speechLevel = speechLevel
+    }
+}
+
+struct SpeechLevel: Sendable {
+    let inputPeak: Float
+    let gain: Float
+    let clippedSamples: Int
 }

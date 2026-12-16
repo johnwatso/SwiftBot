@@ -830,9 +830,9 @@ final class CommandProcessorTests: XCTestCase {
                 },
                 weeklySummary: { "Weekly summary" },
                 fetchFinalsMeta: { "Meta summary" },
-                resolveWikiCommand: resolveWikiCommand,
+                resolveWikiCommand: { name, _ in resolveWikiCommand(name) },
                 defaultWikiCommand: defaultWikiCommand,
-                performWikiLookup: { command, source, query, channelId in
+                performWikiLookup: { command, source, query, channelId, _ in
                     await recorder.recordWikiLookup(
                         command: command.trigger,
                         source: source.name,

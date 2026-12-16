@@ -1,4 +1,64 @@
     let announcerData = null;
+    let announcerPreview = null;
+
+    function stopAnnouncerPreview() {
+      announcerPreview?.stop();
+    }
+
+    SwiftBotLifecycle.registerView('announcer', { deactivate: stopAnnouncerPreview });
+
+    // Start Web Audio from the click so mobile browsers can unlock playback
+    // immediately, even when the Mac needs a few seconds to render the voice.
+    async function previewAnnouncerVoice(button, picker, status) {
+      if (announcerPreview) { stopAnnouncerPreview(); return; }
+      const abort = new AbortController();
+      let context, source, timer;
+      const preview = {
+        stop(message = '') {
+          if (announcerPreview !== preview) return;
+          announcerPreview = null;
+          SwiftBotLifecycle.cancelViewTimer('announcer', timer);
+          abort.abort();
+          if (source) { source.onended = null; source.stop(); source.disconnect(); }
+          context?.close().catch(() => {});
+          button.textContent = 'Preview';
+          status.textContent = message;
+        }
+      };
+      announcerPreview = preview;
+      button.textContent = 'Stop';
+      status.textContent = 'Preparing voice…';
+      timer = SwiftBotLifecycle.setViewTimeout('announcer', () => preview.stop('Preview timed out. Try again.'), 32000);
+      try {
+        context = new AudioContext();
+        const [response] = await Promise.all([
+          SwiftBotAPI.request('/api/announcer/voice-preview', {
+            method: 'POST', signal: abort.signal, cache: 'no-store',
+            headers: { 'Content-Type': 'application/json', 'X-Admin-CSRF': csrfToken || '', Accept: 'audio/wav' },
+            body: JSON.stringify({ voiceID: picker.value })
+          }),
+          context.resume()
+        ]);
+        if (!response.ok) {
+          const reason = response.status === 429 ? 'Another preview is being prepared. Try again shortly.'
+            : response.status === 422 ? 'This voice is unavailable. Choose another voice.'
+              : 'Couldn’t prepare this preview. Try again.';
+          preview.stop(reason);
+          return;
+        }
+        const samples = await context.decodeAudioData(await response.arrayBuffer());
+        if (announcerPreview !== preview) return;
+        if (!button.isConnected || !button.closest('#modalOverlay.active')) { preview.stop(); return; }
+        source = context.createBufferSource();
+        source.buffer = samples;
+        source.connect(context.destination);
+        source.onended = () => preview.stop();
+        source.start();
+        status.textContent = 'Playing…';
+      } catch {
+        preview.stop('Couldn’t play this preview. Check browser audio and try again.');
+      }
+    }
 
     async function loadAnnouncer() {
       return readWithNotice('announcerConfigsList', 'Announcer configurations', async () => {
@@ -245,6 +305,8 @@
         <button id="announcerEditorSave" class="primary-action" type="button">Save</button>
       `, { wide: true });
 
+      modalDismissHandler = stopAnnouncerPreview;
+      document.getElementById('announcerEditorDelete')?.addEventListener('click', stopAnnouncerPreview);
       bindEditorDelete('announcerEditorDelete', { title: `Delete “${config.name || 'this voice channel'}”?`, message: 'This can’t be undone.' },
         () => postJSON('/api/announcer/config/delete', { id: config.id }), () => {
           announcerData.configs = announcerData.configs.filter(item => item.id !== config.id);
@@ -255,6 +317,7 @@
       renderAnnouncerEditor(config);
 
       document.getElementById('announcerEditorSave').onclick = e => {
+        stopAnnouncerPreview();
         readAnnouncerEditorInto(config);
         if (!config.name) config.name = 'Voice Channel';
         commitEditor(e.currentTarget, () => postJSON('/api/announcer/config/upsert', { config }), loadAnnouncer);
@@ -341,6 +404,7 @@
     // Channel and role type-ahead (enhanceDiscordSelect) is provided by /js/components/discord-picker.js.
 
     function renderAnnouncerEditor(config) {
+      stopAnnouncerPreview();
       const root = document.getElementById('announcerEditorBody');
       if (!root) return;
 
@@ -394,24 +458,29 @@
       // MARK: Voice Channel
 
       const readingVoiceOptions = (announcerData.installedVoices || []).map(v => ({ value: v.id, label: v.name }));
-      if (config.preferredVoiceIdentifier && !readingVoiceOptions.some(o => o.value === config.preferredVoiceIdentifier)) {
-        readingVoiceOptions.push({ value: config.preferredVoiceIdentifier, label: `${config.preferredVoiceIdentifier} (not installed)` });
+      const defaultID = announcerData.preferredVoiceIdentifier || announcerData.automaticVoiceIdentifier;
+      const defaultName = readingVoiceOptions.find(o => o.value === defaultID)?.label;
+      const hasKokoro = readingVoiceOptions.some(o => o.value.startsWith('kokoro:'));
+      const missingVoice = config.preferredVoiceIdentifier && !readingVoiceOptions.some(o => o.value === config.preferredVoiceIdentifier);
+      if (missingVoice) {
+        readingVoiceOptions.push({ value: config.preferredVoiceIdentifier, label: `${config.preferredVoiceIdentifier} (unavailable)` });
       }
 
-      const voiceChannelBody = allVoiceChannels.length === 0
+      const voiceChannelBody = (allVoiceChannels.length === 0
         ? '<div class="ac-note">No voice channels found. Connect the bot to Discord first.</div>'
         : editorRow('Voice Channel', `
             <select id="acVoiceChannel" class="field-select" data-channel-picker>
               <option value="">— Pick a voice channel —</option>
               ${allVoiceChannels.map(vc => `<option value="${escapeHTML(vc.id)}" data-channel-name="${escapeHTML(vc.name)}" ${vc.id === config.voiceChannelID ? 'selected' : ''}>${escapeHTML(vc.label)}</option>`).join('')}
             </select>
-          `) +
-          editorRow('Reading Voice', select(
+          `)) +
+          editorRow('Reading Voice', '<div class="ac-voice-picker">' + select(
             'acPreferredVoice',
-            [{ value: '', label: 'Auto (best English voice)' }].concat(readingVoiceOptions),
+            [{ value: '', label: defaultName ? `Auto · ${defaultName}` : 'Auto (best English voice)' }].concat(readingVoiceOptions),
             config.preferredVoiceIdentifier
-          )) +
-          '<div class="ac-note">Falls back to the global announcement voice when set to Auto.</div>';
+          ) + '<button type="button" class="secondary-action" id="acPreviewVoice" title="Preview this voice in your browser only">Preview</button></div>' +
+            '<div id="acPreviewStatus" class="ub-help" role="status"></div>', 'acPreferredVoice') +
+          '<div class="ac-note" id="acVoiceNote" aria-live="polite"></div>';
 
       const voiceChannelSection = editorSection('volume-2', 'Voice Channel', voiceChannelBody);
 
@@ -479,6 +548,30 @@
       const enabledRow = editorToggle('acEnabled', config.enabled, 'Announcer is on',
         'Turn off to keep these settings without SwiftBot joining or reading.', { layoutClass: 'ac-enabled-row' });
       root.innerHTML = identitySection + voiceChannelSection + connectionSection + readsFromSection + behaviourSection + enabledRow;
+
+      const readingVoice = root.querySelector('#acPreferredVoice');
+      if (readingVoice) {
+        const note = root.querySelector('#acVoiceNote');
+        const preview = root.querySelector('#acPreviewVoice');
+        const status = root.querySelector('#acPreviewStatus');
+        preview.onclick = () => previewAnnouncerVoice(preview, readingVoice, status);
+        const updateNote = () => {
+          stopAnnouncerPreview();
+          status.textContent = '';
+          const selected = readingVoice.value || defaultID || '';
+          const unavailable = (missingVoice && readingVoice.value === config.preferredVoiceIdentifier)
+            || (selected.startsWith('kokoro:') && !announcerData.installedVoices?.some(v => v.id === selected));
+          preview.disabled = !!unavailable;
+          note.textContent = unavailable
+            ? 'This voice is unavailable on the active Mac. Announcer will use a system voice and keep your selection.'
+            : hasKokoro
+              ? 'Preview plays only in this browser. Kokoro runs locally on the active Mac.'
+              : 'Preview plays only in this browser. Add Kokoro in SwiftBot settings under Speech on the active Mac.';
+        };
+        readingVoice.setAttribute('aria-describedby', 'acVoiceNote');
+        readingVoice.addEventListener('change', updateNote);
+        updateNote();
+      }
 
       bindAnnouncerEditor(root, config);
     }

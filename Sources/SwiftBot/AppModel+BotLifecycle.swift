@@ -28,6 +28,9 @@ extension AppModel {
     }
 
     var consoleStopMessage: String {
+        if settings.requiredRuruService != nil {
+            return "This stops SwiftBot on this Mac. Ruru can select another Mac. Use Stop Service in Ruru to stop all instances."
+        }
         if consoleOverviewSnapshot.isWaitingForOwnership {
             return "This Mac stops retrying startup. The current owner’s bot keeps running."
         }
@@ -47,7 +50,7 @@ extension AppModel {
         // The underlying code is preserved; re-enable by removing this guard when ready.
         if settings.clusterMode == .worker {
             await MainActor.run {
-                logs.append("⚠️ Worker mode is temporarily unavailable. Select Standalone, Primary, or Fail Over in Settings.")
+                logs.append("⚠️ This legacy worker is paused. Pair it with Ruru to join a managed service.")
             }
             return
         }
@@ -87,7 +90,9 @@ extension AppModel {
             // does a real IDENTIFY for the first time.
             await service.setOutputAllowed(false)
             status = .stopped
-            if runtime.isOwnershipRecoveryActive {
+            if settings.requiredRuruService != nil {
+                logs.append("Waiting for Ruru selection and verified sync. Discord stays disconnected until this Mac owns the service.")
+            } else if runtime.isOwnershipRecoveryActive {
                 logs.append("Startup is waiting for exclusive Ruru ownership. Discord stays disconnected while ownership retries continue.")
             } else {
                 logs.append("Fail Over mode active. Discord gateway NOT opened — dashboard data syncs from Primary via mesh. Will IDENTIFY only on promotion.")
@@ -403,19 +408,78 @@ extension AppModel {
 
     // MARK: - Onboarding integration
 
-    /// Validates the current token, resolves the OAuth2 client ID, and stores results for
-    /// the onboarding UI. Returns `true` on success. Does NOT flip `isOnboardingComplete` —
-    /// call `completeOnboarding()` after the user gives explicit confirmation.
-    @discardableResult
-    func validateAndOnboard() async -> Bool {
-        settings.launchMode = .standaloneBot
-        let token = normalizedDiscordToken(from: settings.token)
-        guard !token.isEmpty else { return false }
-        let result = await identityRESTClient.validateBotTokenRich(token)
-        lastTokenValidationResult = result
-        guard result.isValid else { return false }
-        let cid = await resolveClientID(token: token, fallbackUserID: result.userId)
-        resolvedClientID = cid
+    struct SetupBot {
+        let token: String
+        let identity: DiscordService.TokenValidationResult
+        let clientID: String
+        let inviteURL: URL?
+    }
+
+    enum SetupServerStatus {
+        case joined, missing, unknown
+    }
+
+    /// Keep verification and invite generation separate from the running bot.
+    /// Cancel, retry and background settings saves must never install a draft.
+    func verifySetupBot(_ rawToken: String) async -> Result<SetupBot, DiscordService.TokenValidationError> {
+        let token = normalizedDiscordToken(from: rawToken)
+        guard token.contains("."), !token.contains(where: \.isWhitespace) else {
+            return .failure(.invalidToken)
+        }
+        let identity = await identityRESTClient.validateBotTokenRich(token)
+        guard identity.isValid else { return .failure(identity.errorCategory ?? .invalidToken) }
+        guard let id = identity.userId, !id.isEmpty else { return .failure(.networkFailure) }
+        let clientID = await identityRESTClient.resolveClientID(token: token) ?? id
+        let link = service.generateInviteURL(
+            clientId: clientID,
+            includeSlashCommands: settings.commandsEnabled && settings.slashCommandsEnabled
+        )
+        return .success(SetupBot(token: token, identity: identity, clientID: clientID, inviteURL: link.flatMap(URL.init(string:))))
+    }
+
+    func setupServerStatus(for bot: SetupBot) async -> SetupServerStatus {
+        guard let guilds = await identityRESTClient.fetchBotGuilds(token: bot.token) else { return .unknown }
+        return guilds.isEmpty ? .missing : .joined
+    }
+
+    /// Commit a single settings snapshot. A recent autosave must not swallow
+    /// Finish, and reviewing an existing setup must respect a deliberate Stop.
+    func completeOnboarding(
+        bot: SetupBot, username: String, password: String, keepLogin: Bool,
+        remoteAccess: SetupRemoteAccess? = nil
+    ) async -> Bool {
+        let username = username.trimmingCharacters(in: .whitespacesAndNewlines)
+        let password = password.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !isFailoverManagedNode, bot.identity.isValid,
+              remoteAccess == nil || !settings.adminWebUI.internetAccessEnabled,
+              keepLogin ? settings.adminWebUI.hasSetupLogin : (!username.isEmpty && !password.isEmpty)
+        else { return false }
+
+        let firstRun = !isOnboardingComplete
+        let replacing = !settings.token.isEmpty && normalizedDiscordToken(from: settings.token) != bot.token
+        let shouldStart = firstRun || (replacing && status != .stopped)
+        if replacing {
+            await disconnectForTokenChange()
+            guard !isFailoverManagedNode, remoteAccess == nil || !settings.adminWebUI.internetAccessEnabled else { return false }
+        }
+        if firstRun {
+            settings.launchMode = .standaloneBot
+            settings.autoStart = true
+        }
+        settings.token = bot.token
+        lastTokenValidationResult = bot.identity
+        resolvedClientID = bot.clientID
+        settings.adminWebUI.enabled = true
+        if !keepLogin {
+            settings.adminWebUI.localAuthEnabled = true
+            settings.adminWebUI.localAuthUsername = username
+            settings.adminWebUI.localAuthPassword = password
+        }
+        remoteAccess?.apply(to: &settings.adminWebUI)
+        saveSettings(force: true)
+        if shouldStart {
+            Task { await startBot() }
+        }
         return true
     }
 
@@ -446,40 +510,23 @@ extension AppModel {
         return true
     }
 
-    /// Checks if the bot is currently in at least one server/guild.
-    func checkBotInAnyGuild() async -> Bool {
-        let token = normalizedDiscordToken(from: settings.token)
-        guard !token.isEmpty else { return false }
-        if let guilds = await identityRESTClient.fetchBotGuilds(token: token) {
-            return !guilds.isEmpty
-        }
-        return false
-    }
-
-    /// Flips the onboarding gate after the user has explicitly confirmed they want to proceed.
-    /// Persists settings through the Keychain path, then flips `isOnboardingComplete`.
-    /// Must only be called after a successful `validateAndOnboard()`.
-    func completeOnboarding() {
-        settings.autoStart = true
-        saveSettings()
-        isOnboardingComplete = true
-
-        if shouldStartAfterOnboarding {
-            Task { await startBot() }
-        }
-    }
-
-    private var shouldStartAfterOnboarding: Bool {
-        if settings.clusterMode == .standby { return true }
-        return !normalizedDiscordToken(from: settings.token).isEmpty
-    }
-
     /// Performs a safe API key reset with deterministic ordering:
     /// 1. Awaits gateway disconnect (cancels reconnect task, sets userInitiatedDisconnect).
     /// 2. Clears all bot runtime state.
     /// 3. Clears the token and persists via the Keychain-backed path (disk settings.json stays redacted).
     /// 4. Clears invite/token validation cache so setup can be run again on demand.
     func clearAPIKey() async {
+        await disconnectForTokenChange()
+        // Step 3: secure token erase — empty token triggers KeychainHelper.deleteToken() in ConfigStore.
+        settings.token = ""
+        saveSettings()
+        // Step 4: clear onboarding caches; caller decides whether to reopen setup flow.
+        resolvedClientID = nil
+        lastTokenValidationResult = nil
+        logs.append("API key cleared. Please enter a new token to reconnect.")
+    }
+
+    private func disconnectForTokenChange() async {
         // Step 1: deterministic gateway disconnect — awaited before any state mutation.
         await service.disconnect()
         // Step 2: clear runtime state (mirrors stopBot without fire-and-forget disconnect).
@@ -502,16 +549,10 @@ extension AppModel {
         botAvatarHash = nil
         settings.cachedBotIdentity = CachedBotIdentity()
         Task { await pluginManager.removeAll() }
-        Task { await cluster.stopAll(); await meshDidStop() }
+        await cluster.stopAll()
+        await meshDidStop()
         connectionDiagnostics.lastGatewayCloseCode = nil
         status = .stopped
-        // Step 3: secure token erase — empty token triggers KeychainHelper.deleteToken() in ConfigStore.
-        settings.token = ""
-        saveSettings()
-        // Step 4: clear onboarding caches; caller decides whether to reopen setup flow.
-        resolvedClientID = nil
-        lastTokenValidationResult = nil
-        logs.append("API key cleared. Please enter a new token to reconnect.")
     }
 
     private func purgeDaveIdentity(for userID: String, reason: String) {
@@ -523,13 +564,6 @@ extension AppModel {
         } catch {
             logs.append("[WARN] \(reason): could not purge persisted DAVE identity: \(error.localizedDescription)")
         }
-    }
-
-    /// Returns the app to the initial onboarding/setup screen.
-    func runInitialSetup() {
-        resolvedClientID = nil
-        lastTokenValidationResult = nil
-        isOnboardingComplete = false
     }
 
     private func resolveClientID(token: String, fallbackUserID: String?) async -> String? {
@@ -575,7 +609,7 @@ extension AppModel {
         // "Requires OAuth2 Code Grant" enabled. The redirect must be one
         // already registered in the Discord Developer Portal.
         let redirect = adminWebDiscordRedirectURL()
-        return await service.generateInviteURL(
+        return service.generateInviteURL(
             clientId: cid,
             includeSlashCommands: includeSlash,
             codeGrantRedirectURI: redirect.isEmpty ? nil : redirect
@@ -639,7 +673,7 @@ extension AppModel {
     func gatewayCloseRemediationMessage(code: Int) -> String {
         switch code {
         case 4004: return "Close 4004 — Authentication failed. Token is invalid. Use Clear API Key to reset."
-        case 4014: return "Close 4014 — Privileged intent not enabled. Enable SERVER MEMBERS INTENT and MESSAGE CONTENT INTENT in the Discord Developer Portal → Bot tab."
+        case 4014: return "Close 4014 — Privileged intent not enabled. Enable PRESENCE INTENT, SERVER MEMBERS INTENT and MESSAGE CONTENT INTENT in the Discord Developer Portal → Bot tab."
         case 4013: return "Close 4013 — Invalid intents specified. Check the gateway intents bitmask (required: 16891855)."
         case 4009: return "Close 4009 — Session timed out. The bot will reconnect automatically."
         case 4000: return "Close 4000 — Unknown gateway error. The bot will attempt to reconnect."
@@ -655,4 +689,34 @@ extension AppModel {
         return token
     }
 
+}
+
+extension AdminWebUISettings {
+    var hasSetupLogin: Bool {
+        localAuthEnabled
+            && !localAuthUsername.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && !localAuthPassword.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+}
+
+/// Only the selected, verified Cloudflare account and its matching tunnel
+/// are committed. Other website settings may have changed during setup.
+struct SetupRemoteAccess {
+    let token: String
+    let zone: CloudflareDNSProvider.ZoneSummary
+    let subdomain: String
+    let tunnel: CloudflareTunnelClient.TunnelSummary
+
+    func apply(to website: inout AdminWebUISettings) {
+        website.cloudflareAPIToken = token
+        website.selectedZoneID = zone.id
+        website.selectedZoneName = zone.name
+        website.subdomain = subdomain
+        website.hostname = website.normalizedHostname
+        website.publicAccessTunnelID = tunnel.id
+        website.publicAccessTunnelName = tunnel.name
+        website.publicAccessTunnelAccountID = tunnel.accountID
+        website.publicAccessTunnelToken = tunnel.token
+        website.internetAccessEnabled = true
+    }
 }

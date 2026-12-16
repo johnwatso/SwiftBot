@@ -235,7 +235,7 @@ struct CommandCatalog {
 
             let key = wiki.trigger.lowercased()
             guard seen.insert(key).inserted else { continue }
-            let desc = "Gathers info from a configured Wiki source."
+            let desc = key == "lookup" && sourceName.isEmpty ? wiki.description : "Gathers info from a configured Wiki source."
 
             entries.append(CommandEntry(
                 name: key,

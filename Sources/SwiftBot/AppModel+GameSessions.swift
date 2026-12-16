@@ -9,6 +9,9 @@ import Foundation
 extension AppModel {
 
     func handlePresenceUpdate(_ event: GatewayPresenceUpdateEvent) async {
+        if !knownBotUserIds.contains(event.userID), event.userID != botUserId {
+            wikiPresence.receive(event, settings: settings.wikiBot)
+        }
         recordRewindPresence(event)
         guard settings.gameTracking.sessionTrackingEnabled else { return }
         let mode = runtimeClusterMode

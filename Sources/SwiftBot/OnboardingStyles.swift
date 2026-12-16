@@ -1,228 +1,231 @@
 import SwiftUI
 
-// MARK: - Background Views
+struct SetupStage {
+    let title: String
+    let detail: String
+    var skipped = false
+}
 
-struct OnboardingAnimatedSymbolBackground: View {
-    @Environment(\.colorScheme) private var colorScheme
+/// The first-run window and the SwiftMesh sheet share a fixed progress column
+/// and action bar. Only the current step's fields scroll.
+struct SetupPanel<Sidebar: View, Content: View, Actions: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var animationStart = Date()
-
-    // SF Symbols drawn from the set actually used elsewhere in the app, so
-    // the onboarding backdrop reads as a continuation of SwiftBot's own UI
-    // rather than generic decoration. Mirrors the "use the same icons as the
-    // dashboard" choice the web login makes with its lucide set.
-    private let symbols: [String] = [
-        "server.rack",
-        "point.3.connected.trianglepath.dotted",
-        "dot.radiowaves.left.and.right",
-        "cpu.fill",
-        "terminal.fill",
-        "curlybraces",
-        "hammer.fill",
-        "wrench.and.screwdriver.fill",
-        "bolt.badge.automatic.fill",
-        "sparkles",
-        "waveform.path.ecg",
-        "book.fill",
-        "rectangle.and.text.magnifyingglass",
-        "person.crop.circle.fill",
-        "person.3.sequence",
-        "play.circle.fill",
-        "film.stack",
-        "text.bubble.fill",
-        "lock.fill",
-        "lock.shield",
-        "checkmark.shield.fill",
-        "checkmark.seal.fill",
-        "link.circle",
-        "shippingbox.circle",
-        "arrow.triangle.2.circlepath",
-        "gearshape.2.fill",
-        "info.circle.fill",
-        "crown.fill",
-        "clock",
-        "magnifyingglass"
-    ]
-
-    // Apple system color palette — matches the web login screen's
-    // getAppleIconPalette(). Slightly more saturated variants in dark mode
-    // so the symbols pop through the glass card.
-    private var palette: [Color] {
-        if colorScheme == .dark {
-            return [
-                Color(red: 0.23, green: 0.51, blue: 0.96),  // blue
-                Color(red: 0.39, green: 0.40, blue: 0.95),  // indigo
-                Color(red: 0.66, green: 0.33, blue: 0.97),  // purple
-                Color(red: 0.93, green: 0.28, blue: 0.60),  // pink
-                Color(red: 0.94, green: 0.27, blue: 0.27),  // red
-                Color(red: 0.98, green: 0.45, blue: 0.09),  // orange
-                Color(red: 0.13, green: 0.77, blue: 0.37),  // green
-                Color(red: 0.06, green: 0.72, blue: 0.51),  // mint
-                Color(red: 0.02, green: 0.71, blue: 0.83),  // cyan
-                Color(red: 0.05, green: 0.65, blue: 0.91)   // sky
-            ]
-        }
-        return [
-            Color(red: 0.00, green: 0.48, blue: 1.00),  // systemBlue
-            Color(red: 0.35, green: 0.34, blue: 0.84),  // systemIndigo
-            Color(red: 0.69, green: 0.32, blue: 0.87),  // systemPurple
-            Color(red: 1.00, green: 0.18, blue: 0.33),  // systemPink
-            Color(red: 1.00, green: 0.23, blue: 0.19),  // systemRed
-            Color(red: 1.00, green: 0.58, blue: 0.00),  // systemOrange
-            Color(red: 0.20, green: 0.78, blue: 0.35),  // systemGreen
-            Color(red: 0.00, green: 0.78, blue: 0.75),  // systemMint
-            Color(red: 0.19, green: 0.69, blue: 0.78),  // systemTeal
-            Color(red: 0.20, green: 0.68, blue: 0.90)   // systemCyan
-        ]
-    }
-
-    // Leave the setup fields and guidance visually dominant.
-    private let particleCount = 48
+    let title: String
+    let stages: [SetupStage]
+    let current: Int
+    let error: String?
+    @ViewBuilder var sidebar: Sidebar
+    @ViewBuilder var content: Content
+    @ViewBuilder var actions: Actions
 
     var body: some View {
-        GeometryReader { proxy in
-            if reduceMotion {
-                animatedCanvas(size: proxy.size, date: animationStart)
-            } else {
-                TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { timeline in
-                    animatedCanvas(size: proxy.size, date: timeline.date)
+        HStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 24) {
+                HStack(spacing: 10) {
+                    Image(nsImage: NSApp.applicationIconImage)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 48, height: 48)
+                        .accessibilityHidden(true)
+                    Text(title).font(.title.weight(.bold))
                 }
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(stages.indices, id: \.self) { index in
+                        progressRow(index)
+                        if index + 1 < stages.count {
+                            Rectangle()
+                                .fill(.separator)
+                                .frame(width: 1, height: 18)
+                                .padding(.leading, 12)
+                                .padding(.vertical, 5)
+                                .accessibilityHidden(true)
+                        }
+                    }
+                }
+                Spacer(minLength: 0)
+                if ScreenshotDemo.isEnabled {
+                    Label("Demo · Sample data", systemImage: "play.circle")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+                sidebar
+            }
+            .padding(28)
+            .frame(width: 244)
+            .background(.thinMaterial)
+            Divider()
+            VStack(spacing: 0) {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 24) { content }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 36)
+                        .padding(.vertical, 32)
+                }
+                .id(current)
+                VStack(alignment: .leading, spacing: 14) {
+                    if let error {
+                        Label(error, systemImage: "exclamationmark.triangle")
+                            .foregroundStyle(.red)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Divider()
+                    HStack(spacing: 10) { actions }
+                        .controlSize(.large)
+                        .buttonStyle(.glass)
+                }
+                .padding(.horizontal, 36)
+                .padding(.bottom, 26)
             }
         }
-        .clipped()
-        .accessibilityHidden(true)
+        .frame(maxWidth: 860, maxHeight: 540)
+        .clipShape(.rect(cornerRadius: 20))
+        .consoleSurface()
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: current)
     }
 
-    @ViewBuilder
-    private func animatedCanvas(size: CGSize, date: Date) -> some View {
-        let width = max(size.width, 1)
-        let height = max(size.height, 1)
-        let elapsed = date.timeIntervalSince(animationStart)
-        let particles = palette
-        let baseOpacity: Double = colorScheme == .dark ? 0.30 : 0.24
-
-        // One resolved symbol per (symbol, color) pair so the Canvas can
-        // draw each particle with its assigned tint without re-rendering.
-        let combos: [SymbolCombo] = symbolColorCombinations()
-
-        Canvas { context, _ in
-            var resolved: [String: GraphicsContext.ResolvedSymbol] = [:]
-            for combo in combos {
-                let id = comboID(symbol: combo.symbol, colorIndex: combo.colorIndex)
-                if let r = context.resolveSymbol(id: id) {
-                    resolved[id] = r
-                }
-            }
-
-            for index in 0..<particleCount {
-                let xFraction = pseudoRandom(index, seed: 11)
-                let duration = 30.0 + pseudoRandom(index, seed: 23) * 40.0  // 30–70s
-                let phase = pseudoRandom(index, seed: 37) * duration
-                let progress = ((elapsed + phase).truncatingRemainder(dividingBy: duration)) / duration
-                // Travel from just below the viewport (1.10) up to just
-                // above (-0.10), matching the float-up keyframes on web.
-                let y = height * (1.10 - 1.20 * CGFloat(progress))
-                let x = width * CGFloat(xFraction)
-
-                // Fade in for the first 15% and out for the last 15%,
-                // mirroring the web keyframes (15% / 85% opacity stops).
-                let fade: Double
-                if progress < 0.15 {
-                    fade = progress / 0.15
-                } else if progress > 0.85 {
-                    fade = (1.0 - progress) / 0.15
-                } else {
-                    fade = 1.0
-                }
-
-                let symbol = symbols[Int(pseudoRandom(index, seed: 53) * Double(symbols.count)) % symbols.count]
-                let colorIndex = Int(pseudoRandom(index, seed: 71) * Double(particles.count)) % particles.count
-                let rotation = pseudoRandom(index, seed: 89) * 2 * .pi + (.pi * 2 * progress)
-                // Size range mirrors the web login (14–36px).
-                let scale = 0.4 + pseudoRandom(index, seed: 97) * 0.6
-
-                let id = comboID(symbol: symbol, colorIndex: colorIndex)
-                guard let symResolved = resolved[id] else { continue }
-
-                var ctx = context
-                ctx.opacity = baseOpacity * fade
-                ctx.translateBy(x: x, y: y)
-                ctx.rotate(by: .radians(rotation))
-                ctx.scaleBy(x: scale, y: scale)
-                ctx.draw(symResolved, at: .zero, anchor: .center)
-            }
-        } symbols: {
-            ForEach(combos) { combo in
-                Image(systemName: combo.symbol)
-                    .font(.system(size: 36, weight: .semibold))
-                    .symbolRenderingMode(.hierarchical)
-                    .foregroundStyle(palette[combo.colorIndex])
-                    .tag(comboID(symbol: combo.symbol, colorIndex: combo.colorIndex))
+    private func progressRow(_ index: Int) -> some View {
+        let item = stages[index]
+        let selected = current == index
+        let done = index < current
+        let symbol = done ? (item.skipped ? "minus.circle" : "checkmark.circle.fill")
+            : "\(index + 1).circle\(selected ? ".fill" : "")"
+        return HStack(spacing: 12) {
+            Image(systemName: symbol)
+                .font(.title2.weight(.medium))
+                .foregroundStyle(selected ? Color.accentColor : done && !item.skipped ? .green : .secondary)
+                .frame(width: 24)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(item.title).font(.headline)
+                Text(item.detail)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
             }
         }
-    }
-
-    private struct SymbolCombo: Identifiable, Hashable {
-        let symbol: String
-        let colorIndex: Int
-        var id: String { "\(symbol)#\(colorIndex)" }
-    }
-
-    private func symbolColorCombinations() -> [SymbolCombo] {
-        var combos: [SymbolCombo] = []
-        combos.reserveCapacity(symbols.count * palette.count)
-        for symbol in symbols {
-            for colorIndex in 0..<palette.count {
-                combos.append(SymbolCombo(symbol: symbol, colorIndex: colorIndex))
-            }
-        }
-        return combos
-    }
-
-    private func comboID(symbol: String, colorIndex: Int) -> String {
-        "\(symbol)#\(colorIndex)"
-    }
-
-    /// Deterministic 0..<1 hash. Stable across frames so each particle
-    /// keeps its own column, speed, color, and symbol for the session.
-    private func pseudoRandom(_ index: Int, seed: Int) -> Double {
-        let mixed = UInt64(bitPattern: Int64((index &* 0x9E3779B1) ^ (seed &* 0x85EBCA77) ^ ((index &+ seed) &* 0xC2B2AE3D)))
-        return Double(mixed % 10_000) / 10_000.0
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Step \(index + 1) of \(stages.count), \(item.title), \(item.detail)")
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
-// MARK: - View Modifiers for Onboarding
+struct SetupGuideRow: View {
+    let number: Int
+    let text: LocalizedStringKey
 
-extension View {
-    /// Standard text field style for onboarding inputs
-    func onboardingTextFieldStyle() -> some View {
-        self
-            .textFieldStyle(.plain)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 9)
-            .background(
-                .white.opacity(0.08),
-                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(.white.opacity(0.22), lineWidth: 1)
-            )
+    init(_ number: Int, _ text: LocalizedStringKey) {
+        self.number = number
+        self.text = text
     }
 
-    /// Glass-style button for onboarding actions
-    func onboardingGlassButton() -> some View {
-        self
-            .buttonStyle(.plain)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .background(
-                .white.opacity(0.10),
-                in: Capsule()
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text("\(number)")
+                .font(.callout.weight(.semibold).monospacedDigit())
+                .foregroundStyle(.secondary)
+                .frame(width: 18)
+            Text(text).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+/// Each group starts with a user action. Finishing setup hands off to Web
+/// Interface, which owns the live tunnel status.
+enum CloudflareSetupStage: Int {
+    case token, domains
+    case address, tunnel, routing, dns, save
+
+    var isCheckingAccess: Bool { self == .token || self == .domains }
+
+    var steps: [Self] {
+        isCheckingAccess ? [.token, .domains] : [.address, .tunnel, .routing, .dns, .save]
+    }
+
+    var title: String {
+        switch self {
+        case .token: "Verify API token"
+        case .domains: "Load available domains"
+        case .address: "Check address availability"
+        case .tunnel: "Find or create the tunnel"
+        case .routing: "Route requests to this Mac"
+        case .dns: "Configure the DNS record"
+        case .save: "Save SwiftBot settings"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .token: "key.fill"
+        case .domains: "globe"
+        case .address: "magnifyingglass"
+        case .tunnel: "cloud.fill"
+        case .routing: "arrow.triangle.branch"
+        case .dns: "network"
+        case .save: "internaldrive.fill"
+        }
+    }
+
+    static func next(for event: InternetAccessSetupEvent) -> Self? {
+        switch event {
+        case .creatingTunnel: .tunnel
+        case .tunnelCreated, .tunnelDetected: .routing
+        case .creatingTunnelDNSRecord: .dns
+        case .tunnelDNSRecordCreated: .save
+        default: nil
+        }
+    }
+}
+
+struct CloudflareSetupProgress: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let stage: CloudflareSetupStage
+    let hostname: String?
+
+    var body: some View {
+        HStack(spacing: 16) {
+            Image(systemName: stage.symbol)
+                .font(.system(size: 28, weight: .medium))
+                .foregroundStyle(Color.accentColor)
+                .symbolEffect(.pulse, options: .repeating, isActive: !reduceMotion)
+                .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: stage)
+                .frame(width: 58, height: 58)
+                .background(Color.accentColor.opacity(0.10), in: .circle)
+                .accessibilityHidden(true)
+            ConsolePageHeader(
+                title: stage.isCheckingAccess ? "Checking Cloudflare access" : "Setting up Cloudflare",
+                subtitle: hostname ?? "Checking the token and domains without making changes."
             )
-            .overlay(
-                Capsule()
-                    .strokeBorder(.white.opacity(0.24), lineWidth: 1)
-            )
+        }
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(stage.steps, id: \.self) { item in
+                let current = stage == item
+                let complete = item.rawValue < stage.rawValue
+                HStack(spacing: 12) {
+                    Image(systemName: complete ? "checkmark.circle.fill" : current ? "circle.inset.filled" : "circle")
+                        .font(.title3)
+                        .foregroundStyle(complete ? Color.green : current ? Color.accentColor : Color.secondary.opacity(0.5))
+                        .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
+                        .frame(width: 22)
+                    Text(item.title)
+                        .fontWeight(current ? .semibold : .regular)
+                        .foregroundStyle(current ? .primary : .secondary)
+                    Spacer()
+                    if current {
+                        Text("In progress").font(.callout).foregroundStyle(Color.accentColor)
+                    }
+                }
+                .padding(.vertical, 10)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(item.title)
+                .accessibilityValue(complete ? "Complete" : current ? "In progress" : "Pending")
+                if item != stage.steps.last { Divider().padding(.leading, 34) }
+            }
+        }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: stage)
+        .onChange(of: stage, initial: true) { _, next in
+            AccessibilityNotification.Announcement(next.title).post()
+        }
     }
 }

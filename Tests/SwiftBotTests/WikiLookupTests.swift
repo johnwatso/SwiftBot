@@ -189,3 +189,216 @@ final class WikiLookupTests: XCTestCase {
         }
     }
 }
+
+@MainActor
+final class WikiGameRoutingTests: XCTestCase {
+    private let minecraft = WikiSource(name: "Minecraft Wiki", baseURL: "https://minecraft.wiki", commands: [WikiCommand(trigger: "/minecraft")])
+    private let cod = WikiSource(name: "Call of Duty Wiki", baseURL: "https://callofduty.fandom.com", commands: [WikiCommand(trigger: "/cod")])
+
+    private func update(_ id: String, _ game: String, guild: String = "g", status: String = "online") -> GatewayPresenceUpdateEvent {
+        .init(guildID: guild, userID: id, status: status, activities: [
+            .init(name: game, type: 0, applicationID: nil, details: nil, state: nil, startedAt: nil)
+        ])
+    }
+
+    func testAutoLookupFollowsTheRequesterAndRespectsExplicitCommand() async {
+        let model = AppModel()
+        model.settings = BotSettings()
+        model.settings.wikiBot.sources += [minecraft, cod]
+        let raw: [String: DiscordJSON] = ["guild_id": .string("g"), "author": .object(["id": .string("me")])]
+        func resolved(_ name: String) -> UUID? { model.resolveWikiCommand(named: name, raw: raw)?.source.id }
+        XCTAssertEqual(resolved("lookup"), resolved("finals"))
+        model.wikiPresence.receive(update("me", "Call of Duty®: Warzone"), settings: model.settings.wikiBot)
+        XCTAssertEqual(resolved("lookup"), cod.id)
+        XCTAssertEqual(resolved("minecraft"), minecraft.id)
+        model.wikiPresence.receive(update("me", "Minecraft: Java Edition"), settings: model.settings.wikiBot)
+        XCTAssertEqual(resolved("lookup"), minecraft.id)
+        XCTAssertEqual(resolved("cod"), cod.id)
+        let tools = model.makeChatTools(question: "How do I find an ancient city?", history: [], askerID: "me", guildID: "g")
+        XCTAssertTrue(tools.enabled.contains(.searchWiki))
+        model.settings.wikiBot.answersQuestions = false
+        XCTAssertFalse(model.makeChatTools(question: "How do I find an ancient city?", history: [], askerID: "me", guildID: "g").enabled.contains(.searchWiki))
+        model.wikiPresence.receive(update("me", "Minecraft", status: "offline"), settings: model.settings.wikiBot)
+        XCTAssertEqual(resolved("lookup"), resolved("finals"))
+    }
+
+    func testVoiceVoteDoesNotCrossGuildOrChannelOrBreakTies() {
+        var presence = WikiGamePresence()
+        var config = WikiBotSettings()
+        config.sources = [minecraft, cod]
+        let voice = ["me", "1", "2", "3", "4"].map { id in
+            VoiceMemberPresence(id: id, userId: id, username: id, guildId: "g", channelId: id == "4" ? "b" : "a", channelName: "", joinedAt: Date())
+        }
+        func selected() -> UUID? { presence.game(userID: "me", guildID: "g", voice: voice, sources: config.sources)?.id }
+        presence.receive(update("me", "Minecraft", guild: "elsewhere"), settings: config)
+        presence.receive(update("4", "Minecraft"), settings: config)
+        XCTAssertNil(selected())
+        presence.receive(update("1", "Minecraft"), settings: config)
+        presence.receive(update("2", "Call of Duty"), settings: config)
+        XCTAssertNil(selected())
+        presence.receive(update("3", "Call of Duty"), settings: config)
+        XCTAssertEqual(selected(), cod.id)
+        presence.receive(update("me", "Minecraft"), settings: config)
+        XCTAssertEqual(selected(), minecraft.id)
+        presence.clear(guildID: "g")
+        XCTAssertNil(selected())
+        XCTAssertNil(WikiGamePresence.match("code editor", sources: config.sources, inQuestion: true))
+        XCTAssertEqual(WikiGamePresence.match("Where is Nuketown in CoD?", sources: config.sources, inQuestion: true)?.id, cod.id)
+    }
+
+    func testCatalogAndEmptyLibraryRoundTrip() throws {
+        let model = AppModel()
+        model.settings = BotSettings()
+        model.settings.wikiBot.sources = [minecraft, cod]
+        func names() -> [String] { model.buildSlashCommandDefinitions().compactMap { $0["name"] as? String } }
+        XCTAssertEqual(names().filter { $0 == "lookup" }.count, 1)
+        XCTAssertTrue(names().contains("cod"))
+        model.settings.wikiBot.sources[1].enabled = false
+        XCTAssertFalse(names().contains("cod"))
+        model.settings.wikiBot.sources[0].commands.append(WikiCommand(trigger: "/lookup"))
+        XCTAssertEqual(names().filter { $0 == "lookup" }.count, 1)
+        XCTAssertEqual(model.resolveWikiCommand(named: "lookup")?.automatic, false)
+        model.settings.wikiBot.isEnabled = false
+        XCTAssertFalse(names().contains("lookup"))
+        XCTAssertFalse(names().contains("minecraft"))
+        model.settings.wikiBot.sources = []
+        let data = try JSONEncoder().encode(model.settings.wikiBot)
+        XCTAssertTrue(try JSONDecoder().decode(WikiBotSettings.self, from: data).sources.isEmpty)
+    }
+}
+
+extension WikiGameRoutingTests {
+    func testConnectSnapshotRoutesAlreadyPlayingMemberAfterAddingGame() {
+        let guild: [String: DiscordJSON] = [
+            "presences": .array([.object([
+                "user": .object(["id": .string("me")]), "status": .string("online"),
+                "activities": .array([.object(["type": .int(0), "name": .string("Minecraft")])])
+            ])])
+        ]
+        var config = WikiBotSettings()
+        var presence = WikiGamePresence()
+        presence.seed(guildID: "g", guild: guild, settings: config, bots: [])
+        config.sources.append(minecraft)
+        XCTAssertEqual(presence.game(userID: "me", guildID: "g", voice: [], sources: config.sources)?.id, minecraft.id)
+        config.sources[1].enabled = false
+        XCTAssertNil(presence.game(userID: "me", guildID: "g", voice: [], sources: config.sources))
+    }
+
+    func testOneGamePerChatQuestionAndNoNetworkInPreview() async throws {
+        let model = AppModel()
+        model.settings = BotSettings()
+        model.settings.wikiBot.sources = [cod, minecraft]
+        model.wikiPresence.receive(update("me", "Minecraft"), settings: model.settings.wikiBot)
+        for source in [cod, minecraft] {
+            await model.wikiContextCache.upsertEntry(.init(id: source.id.uuidString, sourceName: source.name, query: "city",
+                title: "City", extract: "From \(source.name)", url: source.baseURL, cachedAt: Date()))
+        }
+        for (question, expected, other) in [("Where can I find a city?", minecraft, cod), ("Where is the city in CoD?", cod, minecraft)] {
+            let tools = model.makeChatTools(question: question, history: [], askerID: "me", guildID: "g", preview: true)
+            let reply = try await tools.lookup(.searchWiki("city"))
+            XCTAssertTrue(reply.contains(expected.name), reply)
+            XCTAssertFalse(reply.contains(other.name), reply)
+        }
+    }
+
+    func testCompactCardFiltersBeforeLimiting() {
+        let model = AppModel()
+        var game = minecraft
+        game.formatting.includeStatBlocks = true
+        game.formatting.compactMode = true
+        game.formatting.hiddenEmbedFields = ["field0"]
+        let result = FinalsWikiLookupResult(title: "Ancient City", extract: "A structure.", url: game.baseURL,
+            fields: (0..<12).map { .init(name: "Field \($0)", value: "Value") })
+        let fields = model.wikiEmbed(source: game, result: result)["fields"] as? [[String: Any]]
+        XCTAssertEqual(fields?.count, 6)
+        XCTAssertEqual(fields?.first?["name"] as? String, "Field 1")
+    }
+}
+
+extension WikiGameRoutingTests {
+    func testInlineLinksAreExplicitAndOptIn() throws {
+        XCTAssertEqual(AppModel.inlineWikiQuery("Try [[ Ancient City ]] next"), "Ancient City")
+        for text in ["[[ ]]", "[[One]] [[Two]]", "[[[Nested]]]", "[[bad\nlink]]", "\\[[escaped]]",
+                     "`[[code]]`", "||[[spoiler]]||", "/lookup [[A]]", "[[https://example.com]]", "[[<@123>]]"] {
+            XCTAssertNil(AppModel.inlineWikiQuery(text), text)
+        }
+        var settings = try JSONDecoder().decode(WikiBotSettings.self, from: Data("{}".utf8))
+        XCTAssertTrue(settings.inlineChannelIDs.isEmpty)
+        settings.inlineChannelIDs = ["one", "two"]
+        let data = try JSONEncoder().encode(settings)
+        XCTAssertEqual(try JSONDecoder().decode(WikiBotSettings.self, from: data).inlineChannelIDs, ["one", "two"])
+    }
+
+    func testPageHintsAndPriorities() throws {
+        for (label, expected) in [("Supported Gamemode(s)", WikiPageKind.map), ("Role", .character),
+                                  ("Crafting station", .craftable), ("Seats", .vehicle)] {
+            XCTAssertEqual(WikiPageKind.infer(fields: [.init(name: label, value: "Value")]), expected)
+        }
+        XCTAssertEqual(WikiPageKind.infer(fields: [.init(name: "Health", value: "12"), .init(name: "Loot", value: "Coin")]), .boss)
+        XCTAssertNil(WikiPageKind.infer(fields: [.init(name: "Damage", value: "12")]))
+        let model = AppModel()
+        var game = cod
+        game.formatting.compactMode = true
+        let result = FinalsWikiLookupResult(title: "Town", extract: "A map.", url: game.baseURL,
+            fields: ["Unrelated", "Terrain", "Game Mode(s)", "Location", "Introduced"].map { .init(name: $0, value: "Value") }
+                + [.init(name: "Missing", value: "N/A")])
+        let card = model.wikiEmbed(source: game, result: result)
+        let fields = try XCTUnwrap(card["fields"] as? [[String: Any]])
+        XCTAssertEqual(fields.compactMap { $0["name"] as? String }, ["Location", "Game Mode(s)", "Introduced"])
+        XCTAssertFalse(model.wikiCardFields(source: game, result: result).contains { $0.name == "Missing" })
+    }
+
+    func testSiteNavigationNeverBecomesArticleData() async throws {
+        let html = """
+        <h1>Example</h1><nav>Patch Notes <p>Log in and change your wiki preferences before you continue.</p></nav>
+        <div class="mw-parser-output"><nav><table class="infobox"><tr><th>Notes</th><td>Log in</td></tr></table></nav>
+        <table class="infobox"><tr><th>Location</th><td>Town</td></tr></table>
+        <p>A long enough introductory paragraph that belongs to the page.</p></div>
+        """
+        let url = try XCTUnwrap(URL(string: "https://www.thefinals.wiki/wiki/Example"))
+        let result = await WikiLookupService().parseWikiHTMLPage(html: html, pageURL: url, fallbackTitle: nil, finals: true)
+        XCTAssertEqual(result.fields.map(\.name), ["Location"])
+        XCTAssertNil(result.weaponStats?.notes)
+        XCTAssertTrue(result.extract.hasPrefix("A long enough"))
+    }
+
+    func testDetailsUpdateOnlyOwnedCardsAndNeverPostOtherResults() throws {
+        let model = AppModel()
+        model.settings = BotSettings()
+        model.settings.wikiBot.sources = [minecraft]
+        let result = FinalsWikiLookupResult(title: "Ancient City", extract: "A structure.", url: minecraft.baseURL,
+            imageURL: "https://minecraft.wiki/city.png", fields: (1...9).map { .init(name: "Fact \($0)", value: "Value") })
+        let card = model.wikiCardReply(source: minecraft, result: result, ownerID: "owner", alternatives: ["Ancient City (other)"])
+        let buttons = try XCTUnwrap(card.components.first?["components"] as? [[String: Any]])
+        XCTAssertEqual(buttons.compactMap { $0["label"] as? String }, ["Details", "Other results", "Open on wiki"])
+        let id = try XCTUnwrap(buttons.first?["custom_id"] as? String)
+        let owner = model.wikiButtonResponse(customID: id, userID: "owner", message: nil)
+        XCTAssertEqual(owner["type"] as? Int, 7)
+        let data = try XCTUnwrap(owner["data"] as? [String: Any])
+        let expanded = try XCTUnwrap((data["embeds"] as? [[String: Any]])?.first)
+        XCTAssertNotNil(expanded["image"])
+        XCTAssertEqual((expanded["fields"] as? [[String: Any]])?.count, 9)
+        let rows = try XCTUnwrap(data["components"] as? [[String: Any]])
+        let back = try XCTUnwrap((rows.first?["components"] as? [[String: Any]])?.first?["custom_id"] as? String)
+        let guest = model.wikiButtonResponse(customID: id, userID: "guest", message: nil)
+        XCTAssertEqual(guest["type"] as? Int, 4)
+        XCTAssertEqual((guest["data"] as? [String: Any])?["flags"] as? Int, 64)
+        let privateView = model.wikiButtonResponse(customID: back, userID: "guest", message: .object(["flags": .int(64)]))
+        XCTAssertEqual(privateView["type"] as? Int, 7)
+        let moreID = try XCTUnwrap(buttons[1]["custom_id"] as? String)
+        let menu = model.wikiButtonResponse(customID: moreID, userID: "owner", message: nil)
+        XCTAssertEqual((menu["data"] as? [String: Any])?["flags"] as? Int, 64)
+        model.wikiCards.removeAll()
+        let expired = model.wikiButtonResponse(customID: id, userID: "owner", message: nil)
+        XCTAssertEqual((expired["data"] as? [String: Any])?["flags"] as? Int, 64)
+    }
+
+    func testSimpleArticleHasOnlyLinkButton() throws {
+        let model = AppModel()
+        let result = FinalsWikiLookupResult(title: "Example", extract: "Short article.", url: minecraft.baseURL)
+        let reply = model.wikiCardReply(source: minecraft, result: result, ownerID: nil)
+        let buttons = try XCTUnwrap(reply.components.first?["components"] as? [[String: Any]])
+        XCTAssertEqual(buttons.compactMap { $0["label"] as? String }, ["Open on wiki"])
+        XCTAssertTrue(model.wikiCards.isEmpty)
+    }
+}

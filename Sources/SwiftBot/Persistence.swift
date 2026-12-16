@@ -357,6 +357,26 @@ actor ConfigStore {
         last = trimmed
     }
 
+    /// A checkpoint must not be acknowledged on a best-effort Keychain save.
+    /// Clear the write cache on a mismatch so the next delivery can repair it.
+    func verifySyncedSecrets(_ settings: BotSettings) -> Bool {
+        var verified = KeychainHelper.loadToken() == settings.token
+        if !verified { lastToken = "" }
+        for id in GameProviderID.allCases {
+            let expected = settings.gameProviders.token(for: id).trimmingCharacters(in: .whitespacesAndNewlines)
+            if (KeychainHelper.load(account: gameProviderTokenAccount(id)) ?? "") != expected {
+                lastGameProviderTokens[id] = nil
+                verified = false
+            }
+            let team = settings.gameProviders.teamToken(for: id).trimmingCharacters(in: .whitespacesAndNewlines)
+            if (KeychainHelper.load(account: gameProviderTeamTokenAccount(id)) ?? "") != team {
+                lastGameProviderTeamTokens[id] = nil
+                verified = false
+            }
+        }
+        return verified
+    }
+
     func save(_ settings: BotSettings) throws {
         // If token has changed, update Keychain.
         if settings.token != lastToken {
@@ -422,7 +442,7 @@ actor ConfigStore {
         for providerID in GameProviderID.allCases {
             let teamToken = settings.gameProviders.teamToken(for: providerID)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
-            guard teamToken != (lastGameProviderTeamTokens[providerID] ?? "") else { continue }
+            guard teamToken != lastGameProviderTeamTokens[providerID] else { continue }
             let account = gameProviderTeamTokenAccount(providerID)
             if teamToken.isEmpty {
                 KeychainHelper.delete(account: account)
@@ -907,6 +927,29 @@ actor MeshCredentialEnrollmentStore {
 }
 
 actor SwiftMeshConfigStore {
+    private struct Checkpoint: Codable {
+        let service: String
+        let node: String
+        let version: MeshSnapshotVersion
+    }
+
+    private var checkpointURL: URL { url.appendingPathExtension("verified") }
+
+    func verifiedCheckpoint(service: String, node: String) throws -> MeshSnapshotVersion? {
+        guard FileManager.default.fileExists(atPath: checkpointURL.path) else { return nil }
+        let saved = try decoder.decode(Checkpoint.self, from: Data(contentsOf: checkpointURL))
+        return saved.service == service && saved.node == node ? saved.version : nil
+    }
+
+    func recordCheckpoint(_ version: MeshSnapshotVersion?, service: String, node: String) throws {
+        if let version {
+            let stamp = Checkpoint(service: service, node: node, version: version)
+            try encoder.encode(stamp).write(to: checkpointURL, options: .atomic)
+        } else if FileManager.default.fileExists(atPath: checkpointURL.path) {
+            try FileManager.default.removeItem(at: checkpointURL)
+        }
+    }
+
     private let clusterSharedSecretAccount = "cluster-shared-secret"
     private let url: URL
     private let encoder = JSONEncoder()

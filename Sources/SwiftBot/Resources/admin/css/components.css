@@ -559,6 +559,8 @@
     .dc-embed-head.has-thumb { grid-template-columns: minmax(0, 1fr) 80px; gap: 16px; }
     .dc-embed-head-text { display: grid; gap: 8px; min-width: 0; align-content: start; }
     .dc-embed-head-text:empty { display: none; }
+    .wiki-preview .dc-embed-thumb { object-fit: contain; background: transparent; }
+    .wiki-preview .dc-embed-image { aspect-ratio: auto; object-fit: contain; max-height: 280px; background: transparent; }
     .dc-embed-thumb { width: 80px; height: 80px; object-fit: cover; border-radius: 4px; margin-top: 8px; background: #1e1f22; }
     /* Music card preview: link title, full-width cover, link buttons. */
     .dc-embed-title a { color: #00a8fc; text-decoration: none; }
@@ -1814,6 +1816,11 @@
     }
     :is(#modalOverlay, #confirmOverlay) .ac-field-label { display: block; margin-bottom: 8px; font-size: 13.5px; font-weight: 500; color: var(--dlg-text-2); }
     /* A note standing in for the picker sits directly under its label. */
+    .ac-voice-picker { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; }
+    #acPreviewStatus:empty { display: none; }
+    @media (max-width: 370px) {
+      .ac-voice-picker { grid-template-columns: minmax(0, 1fr); }
+    }
     :is(#modalOverlay, #confirmOverlay) #acChannelPicker > .ac-note { margin-top: 0; }
     :is(#modalOverlay, #confirmOverlay) :is(.ub-help, .ac-toggle-desc) { font-size: 12.5px; line-height: 1.45; color: var(--dlg-text-3); }
     :is(#modalOverlay, #confirmOverlay) .ub-help { margin-top: 6px; }
@@ -1911,17 +1918,16 @@
     :is(#modalOverlay, #confirmOverlay) :is(.automation-filter-header, .automation-step-header) > :first-child { margin-right: auto; }
     :is(#modalOverlay, #confirmOverlay) :is(.auto-step-up, .auto-step-down, .auto-step-remove) { width: 32px; padding: 0; }
 
-    /* Choice cards: one option of several (roles, presets, access modes). */
-    :is(#modalOverlay, #confirmOverlay) :is(.access-mode, .ai-preset) {
+    /* Access modes. */
+    :is(#modalOverlay, #confirmOverlay) .access-mode {
       --choice: var(--accent, #2f7cf6);
       background: var(--dlg-card-bg);
       border: 1px solid var(--dlg-card-border);
       box-shadow: var(--dlg-card-shadow);
       transition: border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease;
     }
-    :is(#modalOverlay, #confirmOverlay) .ai-preset { --choice: var(--tint, var(--accent, #2f7cf6)); }
-    :is(#modalOverlay, #confirmOverlay) :is(.access-mode, .ai-preset):hover { background: var(--dlg-card-bg); border-color: color-mix(in srgb, var(--choice) 40%, var(--dlg-card-border)); }
-    :is(#modalOverlay, #confirmOverlay) :is(.access-mode, .ai-preset).is-selected {
+    :is(#modalOverlay, #confirmOverlay) .access-mode:hover { background: var(--dlg-card-bg); border-color: color-mix(in srgb, var(--choice) 40%, var(--dlg-card-border)); }
+    :is(#modalOverlay, #confirmOverlay) .access-mode.is-selected {
       border-color: var(--choice);
       box-shadow: 0 0 0 1px var(--choice);
       background: color-mix(in srgb, var(--choice) 7%, var(--dlg-card-bg));

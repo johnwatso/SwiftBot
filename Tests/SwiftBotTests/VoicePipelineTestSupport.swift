@@ -53,6 +53,7 @@ func makeVoiceServerInfo() -> VoiceServerInfo {
 /// lets tests fire the server-event callbacks in any order.
 actor FakeVoiceGateway: VoicePlaybackGateway {
     nonisolated let server: VoiceServerInfo
+    nonisolated let requiresDave: Bool
 
     private(set) var connectCount = 0
     private(set) var disconnectCount = 0
@@ -62,6 +63,9 @@ actor FakeVoiceGateway: VoicePlaybackGateway {
     private(set) var transitionReadyIds: [UInt64] = []
     private(set) var keyPackagesSent = 0
     private(set) var keyPackagePayloads: [Data] = []
+    private var rejectNextCommit = false
+    private(set) var commitAttempts: [Data] = []
+    func failNextCommitWrite() { rejectNextCommit = true }
     private(set) var commitWelcomePayloads: [Data] = []
     private(set) var invalidCommitWelcomeIds: [UInt64] = []
     private var resumeError: Error?
@@ -104,7 +108,8 @@ actor FakeVoiceGateway: VoicePlaybackGateway {
     private var onDaveMlsWelcome: ((Data, UInt64) async -> Void)?
     private var onResumed: (() async -> Void)?
 
-    init(server: VoiceServerInfo) {
+    init(server: VoiceServerInfo, requiresDave: Bool = false) {
+        self.requiresDave = requiresDave
         self.server = server
     }
 
@@ -202,6 +207,11 @@ actor FakeVoiceGateway: VoicePlaybackGateway {
     }
 
     func sendMlsCommitWelcome(_ payload: Data) async throws {
+        commitAttempts.append(payload)
+        if rejectNextCommit {
+            rejectNextCommit = false
+            throw URLError(.networkConnectionLost)
+        }
         commitWelcomePayloads.append(payload)
     }
 
@@ -244,6 +254,8 @@ actor FakeVoiceGateway: VoicePlaybackGateway {
         ))
     }
 
+    func emitClientsConnect(_ ids: [String]) async { await onClientsConnect?(ids) }
+    func emitClientDisconnect(_ id: String) async { await onClientDisconnect?(id) }
     func emitClose(_ code: Int) async { await onClose?(code) }
     func emitProtocolError(_ reason: String) async { await onProtocolError?(reason) }
     func emitResumed() async { await onResumed?() }
@@ -275,6 +287,10 @@ actor FakeVoiceTransport: VoiceMediaTransport {
     private(set) var started = false
     private(set) var stopped = false
     private(set) var sentPackets: [Data] = []
+    private var feedback = OpusFrameEncoder.Feedback(constrained: false)
+    func mediaFeedback() -> OpusFrameEncoder.Feedback { feedback }
+    func setMediaFeedback(_ value: OpusFrameEncoder.Feedback) { feedback = value }
+    func discardPackets() { sentPackets.removeAll(keepingCapacity: true) }
     private(set) var blockedSendCount = 0
     /// Like `FakeVoiceGateway.connectBlocked`, this deliberately ignores task
     /// cancellation until the test releases it. It gives us a deterministic

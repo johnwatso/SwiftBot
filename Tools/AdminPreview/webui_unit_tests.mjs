@@ -353,7 +353,7 @@ test('Feature controllers have one owner and retired views cannot return to the 
   const owners = {
     'automations-hub.js': ['loadAutomations', 'renderAutomationRules', 'openAutomationEditor', 'runAutomationSimulation'],
     'commands.js': ['loadCommandsCatalog', 'renderCommandsView', 'openMusicLinkWatchEditor'],
-    'settings.js': ['renderSettingsView', 'loadAccess', 'openAccessEditor', 'openPersonalityEditor'],
+    'settings.js': ['renderSettingsView', 'loadAccess', 'openAccessEditor', 'openAITestConversation'],
     'sweep.js': ['loadSweep', 'renderSweepView'],
     'overview.js': ['loadOverview', 'renderOverviewActivity', 'renderOverviewHealth', 'renderOverviewWeekly'],
     'auth.js': ['showSurface', 'showAuthScreen', 'loginLocal', 'logout', 'loadPasskeyPreferences'],

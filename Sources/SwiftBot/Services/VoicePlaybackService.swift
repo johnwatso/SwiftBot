@@ -5,6 +5,83 @@ import OSLog
 import libdave_swift
 import os
 
+/// The test clock accelerates media only. Gateway and encryption deadlines
+/// always use their real monotonic clock.
+struct VoicePacketClock: Sendable {
+    var now: @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now }
+    var sleepUntil: @Sendable (ContinuousClock.Instant) async throws -> Void = {
+        try await ContinuousClock().sleep(until: $0)
+    }
+}
+
+struct VoiceAudioMetrics: Sendable {
+    var normalizedReads = 0
+    var clippedInputSamples = 0
+    var lastLevel: SpeechLevel?
+    var pacingResets = 0
+    var latePackets = 0
+    var rosterPauses = 0
+    var worstDispatchDelay = Duration.zero
+    var maxEncodeNanoseconds: UInt64 = 0
+
+    mutating func record(_ level: SpeechLevel) {
+        lastLevel = level
+        clippedInputSamples += level.clippedSamples
+        if level.gain != 1 { normalizedReads += 1 }
+    }
+
+    /// Allow at most 2 ms of catch-up. A blocked write must not cause a
+    /// burst of packets as the loop works through expired deadlines.
+    mutating func nextDeadline(
+        scheduled: ContinuousClock.Instant,
+        sent: ContinuousClock.Instant,
+        completed: ContinuousClock.Instant
+    ) -> ContinuousClock.Instant {
+        let interval = Duration.milliseconds(20)
+        let delay = sent - scheduled
+        worstDispatchDelay = max(worstDispatchDelay, delay)
+        if delay >= .milliseconds(5) { latePackets += 1 }
+        if completed >= scheduled + interval {
+            pacingResets += 1
+            return completed + interval
+        }
+        return max(scheduled + interval, sent + .milliseconds(18))
+    }
+}
+
+/// The authenticated Voice gateway owns membership. The MLS roster is
+/// separately verified by the coordinator and never grants authorization.
+struct VoiceDaveRoster {
+    private(set) var members: Set<String> = []
+    private(set) var revision: UInt64 = 0
+
+    var snapshot: DiscordDaveRosterSnapshot {
+        .init(userIds: members.sorted(), revision: revision)
+    }
+
+    mutating func update(joining: [String] = [], leaving: String? = nil) throws -> Bool {
+        let limit = DaveCoreSafetyLimits.maximumRosterMembers
+        guard joining.count <= limit else {
+            throw DaveError.payloadTooLarge(kind: "participants", maximum: limit, actual: joining.count)
+        }
+        var next = members
+        for id in joining + [leaving].compactMap({ $0 }) {
+            guard id.utf8.count <= 20, let number = UInt64(id), number > 0, String(number) == id else {
+                throw DaveError.invalidDiscordUserId(id)
+            }
+        }
+        next.formUnion(joining)
+        if let leaving { next.remove(leaving) }
+        guard next != members else { return false }
+        guard next.count <= limit, revision < .max else {
+            throw DaveError.payloadTooLarge(kind: "participants", maximum: limit, actual: next.count)
+        }
+        members = next
+        revision += 1
+        return true
+    }
+}
+
 /// Top-level coordinator for one Discord voice connection. Owns the WS state
 /// machine, UDP transport, Opus encoder, RTP builder, and encryption state.
 /// Once `connect(server:)` returns successfully the caller can submit PCM
@@ -38,6 +115,13 @@ actor VoicePlaybackService {
         let recoveredDaveIdleRefreshArmed: Bool
         let recoveredDaveIdleRefreshThresholdSeconds: Int
         let opusProfile: String
+        let opusSettings: OpusFrameEncoder.Settings?
+        let mediaFeedback: OpusFrameEncoder.Feedback?
+        let audioMetrics: VoiceAudioMetrics
+        var effectiveOpusKbps: Double? {
+            guard encodedAudioPacketCount > 0 else { return nil }
+            return Double(encodedAudioByteCount) * 8 / (Double(encodedAudioPacketCount) * 20)
+        }
         let encodedAudioPacketCount: UInt64
         let encodedAudioByteCount: UInt64
         let audioEncodeFailureCount: Int
@@ -54,6 +138,10 @@ actor VoicePlaybackService {
         let voiceResumeAttemptsRemaining: Int
         let pathRecoveryRequested: Bool
         let networkPathRecoveryBudgetRemaining: Int
+        let voiceResumeAttempts: Int
+        let voiceResumeSuccesses: Int
+        let daveRosterRevision: UInt64
+        let daveParticipantCount: Int
         let daveMediaRequired: Bool
         let daveTransitionGatePending: Bool
         let daveMediaContextGeneration: UInt64
@@ -71,16 +159,13 @@ actor VoicePlaybackService {
         let davePendingOutboundActionCount: Int?
         let daveExternalSenderState: String?
         let daveRosterMemberCount: Int?
-        let daveUnrecognizedRosterUserIds: [String]
+        let daveUnrecognizedRosterCount: Int
         let daveEvictedTransitionCount: UInt64?
         let daveLastFailureCode: String?
         let daveLastFailureOrigin: String?
-        let daveLastFailureNativeSource: String?
-        let daveLastFailureNativeReason: String?
         let daveLastFailureIsHistorical: Bool
         let daveRecentEvents: [DaveDiagnosticEvent]
         let daveLastRecoveryAction: String?
-        let daveLastMlsError: String?
         let daveLastTransitionAt: Date?
         let daveEncryptionSuccessCount: UInt64?
         let daveEncryptionFailureCount: UInt64?
@@ -102,14 +187,19 @@ actor VoicePlaybackService {
     private enum DaveMediaGateRequest: Sendable {
         case none
         case prepareEpoch
+        case departure
         case prepareTransition(transitionId: UInt64)
         case execute(transitionId: UInt64)
         case commitOrWelcome
     }
 
     private let session: URLSession
-    private let gatewayFactory: GatewayFactory
-    private let transportFactory: TransportFactory
+    private let gatewayFactory: GatewayFactory?
+    private let outputGeneration: @Sendable () -> UInt64?
+    private var owner: UInt64?
+    private(set) var failureAllowsRecovery = true
+    private var canWrite: Bool { owner != nil && outputGeneration() == owner }
+    private let transportFactory: TransportFactory?
     private let resumeConfirmationTimeout: Duration
     /// The ordinary connection deadline protects a malformed/abandoned voice
     /// handshake. A verified DAVE sole-member reset clears this timer because
@@ -133,6 +223,8 @@ actor VoicePlaybackService {
     private let recoveredDaveIdleRefreshInterval: TimeInterval
     private let now: @Sendable () -> Date
     private let opusProfile: OpusFrameEncoder.Profile
+    private let packetClock: VoicePacketClock
+    private var audioMetrics = VoiceAudioMetrics()
     private var status: Status = .idle
     private var gateway: (any VoicePlaybackGateway)?
     private var transport: (any VoiceMediaTransport)?
@@ -220,7 +312,19 @@ actor VoicePlaybackService {
     /// signal until the coordinator has consumed the epoch, then execute it
     /// internally while keeping media fail-closed.
     private var pendingDaveSoleMemberReset = false
-    private var recognizedUserIds: Set<String> = []
+    private var participants = VoiceDaveRoster()
+    private var pendingRemovalReceipt: UInt64?
+    private var removalWaiters: [UUID: AsyncStream<Void>.Continuation] = [:]
+    private var daveFailureTask: Task<Void, Never>?
+    private var stagedDeadline: Task<Void, Never>?
+    private var stagedDeadlineID: UInt64?
+    private var pendingEventCount = 0
+    private var lastDaveErrorAt: ContinuousClock.Instant?
+    private var suppressedDaveErrors = 0
+    private var encryptionFailures: UInt64 = 0
+    private var resumeAttempts = 0
+    private var resumeSuccesses = 0
+    private var resumeStabilityTask: Task<Void, Never>?
     private var readyContinuation: CheckedContinuation<Void, Error>?
     private var readyContinuationGeneration: UInt64?
     /// Preserves a synchronous gateway-connect failure for the public
@@ -331,18 +435,21 @@ actor VoicePlaybackService {
 
     init(
         session: URLSession = .shared,
-        gatewayFactory: @escaping GatewayFactory = { VoiceGatewayConnection(session: $0, server: $1) },
-        transportFactory: @escaping TransportFactory = { VoiceUDPTransport(host: $0, port: $1) },
+        outputGeneration: @escaping @Sendable () -> UInt64? = { 0 },
+        gatewayFactory: GatewayFactory? = nil,
+        transportFactory: TransportFactory? = nil,
         resumeConfirmationTimeout: Duration = .seconds(5),
         connectionReadinessTimeout: Duration = .seconds(15),
         daveDowngradeTransitionTimeout: Duration = .seconds(12),
         daveTransitionGateProgressTimeout: Duration = .seconds(15),
         networkPathRecoveryBudgetStabilityWindow: Duration = .seconds(30),
         opusProfile: OpusFrameEncoder.Profile = .reliable,
+        packetClock: VoicePacketClock = VoicePacketClock(),
         recoveredDaveIdleRefreshInterval: TimeInterval = 20 * 60,
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.session = session
+        self.outputGeneration = outputGeneration
         self.gatewayFactory = gatewayFactory
         self.transportFactory = transportFactory
         self.resumeConfirmationTimeout = resumeConfirmationTimeout
@@ -351,6 +458,7 @@ actor VoicePlaybackService {
         self.daveTransitionGateProgressTimeout = daveTransitionGateProgressTimeout
         self.networkPathRecoveryBudgetStabilityWindow = networkPathRecoveryBudgetStabilityWindow
         self.opusProfile = opusProfile
+        self.packetClock = packetClock
         self.recoveredDaveIdleRefreshInterval = recoveredDaveIdleRefreshInterval
         self.now = now
     }
@@ -390,8 +498,12 @@ actor VoicePlaybackService {
             throw VoicePipelineError.unexpectedPayload("voice connect requested while the pipeline is \(label(for: status)); disconnect first")
         }
 
+        guard let grant = outputGeneration() else { throw VoicePipelineError.notConnected }
         let generation = beginConnection()
+        owner = grant
+        failureAllowsRecovery = true
         await setStatus(.connecting)
+        guard isCurrentConnection(generation) else { throw VoicePipelineError.notConnected }
         connectStartedAt = ContinuousClock().now
         lastDaveStepAt = nil
         pendingDaveDowngradeTransitionId = nil
@@ -422,7 +534,10 @@ actor VoicePlaybackService {
                 }
                 self.opus = opus
 
-                let gateway = gatewayFactory(session, server)
+                _ = try participants.update(joining: [server.userID])
+                let gateway = gatewayFactory?(session, server) ?? VoiceGatewayConnection(
+                    session: session, server: server, canWrite: { [outputGeneration] in outputGeneration() == grant }
+                )
                 self.gateway = gateway
 
                 await gateway.setOnReady { [weak self] info in
@@ -446,7 +561,7 @@ actor VoicePlaybackService {
                     }
                 }
                 await gateway.setOnClientDisconnect { [weak self] userId in
-                    await self?.enqueueDaveGatewayEvent(generation: generation) { service in
+                    await self?.enqueueDaveGatewayEvent(generation: generation, gate: .departure) { service in
                         await service.handleClientDisconnect(userId, generation: generation)
                     }
                 }
@@ -460,8 +575,9 @@ actor VoicePlaybackService {
                         )
                     }
                 }
+                let requiresDave = gateway.requiresDave
                 await gateway.setOnDavePrepareTransition { [weak self] protocolVersion, transitionId in
-                    let gate: DaveMediaGateRequest = (transitionId == 0 || protocolVersion > 0)
+                    let gate: DaveMediaGateRequest = (transitionId == 0 || protocolVersion > 0 || requiresDave)
                         ? .prepareTransition(transitionId: transitionId)
                         : .none
                     await self?.enqueueDaveGatewayEvent(generation: generation, gate: gate) { service in
@@ -510,7 +626,7 @@ actor VoicePlaybackService {
                 try await waitForConnectionReadiness(generation)
             } catch {
                 await failIfCurrent(
-                    "voice connect failed: \(error.localizedDescription)",
+                    "voice connect failed: \(voiceErrorSummary(error))",
                     generation: generation
                 )
                 throw error
@@ -527,6 +643,7 @@ actor VoicePlaybackService {
     /// repeatedly recreating otherwise fresh voice sessions; deliberate UI
     /// disconnects retain the default and start a new route-recovery window.
     func disconnect(preservingNetworkPathRecoveryCooldown: Bool = false) async {
+        guard status != .disconnecting else { return }
         let oldGateway = gateway
         let oldTransport = transport
         let oldDaveCoordinator = daveCoordinator
@@ -543,7 +660,8 @@ actor VoicePlaybackService {
         opus = nil
         ssrc = nil
         negotiatedMode = nil
-        recognizedUserIds.removeAll()
+        participants = VoiceDaveRoster()
+        owner = nil
         if oldDaveCoordinator != nil {
             await daveLog("DAVE session torn down; MLS coordinator reset.")
         }
@@ -620,6 +738,9 @@ actor VoicePlaybackService {
             recoveredDaveIdleRefreshArmed: recoveredDaveIdleRefreshArmed,
             recoveredDaveIdleRefreshThresholdSeconds: Int(recoveredDaveIdleRefreshInterval),
             opusProfile: opusProfile.rawValue,
+            opusSettings: opus?.settings,
+            mediaFeedback: opus?.feedback,
+            audioMetrics: audioMetrics,
             encodedAudioPacketCount: encodedAudioPacketCount,
             encodedAudioByteCount: encodedAudioByteCount,
             audioEncodeFailureCount: audioEncodeFailureCount,
@@ -638,6 +759,10 @@ actor VoicePlaybackService {
             voiceResumeAttemptsRemaining: voiceResumeAttemptsRemaining,
             pathRecoveryRequested: pathRecoveryRequested,
             networkPathRecoveryBudgetRemaining: networkPathRecoveryBudgetRemaining,
+            voiceResumeAttempts: resumeAttempts,
+            voiceResumeSuccesses: resumeSuccesses,
+            daveRosterRevision: participants.revision,
+            daveParticipantCount: participants.members.count,
             daveMediaRequired: daveMediaRequired,
             daveTransitionGatePending: daveTransitionGatePending,
             daveMediaContextGeneration: daveMediaContextGeneration,
@@ -655,19 +780,16 @@ actor VoicePlaybackService {
             davePendingOutboundActionCount: dave?.pendingOutboundActionCount,
             daveExternalSenderState: dave?.externalSenderState.rawValue,
             daveRosterMemberCount: dave?.rosterMemberCount,
-            daveUnrecognizedRosterUserIds: await daveCoordinator?.unrecognizedRosterMembers() ?? [],
+            daveUnrecognizedRosterCount: dave?.unrecognizedRosterMemberCount ?? 0,
             daveEvictedTransitionCount: dave?.evictedTransitionCount,
             daveLastFailureCode: daveFailure?.code.rawValue,
             daveLastFailureOrigin: daveFailure?.origin.rawValue,
-            daveLastFailureNativeSource: daveFailure?.nativeSource,
-            daveLastFailureNativeReason: daveFailure?.nativeReason,
             daveLastFailureIsHistorical: daveLastFailureIsHistorical,
             daveRecentEvents: dave?.recentEvents ?? [],
             daveLastRecoveryAction: dave?.lastRecoveryAction?.rawValue,
-            daveLastMlsError: dave?.lastMlsError,
             daveLastTransitionAt: dave?.lastTransitionTimestamp,
             daveEncryptionSuccessCount: dave?.encryptionStats?.encryptSuccessCount,
-            daveEncryptionFailureCount: dave?.encryptionStats?.encryptFailureCount
+            daveEncryptionFailureCount: encryptionFailures
         )
     }
 
@@ -676,15 +798,15 @@ actor VoicePlaybackService {
     /// speech before the matching Execute Transition had installed the new
     /// outbound ratchet.
     private func isDaveMediaReadyForCurrentSession() async -> Bool {
-        guard !daveTransitionGatePending else { return false }
-        guard daveMediaRequired else { return true }
+        guard !awaitingVoiceResume, pendingRemovalReceipt == nil, !daveTransitionGatePending else { return false }
+        guard daveMediaRequired else { return gateway?.requiresDave == false }
         guard let coordinator = daveCoordinator else { return false }
         let mediaContextGeneration = daveMediaContextGeneration
         let diagnostics = await coordinator.getDiagnostics()
         // `getDiagnostics` yields the actor. A Prepare/Execute callback can
         // arm the gate while it is suspended, so revalidate every ownership
         // input before authorizing an RTP frame.
-        guard !daveTransitionGatePending,
+        guard !awaitingVoiceResume, pendingRemovalReceipt == nil, !daveTransitionGatePending,
               daveMediaRequired,
               daveMediaContextGeneration == mediaContextGeneration,
               daveCoordinator === coordinator else { return false }
@@ -796,19 +918,20 @@ actor VoicePlaybackService {
     /// `SendableAudioBuffer` entry point so a rendered buffer can cross from the
     /// announcer actor (the wrapped `AVAudioPCMBuffer` itself isn't `Sendable`).
     func speak(pcm wrapped: SendableAudioBuffer) async throws {
-        try await speak(pcm: wrapped.buffer)
+        try await speak(pcm: wrapped.buffer, level: wrapped.speechLevel)
     }
 
     /// Feed pre-resampled 48 kHz stereo Float32 PCM to the encoder. The buffer
     /// is sliced into 20 ms frames (960 samples per channel) and paced out at
     /// 20 ms intervals.
-    func speak(pcm buffer: AVAudioPCMBuffer) async throws {
+    func speak(pcm buffer: AVAudioPCMBuffer, level: SpeechLevel? = nil) async throws {
         let generation = connectionGeneration
         speechOperationReceiptCounter &+= 1
         let operationReceipt = speechOperationReceiptCounter
         try await withTaskCancellationHandler {
             try await streamSpeech(
                 pcm: buffer,
+                level: level,
                 generation: generation,
                 operationReceipt: operationReceipt
             )
@@ -824,6 +947,7 @@ actor VoicePlaybackService {
 
     private func streamSpeech(
         pcm buffer: AVAudioPCMBuffer,
+        level: SpeechLevel?,
         generation: UInt64,
         operationReceipt: UInt64
     ) async throws {
@@ -836,6 +960,7 @@ actor VoicePlaybackService {
               let ssrc = ssrc else {
             throw VoicePipelineError.notConnected
         }
+        guard canWrite else { throw VoicePipelineError.notConnected }
         try await rebuildRecoveredDaveMediaAfterLongIdleIfNeeded(generation: generation)
         guard isCurrentConnection(generation) else {
             throw VoicePipelineError.notConnected
@@ -846,6 +971,27 @@ actor VoicePlaybackService {
         guard isCurrentConnection(generation) else {
             throw VoicePipelineError.notConnected
         }
+        // Keep scratch storage local to this utterance across actor suspensions.
+        guard buffer.format.sampleRate == opus.format.sampleRate,
+              buffer.format.channelCount == opus.format.channelCount,
+              buffer.floatChannelData != nil,
+              buffer.frameLength > 0,
+              let chunkBuffer = AVAudioPCMBuffer(
+                pcmFormat: opus.format,
+                frameCapacity: OpusFrameEncoder.samplesPerFrame
+              ) else {
+            throw VoicePipelineError.audioFormatUnsupported
+        }
+        let feedback = await transport.mediaFeedback()
+        guard isCurrentConnection(generation), canWrite, transport === self.transport,
+              opus === self.opus else { throw VoicePipelineError.notConnected }
+        do {
+            try opus.adapt(to: feedback)
+        } catch {
+            audioEncodeFailureCount += 1
+            throw error
+        }
+        if let level { audioMetrics.record(level) }
         // Reserve speaking ownership before awaiting the ordered gateway write.
         // A prior utterance's deferred teardown can run while this `true`
         // update is still in flight; it must see this newer receipt and avoid
@@ -863,7 +1009,7 @@ actor VoicePlaybackService {
                 generation: generation
             )
         } catch {
-            await failIfCurrent("voice speaking update failed: \(error.localizedDescription)", generation: generation)
+            await failIfCurrent("voice speaking update failed: \(voiceErrorSummary(error))", generation: generation)
             throw VoicePipelineError.socketClosed
         }
         guard isCurrentConnection(generation),
@@ -884,53 +1030,50 @@ actor VoicePlaybackService {
         }
 
         let samplesPerFrame = Int(OpusFrameEncoder.samplesPerFrame)
-        let channels = Int(OpusFrameEncoder.channelCount)
         let totalFrames = Int(buffer.frameLength)
-        guard buffer.floatChannelData != nil else { return }
-        let frameDuration = OpusFrameEncoder.frameDuration
+        var nextDeadline = packetClock.now()
 
-        let clock = ContinuousClock()
-        var nextDeadline = clock.now
-
+        // The fixed Discord silence packets bypass the encoder. Let the
+        // final frame's zero padding drain its lookahead, then encode extra
+        // zeros only when needed. Keep the normal pacing and DAVE checks.
+        let framesToEncode = totalFrames + Int(opus.lookahead)
         var processed = 0
-        while processed < totalFrames {
+        while processed < framesToEncode {
             try Task.checkCancellation()
-            let now = clock.now
+            let now = packetClock.now()
             if now > nextDeadline {
                 noteAudioQueueDelay(now - nextDeadline)
             }
-            let chunkFrames = min(samplesPerFrame, totalFrames - processed)
-            guard let chunkBuffer = Self.prepareOpusFrame(
-                from: buffer,
-                startingAt: processed,
-                frameCount: chunkFrames,
-                destinationFormat: opus.format,
-                samplesPerFrame: samplesPerFrame,
-                channels: channels
-            ) else {
-                break
+            if processed < totalFrames {
+                try Self.prepareOpusFrame(from: buffer, startingAt: processed, into: chunkBuffer)
+            } else {
+                guard let samples = chunkBuffer.floatChannelData?[0] else {
+                    throw VoicePipelineError.audioFormatUnsupported
+                }
+                vDSP_vclr(samples, 1, vDSP_Length(samplesPerFrame * Int(OpusFrameEncoder.channelCount)))
             }
+            let sent: ContinuousClock.Instant
             do {
-                try await sendFrame(chunkBuffer, transport: transport, generation: generation)
+                sent = try await sendFrame(chunkBuffer, transport: transport, generation: generation)
             } catch VoicePipelineError.daveNotReady {
                 throw VoicePipelineError.daveNotReady
             } catch VoicePipelineError.notConnected {
                 throw VoicePipelineError.notConnected
             } catch let error as DaveError where error.recoveryHint == .retryLater {
-                // libdave 2.0.1 uses this for a normal transition race (for
+                // libdave uses this for a normal transition race (for
                 // example mediaNotReady while Execute is being applied). Drop
                 // the current utterance into the announcer's bounded DAVE
                 // retry path instead of tearing down an otherwise healthy WS.
                 await debug("DAVE media changed while encrypting audio; pausing this read until the matching transition is ready.", generation: generation)
                 throw VoicePipelineError.daveNotReady
             } catch {
-                await failIfCurrent("voice audio send failed: \(error.localizedDescription)", generation: generation)
+                await failIfCurrent("voice audio send failed: \(voiceErrorSummary(error))", generation: generation)
                 throw VoicePipelineError.socketClosed
             }
-            processed += chunkFrames
+            processed += samplesPerFrame
 
-            nextDeadline = nextDeadline.advanced(by: .milliseconds(Int(frameDuration * 1000)))
-            try await clock.sleep(until: nextDeadline)
+            nextDeadline = audioMetrics.nextDeadline(scheduled: nextDeadline, sent: sent, completed: packetClock.now())
+            try await packetClock.sleepUntil(nextDeadline)
         }
 
         // Standard Discord end-of-speech marker: a short burst of Opus silence
@@ -945,7 +1088,7 @@ actor VoicePlaybackService {
             await debug("DAVE media changed while finalizing audio; pausing this read until the matching transition is ready.", generation: generation)
             throw VoicePipelineError.daveNotReady
         } catch {
-            await failIfCurrent("voice end-of-speech send failed: \(error.localizedDescription)", generation: generation)
+            await failIfCurrent("voice end-of-speech send failed: \(voiceErrorSummary(error))", generation: generation)
             throw VoicePipelineError.socketClosed
         }
     }
@@ -965,6 +1108,37 @@ actor VoicePlaybackService {
         await failIfCurrent("voice playback timed out", generation: generation)
     }
 
+    private func finishRemovalWaiters() {
+        for waiter in removalWaiters.values { waiter.finish() }
+        removalWaiters.removeAll()
+    }
+
+    /// Keep the current PCM cursor while a departure is being applied. A
+    /// completion only wakes the task. The coordinator still has to authorize
+    /// the next frame. Disconnect, cancellation and a stuck callback are bounded.
+    private func requirePacketReadiness(generation: UInt64) async throws {
+        if pendingRemovalReceipt != nil {
+            let id = UUID()
+            let (stream, continuation) = AsyncStream<Void>.makeStream()
+            removalWaiters[id] = continuation
+            audioMetrics.rosterPauses += 1
+            let timeout = Task {
+                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                continuation.finish()
+            }
+            defer {
+                timeout.cancel()
+                removalWaiters[id] = nil
+            }
+            var iterator = stream.makeAsyncIterator()
+            _ = await iterator.next()
+        }
+        try Task.checkCancellation()
+        guard isCurrentConnection(generation), canWrite else { throw VoicePipelineError.notConnected }
+        guard await isDaveMediaReadyForCurrentSession() else { throw VoicePipelineError.daveNotReady }
+        guard isCurrentConnection(generation), canWrite else { throw VoicePipelineError.notConnected }
+    }
+
     /// Send `count` Opus silence frames at the end of an utterance. This is the
     /// standard Discord voice "end of speech" signal: it flushes the receiving
     /// client's Opus decoder so the next utterance starts cleanly. We do NOT
@@ -981,139 +1155,73 @@ actor VoicePlaybackService {
         // media, so it must obey the same coordinator-owned gate as real Opus
         // frames; otherwise the final five packets can leak transport-only
         // payloads immediately after an upgrade is announced.
-        guard await isDaveMediaReadyForCurrentSession() else { throw VoicePipelineError.daveNotReady }
-        guard isCurrentConnection(generation),
-              var rtp = self.rtp,
-              var encryption = self.encryption,
-              let ssrc = ssrc else { throw VoicePipelineError.notConnected }
-        let clock = ContinuousClock()
-        var nextDeadline = clock.now
+        guard isCurrentConnection(generation), let ssrc else { throw VoicePipelineError.notConnected }
+        var nextDeadline = packetClock.now()
         for _ in 0..<count {
             try Task.checkCancellation()
             guard isCurrentConnection(generation) else { throw VoicePipelineError.notConnected }
-            guard await isDaveMediaReadyForCurrentSession() else { throw VoicePipelineError.daveNotReady }
+            try await requirePacketReadiness(generation: generation)
             guard isCurrentConnection(generation) else { throw VoicePipelineError.notConnected }
-            let mediaContextGeneration = daveMediaContextGeneration
-            let header = rtp.nextHeader(samplesPerChannel: UInt32(OpusFrameEncoder.samplesPerFrame))
-            let plainPayload = RTPPacketBuilder.opusSilenceFrame
-            let encryptedPayload: Data
-            if let coordinator = daveCoordinator {
-                encryptedPayload = try await coordinator.encryptDiscordAudioFrame(plainPayload, ssrc: ssrc)
-                guard isCurrentConnection(generation) else { throw VoicePipelineError.notConnected }
-                guard daveMediaContextGeneration == mediaContextGeneration,
-                      await isDaveMediaReadyForCurrentSession() else {
-                    throw VoicePipelineError.daveNotReady
-                }
-            } else {
-                encryptedPayload = plainPayload
-            }
-            guard daveMediaContextGeneration == mediaContextGeneration else {
-                throw VoicePipelineError.daveNotReady
-            }
-            let packet = try encryption.seal(rtpHeader: header, payload: encryptedPayload)
-            do {
-                try await transport.send(packet)
-            } catch {
-                audioSendFailureCount += 1
-                throw error
-            }
-            guard isCurrentConnection(generation) else { throw VoicePipelineError.notConnected }
-            // Persist each successfully emitted packet. If a DAVE transition
-            // stops the remaining silence burst, the next utterance must not
-            // reuse this packet's RTP sequence/timestamp values.
-            self.rtp = rtp
-            self.encryption = encryption
-            await noteFirstAudioFrameSent(generation: generation)
-            guard isCurrentConnection(generation) else { throw VoicePipelineError.notConnected }
-            nextDeadline = nextDeadline.advanced(by: .milliseconds(Int(OpusFrameEncoder.frameDuration * 1000)))
-            try await clock.sleep(until: nextDeadline)
+            let sent = try await sendOpusPayload(
+                RTPPacketBuilder.opusSilenceFrame, ssrc: ssrc, transport: transport, generation: generation
+            )
+            nextDeadline = audioMetrics.nextDeadline(scheduled: nextDeadline, sent: sent, completed: packetClock.now())
+            try await packetClock.sleepUntil(nextDeadline)
         }
         guard isCurrentConnection(generation) else { throw VoicePipelineError.notConnected }
-        self.rtp = rtp
-        self.encryption = encryption
     }
 
     // MARK: - Private
 
-    /// Copies a source chunk into one fixed-size Opus frame and zero-pads the
-    /// final chunk. `vDSP_vclr` maps the padding operation to Accelerate's
-    /// hardware-tuned vector path on Apple silicon instead of a scalar loop.
-    private static func prepareOpusFrame(
+    /// Interleave a 20 ms stereo frame and clear any tail left by the previous frame.
+    static func prepareOpusFrame(
         from sourceBuffer: AVAudioPCMBuffer,
         startingAt sourceFrame: Int,
-        frameCount: Int,
-        destinationFormat: AVAudioFormat,
-        samplesPerFrame: Int,
-        channels: Int
-    ) -> AVAudioPCMBuffer? {
+        into destination: AVAudioPCMBuffer
+    ) throws {
         let interval = signposter.beginInterval("Prepare Opus Frame")
         defer { signposter.endInterval("Prepare Opus Frame", interval) }
 
-        guard let source = sourceBuffer.floatChannelData,
-              let destination = AVAudioPCMBuffer(
-                pcmFormat: destinationFormat,
-                frameCapacity: AVAudioFrameCount(samplesPerFrame)
-              ),
-              let target = destination.floatChannelData else {
-            return nil
+        let samplesPerFrame = Int(OpusFrameEncoder.samplesPerFrame)
+        let channels = Int(OpusFrameEncoder.channelCount)
+        guard sourceFrame >= 0, sourceFrame < Int(sourceBuffer.frameLength),
+              sourceBuffer.format.channelCount == OpusFrameEncoder.channelCount,
+              sourceBuffer.format.sampleRate == OpusFrameEncoder.sampleRate,
+              destination.format.channelCount == OpusFrameEncoder.channelCount,
+              destination.format.sampleRate == OpusFrameEncoder.sampleRate,
+              destination.format.isInterleaved,
+              destination.frameCapacity >= OpusFrameEncoder.samplesPerFrame,
+              let source = sourceBuffer.floatChannelData,
+              let target = destination.floatChannelData?[0] else {
+            throw VoicePipelineError.audioFormatUnsupported
         }
 
-        destination.frameLength = AVAudioFrameCount(samplesPerFrame)
+        let frames = min(samplesPerFrame, Int(sourceBuffer.frameLength) - sourceFrame)
+        destination.frameLength = OpusFrameEncoder.samplesPerFrame
         if sourceBuffer.format.isInterleaved {
-            // Interleaved Float32 uses a single channel pointer.
-            copyAndZeroPad(
-                from: source[0].advanced(by: sourceFrame * channels),
-                sampleCount: frameCount * channels,
-                to: target[0],
-                paddedSampleCount: samplesPerFrame * channels
-            )
+            target.update(from: source[0].advanced(by: sourceFrame * channels), count: frames * channels)
         } else {
-            for channel in 0..<channels {
-                copyAndZeroPad(
-                    from: source[channel].advanced(by: sourceFrame),
-                    sampleCount: frameCount,
-                    to: target[channel],
-                    paddedSampleCount: samplesPerFrame
-                )
+            for frame in 0..<frames {
+                target[2 * frame] = source[0][sourceFrame + frame]
+                target[2 * frame + 1] = source[1][sourceFrame + frame]
             }
         }
-        return destination
-    }
-
-    private static func copyAndZeroPad(
-        from source: UnsafePointer<Float>,
-        sampleCount: Int,
-        to destination: UnsafeMutablePointer<Float>,
-        paddedSampleCount: Int
-    ) {
-        precondition(sampleCount <= paddedSampleCount)
-        destination.update(from: source, count: sampleCount)
-        guard sampleCount < paddedSampleCount else { return }
-        vDSP_vclr(
-            destination.advanced(by: sampleCount),
-            1,
-            vDSP_Length(paddedSampleCount - sampleCount)
-        )
+        if frames < samplesPerFrame {
+            vDSP_vclr(target.advanced(by: frames * channels), 1, vDSP_Length((samplesPerFrame - frames) * channels))
+        }
     }
 
     private func sendFrame(
         _ buffer: AVAudioPCMBuffer,
         transport: any VoiceMediaTransport,
         generation: UInt64
-    ) async throws {
+    ) async throws -> ContinuousClock.Instant {
         guard isCurrentConnection(generation),
               let opus = opus,
-              var rtp = self.rtp,
-              var encryption = self.encryption,
               let ssrc = ssrc else {
             throw VoicePipelineError.notConnected
         }
-        guard await isDaveMediaReadyForCurrentSession() else {
-            throw VoicePipelineError.daveNotReady
-        }
-        guard isCurrentConnection(generation) else {
-            throw VoicePipelineError.notConnected
-        }
+        try await requirePacketReadiness(generation: generation)
         let encodeStartedAt = DispatchTime.now().uptimeNanoseconds
         let encodeInterval = Self.signposter.beginInterval("Opus Encode")
         defer { Self.signposter.endInterval("Opus Encode", encodeInterval) }
@@ -1128,41 +1236,64 @@ actor VoicePlaybackService {
             byteCount: plainPayload.count,
             durationNanoseconds: DispatchTime.now().uptimeNanoseconds - encodeStartedAt
         )
-        let mediaContextGeneration = daveMediaContextGeneration
-        let encryptedPayload: Data
+        return try await sendOpusPayload(plainPayload, ssrc: ssrc, transport: transport, generation: generation)
+    }
+
+    /// Speech and trailing silence share the same authorization and nonce
+    /// boundary. Never carry a value copy of either counter across an await.
+    private func sendOpusPayload(
+        _ payload: Data, ssrc: UInt32, transport: any VoiceMediaTransport, generation: UInt64,
+        retryAfterRemoval: Bool = true
+    ) async throws -> ContinuousClock.Instant {
+        let context = daveMediaContextGeneration
+        let encrypted: Data
         if let coordinator = daveCoordinator {
-            encryptedPayload = try await coordinator.encryptDiscordAudioFrame(plainPayload, ssrc: ssrc)
-            guard isCurrentConnection(generation) else {
-                throw VoicePipelineError.notConnected
-            }
-            guard daveMediaContextGeneration == mediaContextGeneration,
-                  await isDaveMediaReadyForCurrentSession() else {
+            do {
+                encrypted = try await coordinator.encryptDiscordAudioFrame(payload, ssrc: ssrc)
+            } catch DaveError.mediaNotReady {
                 throw VoicePipelineError.daveNotReady
+            } catch {
+                if isCurrentConnection(generation) { encryptionFailures &+= 1 }
+                throw error
             }
+            guard coordinator === daveCoordinator else { throw VoicePipelineError.daveNotReady }
         } else {
-            encryptedPayload = plainPayload
+            guard !daveMediaRequired, gateway?.requiresDave == false else { throw VoicePipelineError.daveNotReady }
+            encrypted = payload
         }
-        guard daveMediaContextGeneration == mediaContextGeneration else {
+        // A departure may have raced native encryption. Discard the
+        // unsent ciphertext and re-encrypt the same Opus bytes once after
+        // authorization. RTP and transport nonces have not been reserved yet.
+        if retryAfterRemoval, pendingRemovalReceipt != nil {
+            try await requirePacketReadiness(generation: generation)
+            return try await sendOpusPayload(
+                payload, ssrc: ssrc, transport: transport, generation: generation, retryAfterRemoval: false
+            )
+        }
+        guard await isDaveMediaReadyForCurrentSession(), context == daveMediaContextGeneration,
+              !awaitingVoiceResume, !daveTransitionGatePending, pendingRemovalReceipt == nil else {
             throw VoicePipelineError.daveNotReady
         }
+        try Task.checkCancellation()
+        guard isCurrentConnection(generation), canWrite,
+              var rtp, var encryption else { throw VoicePipelineError.notConnected }
+
         let header = rtp.nextHeader(samplesPerChannel: UInt32(OpusFrameEncoder.samplesPerFrame))
-        let packet = try encryption.seal(rtpHeader: header, payload: encryptedPayload)
+        let packet = try encryption.seal(rtpHeader: header, payload: encrypted)
+        self.rtp = rtp
+        self.encryption = encryption
+        let sent = packetClock.now()
         do {
             try await transport.send(packet)
         } catch {
-            audioSendFailureCount += 1
+            if isCurrentConnection(generation) { audioSendFailureCount += 1 }
             throw error
         }
-        guard isCurrentConnection(generation) else {
-            throw VoicePipelineError.notConnected
-        }
+        guard isCurrentConnection(generation) else { throw VoicePipelineError.notConnected }
         lastAudioFrameSentAt = now()
-        self.rtp = rtp
-        self.encryption = encryption
         await noteFirstAudioFrameSent(generation: generation)
-        guard isCurrentConnection(generation) else {
-            throw VoicePipelineError.notConnected
-        }
+        guard isCurrentConnection(generation) else { throw VoicePipelineError.notConnected }
+        return sent
     }
 
     private func finishSpeech(
@@ -1241,7 +1372,13 @@ actor VoicePlaybackService {
         guard isCurrentConnection(generation) else { return }
 
         let existingTransport = transport
-        let udp = transportFactory(info.ip, info.port)
+        guard let owner, canWrite else {
+            await fail("Voice output ownership expired", generation: generation, recoverable: false)
+            return
+        }
+        let udp = transportFactory?(info.ip, info.port) ?? VoiceUDPTransport(
+            host: info.ip, port: info.port, canWrite: { [outputGeneration] in outputGeneration() == owner }
+        )
         transport = udp
         if let existingTransport {
             await existingTransport.stop()
@@ -1276,7 +1413,7 @@ actor VoicePlaybackService {
             }
         } catch {
             if isCurrentConnection(generation) {
-                await failIfCurrent("ip discovery failed: \(error.localizedDescription)", generation: generation)
+                await failIfCurrent("ip discovery failed: \(voiceErrorSummary(error))", generation: generation)
             } else {
                 await udp.stop()
             }
@@ -1303,12 +1440,12 @@ actor VoicePlaybackService {
         do {
             encryption = try VoiceEncryption(secretKey: key.secretKey, mode: key.mode)
         } catch {
-            await failIfCurrent("voice transport encryption setup failed: \(error.localizedDescription)", generation: generation)
+            await failIfCurrent("voice transport encryption setup failed: \(voiceErrorSummary(error))", generation: generation)
             return
         }
         guard isCurrentConnection(generation) else { return }
 
-        if let daveVersion = key.daveProtocolVersion, daveVersion > 0, ssrc != nil, let gateway {
+        if let daveVersion = key.daveProtocolVersion, daveVersion > 0, ssrc != nil, gateway != nil {
             // Mark media as DAVE-gated before scheduling any native work. The
             // queued event processor then establishes the MLS group before it
             // accepts later Prepare/Welcome/Execute gateway messages.
@@ -1322,8 +1459,12 @@ actor VoicePlaybackService {
                     generation: generation
                 )
             }
-            await daveLog("DAVE negotiated version \(daveVersion); preparing MLS group for voice channel \(gateway.server.channelID).")
+            await daveLog("DAVE negotiated version \(daveVersion); preparing MLS group.")
         } else {
+            guard gateway?.requiresDave == false, !daveMediaRequired, daveCoordinator == nil else {
+                await fail("DAVE required but not negotiated", generation: generation, recoverable: false)
+                return
+            }
             daveMediaRequired = false
             await daveLog("DAVE not negotiated for this voice session; media is transport-encrypted only.")
             await completeConnection(reason: "transport encryption ready", generation: generation)
@@ -1366,9 +1507,11 @@ actor VoicePlaybackService {
         guard isCurrentConnection(generation) else { return }
         // A stable auth session id keyed on the bot user gives libdave a
         // persisted MLS signature identity across sessions.
-        let coordinator = DaveSessionCoordinator(authSessionId: gateway.server.userID)
+        let coordinator = DaveSessionCoordinator(
+            authSessionId: gateway.server.userID,
+            limits: .init(unrecognizedRosterMemberPolicy: .failClosed)
+        )
         do {
-            recognizedUserIds.insert(gateway.server.userID)
             try await coordinator.configureForDiscordVoice(
                 groupId: groupId,
                 selfUserId: gateway.server.userID,
@@ -1378,8 +1521,21 @@ actor VoicePlaybackService {
                 await coordinator.reset()
                 return
             }
+            try await coordinator.updateDiscordRecognizedRoster(participants.snapshot)
+            let events = await coordinator.diagnosticEvents()
+            guard isCurrentConnection(generation) else { await coordinator.reset(); return }
             self.daveCoordinator = coordinator
-            await daveLog("DAVE MLS coordinator configured after \(reason) (self user \(gateway.server.userID)).")
+            daveFailureTask?.cancel()
+            daveFailureTask = Task { [weak self, weak coordinator] in
+                for await event in events {
+                    guard !Task.isCancelled else { return }
+                    if event.kind == .sessionFailedClosed, let coordinator {
+                        await self?.handleCoordinatorFailure(coordinator, report: event.failure, generation: generation)
+                        return
+                    }
+                }
+            }
+            await daveLog("DAVE MLS coordinator configured after \(reason) revision=\(participants.revision) participants=\(participants.members.count)")
             if applyCachedExternalSender, let externalSender = daveExternalSender {
                 let result = try await consumeDaveGatewayEvent(
                     .externalSender(externalSender),
@@ -1398,8 +1554,7 @@ actor VoicePlaybackService {
                 await verbose("awaiting Discord → MLS external-sender package (a large next Δ means Discord is the slow side here)")
             }
         } catch {
-            await daveLogError("DAVE coordinator initialization failed (\(reason)): \(error.localizedDescription)")
-            await failIfCurrent("DAVE coordinator initialization failed: \(error.localizedDescription)", generation: generation)
+            await handleDaveGatewayError(error, context: "coordinator initialization", generation: generation)
         }
     }
 
@@ -1412,6 +1567,10 @@ actor VoicePlaybackService {
         generation: UInt64
     ) async {
         guard isCurrentConnection(generation) else { return }
+        if protocolVersion == 0, gateway?.requiresDave != false {
+            await fail("DAVE downgrade refused", generation: generation, recoverable: false)
+            return
+        }
         if transitionId == 0 {
             // The sole-member reset is a special initialization signal, not a
             // transport-only downgrade. Set the gate before the first await so
@@ -1434,7 +1593,7 @@ actor VoicePlaybackService {
             } catch {
                 guard isCurrentConnection(generation) else { return }
                 await failIfCurrent(
-                    "DAVE downgrade transition-ready send failed: \(error.localizedDescription)",
+                    "DAVE downgrade transition-ready send failed: \(voiceErrorSummary(error))",
                     generation: generation
                 )
                 return
@@ -1506,23 +1665,40 @@ actor VoicePlaybackService {
     }
 
     private func handleClientsConnect(_ userIds: [String], generation: UInt64) async {
-        guard isCurrentConnection(generation) else { return }
-        guard daveMediaRequired else {
-            recognizedUserIds.formUnion(userIds)
-            return
-        }
-        let added = userIds.filter { !recognizedUserIds.contains($0) }
-        recognizedUserIds.formUnion(userIds)
-        if !added.isEmpty {
-            await daveLog("DAVE roster: \(added.count) client(s) joined the encrypted session (now \(recognizedUserIds.count)).")
-        }
+        await updateParticipants(joining: userIds, generation: generation)
     }
 
     private func handleClientDisconnect(_ userId: String, generation: UInt64) async {
         guard isCurrentConnection(generation) else { return }
-        let removed = recognizedUserIds.remove(userId) != nil
-        if daveMediaRequired, removed {
-            await daveLog("DAVE roster: a client left the encrypted session (now \(recognizedUserIds.count)).")
+        let receipt = activeDaveGatewayEventReceipt
+        if userId == gateway?.server.userID {
+            await failIfCurrent("Voice gateway removed the local participant", generation: generation)
+            return
+        }
+        await updateParticipants(leaving: userId, generation: generation)
+        guard isCurrentConnection(generation), pendingRemovalReceipt == receipt else { return }
+        pendingRemovalReceipt = nil
+        finishRemovalWaiters()
+        if await isDaveMediaReadyForCurrentSession(), isCurrentConnection(generation) {
+            await onDaveMediaReady?()
+        }
+    }
+
+    private func updateParticipants(joining: [String] = [], leaving: String? = nil, generation: UInt64) async {
+        guard isCurrentConnection(generation) else { return }
+        do {
+            guard try participants.update(joining: joining, leaving: leaving) else { return }
+            try await daveCoordinator?.updateDiscordRecognizedRoster(participants.snapshot)
+            guard isCurrentConnection(generation) else { return }
+            // A solo reset intentionally has no deadline. Once another
+            // participant arrives we expect group formation to make progress.
+            if participants.members.count > 1, daveTransitionGatePending,
+               daveTransitionGateProgressTask == nil, let receipt = activeDaveGatewayEventReceipt {
+                startDaveTransitionGateProgressWatchdog(receipt: receipt, generation: generation)
+            }
+            await daveLog("DAVE roster revision=\(participants.revision) participants=\(participants.members.count)")
+        } catch {
+            await handleDaveGatewayError(error, context: "participant update", generation: generation)
         }
     }
 
@@ -1729,12 +1905,16 @@ actor VoicePlaybackService {
 
     private func handleDaveExternalSender(_ data: Data, generation: UInt64) async {
         guard isCurrentConnection(generation) else { return }
+        guard !data.isEmpty, data.count <= DaveCoreSafetyLimits.maximumMlsPayloadBytes else {
+            await fail("Invalid DAVE external sender length", generation: generation, recoverable: false)
+            return
+        }
         await daveLog("DAVE external sender package received (\(data.count) bytes).")
         guard isCurrentConnection(generation) else { return }
         if let existing = daveExternalSender, existing != data {
-            await failIfCurrent(
+            await fail(
                 "conflicting DAVE external sender packages were received for one voice session",
-                generation: generation
+                generation: generation, recoverable: false
             )
             return
         }
@@ -1774,14 +1954,14 @@ actor VoicePlaybackService {
         // Discord specifies that proposals received before we have a local
         // group are ignored. A configured coordinator alone is not enough:
         // it may only be waiting for the external sender/initial group.
-        guard diagnostics.activeTransitionId != nil || diagnostics.appliedTransitionCount > 0 else {
+        guard diagnostics.isExternalSenderRegistered else {
             await daveLog("DAVE MLS proposals ignored before a local MLS group was established (\(data.count) bytes).")
             return
         }
         await daveLog("DAVE MLS proposals received (\(data.count) bytes).")
         do {
             let result = try await consumeDaveGatewayEvent(
-                .proposals(data, recognizedUserIds: recognizedUserIds.sorted()),
+                .proposals(data, rosterRevision: participants.revision),
                 reason: "proposals",
                 generation: generation
             )
@@ -1803,7 +1983,7 @@ actor VoicePlaybackService {
         }
         do {
             let result = try await consumeDaveGatewayEvent(
-                .commit(data, transitionId: transitionId),
+                .commit(data, transitionId: transitionId, rosterRevision: participants.revision),
                 reason: "commit \(transitionId)",
                 generation: generation
             )
@@ -1826,18 +2006,17 @@ actor VoicePlaybackService {
     private func handleDaveWelcome(_ data: Data, transitionId: UInt64, generation: UInt64) async {
         guard isCurrentConnection(generation) else { return }
         await daveLog("DAVE welcome received (id \(transitionId), \(data.count) bytes).")
-        guard isCurrentConnection(generation), let gateway else { return }
+        guard isCurrentConnection(generation) else { return }
         guard daveCoordinator != nil else {
             await failIfCurrent("DAVE welcome arrived before a configured MLS session", generation: generation)
             return
         }
         do {
-            recognizedUserIds.insert(gateway.server.userID)
             let result = try await consumeDaveGatewayEvent(
                 .welcome(
                     data,
                     transitionId: transitionId,
-                    recognizedUserIds: recognizedUserIds.sorted()
+                    rosterRevision: participants.revision
                 ),
                 reason: "welcome \(transitionId)",
                 generation: generation
@@ -1873,11 +2052,12 @@ actor VoicePlaybackService {
         guard isCurrentConnection(generation) else {
             throw VoicePipelineError.notConnected
         }
+        guard daveOutboxRetryTask == nil else { return result }
         do {
             try await deliverDaveGatewayOutbox(reason: reason, generation: generation)
         } catch {
             guard isCurrentConnection(generation) else { throw VoicePipelineError.notConnected }
-            await daveLogError("DAVE gateway outbox write failed (\(reason)); retaining exact action for retry: \(error.localizedDescription)")
+            await daveLogError("DAVE gateway outbox write failed (\(reason)); retaining exact action for retry: \(voiceErrorSummary(error))")
             scheduleDaveOutboxRetry(generation: generation)
         }
         return result
@@ -1887,6 +2067,7 @@ actor VoicePlaybackService {
         guard isCurrentConnection(generation), let coordinator = daveCoordinator else {
             throw VoicePipelineError.notConnected
         }
+        guard !awaitingVoiceResume else { return }
         let envelopes = await coordinator.pendingDiscordGatewayActions()
         for envelope in envelopes {
             guard isCurrentConnection(generation) else {
@@ -1911,7 +2092,7 @@ actor VoicePlaybackService {
         reason: String,
         generation: UInt64
     ) async throws {
-        guard isCurrentConnection(generation), let gateway else {
+        guard isCurrentConnection(generation), canWrite, let gateway else {
             throw VoicePipelineError.notConnected
         }
         switch action {
@@ -1932,8 +2113,9 @@ actor VoicePlaybackService {
 
     private func scheduleDaveOutboxRetry(generation: UInt64) {
         guard isCurrentConnection(generation), daveOutboxRetryTask == nil else { return }
+        let delay = VoiceRecoveryBackoff.jittered(.milliseconds(500 << min(daveOutboxRetryAttempts, 2)))
         daveOutboxRetryTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(500))
+            try? await Task.sleep(for: delay)
             guard !Task.isCancelled else { return }
             await self?.enqueueDaveGatewayEvent(generation: generation) { service in
                 await service.retryDaveGatewayOutbox(generation: generation)
@@ -1951,14 +2133,49 @@ actor VoicePlaybackService {
             daveOutboxRetryAttempts += 1
             if daveOutboxRetryAttempts >= 3 {
                 await failIfCurrent(
-                    "DAVE gateway actions could not be delivered after \(daveOutboxRetryAttempts) retries: \(error.localizedDescription)",
+                    "DAVE gateway actions could not be delivered after \(daveOutboxRetryAttempts) retries: \(voiceErrorSummary(error))",
                     generation: generation
                 )
             } else {
-                await daveLogError("DAVE outbox retry \(daveOutboxRetryAttempts)/3 failed: \(error.localizedDescription)")
+                await daveLogError("DAVE outbox retry \(daveOutboxRetryAttempts)/3 failed: \(voiceErrorSummary(error))")
                 scheduleDaveOutboxRetry(generation: generation)
             }
         }
+    }
+
+    private func handleCoordinatorFailure(
+        _ coordinator: DaveSessionCoordinator,
+        report: DaveFailureReport?,
+        generation: UInt64
+    ) async {
+        guard isCurrentConnection(generation), coordinator === daveCoordinator else { return }
+        await fail("DAVE session failed closed", generation: generation, report: report)
+    }
+
+    private func cancelStagedDeadline() {
+        stagedDeadline?.cancel()
+        stagedDeadline = nil
+        stagedDeadlineID = nil
+    }
+
+    // The coordinator's readiness watchdog is inactive while the previous
+    // sender remains usable. Bound that interval even when media is ready.
+    private func observeStagedTransition(_ state: DaveDiagnostics, generation: UInt64) {
+        let pending = state.pendingTransitionIds.first
+        guard pending != stagedDeadlineID else { return }
+        cancelStagedDeadline()
+        guard let pending else { return }
+        stagedDeadlineID = pending
+        stagedDeadline = Task { [weak self, daveTransitionGateProgressTimeout] in
+            do { try await Task.sleep(for: daveTransitionGateProgressTimeout) } catch { return }
+            guard let self, !Task.isCancelled else { return }
+            await self.expireStagedTransition(pending, generation: generation)
+        }
+    }
+
+    private func expireStagedTransition(_ id: UInt64, generation: UInt64) async {
+        guard !Task.isCancelled, isCurrentConnection(generation), stagedDeadlineID == id else { return }
+        await failIfCurrent("DAVE transition \(id) stalled awaiting matching gateway event", generation: generation)
     }
 
     private func handleDaveGatewayResult(
@@ -1967,12 +2184,11 @@ actor VoicePlaybackService {
         generation: UInt64
     ) async {
         guard isCurrentConnection(generation) else { return }
-        if !result.unrecognizedRosterUserIds.isEmpty {
-            let members = result.unrecognizedRosterUserIds.joined(separator: ", ")
-            await daveLogError(
-                "DAVE roster verification warning: the MLS group contains \(result.unrecognizedRosterUserIds.count) unannounced voice member(s): \(members)."
-            )
+        if result.diagnostics.handshakeState == .failed {
+            await fail("DAVE session failed closed", generation: generation, report: result.diagnostics.lastFailure)
+            return
         }
+        observeStagedTransition(result.diagnostics, generation: generation)
         if result.needsRecovery {
             await daveLog("DAVE \(reason) requested recovery (\(result.recoveryHint.rawValue)); coordinator has queued its safe recovery actions.")
         }
@@ -2009,23 +2225,13 @@ actor VoicePlaybackService {
 
     private func handleDaveGatewayError(_ error: Error, context: String, generation: UInt64) async {
         guard isCurrentConnection(generation) else { return }
-        if let error = error as? DaveError {
-            await daveLogError(
-                "DAVE \(context) failed [\(error.failureCode.rawValue), \(error.failureOrigin.rawValue)]: \(error.localizedDescription)"
-            )
-            switch error.recoveryHint {
-            case .retryLater, .waitForExternalSender:
-                if status == .connected, daveMediaRequired {
-                    await updateDaveReadinessObservationIfNeeded(reason: context, generation: generation)
-                }
-                return
-            case .none, .sendInvalidCommitWelcome, .recreateSession, .fatal:
-                break
-            }
-        } else {
-            await daveLogError("DAVE \(context) failed: \(error.localizedDescription)")
-        }
-        await failIfCurrent("DAVE \(context) failed: \(error.localizedDescription)", generation: generation)
+        let failure = error as? DaveError
+        let reason = "DAVE \(context) failed code=\(failure?.failureCode.rawValue ?? "unknown") origin=\(failure?.failureOrigin.rawValue ?? "host")"
+        let retry = failure?.recoveryHint != .fatal && failure?.failureOrigin != .policy
+            && failure?.failureCode != .externalSenderConflict
+        let state = await daveCoordinator?.getDiagnostics()
+        let report = state?.lastFailure.flatMap { $0.sessionGeneration == state?.sessionGeneration ? $0 : nil }
+        await fail(reason, generation: generation, recoverable: retry, report: report)
     }
 
     /// Spend the one-shot recovery armed by an earlier native DAVE failure.
@@ -2118,6 +2324,8 @@ actor VoicePlaybackService {
         guard isCurrentConnection(generation) else { return }
         if status == .connected, isResumableVoiceClose(code), voiceResumeAttemptsRemaining > 0, let gateway = gateway {
             voiceResumeAttemptsRemaining -= 1
+            resumeAttempts += 1
+            daveMediaContextGeneration &+= 1
             awaitingVoiceResume = true
             await debug("Voice gateway closed (\(code)); attempting an in-place session resume before a full rejoin.")
             guard isCurrentConnection(generation) else { return }
@@ -2128,12 +2336,13 @@ actor VoicePlaybackService {
             } catch {
                 guard isCurrentConnection(generation) else { return }
                 awaitingVoiceResume = false
-                await failIfCurrent("voice session resume failed: \(error.localizedDescription)", generation: generation)
+                await failIfCurrent("voice session resume failed: \(voiceErrorSummary(error))", generation: generation)
             }
             return
         }
         if status == .connecting || status == .connected {
-            await failIfCurrent("gateway closed (\(code))", generation: generation)
+            await fail("gateway closed (\(code))", generation: generation,
+                       recoverable: ![4004, 4011, 4012, 4016, 4017, 4020].contains(code))
         }
     }
 
@@ -2154,16 +2363,28 @@ actor VoicePlaybackService {
         awaitingVoiceResume = false
         voiceResumeConfirmationTask?.cancel()
         voiceResumeConfirmationTask = nil
-        voiceResumeAttemptsRemaining = 1
+        resumeSuccesses += 1
+        resumeStabilityTask?.cancel()
+        resumeStabilityTask = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(30)) } catch { return }
+            await self?.restoreResumeBudget(generation: generation)
+        }
         await debug("Voice session resumed in place; media continues on the existing transport.")
+        guard isCurrentConnection(generation) else { return }
+        if await isDaveMediaReadyForCurrentSession(), isCurrentConnection(generation) { await onDaveMediaReady?() }
         guard daveCoordinator != nil else { return }
         do {
             try await deliverDaveGatewayOutbox(reason: "voice gateway resume", generation: generation)
         } catch {
             guard isCurrentConnection(generation) else { return }
-            await daveLogError("DAVE gateway resume could not flush the retained outbox: \(error.localizedDescription)")
+            await daveLogError("DAVE gateway resume could not flush the retained outbox: \(voiceErrorSummary(error))")
             scheduleDaveOutboxRetry(generation: generation)
         }
+    }
+
+    private func restoreResumeBudget(generation: UInt64) {
+        guard isCurrentConnection(generation), !awaitingVoiceResume, status == .connected else { return }
+        voiceResumeAttemptsRemaining = 1
     }
 
     private func startVoiceResumeConfirmationTimeout(generation: UInt64) {
@@ -2187,9 +2408,17 @@ actor VoicePlaybackService {
         await fail(reason, generation: generation)
     }
 
-    private func fail(_ reason: String, generation: UInt64) async {
+    /// Revoke the connection before the first suspension. A watchdog must
+    /// never wait in the same actor queue as the operation that stalled.
+    private func fail(
+        _ reason: String,
+        generation: UInt64,
+        recoverable: Bool = true,
+        report liveDaveFailure: DaveFailureReport? = nil
+    ) async {
         guard isCurrentConnection(generation) else { return }
-        let liveDaveFailure = await daveCoordinator?.getDiagnostics().lastFailure
+        failureAllowsRecovery = canWrite && recoverable && liveDaveFailure?.origin != .policy
+            && liveDaveFailure?.code != .externalSenderConflict
         if let liveDaveFailure {
             lastDaveFailureReport = liveDaveFailure
             lastDaveFailureConnectionGeneration = generation
@@ -2217,7 +2446,8 @@ actor VoicePlaybackService {
         opus = nil
         ssrc = nil
         negotiatedMode = nil
-        recognizedUserIds.removeAll()
+        participants = VoiceDaveRoster()
+        owner = nil
         daveCoordinator = nil
         daveMediaRequired = false
         daveTransitionGatePending = false
@@ -2300,6 +2530,10 @@ actor VoicePlaybackService {
     /// longer active so the loop can exit.
     private func sendKeepaliveDatagram(generation: UInt64) async throws -> Bool {
         guard isCurrentConnection(generation), status == .connected, let transport = transport else { return false }
+        guard canWrite else {
+            await fail("Voice output ownership expired", generation: generation, recoverable: false)
+            return false
+        }
         var packet = Data(count: 8)
         let counter = keepaliveCounter
         packet[0] = UInt8(counter & 0xff)
@@ -2324,11 +2558,11 @@ actor VoicePlaybackService {
         guard isCurrentConnection(generation), status == .connected else { return }
         keepaliveFailureCount += 1
         lastKeepaliveFailureAt = Date()
-        lastKeepaliveFailureReason = error.localizedDescription
-        await debug("Voice UDP keepalive failed (\(keepaliveFailureCount)/2): \(error.localizedDescription)")
+        lastKeepaliveFailureReason = voiceErrorSummary(error)
+        await debug("Voice UDP keepalive failed (\(keepaliveFailureCount)/2): \(voiceErrorSummary(error))")
         guard isCurrentConnection(generation) else { return }
         if keepaliveFailureCount >= 2 {
-            await failIfCurrent("voice UDP keepalive failed repeatedly: \(error.localizedDescription)", generation: generation)
+            await failIfCurrent("voice UDP keepalive failed repeatedly: \(voiceErrorSummary(error))", generation: generation)
         }
     }
 
@@ -2438,6 +2672,7 @@ actor VoicePlaybackService {
         lastKeepaliveFailureReason = nil
         connectionEstablishedAt = nil
         lastAudioFrameSentAt = nil
+        audioMetrics = VoiceAudioMetrics()
         encodedAudioPacketCount = 0
         encodedAudioByteCount = 0
         audioEncodeFailureCount = 0
@@ -2451,6 +2686,7 @@ actor VoicePlaybackService {
         encodedAudioPacketCount &+= 1
         encodedAudioByteCount &+= UInt64(byteCount)
         totalAudioEncodeNanoseconds &+= durationNanoseconds
+        audioMetrics.maxEncodeNanoseconds = max(audioMetrics.maxEncodeNanoseconds, durationNanoseconds)
     }
 
     private func noteAudioQueueDelay(_ delay: Duration) {
@@ -2487,6 +2723,14 @@ actor VoicePlaybackService {
         keepaliveTask = nil
         voiceResumeConfirmationTask?.cancel()
         voiceResumeConfirmationTask = nil
+        resumeStabilityTask?.cancel()
+        resumeStabilityTask = nil
+        daveFailureTask?.cancel()
+        daveFailureTask = nil
+        pendingRemovalReceipt = nil
+        finishRemovalWaiters()
+        pendingEventCount = 0
+        cancelStagedDeadline()
         daveEventTail?.cancel()
         daveEventTail = nil
         activeDaveGatewayEventReceipt = nil
@@ -2513,10 +2757,23 @@ actor VoicePlaybackService {
         _ operation: @escaping @Sendable (VoicePlaybackService) async -> Void
     ) {
         guard isCurrentConnection(generation) else { return }
+        guard pendingEventCount < 64 else {
+            daveTransitionGatePending = true
+            if pendingEventCount == 64 {
+                pendingEventCount += 1
+                Task { await failIfCurrent("DAVE event backlog exceeded", generation: generation) }
+            }
+            return
+        }
+        pendingEventCount += 1
         daveGatewayEventReceiptCounter &+= 1
         let receipt = daveGatewayEventReceiptCounter
         let gateWasArmed: Bool
         switch gate {
+        case .departure:
+            pendingRemovalReceipt = receipt
+            daveMediaContextGeneration &+= 1
+            gateWasArmed = false
         case .none:
             gateWasArmed = false
         case .prepareEpoch, .commitOrWelcome:
@@ -2569,6 +2826,7 @@ actor VoicePlaybackService {
         // connection has already reused the local receipt counter. Never let
         // that old task clear the new connection's active gate owner.
         guard isCurrentConnection(generation) else { return }
+        pendingEventCount -= 1
         if activeDaveGatewayEventReceipt == receipt {
             activeDaveGatewayEventReceipt = nil
         }
@@ -2639,7 +2897,7 @@ actor VoicePlaybackService {
 
     private func gatewayConnectDidFail(_ error: Error, generation: UInt64) async {
         guard isCurrentConnection(generation) else { return }
-        await failIfCurrent("gateway connect failed: \(error.localizedDescription)", generation: generation)
+        await failIfCurrent("gateway connect failed: \(voiceErrorSummary(error))", generation: generation)
     }
 
     /// The gateway can deliver READY and SESSION_DESCRIPTION before its
@@ -2673,7 +2931,7 @@ actor VoicePlaybackService {
 
     private func cancelConnectionIfCurrent(_ generation: UInt64) async {
         guard connectionGeneration == generation, status == .connecting else { return }
-        await failIfCurrent("voice connection was cancelled", generation: generation)
+        await fail("voice connection was cancelled", generation: generation, recoverable: false)
     }
 
     private func startConnectionTimeout(for generation: UInt64) {
@@ -2705,16 +2963,10 @@ actor VoicePlaybackService {
         including report: DaveFailureReport?
     ) -> String {
         guard let report else { return reason }
-        var details = [
+        let details = [
             "code=\(report.code.rawValue)",
             "origin=\(report.origin.rawValue)"
         ]
-        if let source = report.nativeSource, !source.isEmpty {
-            details.append("source=\(source)")
-        }
-        if let nativeReason = report.nativeReason, !nativeReason.isEmpty {
-            details.append("native=\(nativeReason)")
-        }
         let suffix = details.joined(separator: ", ")
         guard !reason.contains(suffix) else { return reason }
         return "\(reason) [\(suffix)]"
@@ -2760,7 +3012,14 @@ actor VoicePlaybackService {
 
     /// Like `daveLog`, for failure paths (logged at error level).
     private func daveLogError(_ message: String) async {
-        let stamped = "\(daveTimingPrefix()) \(message)"
+        let now = ContinuousClock.now
+        if let lastDaveErrorAt, now - lastDaveErrorAt < .seconds(2) {
+            suppressedDaveErrors += 1
+            return
+        }
+        lastDaveErrorAt = now
+        let stamped = "\(daveTimingPrefix()) \(message) suppressed=\(suppressedDaveErrors)"
+        suppressedDaveErrors = 0
         Self.logger.error("\(stamped, privacy: .public)")
         await debug(stamped)
     }
@@ -2777,7 +3036,8 @@ actor VoicePlaybackService {
     private func logDaveState(_ context: String) async {
         guard let coordinator = daveCoordinator else { return }
         let d = await coordinator.getDiagnostics()
-        await daveLog("DAVE \(context): \(d.appliedTransitionCount) transitions applied, handshake \(d.handshakeState.rawValue).")
+        guard coordinator === daveCoordinator else { return }
+        await daveLog("DAVE \(context) generation=\(connectionGeneration) version=\(d.protocolVersion) handshake=\(d.handshakeState.rawValue) transitions=\(d.appliedTransitionCount) revision=\(participants.revision) members=\(d.rosterMemberCount) staged=\(d.pendingTransitionIds.count)")
     }
 
     private func label(for status: Status) -> String {

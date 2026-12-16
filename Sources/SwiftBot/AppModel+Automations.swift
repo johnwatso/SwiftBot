@@ -233,10 +233,8 @@ extension AppModel {
     /// and Lookup commands keep their names; a colliding rule is not registered.
     func automationSlashCommandNames() -> [String] {
         var taken = Set(builtInSlashCommandDefinitions().compactMap { $0["name"] as? String })
-        for source in orderedEnabledWikiSources() {
-            for command in source.commands where command.enabled {
-                taken.insert(discordSlashSafeWikiCommandName(command.trigger))
-            }
+        for entry in wikiCommands() {
+            taken.insert(discordSlashSafeWikiCommandName(entry.command.trigger))
         }
         var names: [String] = []
         for rule in automationStore.rules where rule.enabled && rule.trigger.kind == .slashCommand {

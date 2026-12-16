@@ -313,6 +313,7 @@ struct PatchySettings: Codable, Hashable {
 // MARK: - SwiftMesh Settings
 
 struct SwiftMeshSettings: Codable, Hashable {
+    var requiredRuruService: String?
     var mode: ClusterMode = .standalone
     var nodeName: String = Host.current().localizedName ?? "SwiftBot Node"
     var leaderAddress: String = ""

@@ -80,7 +80,7 @@ for (const engine of [undefined, webkit]) {
     assert.equal(await p.evaluate(() => SwiftBotLifecycle.getActiveView()), null);
   });
 
-  test('Settings access and personality keep a refused draft retryable ' + name, async t => {
+  test('Settings access and private test chat keep a refused request retryable ' + name, async t => {
     const { open } = await fixture(t, { engine });
     const p = await open();
     await p.goto('/#settings');
@@ -97,13 +97,36 @@ for (const engine of [undefined, webkit]) {
     await p.waitForSelector('#settingsPanelsReadNotice', { state: 'detached' });
     assert.equal(p.writes.length, 1);
     assert.equal(p.writes[0].postDataJSON().restrictToListedUsers, false);
-    await p.click('#setAIPersonality');
-    await p.fill('#aiPromptInput', 'Retain this personality');
+    assert.equal(await p.locator('#setAIPersonality').count(), 0);
+    await p.click('#setAITry');
+    await p.waitForSelector('#aiTryInput:focus');
+    assert.equal(await p.locator('#aiPromptInput, #aiPromptSave, [data-preset]').count(), 0);
+    await p.keyboard.type('When does Gabe get on?');
     p.writeStatus = 503;
-    await p.click('#aiPromptSave');
-    await p.waitForSelector('#editorError:visible');
-    assert.equal(await p.inputValue('#aiPromptInput'), 'Retain this personality');
-    assert.ok(await p.isEnabled('#aiPromptSave'));
+    await p.click('#aiTrySend');
+    await p.waitForSelector('#aiTryError:visible');
+    assert.equal(await p.inputValue('#aiTryInput'), 'When does Gabe get on?');
+    assert.ok(await p.isEnabled('#aiTrySend'));
+    assert.equal(await p.isVisible('#aiTryOutput'), false);
+    assert.deepEqual(p.writes.at(-1).postDataJSON(), {message: 'When does Gabe get on?', history: []});
+    const calls = [];
+    await p.route('**/api/aibots/try', route => {
+      calls.push(route.request().postDataJSON());
+      return route.fulfill({ json: { reply: 'Around 8 pm', activityContext: 'Three sessions <verified>' } });
+    });
+    await p.click('#aiTrySend');
+    await p.waitForSelector('.ai-try-context');
+    await p.click('.ai-try-context summary');
+    assert.equal(await p.innerText('.ai-try-context pre'), 'Three sessions <verified>');
+    await p.fill('#aiTryInput', 'What about Max?');
+    await p.press('#aiTryInput', 'Enter');
+    await p.waitForSelector('#aiTryClear:enabled');
+    assert.deepEqual(calls[1], {message:'What about Max?', history:[
+      {role:'user', content:'When does Gabe get on?'}, {role:'assistant', content:'Around 8 pm'}
+    ]});
+    await p.click('#aiTryClear');
+    assert.equal(await p.isVisible('#aiTryOutput'), false);
+    assert.equal(p.writes.length, 2, 'Only access save and the refused local chat reached the fixture');
     await p.keyboard.press('Escape');
   });
 

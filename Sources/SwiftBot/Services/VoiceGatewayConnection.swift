@@ -139,6 +139,8 @@ actor VoiceGatewayConnection {
 
     private let session: URLSession
     let server: VoiceServerInfo
+    nonisolated let requiresDave = true
+    private let canWrite: @Sendable () -> Bool
 
     private var socket: URLSessionWebSocketTask?
     private var receiveTask: Task<Void, Never>?
@@ -157,7 +159,8 @@ actor VoiceGatewayConnection {
     /// DAVE event tail and leave the bot visibly connected but silent.
     private let gatewayWriteTimeout: Duration = .seconds(8)
     private var heartbeatNonce: UInt64 = 0
-    private var lastSequenceNumber: Int = -1
+    private var sequenceCursor = VoiceGatewaySequence()
+    private var lastSequenceNumber: Int { sequenceCursor.ack }
     private var advertisedEncryptionModes: Set<VoiceEncryptionMode> = []
     private var selectedEncryptionMode: VoiceEncryptionMode?
     /// Heartbeats sent since the last ack. A half-open socket (sleep/wake,
@@ -186,7 +189,8 @@ actor VoiceGatewayConnection {
     private var onDaveMlsWelcome: ((Data, UInt64) async -> Void)?
     private var onResumed: (() async -> Void)?
 
-    init(session: URLSession, server: VoiceServerInfo) {
+    init(session: URLSession, server: VoiceServerInfo, canWrite: @escaping @Sendable () -> Bool = { true }) {
+        self.canWrite = canWrite
         self.session = session
         self.server = server
     }
@@ -211,7 +215,7 @@ actor VoiceGatewayConnection {
         let oldSocket = socket
         invalidateSocketTasks()
         oldSocket?.cancel(with: .normalClosure, reason: nil)
-        lastSequenceNumber = -1
+        sequenceCursor = VoiceGatewaySequence()
         heartbeatNonce = 0
         outstandingHeartbeatNonces.removeAll()
         advertisedEncryptionModes.removeAll()
@@ -221,7 +225,9 @@ actor VoiceGatewayConnection {
         socket = task
         task.resume()
         await debug("Voice websocket opened; sending identify.")
+        guard socket === task else { throw VoicePipelineError.socketClosed }
         try await sendIdentify()
+        guard socket === task else { throw VoicePipelineError.socketClosed }
         startReceiveLoop()
     }
 
@@ -247,7 +253,9 @@ actor VoiceGatewayConnection {
         socket = task
         task.resume()
         await debug("Voice websocket reopened; resuming session (seq_ack \(lastSequenceNumber)).")
+        guard socket === task else { throw VoicePipelineError.socketClosed }
         try await sendResume()
+        guard socket === task else { throw VoicePipelineError.socketClosed }
         startReceiveLoop()
     }
 
@@ -389,12 +397,17 @@ actor VoiceGatewayConnection {
                 }
             } catch {
                 guard !Task.isCancelled, generation == socketGeneration else { return }
-                Self.logger.warning("voice WS receive error: \(error.localizedDescription)")
+                Self.logger.warning("voice WS receive error: \(voiceErrorSummary(error))")
                 let code = currentSocket.closeCode.rawValue
                 if code == 4020 {
                     await debug("Voice gateway closed with 4020 Bad Request; Discord rejected a malformed voice payload.")
                 }
                 guard generation == socketGeneration else { return }
+                // Resume is invoked from this callback. Do not let socket
+                // invalidation cancel the task performing the replacement write.
+                receiveTask = nil
+                heartbeatTask?.cancel()
+                heartbeatTask = nil
                 await onClose?(code)
                 return
             }
@@ -412,13 +425,12 @@ actor VoiceGatewayConnection {
         do {
             envelope = try JSONDecoder().decode(VoiceGatewayIncomingEnvelope.self, from: data)
         } catch {
-            await protocolError("unreadable voice gateway payload: \(error.localizedDescription)", generation: generation)
+            await protocolError("unreadable voice gateway payload", generation: generation)
             return
         }
         guard generation == socketGeneration else { return }
-        if let sequence = envelope.sequence {
-            lastSequenceNumber = sequence
-        }
+        if let sequence = envelope.sequence,
+           !(await acceptSequence(sequence, generation: generation)) { return }
         #if DEBUG
         let opName = VoiceOpcode(rawValue: envelope.opcode).map { String(describing: $0) } ?? "unknown"
         await debug("🔍 voice gw ← op \(envelope.opcode) (\(opName))")
@@ -464,7 +476,7 @@ actor VoiceGatewayConnection {
         case .sessionDescription:
             guard let payload = await decodePayload(VoiceGatewaySessionDescription.self, from: data, opcode: .sessionDescription, generation: generation) else { return }
             guard let mode = VoiceEncryptionMode(rawValue: payload.data.mode) else {
-                await protocolError("voice server selected unsupported encryption mode \(payload.data.mode)", generation: generation)
+                await protocolError("voice server selected unsupported encryption mode", generation: generation)
                 return
             }
             guard payload.data.secretKey.count == VoiceSessionKey.secretKeyByteCount else {
@@ -576,8 +588,13 @@ actor VoiceGatewayConnection {
     }
 
     private func handle(binary data: Data, generation: UInt64) async {
-        guard generation == socketGeneration, let frame = VoiceBinaryFrame.decodeServerFrame(data) else { return }
-        lastSequenceNumber = Int(frame.sequence)
+        guard generation == socketGeneration else { return }
+        guard data.count >= 3, let sequence = VoiceBinaryFrame.uint16BigEndian(from: data) else {
+            await protocolError("Truncated binary voice gateway frame", generation: generation)
+            return
+        }
+        guard await acceptSequence(Int(sequence), generation: generation),
+              let frame = VoiceBinaryFrame.decodeServerFrame(data) else { return }
         #if DEBUG
         await debug("🔍 voice gw ← binary op \(frame.opcode.rawValue) (\(String(describing: frame.opcode)), \(frame.payload.count) bytes)")
         #endif
@@ -604,6 +621,18 @@ actor VoiceGatewayConnection {
         }
     }
 
+    private func acceptSequence(_ sequence: Int, generation: UInt64) async -> Bool {
+        switch sequenceCursor.accept(sequence) {
+        case .accepted: return true
+        case .replay: return false
+        case .gap:
+            // A skipped event may be a roster revocation. Never advance the
+            // resume cursor or continue sending against an uncertain roster.
+            await protocolError("Voice gateway sequence gap", generation: generation)
+            return false
+        }
+    }
+
     private func decodePayload<Payload: Decodable>(
         _ type: Payload.Type,
         from data: Data,
@@ -614,7 +643,7 @@ actor VoiceGatewayConnection {
             return try JSONDecoder().decode(type, from: data)
         } catch {
             await protocolError(
-                "invalid \(String(describing: opcode)) payload: \(error.localizedDescription)",
+                "invalid \(String(describing: opcode)) payload",
                 generation: generation
             )
             return nil
@@ -709,7 +738,7 @@ actor VoiceGatewayConnection {
                case .timeout = pipelineError {
                 detail = "did not complete before its 5-second deadline"
             } else {
-                detail = "failed: \(error.localizedDescription)"
+                detail = "failed: \(voiceErrorSummary(error))"
             }
             await debug("Voice gateway heartbeat send \(detail)")
             heartbeatSocket.cancel(with: .abnormalClosure, reason: nil)
@@ -746,6 +775,10 @@ actor VoiceGatewayConnection {
                 let operation = Task {
                     guard await race.waitForOperationStart(), !Task.isCancelled else { return }
                     do {
+                        guard canWrite() else {
+                            socket.cancel(with: .goingAway, reason: nil)
+                            throw VoicePipelineError.socketClosed
+                        }
                         try await socket.send(message)
                         race.succeed()
                     } catch {
@@ -811,6 +844,24 @@ actor VoiceGatewayConnection {
 /// epochs, and transition ids are protocol values—not floating point values—so
 /// malformed, negative, fractional, or out-of-range values must never be
 /// rounded, clamped, or changed into the sentinel value zero.
+/// Gateway v8 uses the same wrapping sequence for JSON and binary events.
+/// A fresh Identify resets the cursor. Resume keeps it across socket changes.
+struct VoiceGatewaySequence {
+    enum Decision { case accepted, replay, gap }
+    private(set) var ack = -1
+
+    mutating func accept(_ sequence: Int) -> Decision {
+        guard let received = UInt16(exactly: sequence) else { return .gap }
+        if let previous = UInt16(exactly: ack) {
+            let distance = received &- previous
+            if distance == 0 || distance > 0x8000 { return .replay }
+            guard distance == 1 else { return .gap }
+        }
+        ack = sequence
+        return .accepted
+    }
+}
+
 struct VoiceGatewayIncomingEnvelope: Decodable {
     let opcode: Int
     let sequence: Int?

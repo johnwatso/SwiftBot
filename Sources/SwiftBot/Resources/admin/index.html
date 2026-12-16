@@ -357,7 +357,7 @@
             <div class="section-sticky-row">
               <h1 class="section-mini-title" tabindex="-1"><i class="lucide" data-lucide="scan-search"></i> Lookup</h1>
               <div class="section-actions">
-                <button id="wikiAddSource" class="primary-action" type="button"><i class="lucide" data-lucide="plus"></i> Add Source</button>
+                <button id="wikiAddSource" class="primary-action" type="button"><i class="lucide" data-lucide="plus"></i> Add Game</button>
               </div>
             </div>
           </div>
@@ -1031,6 +1031,7 @@
           ? (titleURL ? `<a href="${titleURL}" target="_blank" rel="noopener noreferrer">${escapeHTML(embed.title)}</a>` : discordMarkdown(embed.title, members))
           : '';
         const thumb = discordSafeURL(embed.thumbnail?.url);
+        const image = discordSafeURL(embed.image?.url);
         return `
           <div class="dc-embed" style="--dc-accent:${color};">
             <div class="dc-embed-head${thumb ? ' has-thumb' : ''}">
@@ -1042,6 +1043,7 @@
               ${thumb ? `<img class="dc-embed-thumb" src="${thumb}" alt="" loading="lazy">` : ''}
             </div>
             ${fields ? `<div class="dc-embed-fields">${fields}</div>` : ''}
+            ${image ? `<img class="dc-embed-image" src="${image}" alt="" loading="lazy">` : ''}
             ${footer ? `<div class="dc-embed-footer">${footer}</div>` : ''}
           </div>`;
       }).join('');

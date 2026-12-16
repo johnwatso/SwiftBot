@@ -25,6 +25,10 @@ final class ThirdPartyNoticesTests: XCTestCase {
         "Swift System",
         "libdave-swift",
         "Ruru",
+        "Swift Argument Parser",
+        "CBOR",
+        "Kokoro Core ML",
+        "Swift BART G2P",
         "cloudflared"
     ]
 
@@ -86,15 +90,17 @@ final class ThirdPartyNoticesTests: XCTestCase {
         )
     }
 
-    func testLibdaveIsRecordedAsUnresolvedRatherThanAsserted() throws {
+    func testLibdaveDistinguishesHistoricalAndPinnedFrameworkLicenses() throws {
         let notices = try XCTUnwrap(AcknowledgementsView.loadNotices())
-        // The bundled Dave.xcframework's component licenses were never captured,
-        // so the notices must say so rather than guess at MIT/Apache/OpenSSL.
+        for name in ["libdave-MIT", "mlspp-BSD-2-Clause", "nlohmann-json-MIT", "OpenSSL-Apache-2.0"] {
+            XCTAssertTrue(notices.contains("### \(name).txt"))
+        }
+        // Preserve the warning about historical, untraceable artifacts.
         XCTAssertTrue(notices.contains("bundled framework's license status is unresolved"))
         XCTAssertTrue(notices.contains("Its own Swift source is MIT licensed"))
         XCTAssertFalse(
             notices.contains("mlspp is licensed"),
-            "Do not assert licenses for the native components — they are not recorded upstream"
+            "Include the upstream texts without paraphrasing their terms"
         )
     }
 

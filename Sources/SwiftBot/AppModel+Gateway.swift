@@ -333,51 +333,8 @@ extension AppModel {
                     return
                 }
 
-                let scope = MemoryScope.directMessageUser(userId)
-                let (messages, baseContext) = await aiMessagesForScope(
-                    scope: scope,
-                    currentUserID: userId,
-                    currentContent: content
-                )
-                let activity = await aiActivityLookup(question: content, askerID: userId, guildID: nil)
-                let wikiContext = [baseContext, activity.context].filter { !$0.isEmpty }.joined(separator: "\n\n")
-
-                var serverName: String?
-                if let gid = guildID {
-                    serverName = await discordCache.guildName(for: gid)
-                }
-                let channelName = await discordCache.channelName(for: channelId)
-
-                let outcome: AIReplyOutcome
-                if let deterministicReply = activity.deterministicReply {
-                    outcome = .reply(deterministicReply)
-                } else {
-                    outcome = await generateAIReplyWithTimeout(
-                        channelId: channelId,
-                        messages: messages,
-                        serverName: serverName,
-                        channelName: channelName,
-                        wikiContext: wikiContext
-                    )
-                }
-                switch outcome {
-                case .reply(let aiReply):
-                    await conversationStore.append(
-                        scope: scope,
-                        messageID: messageId,
-                        userID: userId,
-                        content: content,
-                        role: .user
-                    )
-                    let sent = await send(channelId, aiReply)
-                    if sent { await appendAssistantMessage(scope: scope, content: aiReply) }
-                    return
-                case .handledFallback:
-                    // Timeout fallback already sent — do not emit a second message.
-                    return
-                case .noReply:
-                    break
-                }
+                await replyToChat(event, prompt: content, scope: .directMessageUser(userId))
+                return
             }
 
             _ = await send(channelId, "If you need help, use `/help` in a server channel.")
@@ -393,6 +350,21 @@ extension AppModel {
             isDirectMessage: isDMChannel
         ))
 
+        if isGuildTextChannel, guildID != nil, map["webhook_id"] == nil,
+           settings.commandsEnabled, settings.wikiBot.isEnabled,
+           settings.wikiBot.inlineChannelIDs.contains(channelId),
+           !isMentioningBot(map), let query = Self.inlineWikiQuery(content),
+           let source = currentWikiGame(userID: userId, guildID: guildID) ?? orderedEnabledWikiSources().first,
+           ActionDispatcher.canSend(clusterMode: runtimeClusterMode, action: "sendMessage(wiki-inline)", log: { logs.append($0) }),
+           !(await service.wasMessageHandledByRules(messageId: messageId)),
+           await checkRateLimit(userId: userId, username: username, channelId: channelId, isDM: false),
+           let result = await runWikiLookup(source: source, query: query) {
+            let reply = await matchedWikiCard(source: source, query: query, result: result, ownerID: userId)
+            guard settings.commandsEnabled, settings.wikiBot.isEnabled, settings.wikiBot.inlineChannelIDs.contains(channelId),
+                  settings.wikiBot.sources.contains(where: { $0.id == source.id && $0.enabled }) else { return }
+            _ = await sendPayload(channelId: channelId, payload: reply.payload, action: "sendMessage(wiki-inline)")
+            return
+        }
 
         if isGuildTextChannel,
            settings.behavior.useAIInGuildChannels,
@@ -411,44 +383,8 @@ extension AppModel {
 
                 guard await checkRateLimit(userId: userId, username: username, channelId: channelId, isDM: false) else { return }
 
-                let scope = MemoryScope.guildTextChannel(channelId)
-                let (messages, baseContext) = await aiMessagesForScope(
-                    scope: scope,
-                    currentUserID: userId,
-                    currentContent: prompt
-                )
-                let activity = await aiActivityLookup(question: content, askerID: userId, guildID: guildID)
-                let wikiContext = [baseContext, activity.context].filter { !$0.isEmpty }.joined(separator: "\n\n")
-                var serverName: String?
-                if let gid = guildID {
-                    serverName = await discordCache.guildName(for: gid)
-                }
-                let channelName = await discordCache.channelName(for: channelId)
-
-                let outcome: AIReplyOutcome
-                if let deterministicReply = activity.deterministicReply {
-                    outcome = .reply(deterministicReply)
-                } else {
-                    outcome = await generateAIReplyWithTimeout(
-                        channelId: channelId,
-                        messages: messages,
-                        serverName: serverName,
-                        channelName: channelName,
-                        wikiContext: wikiContext
-                    )
-                }
-                if case .reply(let aiReply) = outcome {
-                    await conversationStore.append(
-                        scope: scope,
-                        messageID: messageId,
-                        userID: userId,
-                        content: prompt,
-                        role: .user
-                    )
-                    let sent = await send(channelId, aiReply)
-                    if sent { await appendAssistantMessage(scope: scope, content: aiReply) }
-                    return
-                }
+                guard !(await service.wasMessageHandledByRules(messageId: messageId)) else { return }
+                await replyToChat(event, prompt: prompt, scope: .guildTextChannel(channelId))
             }
         }
     }
@@ -509,7 +445,7 @@ extension AppModel {
             }
             // Lookup commands answer with the card (and its buttons) directly.
             if !builtInSlashCommandNames().contains(slashName),
-               let resolvedWiki = resolveWikiCommand(named: slashName) {
+               let resolvedWiki = resolveWikiCommand(named: slashName, raw: context.rawLikeMessage) {
                 await handleWikiSlash(event: event, context: context, resolved: resolvedWiki)
                 return
             }
@@ -1541,8 +1477,6 @@ extension AppModel {
         }
         let allCommands = buildSlashCommandDefinitions()
         registeredAutomationSlashCommandNames = automationSlashCommandNames()
-        let wikiSources = orderedEnabledWikiSources()
-        Task { await wikiLookupService.warmUp(sources: wikiSources) }
         // Commands that should also work in user DMs with the bot. Registered globally with
         // `contexts: [0, 1]` (GUILD + BOT_DM) instead of per-guild.
         let dmEnabledCommandNames: Set<String> = ["miner"]

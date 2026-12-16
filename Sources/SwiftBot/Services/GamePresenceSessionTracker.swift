@@ -62,8 +62,11 @@ struct GamePresenceSessionTracker {
     }
 
     /// Games currently considered in-session for a user.
-    func activeGames(for userID: String) -> [String] {
-        live.filter { $0.key.userID == userID && $0.value.pendingEndSince == nil }
+    func activeGames(for userID: String, guildID: String? = nil) -> [String] {
+        live.filter {
+            $0.key.userID == userID && $0.value.pendingEndSince == nil
+                && (guildID == nil || $0.value.session.guildID == guildID)
+        }
             .map(\.value.session.gameName)
             .reduce(into: Set<String>()) { $0.insert($1) }
             .sorted()

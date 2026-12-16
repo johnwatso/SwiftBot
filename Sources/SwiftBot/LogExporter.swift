@@ -208,8 +208,28 @@ enum LogExporter {
                 .joined(separator: ",")
             let averageAudioEncodeMilliseconds = transportDiagnostics.averageAudioEncodeMilliseconds
                 .map { String(format: "%.3f", $0) } ?? "-"
+            let quality = transportDiagnostics.audioMetrics
+            let settings = transportDiagnostics.opusSettings
+            let feedback = transportDiagnostics.mediaFeedback
+            let peak = quality.lastLevel.map { String(format: "%.3f", $0.inputPeak) } ?? "-"
+            let gain = quality.lastLevel.map { String(format: "%.3f", $0.gain) } ?? "-"
+            let kbps = transportDiagnostics.effectiveOpusKbps.map { String(format: "%.1f", $0) } ?? "-"
+            let dispatch = quality.worstDispatchDelay.components
+            let dispatchMs = Double(dispatch.seconds) * 1000 + Double(dispatch.attoseconds) / 1e15
             let audioMetrics = [
                 "opusProfile=\(transportDiagnostics.opusProfile)",
+                "targetBps=\(settings.map { String($0.bitrate) } ?? "-")",
+                "payloadKbps=\(kbps)",
+                "constrained=\(feedback.map { String($0.constrained) } ?? "-")",
+                "fecRequested=\(settings.map { String($0.fec) } ?? "-")",
+                "expectedLossPercent=\(settings.map { String($0.expectedLoss) } ?? "-")",
+                "reportedLossPercent=\(feedback?.lossPercent.map(String.init) ?? "unavailable")",
+                "lastInputPeak=\(peak) lastGain=\(gain)",
+                "normalizedReads=\(quality.normalizedReads) clippedInputSamples=\(quality.clippedInputSamples)",
+                "rosterPauses=\(quality.rosterPauses)",
+                "latePackets=\(quality.latePackets) pacingResets=\(quality.pacingResets)",
+                "worstDispatchMs=\(String(format: "%.3f", dispatchMs))",
+                "maxEncodeMs=\(String(format: "%.3f", Double(quality.maxEncodeNanoseconds) / 1e6))",
                 "encodedPackets=\(transportDiagnostics.encodedAudioPacketCount)",
                 "encodedBytes=\(transportDiagnostics.encodedAudioByteCount)",
                 "encodeFailures=\(transportDiagnostics.audioEncodeFailureCount)",
@@ -241,19 +261,17 @@ enum LogExporter {
             out += "daveSessionGeneration=\(transportDiagnostics.daveSessionGeneration.map(String.init) ?? "-") protocolVersion=\(transportDiagnostics.daveProtocolVersion.map(String.init) ?? "-") handshake=\(transportDiagnostics.daveHandshakeState ?? "-") mediaReady=\(transportDiagnostics.daveMediaReady.map(String.init) ?? "-")\n"
             out += "daveAppliedTransitions=\(transportDiagnostics.daveAppliedTransitionCount.map(String.init) ?? "-") pendingEpoch=\(transportDiagnostics.davePendingEpoch.map(String.init) ?? "-") pendingTransition=\(transportDiagnostics.davePendingTransitionId.map(String.init) ?? "-") activeTransition=\(transportDiagnostics.daveActiveTransitionId.map(String.init) ?? "-")\n"
             out += "daveStagedTransitions=\(stagedTransitions.isEmpty ? "-" : stagedTransitions) pendingOutboundActions=\(transportDiagnostics.davePendingOutboundActionCount.map(String.init) ?? "-") lastRecoveryAction=\(transportDiagnostics.daveLastRecoveryAction ?? "-")\n"
-            out += "daveExternalSenderState=\(transportDiagnostics.daveExternalSenderState ?? "-") rosterMembers=\(transportDiagnostics.daveRosterMemberCount.map(String.init) ?? "-") unrecognizedRosterMembers=\(transportDiagnostics.daveUnrecognizedRosterUserIds.count) evictedTransitions=\(transportDiagnostics.daveEvictedTransitionCount.map(String.init) ?? "-")\n"
-            if !transportDiagnostics.daveUnrecognizedRosterUserIds.isEmpty {
-                out += "daveUnrecognizedRosterUserIds=\(SwiftBotLogRedactor.redact(transportDiagnostics.daveUnrecognizedRosterUserIds.joined(separator: ",")))\n"
-            }
-            out += "daveLastFailureCode=\(transportDiagnostics.daveLastFailureCode ?? "-") origin=\(transportDiagnostics.daveLastFailureOrigin ?? "-") historical=\(transportDiagnostics.daveLastFailureIsHistorical) nativeSource=\(SwiftBotLogRedactor.redact(transportDiagnostics.daveLastFailureNativeSource ?? "-")) nativeReason=\(SwiftBotLogRedactor.redact(transportDiagnostics.daveLastFailureNativeReason ?? "-"))\n"
+            out += "daveExternalSenderState=\(transportDiagnostics.daveExternalSenderState ?? "-") rosterMembers=\(transportDiagnostics.daveRosterMemberCount.map(String.init) ?? "-") unrecognizedRosterMembers=\(transportDiagnostics.daveUnrecognizedRosterCount) evictedTransitions=\(transportDiagnostics.daveEvictedTransitionCount.map(String.init) ?? "-")\n"
+            out += "voiceResumeAttempts=\(transportDiagnostics.voiceResumeAttempts) successes=\(transportDiagnostics.voiceResumeSuccesses)\n"
+            out += "daveRosterRevision=\(transportDiagnostics.daveRosterRevision) participants=\(transportDiagnostics.daveParticipantCount)\n"
+            out += "daveLastFailureCode=\(transportDiagnostics.daveLastFailureCode ?? "-") origin=\(transportDiagnostics.daveLastFailureOrigin ?? "-") historical=\(transportDiagnostics.daveLastFailureIsHistorical)\n"
             out += "daveLastTransitionAt=\(transportDiagnostics.daveLastTransitionAt.map { iso.string(from: $0) } ?? "-")\n"
-            out += "daveEncryptSuccesses=\(transportDiagnostics.daveEncryptionSuccessCount.map(String.init) ?? "-") failures=\(transportDiagnostics.daveEncryptionFailureCount.map(String.init) ?? "-")\n"
-            out += "daveLastMlsError=\(SwiftBotLogRedactor.redact(transportDiagnostics.daveLastMlsError ?? "-"))\n"
+            out += "daveDecryptFailures=unavailable(send-only) daveEncryptSuccesses=\(transportDiagnostics.daveEncryptionSuccessCount.map(String.init) ?? "-") failures=\(transportDiagnostics.daveEncryptionFailureCount.map(String.init) ?? "-")\n"
             out += "daveTraceEvents=\(transportDiagnostics.daveRecentEvents.count)\n"
             for event in transportDiagnostics.daveRecentEvents {
                 let transition = event.transitionId.map(String.init) ?? "-"
                 let failure = event.failure.map { "\($0.code.rawValue)/\($0.origin.rawValue)" } ?? "-"
-                out += "daveTrace id=\(event.id) at=\(iso.string(from: event.timestamp)) generation=\(event.sessionGeneration) kind=\(event.kind.rawValue) outcome=\(event.outcome.rawValue) transition=\(transition) mediaReady=\(event.mediaReady) recovery=\(event.recoveryHint.rawValue) failure=\(failure) detail=\(SwiftBotLogRedactor.redact(event.detail ?? "-"))\n"
+                out += "daveTrace id=\(event.id) at=\(iso.string(from: event.timestamp)) generation=\(event.sessionGeneration) kind=\(event.kind.rawValue) outcome=\(event.outcome.rawValue) transition=\(transition) mediaReady=\(event.mediaReady) recovery=\(event.recoveryHint.rawValue) failure=\(failure)\n"
             }
         } else {
             out += "state=not initialized\n"

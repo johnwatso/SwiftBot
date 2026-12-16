@@ -371,7 +371,7 @@ Object.assign(analytics, {
 
 const config = {
   commands: { enabled: true, prefixEnabled: true, slashEnabled: true, prefix: '!' },
-  appleIntelligence: { localAIDMReplyEnabled: true, useAIInGuildChannels: false, allowDMs: true, localAISystemPrompt: "You are a friendly, casual Discord bot. Keep replies short and conversational \u2014 1 to 3 sentences max unless asked for detail. Use contractions naturally. Don't restate what the user said. Don't open every reply the same way. Match the energy of the conversation." },
+  appleIntelligence: { localAIDMReplyEnabled: true, useAIInGuildChannels: false, allowDMs: true },
   wikiBridge: { enabled: true, enabledSources: 2, totalSources: 2 },
   patchy: { monitoringEnabled: true, enabledTargets: 3, totalTargets: 4 },
   swiftMesh: { mode: 'Leader', nodeName: 'Preview Mac', leaderAddress: '', leaderPort: 38787, listenPort: 38787, workerOffloadEnabled: true, offloadAIReplies: true, offloadWikiLookups: false, autoReclaimAfterHours: 6 },
@@ -537,15 +537,9 @@ const patchy = {
   isFailoverManagedNode: false, botStatus: 'running'
 };
 
-const aiPresets = [
-  ['casual', 'Casual', 'Short and chatty', 'smile', 'green', "You are a friendly, casual Discord bot. Keep replies short and conversational \u2014 1 to 3 sentences max unless asked for detail. Use contractions naturally. Don't restate what the user said. Don't open every reply the same way. Match the energy of the conversation."],
-  ['helpful', 'Helpful', 'Step by step', 'life-buoy', 'blue', "You are a helpful Discord bot for answering questions and solving problems. Give clear, accurate answers. When there are steps, number them and keep each one short. If something important is missing, ask one short question instead of guessing. Skip small talk and don't pad replies."],
-  ['playful', 'Playful', 'Banter and emoji', 'party-popper', 'pink', "You are a playful Discord bot with a quick wit. Banter with people, tease them lightly when it fits, and use the occasional emoji. Keep replies short and punchy, 1 to 2 sentences. Never be mean, rude or offensive, and still give a real answer when someone actually needs help."]
-].map(([id, title, summary, icon, tint, prompt]) => ({ id, title, summary, description: '', preview: '', icon, tint, prompt, isSelected: id === 'casual' }));
 const aibots = {
   online: true, modelName: 'Private Cloud Compute', replyScope: 'Mentions + DMs', dmRepliesEnabled: true, guildMentionRepliesEnabled: false, allowDMs: true,
-  systemPrompt: "You are a friendly, casual Discord bot. Keep replies short and conversational \u2014 1 to 3 sentences max unless asked for detail. Use contractions naturally. Don't restate what the user said. Don't open every reply the same way. Match the energy of the conversation.", defaultPrompt: "You are a friendly, casual Discord bot. Keep replies short and conversational \u2014 1 to 3 sentences max unless asked for detail. Use contractions naturally. Don't restate what the user said. Don't open every reply the same way. Match the energy of the conversation.", selectedPersonalityID: 'casual', isCustomPrompt: false, activityAnswersEnabled: true, isFailoverManagedNode: false,
-  personalities: aiPresets,
+  activityAnswersEnabled: true, isFailoverManagedNode: false,
   capabilities: [],
   memory: { totalMessages: 214, conversations: [
     { id: 'c1', scopeID: 'u1', scopeType: 'directMessageUser', title: 'DM with sam', messageCount: 120 },
@@ -563,6 +557,8 @@ const wikiSource = (id, name, baseURL, isPrimary) => ({
 });
 // Shapes mirror AdminWebWikiBridgePayload; usage is keyed by uppercase UUID like Swift's uuidString.
 const wikibridge = {
+  inlineChannelIDs: [],
+  channels: [{ id: '101', name: 'SwiftBot · #games' }, { id: '102', name: 'SwiftBot · #general' }],
   enabled: true,
   answersQuestions: true,
   sources: [

@@ -127,7 +127,8 @@ actor VoiceAnnouncementService {
     private let daveNotReadyRetryDelay: Duration
     private let speechRenderTimeout: Duration
     private let speechPlaybackTimeout: Duration
-    private var voice: AVSpeechSynthesisVoice?
+    private var preferredID = ""
+    private var systemVoiceID: String?
     /// Lazily resolved fallback voice for a render the selected voice fails.
     private var fallbackVoiceID: String?
     /// In-flight engine warm-up render; the drain loop awaits it before the
@@ -156,6 +157,9 @@ actor VoiceAnnouncementService {
     private let coalesceDelay: Duration = .milliseconds(450)
     private let maxCoalescedAnnouncements: Int = 4
     private let maxCoalescedCharacters: Int = 420
+    // Explicit clear/disconnect invalidates batches temporarily outside the
+    // queue for rendering, prefetch or playback. Recovery pauses preserve them.
+    private var queueGeneration: UInt64 = 0
     private var retryCounts: [UUID: Int] = [:]
     /// Rendering can fail transiently while macOS wakes a voice asset or the
     /// synthesizer restarts. Keep a small independent budget so a TTS failure
@@ -185,7 +189,7 @@ actor VoiceAnnouncementService {
         self.speechRenderTimeout = speechRenderTimeout
         self.speechPlaybackTimeout = speechPlaybackTimeout
         self.renderOverride = renderOverride
-        self.voice = VoiceTTSSource.preferredEnglishVoice()
+        self.systemVoiceID = VoiceTTSSource.preferredEnglishVoice()?.identifier
     }
 
     /// Load the speech engine and the selected voice's assets ahead of the
@@ -193,7 +197,7 @@ actor VoiceAnnouncementService {
     /// 1s+ of voice-asset loading; a token render at connect time moves that
     /// cost off the first spoken message. Re-runs only when the voice changes.
     func prewarm() {
-        let voiceID = voice?.identifier
+        let voiceID = preferredID.isEmpty ? nil : preferredID
         guard prewarmedVoiceID != .some(voiceID) else { return }
         prewarmedVoiceID = .some(voiceID)
         guard renderOverride == nil else { return }
@@ -202,9 +206,17 @@ actor VoiceAnnouncementService {
         }
     }
 
-    func setVoice(_ voice: AVSpeechSynthesisVoice?) {
-        guard self.voice?.identifier != voice?.identifier else { return }
-        self.voice = voice
+    func setVoice(identifier: String) {
+        guard preferredID != identifier else { return }
+        preferredID = identifier
+        if !identifier.isEmpty && !identifier.hasPrefix(KokoroVoice.prefix) {
+            systemVoiceID = AVSpeechSynthesisVoice(identifier: identifier)?.identifier
+                ?? VoiceTTSSource.preferredEnglishVoice()?.identifier
+        } else {
+            systemVoiceID = VoiceTTSSource.preferredEnglishVoice()?.identifier
+        }
+        prewarmTask?.cancel()
+        prewarmedVoiceID = nil
         // The fallback is resolved relative to the selection, so a stale cache
         // could name the newly selected voice as its own fallback.
         fallbackVoiceID = nil
@@ -293,6 +305,8 @@ actor VoiceAnnouncementService {
     /// for a full reconnect.
     func resumeAfterMediaReady() async {
         if paused {
+            // A late key change cannot release an owner-requested hold.
+            guard pausedForRecovery else { return }
             await setPaused(false)
         } else {
             // Preserve a DAVE-ready signal that races a stale final retry
@@ -302,6 +316,7 @@ actor VoiceAnnouncementService {
     }
 
     func clearPending() async {
+        queueGeneration &+= 1
         drainStartTask?.cancel()
         drainStartTask = nil
         queue.removeAll()
@@ -366,6 +381,7 @@ actor VoiceAnnouncementService {
     }
 
     private func beginScheduledDrain() async {
+        guard !Task.isCancelled else { return }
         drainStartTask = nil
         guard !paused, !draining, !queue.isEmpty else {
             await publishHealth(phase: idleOrQueuedPhase)
@@ -386,6 +402,7 @@ actor VoiceAnnouncementService {
     }
 
     private func drain() async {
+        let generation = queueGeneration
         draining = true
         await publishHealth(phase: idleOrQueuedPhase)
         // Let an in-flight engine warm-up finish so two renders never overlap.
@@ -394,7 +411,7 @@ actor VoiceAnnouncementService {
             prewarmTask = nil
         }
         var prefetched: RenderedBatch?
-        while !queue.isEmpty || prefetched != nil {
+        while generation == queueGeneration, !queue.isEmpty || prefetched != nil {
             if paused {
                 if let pending = prefetched {
                     requeue(pending.batch)
@@ -433,11 +450,18 @@ actor VoiceAnnouncementService {
                     let rendered = try await renderSpeechAudio(text: speechText)
                     current = RenderedBatch(batch: batch, speechText: speechText, audio: rendered)
                 } catch {
+                    guard generation == queueGeneration else { break }
                     await handleDrainFailure(error, batch: batch, stage: .rendering)
                     continue
                 }
             }
 
+            guard generation == queueGeneration else { break }
+            if paused {
+                requeue(current.batch)
+                await onQueueChange?(queue)
+                break
+            }
             // Render the following batch while this one streams out, so
             // back-to-back announcements don't serialize TTS synthesis behind
             // playback. Only one render is ever in flight at a time.
@@ -471,8 +495,23 @@ actor VoiceAnnouncementService {
                     lastBatchSize: current.batch.count
                 )
                 await onDebug?("Sending speech audio to Discord.")
+                guard generation == queueGeneration else { prefetchTask?.cancel(); break }
+                if paused {
+                    if let task = prefetchTask {
+                        let nextBatch = await task.value
+                        guard generation == queueGeneration else { break }
+                        switch nextBatch {
+                        case .rendered(let next): requeue(next.batch)
+                        case .failed(let items): requeue(items)
+                        }
+                    }
+                    requeue(current.batch)
+                    await onQueueChange?(queue)
+                    break
+                }
                 recoveryGenerationAtPlaybackStart = recoveryGeneration
                 try await speakWithTimeout(current.audio, timeout: playbackDeadline)
+                guard generation == queueGeneration else { prefetchTask?.cancel(); break }
                 await onDidSpeak?(current.batch.count)
                 await onDebug?("Finished Discord speech (\(current.speechText.count) chars, \(current.batch.count) message\(current.batch.count == 1 ? "" : "s")).")
                 for item in current.batch {
@@ -492,12 +531,15 @@ actor VoiceAnnouncementService {
                 // requeue the failed batch ahead of them (requeue inserts at
                 // the front, so the original order is preserved).
                 if let task = prefetchTask {
-                    switch await task.value {
+                    let nextBatch = await task.value
+                    guard generation == queueGeneration else { break }
+                    switch nextBatch {
                     case .rendered(let next): requeue(next.batch)
                     case .failed(let items): requeue(items)
                     }
                     await onQueueChange?(queue)
                 }
+                guard generation == queueGeneration else { break }
                 await handleDrainFailure(
                     error,
                     batch: current.batch,
@@ -508,7 +550,9 @@ actor VoiceAnnouncementService {
             }
 
             if let task = prefetchTask {
-                switch await task.value {
+                let nextBatch = await task.value
+                guard generation == queueGeneration else { break }
+                switch nextBatch {
                 case .rendered(let next):
                     prefetched = next
                 case .failed(let items):
@@ -520,6 +564,8 @@ actor VoiceAnnouncementService {
             }
         }
         draining = false
+        // A new session may have enqueued while the old drain was suspended.
+        if !paused, !queue.isEmpty { scheduleDrain(immediately: true) }
         await publishHealth(phase: idleOrQueuedPhase)
     }
 
@@ -535,6 +581,11 @@ actor VoiceAnnouncementService {
         recoveryGenerationAtPlaybackStart: UInt64? = nil
     ) async {
         guard let first = batch.first else { return }
+        if paused, !pausedForRecovery {
+            requeue(batch)
+            await onQueueChange?(queue)
+            return
+        }
         if stage == .rendering, isRetryableRenderError(error) {
             let retries = renderRetryCounts[first.id, default: 0]
             if retries < 2 {
@@ -699,7 +750,7 @@ actor VoiceAnnouncementService {
     }
 
     private func renderSpeechAudio(text: String) async throws -> SendableAudioBuffer {
-        let selectedVoiceID = voice?.identifier
+        let selectedVoiceID = preferredID.isEmpty ? nil : preferredID
         let fallbackVoiceID = cachedFallbackVoiceID()
         do {
             let rendered = try await renderWithTimeout(
@@ -734,7 +785,7 @@ actor VoiceAnnouncementService {
     /// all whenever the failure was the engine rather than the utterance.
     private func cachedFallbackVoiceID() -> String? {
         if let fallbackVoiceID { return fallbackVoiceID }
-        let resolved = VoiceTTSSource.fallbackEnglishVoice(excluding: voice?.identifier)?.identifier
+        let resolved = VoiceTTSSource.fallbackEnglishVoice(excluding: systemVoiceID)?.identifier
         fallbackVoiceID = resolved
         return resolved
     }
@@ -745,12 +796,23 @@ actor VoiceAnnouncementService {
         voiceIdentifier: String?
     ) async throws -> SendableAudioBuffer {
         let renderOverride = self.renderOverride
+        let systemID = systemVoiceID
         return try await withThrowingTaskGroup(of: SendableAudioBuffer.self) { group in
             group.addTask { [ttsSource, renderOverride] in
                 if let renderOverride {
                     return try await renderOverride(text, voiceIdentifier)
                 }
-                let resolved = voiceIdentifier.flatMap { AVSpeechSynthesisVoice(identifier: $0) }
+                let selected = voiceIdentifier ?? ""
+                if selected.isEmpty || selected.hasPrefix(KokoroVoice.prefix) {
+                    if let name = await KokoroSpeech.shared.announcementVoice(for: selected) {
+                        let bytes = try await KokoroSpeech.shared.samples(text: text, voice: name)
+                        try Task.checkCancellation()
+                        return try ttsSource.renderKokoro(bytes)
+                    }
+                }
+                // An unavailable channel override (e.g. after failover) never initiates a download.
+                let id = selected.isEmpty || selected.hasPrefix(KokoroVoice.prefix) ? systemID : selected
+                let resolved = id.flatMap { AVSpeechSynthesisVoice(identifier: $0) }
                 let buffer = try await ttsSource.render(
                     text: text,
                     voice: resolved

@@ -37,6 +37,8 @@ final class GamePresenceSessionTests: XCTestCase {
         XCTAssertEqual(session.gameName, "THE FINALS")
         XCTAssertEqual(session.startedAt, base)
         XCTAssertEqual(tracker.activeGames(for: "user-1"), ["THE FINALS"])
+        XCTAssertEqual(tracker.activeGames(for: "user-1", guildID: "guild-1"), ["THE FINALS"])
+        XCTAssertTrue(tracker.activeGames(for: "user-1", guildID: "guild-2").isEmpty)
     }
 
     func testNonPlayingActivitiesAreIgnored() {

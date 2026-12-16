@@ -101,6 +101,9 @@ extension AppModel {
     /// Runs a SwiftMesh action from the web page. Returns nil when done, or
     /// why it couldn't run.
     func runAdminWebSwiftMeshAction(_ request: AdminWebSwiftMeshAction) async -> String? {
+        if settings.requiredRuruService != nil, request.action != "setIcon" {
+            return "Manage pairing, service ownership and handover in Ruru."
+        }
         switch request.action {
         case "handoverTest":
             guard settings.clusterMode == .leader else { return "Only the Primary can run a handover test." }
@@ -143,8 +146,8 @@ extension AppModel {
                 return "Only the configured Primary can change the Ruru unreachable policy."
             }
             guard let raw = request.ruruUnreachablePolicy,
-                  let policy = RuruUnreachablePolicy(rawValue: raw) else {
-                return "Unknown Ruru unreachable policy."
+                  let policy = RuruUnreachablePolicy(rawValue: raw), policy == .pauseOnLeaseExpiry else {
+                return "Managed instances must pause when the Ruru lease expires."
             }
             settings.clusterRuruUnreachablePolicy = policy
             saveSettings()

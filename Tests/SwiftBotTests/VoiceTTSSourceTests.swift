@@ -148,7 +148,9 @@ final class VoiceTTSSourceTests: XCTestCase {
         let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames))
         buffer.frameLength = frames
         let data = try XCTUnwrap(buffer.floatChannelData)
-        for i in 0..<Int(frames) * Int(channels) { data[0][i] = value }
+        for channel in 0..<Int(channels) {
+            for i in 0..<Int(frames) { data[channel][i * buffer.stride] = value }
+        }
         return buffer
     }
 
@@ -180,6 +182,56 @@ final class VoiceTTSSourceTests: XCTestCase {
         // 0.1s at 22.05k reconciled to 48k, plus 0.1s already at 48k: ~0.2s.
         let seconds = Double(merged.frameLength) / merged.format.sampleRate
         XCTAssertEqual(seconds, 0.2, accuracy: 0.02)
+    }
+
+    func testSynthesisMergePreservesStereoAcrossChunkBoundaries() throws {
+        for type in [AVAudioCommonFormat.pcmFormatFloat32, .pcmFormatInt16] {
+            for interleaved in [false, true] {
+                let format = try XCTUnwrap(AVAudioFormat(
+                    commonFormat: type, sampleRate: 48_000, channels: 2, interleaved: interleaved
+                ))
+                let chunks = try [0.25, 0.5].map { value in
+                    let chunk = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 480))
+                    chunk.frameLength = 480
+                    for i in 0..<480 {
+                        for channel in 0...1 {
+                            let sample = channel == 0 ? value : -value
+                            chunk.floatChannelData?[channel][i * chunk.stride] = Float(sample)
+                            chunk.int16ChannelData?[channel][i * chunk.stride] = Int16(sample * 32768)
+                        }
+                    }
+                    return chunk
+                }
+                let output = try merge(chunks).get()
+                XCTAssertEqual(output.frameLength, 960)
+                let samples = try XCTUnwrap(output.floatChannelData)[0]
+                for i in [0, 479, 480, 959] {
+                    let value: Float = i < 480 ? 0.25 : 0.5
+                    XCTAssertEqual(samples[2 * i], value, accuracy: 0.0001)
+                    XCTAssertEqual(samples[2 * i + 1], -value, accuracy: 0.0001)
+                }
+            }
+        }
+    }
+
+    func testSpeechResamplingPreservesUpperBandAndDuration() throws {
+        let chunk = try buffer(sampleRate: 22_050, channels: 1, frames: 2_205, value: 0)
+        let input = try XCTUnwrap(chunk.floatChannelData)[0]
+        let frequency = 8_500.0
+        for i in 0..<2205 {
+            input[i] = Float(0.45 * sin(Double(i) * frequency * 2 * .pi / 22_050))
+        }
+        let output = try merge([chunk]).get()
+        guard output.frameLength == 4800 else { return XCTFail("Expected 100 ms of audio") }
+        let samples = try XCTUnwrap(output.floatChannelData)[0]
+        // Exclude filter startup and end transients.
+        var squaredError = 0.0
+        for i in 400..<4400 {
+            let reference = 0.45 * sin(Double(i) * frequency * 2 * .pi / 48_000)
+            let delta = Double(samples[2 * i]) - reference
+            squaredError += delta * delta
+        }
+        XCTAssertLessThan(sqrt(squaredError / 4000), 0.0001)
     }
 
     func testUniformChunksMergeToTheExpectedDuration() throws {

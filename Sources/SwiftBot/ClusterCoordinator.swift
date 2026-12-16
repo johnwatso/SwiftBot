@@ -1,3 +1,4 @@
+import RuruClient
 import Foundation
 import RecordingsKit
 import Network
@@ -73,7 +74,12 @@ actor ClusterCoordinator {
 
     private let meshLogger = Logger(subsystem: "com.swiftbot", category: "mesh")
 
-    typealias AIHandler = @Sendable ([Message], String?, String?, String?) async -> String?
+    struct AIChatInput: Sendable {
+        let context: String?
+        let tools: AIChatTools?
+    }
+
+    typealias AIHandler = @Sendable ([Message], String?, String?, AIChatInput) async -> String?
     typealias WikiHandler = @Sendable (String, WikiSource) async -> FinalsWikiLookupResult?
     typealias PlaylistImportHandler = @Sendable (URL, Int) async -> PlaylistImportResult?
     typealias JobLogHandler = @Sendable (CommandLogEntry) async -> Void
@@ -200,7 +206,30 @@ actor ClusterCoordinator {
     /// Auto-reclaim threshold in seconds. `0` disables auto-reclaim.
     private var autoReclaimAfterSeconds: TimeInterval = 0
     /// What this node does when acting as Primary and Ruru becomes unreachable past the lease deadline.
-    private var ruruUnreachablePolicy: RuruUnreachablePolicy = .pauseOnLeaseExpiry
+    private var managedByRuru = false
+
+    func setRuruManaged(_ value: Bool) {
+        managedByRuru = value
+        if value {
+            listener?.cancel()
+            listener = nil
+            workerRegistrationTask?.cancel()
+            outboundPollTask?.cancel()
+            leaderAddress = ""
+        }
+    }
+
+    func finishRuruTransfer(term: Int, to node: String) async -> Bool {
+        guard managedByRuru, mode == .leader, ownershipGranted, leaderTerm == term,
+              selectionCurrent, serviceDecision?.transferTo == node else { return false }
+        await demoteToStandby(observedTerm: term, newLeaderAddress: nil)
+        return true
+    }
+
+    private var serviceDecision: RuruServiceDecision?
+    private var decisionValidUntil: ContinuousClock.Instant?
+    private var selectionCurrent: Bool { decisionValidUntil.map { ContinuousClock.now < $0 } == true }
+    private var ownershipDeadline: ContinuousClock.Instant?
 
     // Phase 2: per-node replication cursors (keyed by nodeName, persisted on leader)
     var replicationCursors: [String: ReplicationCursor] = [:]
@@ -333,7 +362,7 @@ actor ClusterCoordinator {
 
     /// Whether this Standby's reclaim timer may run. See `MeshPrimaryPreferenceDecision`.
     private func mayReclaimAutomatically() -> Bool {
-        autoReclaimAfterSeconds > 0 && MeshPrimaryPreferenceDecision.mayReclaimAutomatically(
+        serviceDecision == nil && autoReclaimAfterSeconds > 0 && MeshPrimaryPreferenceDecision.mayReclaimAutomatically(
             primaryPreference, localNodeID: credentialNodeID, localMode: mode,
             isConfiguredPrimary: isConfiguredPrimary, now: .now
         )
@@ -389,6 +418,10 @@ actor ClusterCoordinator {
     ) async {
         let keepsOwnership = preservingOwnership && ownershipGranted && ownershipAcquire != nil && acquire != nil
             && localWitnessFingerprint == witnessFingerprint
+        if localWitnessFingerprint != witnessFingerprint {
+            serviceDecision = nil
+            decisionValidUntil = nil
+        }
         ownershipAcquire = acquire
         ownershipRenew = renew
         ownershipRelease = release
@@ -425,7 +458,8 @@ actor ClusterCoordinator {
     }
 
     func hasActiveOwnership() -> Bool {
-        mode == .standalone || (mode == .leader && ownershipGranted && pendingHandback == nil)
+        (!managedByRuru && mode == .standalone) || (mode == .leader && ownershipGranted && pendingHandback == nil
+            && (ownershipDeadline.map { ContinuousClock.now < $0 } ?? true))
     }
 
     func acceptsClusterWrites() -> Bool {
@@ -466,16 +500,11 @@ actor ClusterCoordinator {
         }
     }
 
-    func setRuruUnreachablePolicy(_ policy: RuruUnreachablePolicy) {
-        ruruUnreachablePolicy = policy
+    func setOwnershipDeadline(_ deadline: ContinuousClock.Instant?) {
+        ownershipDeadline = deadline
     }
 
-    /// Renews the lease and returns how long to wait before the next attempt.
-    /// One slow or failed request is not a lost lease: an unanswered renewal is
-    /// retried sooner until the local deadline passes. Under `.pauseOnLeaseExpiry`
-    /// (default), passing the deadline demotes; under `.stayPrimary`, the active
-    /// Primary keeps running while Ruru is unreachable and continues retrying.
-    /// An explicit `.lost` refusal from Ruru always demotes immediately.
+    /// Only an unanswered renewal within the previous grant may retry in place.
     private func renewOwnership() async -> Duration {
         guard mode == .leader, ownershipGranted, let renew = ownershipRenew else { return ownershipRenewalInterval }
         let expectedTerm = leaderTerm
@@ -489,11 +518,6 @@ actor ClusterCoordinator {
             await publishSnapshot()
             return ownershipRetryInterval
         case .unreachable(stillValid: false):
-            if ruruUnreachablePolicy == .stayPrimary && isConfiguredPrimary {
-                snapshot.diagnostics = "Ruru is unreachable past the lease deadline; staying as Primary per policy and retrying"
-                await publishSnapshot()
-                return ownershipRetryInterval
-            }
             await demoteToStandby(observedTerm: expectedTerm, newLeaderAddress: nil)
             snapshot.diagnostics = "Ruru unreachable until the lease expired; bot output and writes paused"
             await publishSnapshot()
@@ -528,8 +552,33 @@ actor ClusterCoordinator {
 
     /// Ordinary standbys need a configured Ruru identity and a local preflight.
     /// Preference affects coordinated return, not eligibility after owner loss.
+    /// Ruru can ask a verified standby to use the existing drain/catchup
+    /// protocol. The decision itself never starts Discord or bypasses acquire.
+    func applyServiceDecision(_ decision: RuruServiceDecision, node: String) async {
+        guard ownershipAcquire != nil, mode != .worker, mode != .standalone else { return }
+        guard credentialNodeID == node, decision.revision >= (serviceDecision?.revision ?? 0) else { return }
+        serviceDecision = decision
+        decisionValidUntil = .now + .seconds(35)
+        if !decision.running {
+            if mode == .leader, ownershipGranted {
+                await demoteToStandby(observedTerm: leaderTerm, newLeaderAddress: nil)
+            }
+            return
+        }
+        guard desiredBotRunning, mode == .standby else { return }
+        if decision.transferTo == node && !managedByRuru {
+            _ = await requestCoordinatedHandback()
+        } else if decision.selectedNodeID == node {
+            startOwnershipRecoveryIfNeeded()
+        }
+    }
+
     private func shouldRecoverOwnership() -> Bool {
         guard mode == .standby, ownershipAcquire != nil, desiredBotRunning, !handbackInProgress else { return false }
+        if managedByRuru && serviceDecision == nil { return false }
+        if let serviceDecision {
+            return selectionCurrent && serviceDecision.running && serviceDecision.selectedNodeID == credentialNodeID
+        }
         let preferred = primaryPreference.freshPreferredNodeID(at: .now)
         let ordinaryStandby = configuredMode == .standby && localWitnessFingerprint != nil
             && promotionReadinessHandler != nil
@@ -565,9 +614,12 @@ actor ClusterCoordinator {
     /// Ruru's preference at prepare and again before commit.
     @discardableResult
     func requestCoordinatedHandback(automatic: Bool = false) async -> Bool {
-        guard mode == .standby, !handbackInProgress, !promotionInProgress,
+        guard !managedByRuru, mode == .standby, !handbackInProgress, !promotionInProgress,
               desiredBotRunning, let catchup = handbackCatchupHandler,
               let baseURL = normalizedBaseURL(leaderAddress), !baseURL.isEmpty else { return false }
+        if let serviceDecision {
+            guard selectionCurrent, serviceDecision.running, serviceDecision.transferTo == credentialNodeID else { return false }
+        }
         if automatic, !mayReclaimAutomatically() { return false }
         // Checked against the owner's current health before it freezes, and
         // again before commit: once the owner commits, it has already closed.
@@ -681,6 +733,12 @@ actor ClusterCoordinator {
            committed.targetNodeName == transfer.targetNodeName, committed.targetAddress == target,
            committed.targetNodeID == transfer.targetNodeID {
             return sealedResponse((try? encoder.encode(committed)) ?? Data())
+        }
+        if let serviceDecision, phase != "abort" {
+            guard selectionCurrent, serviceDecision.running, let verifiedNodeID, verifiedNodeID == serviceDecision.transferTo,
+                  verifiedNodeID == transfer.targetNodeID else {
+                return httpResponse(status: "409 Conflict", body: staleTermResponseBody(reason: "ruru_selection_required"))
+            }
         }
         // When Ed25519 credential enrollment is active (`credentialPublicKeyProvider != nil`),
         // require a verified node identity on all non-abort handbacks (both manual and automatic)
@@ -1620,6 +1678,8 @@ actor ClusterCoordinator {
         sharedSecret: String,
         leaderTerm: Int = 0
     ) async {
+        let mode: ClusterMode = managedByRuru ? .standby : mode
+        let leaderAddress = managedByRuru ? "" : leaderAddress
         let resolvedLeaderPort = leaderPort ?? listenPort
         let normalizedConfiguredAddress = normalizedBaseURL(leaderAddress, defaultPort: resolvedLeaderPort)
             ?? leaderAddress.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1742,7 +1802,7 @@ actor ClusterCoordinator {
     private func startupReconciledMode(requestedMode: ClusterMode) async -> ClusterMode {
         guard requestedMode == .leader else { return requestedMode }
         let candidates = [leaderAddress, recoveredLeaderAddress] + knownPeerAddresses.values.sorted()
-        let localLeaderID = "leader-\(ProcessInfo.processInfo.hostName.lowercased())-\(listenPort)"
+        let localLeaderID = "leader-\(Self.localHostname.lowercased())-\(listenPort)"
         for address in candidates {
             guard let endpoint = normalizedBaseURL(address, defaultPort: leaderPort), !isSelfClusterEndpoint(endpoint),
                   let remote = await fetchRemoteClusterStatus(baseURL: endpoint),
@@ -1910,8 +1970,9 @@ actor ClusterCoordinator {
         messages: [Message],
         serverName: String? = nil,
         channelName: String? = nil,
-        wikiContext: String? = nil
-        ) async -> String? {
+        wikiContext: String? = nil,
+        tools: AIChatTools? = nil
+    ) async -> String? {
         // AI reply override for unit tests (compliant with March 2026 standards).
 #if DEBUG
         if let override = AITestOverrides.replyOverride {
@@ -1928,9 +1989,10 @@ actor ClusterCoordinator {
             messages: messages,
             serverName: serverName,
             channelName: channelName,
-            wikiContext: wikiContext
+            wikiContext: wikiContext,
+            toolKinds: tools?.enabled.isEmpty == false ? tools?.enabled : nil
         )
-        if mode == .leader, offloadAIReplies, let remote = await performRemoteAI(job) {
+        if mode == .leader, offloadAIReplies, let remote = await remoteChat(job, tools: tools) {
             snapshot.lastJobRoute = .remote
             snapshot.lastJobSummary = "AI reply via worker"
             snapshot.lastJobNode = remote.nodeName
@@ -1938,7 +2000,7 @@ actor ClusterCoordinator {
             return remote.reply
         }
 
-        let local = await aiHandler(messages, serverName, channelName, wikiContext)
+        let local = await aiHandler(messages, serverName, channelName, .init(context: wikiContext, tools: tools))
         snapshot.lastJobRoute = local == nil ? .unavailable : .local
         snapshot.lastJobSummary = local == nil ? "AI reply unavailable" : "AI reply local"
         snapshot.lastJobNode = nodeName
@@ -2256,6 +2318,7 @@ actor ClusterCoordinator {
     }
 
     private func restartServerIfNeeded() async {
+        guard !managedByRuru else { return }
         // Skip if already listening on the correct port — prevents double-bind from
         // multiple applySettings call sites (startup, settings save, bot start).
         if listener != nil, listenerActivePort == listenPort, mode != .standalone {
@@ -2600,9 +2663,8 @@ actor ClusterCoordinator {
         case ("POST", "/v1/ai-reply"):
             activeJobs += 1
             defer { activeJobs = max(0, activeJobs - 1) }
-            guard let aiHandler,
-                  let body = try? decoder.decode(AIJobRequest.self, from: request.body),
-                  let reply = await aiHandler(body.messages, body.serverName, body.channelName, body.wikiContext) else {
+            guard let body = try? decoder.decode(AIJobRequest.self, from: request.body),
+                  let response = await handleAIJob(body) else {
                 return httpResponse(status: "503 Service Unavailable", body: Data(#"{"error":"ai_unavailable"}"#.utf8))
             }
             snapshot.lastJobRoute = .remote
@@ -2619,7 +2681,6 @@ actor ClusterCoordinator {
                 executionRoute: "Worker",
                 ok: true
             )
-            let response = AIJobResponse(nodeName: nodeName, reply: reply)
             let bodyData = (try? encoder.encode(response)) ?? Data()
             return httpResponse(status: "200 OK", body: bodyData)
         case ("POST", "/v1/wiki-lookup"), ("POST", "/v1/finals-wiki"):
@@ -2897,6 +2958,7 @@ actor ClusterCoordinator {
 
     private func performPromotion(grantedTerm: Int?) async {
         guard mode == .standby, !promotionInProgress, !handbackInProgress, desiredBotRunning else { return }
+        if managedByRuru && !shouldRecoverOwnership() { return }
         guard leaderTerm < Int.max else {
             let reason = "Ownership term limit reached; service recovery requires operator review."
             snapshot.takeoverReadiness = .blocked(reason)
@@ -2970,6 +3032,14 @@ actor ClusterCoordinator {
         snapshot.runtimeState = .promoting
         await publishSnapshot()
 
+        // A Stop or replacement decision can arrive during any await above.
+        guard !Task.isCancelled, mode == .standby, desiredBotRunning, ownershipGranted,
+              !managedByRuru || shouldRecoverOwnership() else {
+            ownershipGranted = false
+            await ownershipRelease?(leaderTerm)
+            snapshot.runtimeState = .idle
+            return
+        }
         mode = .leader
         snapshot.mode = .leader
         snapshot.leaderTerm = leaderTerm
@@ -3290,6 +3360,7 @@ actor ClusterCoordinator {
     }
 
     private func restartWorkerRegistrationIfNeeded() async {
+        guard !managedByRuru else { return }
         workerRegistrationTask?.cancel()
         _ = await workerRegistrationTask?.value
         workerRegistrationTask = nil
@@ -3508,9 +3579,17 @@ actor ClusterCoordinator {
         registeredWorkers[key] = worker
     }
 
+    // ProcessInfo.hostName performs a synchronous DNS lookup. Blocking this
+    // actor on DNS also blocks lease renewal and standby registration.
+    private static var localHostname: String {
+        var buffer = [CChar](repeating: 0, count: Int(MAXHOSTNAMELEN) + 1)
+        guard gethostname(&buffer, buffer.count - 1) == 0 else { return "localhost" }
+        return String(decoding: buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
+    }
+
     private func localWorkerAdvertisedBaseURL() -> String {
         if !publicMeshAddress.isEmpty { return publicMeshAddress }
-        let host = ProcessInfo.processInfo.hostName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let host = Self.localHostname.trimmingCharacters(in: .whitespacesAndNewlines)
         let resolvedHost = host.isEmpty ? "127.0.0.1" : host
         return "http://\(resolvedHost):\(listenPort)"
     }
@@ -3616,6 +3695,7 @@ actor ClusterCoordinator {
     /// Followers only initiate outbound requests. No public port on a worker
     /// is needed for computation dispatch, delivery retries, or result upload.
     private func restartOutboundPolling() {
+        guard !managedByRuru else { return }
         outboundPollTask?.cancel()
         outboundPollTask = nil
         guard mode == .standby || mode == .worker else { return }
@@ -3664,8 +3744,8 @@ actor ClusterCoordinator {
         switch kind {
         case .aiReply:
             guard let job = try? decoder.decode(AIJobRequest.self, from: payload),
-                  let reply = await aiHandler?(job.messages, job.serverName, job.channelName, job.wikiContext) else { return nil }
-            return try? encoder.encode(AIJobResponse(nodeName: nodeName, reply: reply))
+                  let response = await handleAIJob(job) else { return nil }
+            return try? encoder.encode(response)
         case .wikiLookup:
             guard let job = try? decoder.decode(WikiJobRequest.self, from: payload),
                   let lookup = await wikiHandler?(job.query, job.source) else { return nil }
@@ -3689,6 +3769,37 @@ actor ClusterCoordinator {
         })
         guard hasActiveOwnership(), leaderTerm == term, result.status == .completed else { return nil }
         return result.result
+    }
+
+    /// A compute worker has no reader. Return its proposed calls to the owner
+    /// even if generation stopped when a tool requested owner data.
+    private func handleAIJob(_ job: AIJobRequest) async -> AIJobResponse? {
+        let tools = job.toolKinds.map { AIChatTools(enabled: $0) }
+        let input = AIChatInput(context: job.wikiContext, tools: tools)
+        let reply = await aiHandler?(job.messages, job.serverName, job.channelName, input)
+        if let requests = await tools?.requests, !requests.isEmpty {
+            return AIJobResponse(nodeName: nodeName, reply: "", requests: requests)
+        }
+        guard let reply else { return nil }
+        return AIJobResponse(nodeName: nodeName, reply: reply)
+    }
+
+    /// Only the original owner resolves identities and reads records. The
+    /// second job has facts but no tools, bounding the exchange to two jobs.
+    private func remoteChat(_ job: AIJobRequest, tools: AIChatTools?) async -> AIJobResponse? {
+        guard let response = await performRemoteAI(job) else { return nil }
+        guard let requests = response.requests else { return response.reply.isEmpty ? nil : response }
+        guard let tools, !requests.isEmpty, requests.count <= AIChatTools.limit,
+              requests.allSatisfy({ $0.valid && tools.enabled.contains($0.kind) }) else { return nil }
+        for query in requests {
+            guard (try? await tools.lookup(query)) != nil else { return nil }
+        }
+        let context = [job.wikiContext, await tools.facts].compactMap { $0 }.joined(separator: "\n")
+        let followUp = AIJobRequest(messages: job.messages, serverName: job.serverName,
+                                    channelName: job.channelName, wikiContext: context)
+        guard let answer = await performRemoteAI(followUp), answer.requests == nil,
+              !answer.reply.isEmpty else { return nil }
+        return answer
     }
 
     private func performRemoteAI(_ job: AIJobRequest) async -> AIJobResponse? {
@@ -4017,7 +4128,7 @@ actor ClusterCoordinator {
     }
 
     private func localNodeStatus() -> ClusterNodeStatus {
-        let hostname = ProcessInfo.processInfo.hostName
+        let hostname = Self.localHostname
         let role: ClusterNodeRole
         switch mode {
         case .leader:   role = .leader
@@ -4222,8 +4333,8 @@ actor ClusterCoordinator {
             "127.0.0.1",
             "localhost",
             "::1",
-            ProcessInfo.processInfo.hostName.lowercased(),
-            Host.current().name?.lowercased(),
+            Self.localHostname.lowercased(),
+
             Host.current().localizedName?.replacingOccurrences(of: " ", with: "-").lowercased()
         ].compactMap { $0 })
 
@@ -4984,11 +5095,13 @@ private struct AIJobRequest: Codable {
     let serverName: String?
     let channelName: String?
     let wikiContext: String?
+    var toolKinds: Set<AIChatTools.Kind>?
 }
 
 private struct AIJobResponse: Codable {
     let nodeName: String
     let reply: String
+    var requests: [AIChatTools.Query]?
 }
 
 private struct WikiJobRequest: Codable {

@@ -1,8 +1,6 @@
 import Foundation
 
 extension AppModel {
-
-
     func commandKey(name: String, surface: String) -> String {
         "\(surface.lowercased()):\(name.lowercased())"
     }
@@ -369,49 +367,51 @@ extension AppModel {
     struct ResolvedWikiCommand {
         let source: WikiSource
         let command: WikiCommand
+        var automatic = false
     }
 
-    func resolveWikiCommand(named commandName: String) -> ResolvedWikiCommand? {
-        let normalizedName = normalizedWikiCommandTrigger(commandName)
-        guard !normalizedName.isEmpty else { return nil }
-
-        for source in orderedEnabledWikiSources() {
+    /// Build one catalog for Discord registration, dispatch, help and automation conflicts.
+    /// An existing custom /lookup or automation keeps its original meaning.
+    func wikiCommands() -> [ResolvedWikiCommand] {
+        let sources = orderedEnabledWikiSources()
+        guard let primary = sources.first else { return [] }
+        var seen = builtInSlashCommandNames()
+        var result: [ResolvedWikiCommand] = []
+        for source in sources {
             for command in source.commands where command.enabled {
-                if normalizedWikiCommandTrigger(command.trigger) == normalizedName {
-                    return ResolvedWikiCommand(source: source, command: command)
-                }
+                let name = discordSlashSafeWikiCommandName(command.trigger)
+                guard !name.isEmpty, seen.insert(name).inserted else { continue }
+                result.append(.init(source: source, command: command))
             }
         }
+        if !seen.contains("lookup"), !settings.wikiBot.sources.contains(where: {
+            $0.commands.contains { discordSlashSafeWikiCommandName($0.trigger) == "lookup" }
+        }), !automationStore.rules.contains(where: {
+            $0.enabled && $0.trigger.kind == .slashCommand && $0.trigger.slashCommandName == "lookup"
+        }) {
+            let command = WikiCommand(id: primary.id, trigger: "/lookup", description: "Search the game you or your voice channel are playing")
+            result.insert(.init(source: primary, command: command, automatic: true), at: 0)
+        }
+        return result
+    }
 
-        return nil
+    func resolveWikiCommand(named commandName: String, raw: [String: DiscordJSON] = [:]) -> ResolvedWikiCommand? {
+        let name = normalizedWikiCommandTrigger(commandName)
+        guard let entry = wikiCommands().first(where: { discordSlashSafeWikiCommandName($0.command.trigger) == name }) else { return nil }
+        guard entry.automatic, let source = currentWikiGame(userID: authorId(from: raw), guildID: guildId(from: raw)) else { return entry }
+        return .init(source: source, command: entry.command, automatic: true)
     }
 
     func wikiCommandHelpList(prefix: String) -> String {
-        var seen: Set<String> = []
-        var display: [String] = []
-
-        for source in orderedEnabledWikiSources() {
-            for command in source.commands where command.enabled {
-                let normalized = normalizedWikiCommandTrigger(command.trigger)
-                guard !normalized.isEmpty, seen.insert(normalized).inserted else { continue }
-                display.append("\(prefix)\(normalized)")
-            }
-        }
-
-        return display.joined(separator: ", ")
+        wikiCommands().map { prefix + discordSlashSafeWikiCommandName($0.command.trigger) }.joined(separator: ", ")
     }
 
-    /// Builds the full CommandCatalog including all enabled Lookup commands.
     func buildFullHelpCatalog(prefix: String) -> CommandCatalog {
-        var wikiCmds: [WikiCommandInfo] = []
-        for source in orderedEnabledWikiSources() {
-            for command in source.commands where command.enabled {
-                let key = normalizedWikiCommandTrigger(command.trigger)
-                guard !key.isEmpty else { continue }
-                wikiCmds.append(WikiCommandInfo(trigger: key, sourceName: source.name, description: command.description))
-            }
+        let commands = wikiCommands().map {
+            WikiCommandInfo(trigger: discordSlashSafeWikiCommandName($0.command.trigger),
+                            sourceName: $0.automatic ? "" : $0.source.name, description: $0.command.description)
         }
-        return CommandCatalog.build(prefix: prefix, wikiCommands: wikiCmds)
+        return CommandCatalog.build(prefix: prefix, wikiCommands: commands)
     }
 
     func buildHelpCatalog(prefix: String) -> CommandCatalog {
@@ -424,6 +424,7 @@ extension AppModel {
     /// Deterministic help rendering already includes this shell.
 
     func orderedEnabledWikiSources() -> [WikiSource] {
+        guard settings.wikiBot.isEnabled else { return [] }
         let enabledSources = settings.wikiBot.sources.filter(\.enabled)
         return enabledSources.sorted { lhs, rhs in
             if lhs.isPrimary != rhs.isPrimary {
@@ -934,55 +935,81 @@ extension AppModel {
         return "User \(userID.suffix(4))"
     }
 
-    func aiMessagesForScope(
-        scope: MemoryScope,
-        currentUserID: String,
-        currentContent: String
-    ) async -> (messages: [Message], wikiContext: String) {
-        let maxHistory = 8
-        var recent = await conversationStore.recentMessages(in: scope, limit: maxHistory)
-
-        if !currentContent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            recent.append(
-                MemoryRecord(
-                    id: UUID().uuidString,
-                    scope: scope,
-                    userID: currentUserID,
-                    content: currentContent,
-                    timestamp: Date(),
-                    role: .user
-                )
-            )
+    func aiHistory(for scope: MemoryScope) async -> [Message] {
+        // The store returns newest first. Foundation Models needs the first
+        // question before its answer, and the newest exchange nearest the prompt.
+        let recent = await conversationStore.recentMessages(in: scope, limit: 8)
+        var history: [Message] = []
+        for record in recent.reversed() {
+            let username = await displayNameForUserID(record.userID)
+            history.append(Message(
+                id: record.id, channelID: scope.id, userID: record.userID, username: username,
+                content: record.content, timestamp: record.timestamp, role: record.role
+            ))
         }
+        return history
+    }
 
-        var conversationalMessages: [Message] = []
-        conversationalMessages.reserveCapacity(recent.count)
-        for record in recent {
-            let resolvedUsername = await displayNameForUserID(record.userID)
-            conversationalMessages.append(
-                Message(
-                    id: record.id,
-                    channelID: record.scope.id,
-                    userID: record.userID,
-                    username: resolvedUsername,
-                    content: record.content,
-                    timestamp: record.timestamp,
-                    role: record.role
-                )
-            )
+    /// Quotes, commands and notes are local references. Activity and wiki
+    /// data are requested separately by the model during generation.
+    func aiChatLookup(
+        for question: String, history: [Message], quote: String = "", preview: Bool = false
+    ) -> AIChatLookup {
+        if !quote.isEmpty { return .init(context: quote) }
+        if let commands = aiCommandLookup(for: question) { return commands }
+        guard !preview else { return .init() }
+
+        return .init(context: renderAIMemoryContext(for: question, history: history, limit: 3))
+    }
+
+    /// Model output can turn a count into invalid syntax like "teams:random".
+    /// Give the exact command when the requested number is unambiguous.
+    private static func teamCommandHelp(_ question: String) -> String? {
+        let words = AIActivityFacts.words(in: question)
+        guard let index = words.firstIndex(of: "teams"), index > 0,
+              !Set(words).isDisjoint(with: ["split", "divide", "create", "make", "balance"]) else { return nil }
+        let token = words[index - 1]
+        let numbers = ["two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10]
+        guard let count = Int(token) ?? numbers[token], count >= 2 else { return nil }
+        return "Join voice with the group, then run `/randomteams teams:\(count)` in the server to suggest \(count) balanced teams."
+    }
+
+    /// Use the actual slash command definitions so the assistant can give
+    /// concrete syntax without advertising disabled or administrative commands.
+    private func aiCommandLookup(for question: String) -> AIChatLookup? {
+        let words = Set(AIActivityFacts.words(in: question))
+        let overview = question.lowercased().contains("what can you do")
+            || !words.isDisjoint(with: ["commands", "command", "swiftbot"])
+        let asking = overview || question.contains("/") || !words.isDisjoint(with: ["how", "can", "help", "create", "make", "split", "divide", "balance", "roll"])
+        guard asking else { return nil }
+        var matches: [String] = []
+        var names: [String] = []
+        for command in buildSlashCommandDefinitions() {
+            guard let name = command["name"] as? String, let description = command["description"] as? String,
+                  command["default_member_permissions"] == nil,
+                  !["debug", "cluster", "image"].contains(name) else { continue }
+            names.append("/" + name)
+            let relevant = words.contains(name) ||
+                (name == "randomteams" && words.contains("teams")) ||
+                (name == "roll" && words.contains("dice")) ||
+                (name == "timestamp" && words.contains("timestamps"))
+            guard relevant else { continue }
+            if name == "randomteams", let reply = Self.teamCommandHelp(question) {
+                return .init(deterministicReply: reply)
+            }
+            let options = (command["options"] as? [[String: Any]] ?? []).compactMap { option -> String? in
+                guard let key = option["name"] as? String else { return nil }
+                guard option["required"] as? Bool == true || words.contains(key) else { return nil }
+                return "\(key):<value>"
+            }
+            matches.append((["/" + name] + options).joined(separator: " ") + " — " + description)
         }
-
-        // A fresh lookup for an item the question names comes first; cached
-        // context from earlier lookups fills in around it.
-        let liveWikiContext = await proactiveWikiContext(for: currentContent)
-        let wikiContextEntries = await wikiContextCache.contextEntries(for: currentContent, limit: 3)
-        let wikiContext = renderWikiContext(entries: wikiContextEntries)
-        let aiMemoryContext = renderAIMemoryContext(for: currentContent, history: conversationalMessages, limit: 4)
-        let combinedContext = [liveWikiContext, wikiContext, aiMemoryContext]
-            .filter { !$0.isEmpty }
-            .joined(separator: "\n\n")
-
-        return (conversationalMessages, combinedContext)
+        if !matches.isEmpty { return .init(context: "Enabled server commands:\n" + matches.joined(separator: "\n")) }
+        if Self.teamCommandHelp(question) != nil {
+            return .init(deterministicReply: "The team splitter isn’t enabled on this server.")
+        }
+        guard overview else { return nil }
+        return .init(context: names.isEmpty ? "No public slash commands are enabled." : "Enabled server commands: " + names.joined(separator: ", "))
     }
 
     func renderWikiContext(entries: [WikiContextEntry]) -> String {
@@ -1088,9 +1115,12 @@ extension AppModel {
     func renderAIMemoryContext(for currentContent: String, history: [Message], limit: Int) -> String {
         guard !settings.aiMemoryNotes.isEmpty else { return "" }
 
-        let historyTail = history.suffix(6).map(\.content).joined(separator: " ")
-        let query = "\(currentContent) \(historyTail)"
-        let queryTokens = normalizedTokens(from: query)
+        var queryTokens = normalizedTokens(from: currentContent)
+        let words = Set(AIActivityFacts.words(in: currentContent))
+        if !words.isDisjoint(with: ["it", "that", "those", "them", "its"]),
+           let previous = history.last(where: { $0.role == .user }) {
+            queryTokens.formUnion(normalizedTokens(from: previous.content))
+        }
         guard !queryTokens.isEmpty else { return "" }
 
         let scored: [(note: AIMemoryNote, score: Int)] = settings.aiMemoryNotes.compactMap { note in
@@ -1111,11 +1141,7 @@ extension AppModel {
 
         guard !topNotes.isEmpty else { return "" }
 
-        var lines: [String] = [
-            "Persistent Team Memory (relevant):",
-            "When the user asks for sources/citations, cite relevant URLs from these notes.",
-            "Do not just redirect users back to links they already provided. Synthesize an answer from remembered source details first."
-        ]
+        var lines = ["Saved team notes:"]
         for note in topNotes {
             lines.append("- \(note.text)")
         }
@@ -1240,9 +1266,10 @@ extension AppModel {
         command: WikiCommand,
         source: WikiSource,
         query: String,
-        channelId: String
+        channelId: String,
+        ownerID: String?
     ) async -> Bool {
-        let reply = await wikiLookupReply(command: command, source: source, query: query)
+        let reply = await wikiLookupReply(command: command, source: source, query: query, ownerID: ownerID)
         guard reply.found else {
             return await send(channelId, reply.content ?? "❌ Nothing found.")
         }
@@ -1287,7 +1314,9 @@ extension AppModel {
 
         for source in enabledSources {
             let nameKey = normalizedWikiSourceKey(source.name)
-            if lookupKey == nameKey || nameKey.hasPrefix(lookupKey) {
+            if lookupKey == nameKey || nameKey.hasPrefix(lookupKey) || source.commands.contains(where: {
+                $0.enabled && normalizedWikiSourceKey($0.trigger) == lookupKey
+            }) {
                 return (source, remainingQuery)
             }
 
@@ -1340,135 +1369,82 @@ extension AppModel {
         return "📘 **\(result.title)**\nSource: \(source.name)\n\(summary)\n\(result.url)"
     }
 
-    func sendWikiEmbed(channelId: String, source: WikiSource, result: FinalsWikiLookupResult) async -> Bool {
-        let embed = wikiEmbed(source: source, result: result)
-        let payload: [String: Any] = [
-            "embeds": [embed]
-        ]
-        return await sendPayload(channelId: channelId, payload: payload, action: "sendMessage(embed)")
+    /// The same typed fields drive the card, comparison and editor. Filter
+    /// before limiting so hiding a field lets the next useful one surface.
+    func wikiCardFields(source: WikiSource, result: FinalsWikiLookupResult) -> [WikiResultField] {
+        guard source.formatting.includeStatBlocks else { return [] }
+        var fields: [WikiResultField] = []
+        var seen = Set<String>()
+        func add(_ name: String, _ raw: String?, inline: Bool = true) {
+            guard let value = wikiDisplayValue(raw),
+                  !["-", "—", "–", "?", "unknown", "n/a", "tbd"].contains(value.lowercased()),
+                  wikiShouldShowEmbedField(name, source: source),
+                  seen.insert(normalizedWikiEmbedFieldName(name)).inserted else { return }
+            fields.append(.init(name: String(name.prefix(100)), value: String(value.prefix(350)), inline: inline))
+        }
+        if let stats = result.weaponStats {
+            add("Damage", stats.bodyDamage)
+            add("Headshot", stats.headshotDamage)
+            add("Fire rate", stats.fireRate)
+            add("Dropoff Start", stats.dropoffStart)
+            add("Dropoff End", stats.dropoffEnd)
+            add("Minimum Damage", stats.minimumDamage)
+            add("Magazine size", stats.magazineSize)
+            add("Short reload", stats.shortReload)
+            add("Long reload", stats.longReload)
+
+            add("Notes", stats.notes ?? wikiFieldValue(result.fields, labels: ["Notes", "Note"]), inline: false)
+        } else {
+            for field in result.fields { add(field.name, field.value, inline: field.inline) }
+        }
+        return fields
     }
 
-    func wikiEmbed(source: WikiSource, result: FinalsWikiLookupResult) -> [String: Any] {
-        if source.formatting.includeStatBlocks, let stats = result.weaponStats {
-            return weaponStatsEmbed(source: source, result: result, stats: stats)
+    /// The preview uses the same ordered candidates so hiding a field promotes the next one.
+    func wikiOverviewFacts(_ facts: [WikiResultField], kind: WikiPageKind?) -> [WikiResultField] {
+        let priorities = kind?.priorities ?? []
+        func rank(_ field: WikiResultField) -> Int {
+            priorities.firstIndex(of: WikiAlias.key(field.name)) ?? priorities.count
         }
+        return facts.filter { $0.value.count <= 90 && !["notes", "note"].contains(WikiAlias.key($0.name)) }
+            .sorted { rank($0) < rank($1) }
+    }
 
-        let summary = summarizedWikiExtract(
-            result.extract,
-            limit: source.formatting.compactMode ? 220 : 420
-        )
-
-        var embed: [String: Any] = [
-            "title": result.title,
-            "url": result.url,
-            "footer": ["text": wikiEmbedFooterText(source: source)]
-        ]
-        if !summary.isEmpty {
-            embed["description"] = summary
-        }
-        if let imageURL = result.imageURL?.trimmingCharacters(in: .whitespacesAndNewlines), !imageURL.isEmpty {
-            embed["thumbnail"] = ["url": imageURL]
-        }
-
-        // "Include stat blocks" covers every wiki's infobox, not just weapon pages.
-        let statFields = source.formatting.includeStatBlocks ? result.fields : []
-        var fields = statFields.prefix(18).compactMap { field -> [String: Any]? in
-            guard wikiShouldShowEmbedField(field.name, source: source) else { return nil }
-            return [
-                "name": field.name,
-                "value": field.value,
-                "inline": field.inline
-            ]
-        }
-        if source.formatting.includeStatBlocks, let stats = result.weaponStats {
-            func appendField(_ name: String, _ value: String?) {
-                guard let value, !value.isEmpty else { return }
-                guard wikiShouldShowEmbedField(name, source: source) else { return }
-                fields.append([
-                    "name": name,
-                    "value": value,
-                    "inline": true
-                ])
+    func wikiEmbed(source: WikiSource, result: FinalsWikiLookupResult, details: Bool = false) -> [String: Any] {
+        let compact = source.formatting.compactMode
+        let title = result.weaponStats.map { wikiWeaponTitle(result: result, stats: $0) } ?? result.title
+        let kind = WikiPageKind.kind(of: result)
+        var facts = wikiCardFields(source: source, result: result)
+        var summary = summarizedWikiExtract(result.extract, limit: details ? 420 : (compact ? 180 : 220))
+        if !details {
+            let limit = kind == nil || (!compact && kind != .weapon) ? 6 : 3
+            facts = Array(wikiOverviewFacts(facts, kind: kind).prefix(limit))
+            if result.weaponStats != nil, source.formatting.includeStatBlocks {
+                let visible = result.fields.filter { wikiShouldShowEmbedField($0.name, source: source) }
+                let build = wikiFieldValue(visible, labels: ["Build", "Class"])?
+                    .replacingOccurrences(of: #"^[LMH]\s+(Light|Medium|Heavy)(?: Icon)?$"#, with: "$1", options: .regularExpression)
+                let category = wikiFieldValue(visible, labels: ["Type", "Weapon Class"])
+                let subtitle = [build.map { "\($0) build" }, category].compactMap { $0 }.joined(separator: " · ")
+                if !subtitle.isEmpty && subtitle.count <= 80 { summary = subtitle }
             }
-            appendField("Type", stats.type)
-            appendField("Body Damage", stats.bodyDamage)
-            appendField("Head Damage", stats.headshotDamage)
-            appendField("Fire Rate", stats.fireRate)
-            appendField("Dropoff Start", stats.dropoffStart)
-            appendField("Dropoff End", stats.dropoffEnd)
-            appendField("Minimum Damage", stats.minimumDamage)
-            appendField("Magazine", stats.magazineSize)
-            appendField("Short Reload", stats.shortReload)
-            appendField("Long Reload", stats.longReload)
         }
-        if !fields.isEmpty {
-            embed["fields"] = Array(fields.prefix(25))
-        }
-
-        return embed
-    }
-
-    func sendWeaponStatsEmbed(
-        channelId: String,
-        source: WikiSource,
-        result: FinalsWikiLookupResult,
-        stats: FinalsWeaponStats
-    ) async -> Bool {
-        let embed = weaponStatsEmbed(source: source, result: result, stats: stats)
-        let payload: [String: Any] = [
-            "embeds": [embed]
-        ]
-        return await sendPayload(channelId: channelId, payload: payload, action: "sendMessage(weapon-stats)")
-    }
-
-    func weaponStatsEmbed(
-        source: WikiSource,
-        result: FinalsWikiLookupResult,
-        stats: FinalsWeaponStats
-    ) -> [String: Any] {
+        let footer = String(wikiEmbedFooterText(source: source).prefix(160))
         var embed: [String: Any] = [
-            "title": wikiWeaponTitle(result: result, stats: stats),
-            "url": result.url,
-            "color": 0x1B2838,
-            "footer": ["text": wikiEmbedFooterText(source: source)]
+            "title": String(title.prefix(256)), "url": result.url,
+            "color": WikiPageKind.accent(for: source), "footer": ["text": footer]
         ]
-
-        if let imageURL = result.imageURL?.trimmingCharacters(in: .whitespacesAndNewlines), !imageURL.isEmpty {
-            embed["thumbnail"] = ["url": imageURL]
+        if !summary.isEmpty { embed["description"] = summary }
+        if let image = result.imageURL, URL(string: image)?.scheme == "https" {
+            embed[details ? "image" : "thumbnail"] = ["url": image]
         }
-
         var fields: [[String: Any]] = []
-
-        func appendInline(_ name: String, _ value: String?) {
-            guard let value = wikiDisplayValue(value) else { return }
-            guard wikiShouldShowEmbedField(name, source: source) else { return }
-            fields.append([
-                "name": name,
-                "value": value,
-                "inline": true
-            ])
+        var budget = 5_800 - title.utf16.count - summary.utf16.count - footer.utf16.count
+        for field in facts.prefix(18) {
+            budget -= field.name.utf16.count + field.value.utf16.count
+            guard budget >= 0 else { break }
+            fields.append(["name": field.name, "value": field.value, "inline": field.inline])
         }
-
-        appendInline("Damage", stats.bodyDamage)
-        appendInline("Headshot", stats.headshotDamage)
-        appendInline("Firerate", stats.fireRate)
-        appendInline("Dropoff Start", stats.dropoffStart)
-        appendInline("Dropoff End", stats.dropoffEnd)
-        appendInline("Minimum Damage", stats.minimumDamage)
-        appendInline("Magazine Size", stats.magazineSize)
-        appendInline("Short Reload", stats.shortReload)
-        appendInline("Long Reload", stats.longReload)
-
-        fields.append([
-            "name": "Notes",
-            "value": wikiDisplayValue(stats.notes) ?? wikiFieldValue(result.fields, labels: ["Notes", "Note"]) ?? "-",
-            "inline": false
-        ])
-
-        if !fields.isEmpty {
-            embed["fields"] = Array(fields.prefix(25))
-        }
-
+        if !fields.isEmpty { embed["fields"] = fields }
         return embed
     }
 
@@ -1968,4 +1944,49 @@ extension AppModel {
         }
     }
 
+}
+
+/// Rank short, recognizable facts first. Unknown templates retain the wiki's own order.
+enum WikiPageKind: String {
+    case map, character, boss, craftable, vehicle, weapon
+
+    static func kind(of result: FinalsWikiLookupResult) -> Self? {
+        if result.weaponStats != nil { return .weapon }
+        return result.pageType.flatMap(Self.init(rawValue:)) ?? infer(fields: result.fields)
+    }
+
+    static func infer(fields: [WikiResultField]) -> Self? {
+        let labels = Set(fields.map { WikiAlias.key($0.name) })
+        func has(_ keys: String...) -> Bool { !labels.isDisjoint(with: keys) }
+        let types = fields.filter { ["type", "category", "pagetype"].contains(WikiAlias.key($0.name)) }
+            .map { WikiAlias.key($0.value) }
+        if types.contains("boss") || (has("drops", "loot") && has("health", "hp", "spawn")) { return .boss }
+        if types.contains("map") || has("gamemodes", "supportedgamemodes", "gamemode", "arenavariants", "mapsize", "maptype", "mapvariants") { return .map }
+        if types.contains("vehicle") || has("passengers", "seats", "topspeed") { return .vehicle }
+        if types.contains("character") || has("abilities", "role", "voiceactor", "playable") { return .character }
+        if has("ingredients", "craftingstation", "recipe", "materials") { return .craftable }
+        if types.contains("weapon") || has("rpm", "magazine", "magazinesize", "firerate") { return .weapon }
+        return nil
+    }
+
+    var priorities: [String] {
+        switch self {
+        case .map: ["location", "gamemodes", "supportedgamemodes", "gamemode", "introduced", "released", "arenavariants", "mapsize", "mapvariants", "maptype", "terrain"]
+        case .character: ["role", "abilities", "releasedate", "released", "affiliation", "class"]
+        case .boss: ["location", "drops", "loot", "health", "hp", "spawn"]
+        case .craftable: ["ingredients", "rarity", "craftingstation", "recipe", "materials", "type"]
+        case .vehicle: ["category", "availability", "capacity", "seats", "passengers", "topspeed"]
+        case .weapon: ["firerate", "rpm", "magazinesize", "magazine", "longreload", "reload", "shortreload"]
+        }
+    }
+
+    static func accent(for source: WikiSource) -> Int {
+        let host = URL(string: source.baseURL)?.host?.lowercased() ?? ""
+        switch host {
+        case "thefinals.wiki", "www.thefinals.wiki": return 0xE32645
+        case "minecraft.wiki", "terraria.wiki.gg": return 0x56A445
+        case "callofduty.fandom.com": return 0xD79C36
+        default: return 0x5865F2
+        }
+    }
 }

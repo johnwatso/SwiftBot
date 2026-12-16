@@ -1291,7 +1291,6 @@ struct AdminWebConfigPayload: Codable {
         let localAIDMReplyEnabled: Bool
         let useAIInGuildChannels: Bool
         let allowDMs: Bool
-        let localAISystemPrompt: String
     }
 
     struct WikiBridge: Codable {
@@ -1362,7 +1361,6 @@ struct AdminWebConfigPatch: Codable {
     var localAIDMReplyEnabled: Bool?
     var useAIInGuildChannels: Bool?
     var allowDMs: Bool?
-    var localAISystemPrompt: String?
     var aiActivityAnswersEnabled: Bool?
     var wikiBridgeEnabled: Bool?
     var patchyMonitoringEnabled: Bool?
@@ -1486,22 +1484,8 @@ struct AdminWebSimpleOption: Codable {
 
 // MARK: - AI Bots payloads
 
-/// Returned by GET /api/aibots. Mirrors the native Apple Intelligence
-/// surface so the WebUI can render the same status, personality presets,
-/// reply rules, conversation memory and capability tiles.
+/// Status, reply rules and memory for Apple Intelligence settings.
 struct AdminWebAIBotsPayload: Codable {
-    struct Personality: Codable {
-        let id: String
-        let title: String
-        let summary: String
-        let description: String
-        let preview: String
-        let prompt: String
-        let icon: String                              // lucide icon name
-        let tint: String                              // getTintHex() key
-        let isSelected: Bool
-    }
-
     struct Capability: Codable {
         let id: String
         let title: String
@@ -1531,17 +1515,10 @@ struct AdminWebAIBotsPayload: Codable {
     let dmRepliesEnabled: Bool
     let guildMentionRepliesEnabled: Bool
     let allowDMs: Bool
-    let systemPrompt: String
-    let selectedPersonalityID: String
-    /// The saved instructions aren't one of the presets.
-    var isCustomPrompt = false
-    /// SwiftBot's built-in instructions, for "Reset to default".
-    var defaultPrompt = ""
     /// Replies can answer member activity questions from voice, Rewind's
     /// in-voice game presence, and message records.
     var activityAnswersEnabled = false
     let isFailoverManagedNode: Bool
-    let personalities: [Personality]
     let capabilities: [Capability]
     let memory: Memory
 }
@@ -1553,11 +1530,9 @@ struct AdminWebAITryTurn: Codable {
     let content: String
 }
 
-/// POST /api/aibots/try: one reply using `prompt` as the instructions,
-/// optionally continuing a browser-local test conversation without saving it.
+/// One test reply without saving the browser's conversation.
 struct AdminWebAITryRequest: Codable {
     let message: String
-    let prompt: String
     let history: [AdminWebAITryTurn]?
     /// The signed-in admin's Discord ID, so "how much have I been in
     /// voice?" is about them. Set by the server, never by the page.
@@ -1729,11 +1704,16 @@ struct AdminWebWikiBridgePayload: Codable {
     let sources: [WikiSource]
     /// Keyed by source ID; sources nobody has used yet are missing.
     var usage: [String: WikiLookupUsageSummary] = [:]
+    var reservedCommands: [String] = []
+    var automaticLookup: Bool = false
+    var inlineChannelIDs: [String] = []
+    var channels: [AdminWebSimpleOption] = []
 }
 
 struct AdminWebWikiBridgeStatePatch: Codable {
     let enabled: Bool?
     var answersQuestions: Bool?
+    var inlineChannelIDs: [String]?
 }
 
 struct AdminWebWikiDetectRequest: Codable {
@@ -1803,10 +1783,11 @@ struct AdminWebAnnouncerPayload: Codable {
     let preferredVoiceIdentifier: String
     let textChannelSourceEnabled: Bool
     let autoConnect: Bool
-    /// Voices installed on this Mac (id = AVSpeechSynthesisVoice identifier),
+    /// System and enabled local Kokoro voices on this Mac,
     /// offered as a dropdown in the per-rule editor.
     let installedVoices: [AdminWebSimpleOption]
     let liveState: AdminWebAnnouncerLiveState
+    var automaticVoiceIdentifier: String? = nil
 }
 
 struct AdminWebAnnouncerConfigUpsertPatch: Codable {
@@ -2152,6 +2133,8 @@ actor AdminWebServer {
     private var draftAutomation: (@Sendable (String, Automations.Category) async -> AdminWebAutomationDraftPayload)?
     private var welcomeFlowProvider: (@Sendable () async -> AdminWebWelcomeFlowPayload)?
     private var updateWelcomeFlow: (@Sendable (WelcomeFlowSettings) async -> Bool)?
+    private var voicePreviewActive = false
+    private var nextVoicePreview = ContinuousClock.now
     private var announcerProvider: (@Sendable () async -> AdminWebAnnouncerPayload)?
     private var upsertAnnouncerConfig: (@Sendable (AnnouncerVoiceChannelConfig) async -> Bool)?
     private var deleteAnnouncerConfig: (@Sendable (String) async -> Bool)?
@@ -3796,6 +3779,9 @@ actor AdminWebServer {
             }
             return jsonResponse(["error": "announcer_unavailable"], status: "503 Service Unavailable")
 
+        case ("POST", "/api/announcer/voice-preview"):
+            return await handleAnnouncerPreview(request)
+
         case ("POST", "/api/announcer/config/upsert"):
             guard let session = authenticatedSession(for: request) else {
                 return unauthorizedResponse()
@@ -4393,7 +4379,7 @@ actor AdminWebServer {
             }
             guard var tryRequest = try? decoder.decode(AdminWebAITryRequest.self, from: request.body),
                   !tryRequest.message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                  tryRequest.message.count <= 1_000, tryRequest.prompt.count <= 4_000,
+                  tryRequest.message.count <= 1_000,
                   (tryRequest.history ?? []).count <= 8,
                   (tryRequest.history ?? []).allSatisfy({ turn in
                       (turn.role == MessageRole.user.rawValue || turn.role == MessageRole.assistant.rawValue)
@@ -6344,6 +6330,38 @@ actor AdminWebServer {
         "/api/updates/check", "/api/updates/install", "/api/updates/settings",
         "/api/cache/clear", "/api/activity/clear", "/api/bot/permissions/force-rejoin"
     ]
+
+    private func handleAnnouncerPreview(_ request: HTTPRequest) async -> Data {
+        guard let session = authenticatedSession(for: request) else { return unauthorizedResponse() }
+        guard requireRole(.admin, session: session) else { return forbiddenResponse() }
+        guard validateCSRF(session: session, request: request) else {
+            return jsonResponse(["error": "csrf_mismatch"], status: "403 Forbidden")
+        }
+        // Only accept a voice selector. The sentence is fixed on the Mac.
+        guard request.body.count <= 1024,
+              let fields = try? decoder.decode([String: String].self, from: request.body),
+              fields.count == 1, let selected = fields["voiceID"], selected.utf8.count <= 512 else {
+            return jsonResponse(["error": "invalid_payload"], status: "400 Bad Request")
+        }
+        guard !voicePreviewActive, ContinuousClock.now >= nextVoicePreview else {
+            return jsonResponse(["error": "preview_busy"], status: "429 Too Many Requests")
+        }
+        voicePreviewActive = true
+        nextVoicePreview = .now.advanced(by: .milliseconds(500))
+        defer { voicePreviewActive = false }
+        do {
+            var identifier = selected
+            if selected.isEmpty {
+                identifier = await announcerProvider?().preferredVoiceIdentifier ?? ""
+            }
+            guard let wav = try await VoiceTTSSource.browserPreview(identifier: identifier) else {
+                return jsonResponse(["error": "voice_unavailable"], status: "422 Unprocessable Content")
+            }
+            return httpResponse(status: "200 OK", body: wav, contentType: "audio/wav")
+        } catch {
+            return jsonResponse(["error": "preview_failed"], status: "503 Service Unavailable")
+        }
+    }
 
     /// `GET /api/bot/permissions` and `GET /api/updates`.
     private func handleHostSnapshot(_ request: HTTPRequest) async -> Data {

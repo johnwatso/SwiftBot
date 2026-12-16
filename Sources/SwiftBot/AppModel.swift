@@ -166,7 +166,6 @@ final class AppModel: ObservableObject {
     /// (e.g. Integrations after a SwiftMiner pairing link). RootView consumes it.
     @Published var requestedSidebarItem: SidebarItem?
     @Published var adminWebPublicAccessStatus = AdminWebPublicAccessRuntimeStatus()
-    @Published var workerModeMigrated = false
     @Published var swiftMinerPairingStatusMessage: String?
     @Published var swiftMinerPairingStatusSucceeded = false
     @Published var gameTrackingStatusText = "Not configured"
@@ -269,6 +268,8 @@ final class AppModel: ObservableObject {
     /// Direct handle for the finals.id-only latest-round endpoint, which is not
     /// part of the provider-neutral rank protocol yet.
     lazy var finalsIDLatestRoundClient = FinalsIDAPIClient(session: discordRESTSession)
+    var wikiPresence = WikiGamePresence()
+    var wikiCards: [UUID: WikiCardSession] = [:]
     var gameSessionTracker = GamePresenceSessionTracker()
     /// Operator alerts: the once-a-minute check and what it has seen.
     var operatorMonitorTask: Task<Void, Never>?
@@ -293,6 +294,9 @@ final class AppModel: ObservableObject {
     let cluster: ClusterCoordinator
     let meshCredentialStore = MeshCredentialEnrollmentStore()
     let meshWitnessClient = MeshWitnessClient()
+    @Published var ruruSyncStatus = ""
+    var ruruSyncTask: Task<Void, Never>?
+    var ruruSyncState = RuruSyncState()
     var ruruLeaseClient: RuruLeaseClient?
     var currentRuruLease: RuruLease?
     var ruruConnectionGeneration = UUID()
@@ -553,6 +557,7 @@ final class AppModel: ObservableObject {
     }
 
     private func onboardingCompleted(for settings: BotSettings) -> Bool {
+        if settings.requiredRuruService != nil && settings.clusterMode == .standby { return true }
         switch settings.launchMode {
         case .standaloneBot:
             return !settings.token.isEmpty
@@ -716,12 +721,8 @@ final class AppModel: ObservableObject {
             if migrateLegacyWikiBridgeSettingsIfNeeded(&loadedSettings) {
                 migrated = true
             }
-            // Worker mode is deprecated in UI — migrate to Fail Over for existing users.
-            if loadedSettings.clusterMode == .worker {
-                loadedSettings.clusterMode = .standby
-                workerModeMigrated = true
-                migrated = true
-            }
+            // Retired workers remain passive. Only explicit pairing can make
+            // an installation a managed standby with bot credentials.
             // The Admin Web UI is SwiftBot's primary interface, not an
             // optional service. Migrate older installs that stored it off.
             if !loadedSettings.adminWebUI.enabled {
@@ -758,25 +759,20 @@ final class AppModel: ObservableObject {
             await MainActor.run { automationStore.load(); startAutomationScheduler() }
             await service.setHistoryProvider { [weak self] scope in
                 guard let self else { return [] }
-                let (messages, _) = await self.aiMessagesForScope(
-                    scope: scope,
-                    currentUserID: "",
-                    currentContent: ""
-                )
-                return messages
+                return await self.aiHistory(for: scope)
             }
             await service.setActiveVoiceJoinDateProvider { [weak self] guildId, userId in
                 guard let self else { return nil }
                 return await self.voiceSessionStore.persistedJoinDate(guildId: guildId, userId: userId)
             }
             await cluster.configureHandlers(
-                aiHandler: { [weak self] messages, serverName, channelName, wikiContext in
+                aiHandler: { [weak self] messages, serverName, channelName, input in
                     guard let self else { return nil }
                     return await self.aiService.generateSmartDMReply(
                         messages: messages,
                         serverName: serverName,
                         channelName: channelName,
-                        wikiContext: wikiContext
+                        wikiContext: input.context, tools: input.tools
                     )
                 },
                 wikiHandler: { [weak self] query, source in
@@ -849,8 +845,7 @@ final class AppModel: ObservableObject {
                 }
             )
             await aiService.configureLocalAIDMReplies(
-                enabled: settings.localAIDMReplyEnabled || settings.behavior.useAIInGuildChannels,
-                systemPrompt: settings.localAISystemPrompt
+                enabled: settings.localAIDMReplyEnabled || settings.behavior.useAIInGuildChannels
             )
             await configureMeshRecovery()
             await cluster.applySettings(
@@ -1028,10 +1023,10 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func saveSettings() {
+    func saveSettings(force: Bool = false) {
         let now = Date()
         let throttleInterval: TimeInterval = 3
-        if now.timeIntervalSince(lastSettingsSaveAt) < throttleInterval {
+        if !force && now.timeIntervalSince(lastSettingsSaveAt) < throttleInterval {
             // Too soon — skip the save to prevent cascading config-change storms.
             return
         }
@@ -1102,8 +1097,7 @@ final class AppModel: ObservableObject {
             }
 
             await aiService.configureLocalAIDMReplies(
-                enabled: settings.localAIDMReplyEnabled || settings.behavior.useAIInGuildChannels,
-                systemPrompt: settings.localAISystemPrompt
+                enabled: settings.localAIDMReplyEnabled || settings.behavior.useAIInGuildChannels
             )
             await applyClusterSettingsRuntime(
                 mode: settings.clusterMode,

@@ -7,6 +7,10 @@ extension AppModel {
     /// The lease is released only if local work and settings drain successfully;
     /// otherwise it expires under its existing deadline after this process exits.
     func prepareForApplicationTermination(systemEnding: Bool) async -> Bool {
+        let relay = ruruSyncTask
+        relay?.cancel()
+        ruruSyncTask = nil
+        await relay?.value
         let presenceTask = meshWitnessHealthTask
         meshWitnessHealthTask?.cancel()
         meshWitnessHealthTask = nil
@@ -25,7 +29,20 @@ extension AppModel {
                 power: power.source != .unknown ? power : nil, sessionEnding: true)
         }
 
-        return await freezeMeshWrites()
+        guard await freezeMeshWrites() else { return false }
+        if settings.requiredRuruService != nil, let client = ruruLeaseClient {
+            if let lease = currentRuruLease, lease.isValid {
+                do {
+                    let target = try await client.planDeparture(lease: lease)
+                    let identity = try await meshCredentialStore.loadOrCreateLocalEnrollment().transferIdentity()
+                    try await finalRuruCheckpoint(client, identity: identity, lease: lease, target: target)
+                } catch {
+                    logs.append("Quit could not confirm a successor. Ruru will wait for the current permission to expire.")
+                    return false
+                }
+            } else { _ = try? await client.reportCandidate(ready: false) }
+        }
+        return true
     }
 
     /// The witness settings live in the Keychain; read them off the main
@@ -52,23 +69,41 @@ extension AppModel {
                 await self?.meshCredentialStore.authorizedPublicKey(nodeID: id)
             }, localNodeID: enrollment.nodeID, localToken: enrollment.token)
             let witness = await Self.loadWitnessSettingsOffMain()
+            let managed = settings.requiredRuruService != nil || witness.initialSource != nil
+            await cluster.setRuruManaged(managed)
+            if managed {
+                guard settings.requiredRuruService == witness.clusterID, witness.initialSource != nil,
+                      witness.isValid, settings.clusterMode != .worker else { throw RuruError.invalidRequest }
+                settings.clusterMode = .standby
+                try await meshCredentialStore.authorize(enrollment: enrollment, nodeName: settings.clusterNodeName)
+            }
             recordingWitnessConfiguration = witness
             await meshWitnessClient.configure(witness, nodeID: enrollment.nodeID, nodeName: settings.clusterNodeName)
             meshLocalNodeID = enrollment.nodeID
-            if let ruruConfig = witness.toRuruConfiguration(nodeID: enrollment.nodeID, nodeName: settings.clusterNodeName) {
-                ruruLeaseClient = RuruLeaseClient(configuration: ruruConfig)
-            } else {
-                ruruLeaseClient = nil
-            }
-            let sameConnection = witness == previousWitness && enrollment.nodeID == previousNodeID
+            let sameConnection = witness == previousWitness && enrollment.nodeID == previousNodeID && ruruLeaseClient != nil
             if !sameConnection {
+                ruruSyncTask?.cancel()
+                ruruSyncTask = nil
+                ruruSyncState = RuruSyncState()
+                ruruLeaseClient = witness.toRuruConfiguration(nodeID: enrollment.nodeID, nodeName: settings.clusterNodeName)
+                    .map { RuruLeaseClient(configuration: $0) }
                 ruruConnectionGeneration = UUID()
                 currentRuruLease = nil
-                await service.setOutputAllowed(false)
-                await updateMeshOwnershipDeadline(witness.isConfigured ? ContinuousClock.now : nil)
+                if managed || settings.clusterMode != .standalone {
+                    await service.setOutputAllowed(false)
+                    await updateMeshOwnershipDeadline(witness.isConfigured ? ContinuousClock.now : nil)
+                }
             }
             let generation = ruruConnectionGeneration
             let leaseClient = ruruLeaseClient
+            if managed, let leaseClient, ruruSyncTask == nil {
+                if let version = await store.meshSnapshotVersion(),
+                   let stamp = try await swiftMeshConfigStore.verifiedCheckpoint(service: witness.clusterID, node: enrollment.nodeID),
+                   stamp == version {
+                    ruruSyncState.verifiedTerm = Int64(version.leaderTerm)
+                }
+                startRuruSync(identity: try enrollment.transferIdentity(), client: leaseClient)
+            }
             updateMeshWitnessMonitoring(witness)
             if witness.isConfigured && settings.clusterMode != .standalone {
                 await cluster.setOwnershipHandlers(acquire: { [weak self] term in
@@ -90,9 +125,13 @@ extension AppModel {
                           await self.ruruConnectionGeneration == generation else { return .lost }
                     do {
                         let renewed = try await leaseClient.renew(lease)
-                        guard await self.installRuruLease(renewed, generation: generation, deadline: renewed.deadline) else { return .lost }
+                        guard lease.isValid, await self.currentRuruLease?.deadline == lease.deadline,
+                              await self.installRuruLease(renewed, generation: generation, deadline: renewed.deadline) else {
+                            try? await leaseClient.release(renewed)
+                            return .lost
+                        }
                         return .renewed
-                    } catch RuruError.ownershipLost {
+                    } catch RuruError.ownershipLost, RuruError.unauthorized, RuruError.forbidden {
                         _ = await self.installRuruLease(nil, generation: generation, deadline: ContinuousClock.now)
                         return .lost
                     } catch {
@@ -102,9 +141,10 @@ extension AppModel {
                     guard let self, await self.ruruConnectionGeneration == generation,
                           let lease = await self.currentRuruLease, lease.term == Int64(term) else { return }
                     await self.service.setOutputAllowed(false)
+                    await self.service.drainDiscordWrites()
                     if let leaseClient { try? await leaseClient.release(lease) }
                     if await self.currentRuruLease?.term == lease.term {
-                        _ = await self.installRuruLease(nil, generation: generation, deadline: nil)
+                        _ = await self.installRuruLease(nil, generation: generation, deadline: .now)
                     }
                 }, witnessFingerprint: witness.ownershipFingerprint, preservingOwnership: sameConnection)
             } else {
@@ -116,13 +156,17 @@ extension AppModel {
             currentRuruLease = nil
             ruruLeaseClient = nil
             recordingWitnessConfiguration = .init()
-            if await Self.loadWitnessSettingsOffMain().isConfigured && settings.clusterMode != .standalone {
+            ruruSyncTask?.cancel()
+            ruruSyncTask = nil
+            let saved = await Self.loadWitnessSettingsOffMain()
+            if settings.requiredRuruService != nil || saved.initialSource != nil || (saved.isConfigured && settings.clusterMode != .standalone) {
+                await cluster.setRuruManaged(settings.requiredRuruService != nil || saved.initialSource != nil)
                 await cluster.setOwnershipHandlers(acquire: { _ in nil }, renew: { _ in .lost }, release: { _ in },
                                                    witnessFingerprint: (await Self.loadWitnessSettingsOffMain()).ownershipFingerprint)
                 await updateMeshOwnershipDeadline(ContinuousClock.now)
+                await service.setOutputAllowed(false)
             }
             logs.append("SwiftMesh credential setup failed: \(error.localizedDescription)")
-            await service.setOutputAllowed(false)
         }
         await cluster.setServiceHealthProvider { [weak self] in
             await self?.status == .running
@@ -188,6 +232,22 @@ extension AppModel {
                 let readiness = await self.currentMeshOperationalReadiness()
                 self.meshOperationalReadiness = readiness
                 _ = await client.reportOperationalStatus(readiness)
+                if let leaseClient = self.ruruLeaseClient,
+                   let info = try? await leaseClient.describe(), info.supports("serviceControl") {
+                    if self.settings.requiredRuruService != nil {
+                        self.ruruSyncState.lastOwnerTerm = info.lease?.term ?? 0
+                    }
+                    let ready = await self.meshPromotionReadiness() == nil
+                    guard !Task.isCancelled else { return }
+                    if let decision = try? await leaseClient.reportCandidate(ready: ready && self.settings.clusterMode != .worker) {
+                        guard !Task.isCancelled, self.ruruLeaseClient === leaseClient else { return }
+                        if self.settings.requiredRuruService != nil {
+                            self.ruruSyncState.transferTo = decision.running ? decision.transferTo : nil
+                            if !decision.running { self.ruruSyncStatus = "Stopped in Ruru" }
+                        }
+                        await self.cluster.applyServiceDecision(decision, node: self.meshLocalNodeID)
+                    }
+                }
                 try? await Task.sleep(for: .seconds(15))
             }
         }
@@ -216,36 +276,27 @@ extension AppModel {
         }
     }
 
-    /// Only the configured Primary may stay active if Ruru becomes unreachable.
-    /// Standby/Fail Over and Worker nodes always fail closed when a lease expires.
-    var effectiveRuruUnreachablePolicy: RuruUnreachablePolicy {
-        settings.clusterMode == .leader ? settings.clusterRuruUnreachablePolicy : .pauseOnLeaseExpiry
-    }
+    var effectiveRuruUnreachablePolicy: RuruUnreachablePolicy { .pauseOnLeaseExpiry }
 
     func applyRuruUnreachablePolicy() async {
-        let policy = effectiveRuruUnreachablePolicy
-        await cluster.setRuruUnreachablePolicy(policy)
-        await service.setAllowsOutputPastLeaseDeadline(policy == .stayPrimary)
+        if settings.clusterRuruUnreachablePolicy == .stayPrimary {
+            settings.clusterRuruUnreachablePolicy = .pauseOnLeaseExpiry
+            saveSettings()
+            logs.append("Ruru now pauses managed output on lease expiry. The old Stay as Primary setting has been retired.")
+        }
     }
 
     /// The Mac that runs the bot now, from the cluster map.
     var meshCurrentOwnerName: String {
-        if runtimeClusterMode == .leader, (!meshOwnershipExpired || effectiveRuruUnreachablePolicy == .stayPrimary) {
+        if runtimeClusterMode == .leader, !meshOwnershipExpired {
             return settings.clusterNodeName.isEmpty ? "This Mac" : "\(settings.clusterNodeName) (this Mac)"
         }
         return clusterNodes.first { $0.role == .leader && $0.status != .disconnected }?.displayName ?? "None"
     }
 
-    /// True when the local Ruru lease has expired, Ruru is unreachable, and this Primary
-    /// is intentionally continuing to run per `effectiveRuruUnreachablePolicy == .stayPrimary`.
-    var meshHoldingPrimaryWhileWitnessUnreachable: Bool {
-        runtimeClusterMode == .leader
-            && effectiveRuruUnreachablePolicy == .stayPrimary
-            && meshOwnershipExpired
-            && meshWitnessHealth == .unreachable
-    }
+    // Retained for the existing admin status response.
+    var meshHoldingPrimaryWhileWitnessUnreachable: Bool { false }
 
-    /// A node's name from its stable ID: this Mac, or a paired grant.
     func meshNodeName(forNodeID id: String, grants: [MeshCredentialGrant]) -> String {
         if id == meshLocalNodeID {
             return settings.clusterNodeName.isEmpty ? "This Mac" : "\(settings.clusterNodeName) (this Mac)"
@@ -297,6 +348,7 @@ extension AppModel {
     func updateMeshOwnershipDeadline(_ deadline: ContinuousClock.Instant?) async {
         meshOwnershipDeadline = deadline
         await service.setOutputLeaseDeadline(deadline)
+        await cluster.setOwnershipDeadline(deadline)
     }
 
     var localMeshPublicAddress: String {
@@ -321,11 +373,23 @@ extension AppModel {
         try? JSONEncoder().encode(recent).write(to: url, options: .atomic)
     }
 
-    func meshPromotionReadiness() async -> String? {
+    func meshPromotionReadiness(verifyingCheckpointFor incomingTerm: Int64? = nil) async -> String? {
         guard meshConfigurationSyncsInFlight == 0 else { return "shared configuration or credentials are being installed" }
         guard !automationStore.hasLoadFailure else { return "automation rules could not be loaded" }
         guard automationStore.isLoaded else { return "automation rules are not loaded" }
         guard !settings.token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return "Discord token has not been paired" }
+        if settings.requiredRuruService != nil {
+            if let incomingTerm {
+                guard ruruSyncState.importing, incomingTerm > 0, currentRuruLease == nil,
+                      await cluster.currentLeaderTerm() == Int(incomingTerm) else { return "checkpoint ownership changed" }
+            } else {
+                guard !ruruSyncState.importing else { return "installing Ruru checkpoint" }
+                if let lease = currentRuruLease, lease.isValid { return nil }
+                guard let term = ruruSyncState.lastOwnerTerm else { return "waiting for Ruru service state" }
+                if term == 0, recordingWitnessConfiguration.initialSource == true { return nil }
+                guard term > 0, ruruSyncState.verifiedTerm == term else { return "waiting for verified Ruru sync" }
+            }
+        }
         guard await store.meshSnapshotVersion() != nil else { return "shared configuration has not completed its first sync" }
         guard let enrollment = try? await meshCredentialStore.loadOrCreateLocalEnrollment(),
               await meshCredentialStore.authorizedPublicKey(nodeID: enrollment.nodeID) != nil else { return "this failover has no credential approval" }
@@ -344,7 +408,15 @@ extension AppModel {
             credentialsApproved = false
         }
         let peerState: RuruOperationalState
-        if settings.clusterMode == .standalone {
+        if settings.requiredRuruService != nil {
+            if meshHasValidLocalLease {
+                peerState = .ready
+            } else if ruruSyncState.importing || ruruSyncState.verifiedTerm == nil {
+                peerState = .synchronizing
+            } else if ruruSyncState.lastOwnerTerm != ruruSyncState.verifiedTerm {
+                peerState = .outdated
+            } else { peerState = .ready }
+        } else if settings.clusterMode == .standalone {
             peerState = .unknown
         } else if clusterNodes.contains(where: { $0.status == .disconnected }) {
             peerState = .degraded
@@ -360,7 +432,8 @@ extension AppModel {
         return MeshOperationalReadiness.evaluate(automationsLoaded: automationStore.isLoaded && !automationStore.hasLoadFailure,
                                                  hasDiscordToken: !settings.token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                                                  hasSnapshot: hasSnapshot, credentialsApproved: credentialsApproved,
-                                                 peerState: peerState, discordConnected: status == .running)
+                                                 peerState: peerState, discordConnected: status == .running,
+                                                 passive: settings.requiredRuruService != nil && runtimeClusterMode == .standby)
     }
 
     func meshCredentialsSnapshot() async -> MeshCredentialsResponse {
@@ -413,6 +486,7 @@ extension AppModel {
     func freezeMeshWrites() async -> Bool {
         meshWritesPaused = true
         await service.setOutputAllowed(false)
+        await service.drainDiscordWrites()
         guard await automationService.pauseAndDrain() else { return false }
         patchyMonitorTask?.cancel()
         patchyMonitorTask = nil
@@ -442,7 +516,14 @@ extension AppModel {
         restoreMeshCommandCooldowns()
         meshWritesPaused = false
         await automationService.resume()
-        logs.append("SwiftMesh promoted to Primary after checking shared state and ownership.")
+        if let id = settings.requiredRuruService, let lease = currentRuruLease {
+            ruruSyncState.verifiedTerm = lease.term
+            _ = await store.exportMeshSyncedFiles(excludingFileNames: [], leaderTerm: Int(lease.term))
+            if let version = await store.meshSnapshotVersion(), version.leaderTerm == Int(lease.term) {
+                try? await swiftMeshConfigStore.recordCheckpoint(version, service: id, node: meshLocalNodeID)
+            }
+        }
+        logs.append("This Mac became active after checking shared state and ownership.")
         await handleClusterRoleChange()
         await connectDiscordAfterPromotion()
     }
@@ -453,6 +534,10 @@ extension AppModel {
     /// stopped Primary's settings as "managed by the Primary node". Output is
     /// already closed here, and Start acquires ownership again before enabling it.
     func meshDidStop() async {
+        ruruSyncTask?.cancel()
+        ruruSyncTask = nil
+        meshWitnessHealthTask?.cancel()
+        meshWitnessHealthTask = nil
         // Stale intent must not survive a stop; Start polls again.
         meshPrimaryPolicyTask?.cancel()
         meshPrimaryPolicyTask = nil
@@ -462,12 +547,13 @@ extension AppModel {
         clusterSnapshot = await cluster.currentSnapshot()
         ruruConnectionGeneration = UUID()
         currentRuruLease = nil
-        await updateMeshOwnershipDeadline(nil)
+        await updateMeshOwnershipDeadline(settings.requiredRuruService == nil ? nil : .now)
     }
 
     func meshDidDemote() async {
         meshWritesPaused = true
         await service.setOutputAllowed(false)
+        await service.drainDiscordWrites()
         _ = await automationService.pauseAndDrain()
         await service.disconnect()
         lastPublishedRole = .standby
@@ -480,9 +566,13 @@ extension AppModel {
 
     @discardableResult
     func syncMeshCredentials() async -> Bool {
-        guard await cluster.currentSnapshot().mode == .standby,
-              let payload = await cluster.fetchCredentials(),
-              let term = payload.leaderTerm, term == (await cluster.currentLeaderTerm()),
+        guard settings.requiredRuruService == nil, await cluster.currentSnapshot().mode == .standby,
+              let payload = await cluster.fetchCredentials() else { return false }
+        return await installMeshCredentials(payload)
+    }
+
+    func installMeshCredentials(_ payload: MeshCredentialsResponse) async -> Bool {
+        guard let term = payload.leaderTerm, term == (await cluster.currentLeaderTerm()),
               let revision = payload.configRevision,
               let version = await store.meshSnapshotVersion(), version.leaderTerm == term,
               revision >= version.revision, let grants = payload.authorizedCredentialGrants,
@@ -505,10 +595,13 @@ extension AppModel {
                 settings.gameProviders.setTeamToken(payload.gameProviderTokens[id.rawValue + ".team"] ?? "", for: id)
             }
             for (id, url) in payload.automationWebhookURLs ?? [:] where !url.isEmpty {
-                AutomationWebhookVault.store(url, id: id)
+                guard AutomationWebhookVault.store(url, id: id), AutomationWebhookVault.url(for: id) == url else {
+                    return false
+                }
             }
             // Companion credentials and tunnel routes belong to their host Mac.
             try await store.save(settings)
+            guard await store.verifySyncedSecrets(settings) else { return false }
             // Each Mac pairs with Ruru itself. A connection sent by an older
             // Primary is never saved: its token can be bound to that Primary.
             meshLastSuccessfulSync = Date()

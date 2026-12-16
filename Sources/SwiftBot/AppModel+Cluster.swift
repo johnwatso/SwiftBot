@@ -175,6 +175,7 @@ extension AppModel {
         case .replaceWikiBot(let section):
             settings.wikiBot = section
             settings.wikiBot.normalizeSources()
+            refreshWikiCommands()
             await flushSettingsToFollowersNow()
             return MeshConfigMutationResponse(applied: true, reason: nil)
         case .replaceMusicLinkWatch(let section):
@@ -331,6 +332,7 @@ extension AppModel {
     func configureMeshSync() {
         meshSyncTask?.cancel()
         meshSyncTask = nil
+        guard settings.requiredRuruService == nil else { return }
 
         let mode = runtimeClusterMode
         guard mode == .leader || mode == .standby else { return }
@@ -601,8 +603,7 @@ extension AppModel {
         await communityStatsStore.reloadFromDisk()
         restoreMeshCommandCooldowns()
         await aiService.configureLocalAIDMReplies(
-            enabled: settings.localAIDMReplyEnabled || settings.behavior.useAIInGuildChannels,
-            systemPrompt: settings.localAISystemPrompt
+            enabled: settings.localAIDMReplyEnabled || settings.behavior.useAIInGuildChannels
         )
         configurePatchyMonitoring()
         await configureAdminWebServer()
@@ -615,6 +616,7 @@ extension AppModel {
     /// working after a failover. Runs once after launch and again whenever a
     /// change date in the synced settings moves, never on every routine sync.
     func pullCredentialsIfNeeded() async {
+        guard settings.requiredRuruService == nil else { return }
         _ = await syncMeshCredentials()
     }
 

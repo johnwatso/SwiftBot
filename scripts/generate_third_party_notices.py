@@ -39,6 +39,10 @@ CLOUDFLARED = os.path.join(REPO_ROOT, "Sources/SwiftBot/Resources/cloudflared")
 
 # identity -> (display name, checkout directory, what SwiftBot uses it for)
 PACKAGES = {
+    "swift-argument-parser": ("Swift Argument Parser", "swift-argument-parser", "Resolved for the upstream Kokoro CLI only. Not linked into SwiftBot."),
+    "cbor": ("CBOR", "cbor", "Resolved for the upstream Kokoro CLI only. Not linked into SwiftBot."),
+    "kokoro-coreml": ("Kokoro Core ML", "kokoro-coreml", "Optional on-device Announcer speech synthesis in SwiftBotSpeech."),
+    "swift-bart-g2p": ("Swift BART G2P", "swift-bart-g2p", "English pronunciation for Kokoro."),
     "swift-webauthn": ("Swift WebAuthn", "swift-webauthn", "Passkey registration and authentication verification."),
     "swiftcbor": ("SwiftCBOR", "SwiftCBOR", "CBOR decoding for WebAuthn authenticator data."),
     "swift-log": ("Swift Log", "swift-log", "Logging beneath Swift WebAuthn."),
@@ -66,8 +70,8 @@ APACHE_MARKER = "Apache License"
 
 HEADER = """# Third-Party Notices
 
-SwiftBot is distributed as a signed macOS application that statically or dynamically
-includes the third-party packages listed below. Their license and notice texts are
+SwiftBot is distributed as a signed macOS application that uses the third-party packages listed below.
+Build-only or unlinked packages are identified in their entries. Their license and notice texts are
 reproduced here to satisfy the attribution terms those licenses require.
 
 This file is generated — edit `scripts/generate_third_party_notices.py` and re-run it
@@ -111,18 +115,22 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-**The bundled framework's license status is unresolved.** Its
-`THIRD_PARTY_NOTICES.md` records that the exact source revisions and license texts
-of the native components were not captured at build time, and explicitly warns
-against inferring a component's version or license from the artifact. No license is
-asserted for those components here.
-
-Resolving this requires capturing the upstream revisions and license texts during the
-next framework rebuild, per the workflow in that repository's `THIRD_PARTY_NOTICES.md`.
-
-* Bundled native components: Discord libdave, mlspp, OpenSSL/libcrypto
-* Component inventory: https://github.com/johnwatso/libdave-swift/blob/main/THIRD_PARTY_NOTICES.md
+For historical builds without an inventory, the bundled framework's license status is unresolved.
+The pinned framework now ships build metadata, an SPDX inventory and component license texts.
+The following notices apply to this build.
 """
+
+
+def libdave_notice(directory: str, revision: str) -> str:
+    framework = os.path.join(directory, "Frameworks", "Dave.xcframework")
+    parts = [LIBDAVE_NOTE, f"Component inventory at https://github.com/johnwatso/libdave-swift/blob/{revision}/THIRD_PARTY_NOTICES.md", ""]
+    for filename in ("libdave-MIT.txt", "mlspp-BSD-2-Clause.txt", "nlohmann-json-MIT.txt", "OpenSSL-Apache-2.0.txt"):
+        with open(os.path.join(framework, "Licenses", filename), encoding="utf-8") as handle:
+            text = handle.read().strip()
+        if not text:
+            raise SystemExit(f"Empty native license {filename}")
+        parts.extend([f"### {filename}", "", "```", text, "```", ""])
+    return "\n".join(parts)
 
 
 def read_first(directory: str, names: tuple[str, ...]) -> tuple[str, str] | None:
@@ -152,6 +160,7 @@ def load_pins() -> dict[str, dict]:
         identity = pin.get("identity") or pin.get("package", "").lower()
         state = pin.get("state", {})
         result[identity] = {
+            "revision": state["revision"],
             "version": state.get("version") or state.get("revision", "")[:8],
             "url": pin.get("location") or pin.get("repositoryURL", ""),
         }
@@ -198,11 +207,16 @@ def build(checkouts: str) -> str:
         lines.append("")
 
         if identity == "libdave-swift":
-            lines.append(LIBDAVE_NOTE)
+            lines.append(libdave_notice(directory, pin["revision"]))
             sections.append("\n".join(lines))
             continue
 
         license_file = read_first(directory, LICENSE_FILENAMES)
+        if license_file is None and identity == "cbor":
+            # This CLI-only checkout states its license in README.md.
+            readme = read_first(directory, ("README.md",))
+            if readme and "This project is licensed under the Apache License 2.0" in readme[1]:
+                license_file = ("README.md", "Apache License 2.0")
         if license_file is None:
             raise SystemExit(f"No license file found for {display} in {directory}")
         filename, text = license_file

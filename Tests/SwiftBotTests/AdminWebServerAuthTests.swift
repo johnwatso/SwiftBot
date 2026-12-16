@@ -12,6 +12,52 @@ import CryptoKit
 /// separates "the CSRF gate let me through" from "the gate rejected me".
 final class AdminWebServerAuthTests: XCTestCase {
 
+    func testVoicePreviewRequiresActiveAdminAndOnlyAcceptsAVoice() async throws {
+        let server = AdminWebServer()
+        let admin = await server.testSeedSession()
+        let viewer = await server.testSeedSession(viewerRole: true)
+        let path = "/api/announcer/voice-preview"
+        let body = Data(#"{"voiceID":"kokoro:unknown"}"#.utf8)
+        let anonymous = await server.testProcessRequest(makeRequest(method: "POST", path: path, body: body))
+        XCTAssertEqual(statusCode(from: anonymous), 401)
+        let denied = await server.testProcessRequest(makeRequest(method: "POST", path: path, cookie: viewer.id, csrf: viewer.csrf, body: body))
+        XCTAssertEqual(statusCode(from: denied), 403)
+        let missing = await server.testProcessRequest(makeRequest(method: "POST", path: path, cookie: admin.id, body: body))
+        XCTAssertEqual(statusCode(from: missing), 403)
+        let arbitraryText = Data(#"{"voiceID":"","text":"not accepted"}"#.utf8)
+        let invalid = await server.testProcessRequest(makeRequest(method: "POST", path: path, cookie: admin.id, csrf: admin.csrf, body: arbitraryText))
+        XCTAssertEqual(statusCode(from: invalid), 400)
+        let raw = makeRequest(method: "POST", path: path, cookie: admin.id, csrf: admin.csrf, body: body)
+        let unavailable = await server.testProcessRequest(raw)
+        XCTAssertEqual(statusCode(from: unavailable), 422)
+        let busy = await server.testProcessRequest(raw)
+        XCTAssertEqual(statusCode(from: busy), 429)
+        await server.testSetStatusProvider { Self.nodeStatus(managed: true) }
+        let passive = await server.testProcessRequest(raw)
+        XCTAssertEqual(statusCode(from: passive), 409)
+    }
+
+    func testVoicePreviewReturnsRealSystemSpeechAsUncachedWAV() async throws {
+        let server = AdminWebServer()
+        let admin = await server.testSeedSession()
+        guard let voice = VoiceTTSSource.selectableVoiceOptions().first(where: { $0.identifier.hasPrefix("com.apple.") }) else {
+            throw XCTSkip("A downloaded English Apple voice is required for this integration test")
+        }
+        let body = try JSONEncoder().encode(["voiceID": voice.identifier])
+        let raw = makeRequest(method: "POST", path: "/api/announcer/voice-preview", cookie: admin.id, csrf: admin.csrf, body: body)
+        let response = await server.testProcessRequest(raw)
+        XCTAssertEqual(statusCode(from: response), 200)
+        let split = try XCTUnwrap(response.range(of: Data("\r\n\r\n".utf8)))
+        let headers = String(decoding: response[..<split.lowerBound], as: UTF8.self).lowercased()
+        XCTAssertTrue(headers.contains("content-type: audio/wav"))
+        XCTAssertTrue(headers.contains("cache-control: no-store"))
+        let wav = Data(response[split.upperBound...])
+        XCTAssertEqual(String(decoding: wav.prefix(4), as: UTF8.self), "RIFF")
+        XCTAssertGreaterThan(wav.count, 48_000)
+        guard wav.count >= 44 else { return }
+        XCTAssertEqual(wav.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 40, as: UInt32.self) }, UInt32(wav.count - 44))
+    }
+
     // MARK: - Helpers
 
     func testRecordingCommentsEnforceIdentityCSRFMemberAccessAndReadOnlyRoles() async throws {

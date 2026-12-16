@@ -286,7 +286,7 @@ actor ConversationStore {
 
     func recentMessages(in scope: MemoryScope, limit: Int) -> [MemoryRecord] {
         let messages = messagesByScope[scope] ?? []
-        return messages.sorted { $0.timestamp > $1.timestamp }.prefix(limit).map { $0 }
+        return Array(messages.sorted { $0.timestamp > $1.timestamp }.prefix(limit))
     }
 
     private func emitUpdate() {
@@ -339,54 +339,31 @@ actor WikiContextCache {
         }
     }
 
-    func contextEntries(for prompt: String, limit: Int = 3) -> [WikiContextEntry] {
+    /// A recently viewed article is not evidence for an unrelated question.
+    /// Match whole subject words, never incidental words in an article body.
+    func contextEntries(for prompt: String, sources: Set<String>, limit: Int = 3) -> [WikiContextEntry] {
         let tokens = promptTokens(prompt)
-        let now = Date()
-        let freshnessCutoff = now.addingTimeInterval(-(60 * 60 * 24 * 7))
-        let candidates = entries.filter { $0.cachedAt >= freshnessCutoff }
-        guard !candidates.isEmpty else { return [] }
-
-        let scored: [(WikiContextEntry, Int)] = candidates.map { entry in
-            let haystack = [
-                normalizedKey(entry.sourceName),
-                normalizedKey(entry.query),
-                normalizedKey(entry.title),
-                normalizedKey(entry.extract)
-            ].joined(separator: " ")
-
-            let score = tokens.reduce(0) { partial, token in
-                partial + (haystack.contains(token) ? 1 : 0)
-            }
-            return (entry, score)
+        guard !tokens.isEmpty, limit > 0 else { return [] }
+        let cutoff = Date().addingTimeInterval(-7 * 86_400)
+        let matches = entries.compactMap { entry -> (entry: WikiContextEntry, score: Int)? in
+            guard entry.cachedAt >= cutoff, sources.contains(entry.sourceName) else { return nil }
+            let title = promptTokens(entry.title)
+            let query = promptTokens(entry.query)
+            let score = 2 * tokens.intersection(title).count + tokens.intersection(query).count
+            return score > 0 ? (entry, score) : nil
         }
-
-        let matched = scored
-            .filter { $0.1 > 0 }
-            .sorted { lhs, rhs in
-                if lhs.1 == rhs.1 {
-                    return lhs.0.cachedAt > rhs.0.cachedAt
-                }
-                return lhs.1 > rhs.1
-            }
-            .map(\.0)
-
-        if !matched.isEmpty {
-            return Array(matched.prefix(limit))
-        }
-
-        return Array(candidates.prefix(limit))
+        return matches.sorted {
+            $0.score == $1.score ? $0.entry.cachedAt > $1.entry.cachedAt : $0.score > $1.score
+        }.prefix(limit).map(\.entry)
     }
 
     func allEntries() -> [WikiContextEntry] {
         entries
     }
 
-    private func promptTokens(_ raw: String) -> [String] {
-        raw
-            .lowercased()
-            .split(whereSeparator: { !$0.isLetter && !$0.isNumber })
-            .map(String.init)
-            .filter { $0.count >= 3 }
+    private func promptTokens(_ raw: String) -> Set<String> {
+        Set(raw.lowercased().split { !$0.isLetter && !$0.isNumber }
+            .filter { $0.count >= 2 }.map(String.init))
     }
 
     private func normalizedKey(_ raw: String) -> String {

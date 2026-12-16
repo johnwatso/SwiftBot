@@ -24,23 +24,23 @@ struct RootView: View {
 
     @ViewBuilder
     private var currentRootView: some View {
-        if !app.isOnboardingComplete {
+        if !app.hasLoadedSettings {
+            fallbackView
+        } else if !app.isOnboardingComplete {
             OnboardingRootView()
-                .frame(minWidth: 1200, minHeight: 760)
-                .toggleStyle(.switch)
-        } else if app.hasLoadedSettings {
-            UnifiedRootView(selection: $selection)
                 .frame(minWidth: 1040, minHeight: 700)
                 .toggleStyle(.switch)
         } else {
-            fallbackView
+            UnifiedRootView(selection: $selection)
+                .frame(minWidth: 1040, minHeight: 700)
+                .toggleStyle(.switch)
         }
     }
 
     @ViewBuilder
     private var fallbackView: some View {
-        ProgressView("Loading dashboard...")
-            .frame(minWidth: 1200, minHeight: 760)
+        ProgressView("Loading SwiftBot…")
+            .frame(minWidth: 1040, minHeight: 700)
             .toggleStyle(.switch)
     }
 }

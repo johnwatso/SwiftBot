@@ -15,7 +15,8 @@ extension AppModel {
         if let existing = voicePlaybackServiceStorage {
             return existing
         }
-        let service = VoicePlaybackService()
+        let discord = self.service
+        let service = VoicePlaybackService(outputGeneration: { discord.voiceOutputGeneration() })
         voicePlaybackServiceStorage = service
         Task { [weak self] in
             await service.setOnStatusChange { [weak self] status in
@@ -221,7 +222,9 @@ extension AppModel {
             validatedVoiceChannelIDs.insert(channelID)
         }
 
+        guard voiceConnectAttemptToken == attemptToken, !Task.isCancelled else { return }
         let didSendJoin = await service.sendVoiceStateUpdate(guildID: guildID, channelID: channelID)
+        guard voiceConnectAttemptToken == attemptToken, !Task.isCancelled else { return }
         guard didSendJoin else {
             let message = "Voice join failed before Discord acknowledged it: main gateway send was blocked or disconnected."
             addVoiceLogEntry(VoiceEventLogEntry(time: Date(), description: message))
@@ -268,6 +271,7 @@ extension AppModel {
         preserveAnnouncerSession: Bool = false,
         preservingNetworkPathRecoveryCooldown: Bool = false
     ) async {
+        voiceConnectAttemptToken = UUID()
         if preserveAnnouncerSession {
             voiceDisconnectPreservesAnnouncerSession = true
         }
@@ -885,7 +889,10 @@ extension AppModel {
             endpoint: endpoint
         )
 
+        let attempt = voiceConnectAttemptToken
         let pipelineStatus = await voicePlaybackService.currentStatus
+        guard attempt == voiceConnectAttemptToken, voicePendingSessionID == sessionID,
+              service.voiceOutputGeneration() != nil else { return }
         if voicePipelineSessionID == sessionID {
             switch pipelineStatus {
             case .connecting, .connected:
@@ -921,6 +928,7 @@ extension AppModel {
         addVoiceLogEntry(VoiceEventLogEntry(time: Date(), description: "Voice websocket pipeline starting."))
         do {
             try await voicePlaybackService.connect(server: info)
+            guard attempt == voiceConnectAttemptToken, voicePipelineSessionID == sessionID else { return }
             voiceConnectionStatus = .connected
             finishVoiceRecoveryIfNeeded(success: true)
             if let announcer = voiceAnnouncementServiceStorage {
@@ -934,6 +942,7 @@ extension AppModel {
             logVoiceConnectedTiming()
             deliverPendingVoiceJoinIntroIfReady()
         } catch {
+            guard attempt == voiceConnectAttemptToken else { return }
             if voicePipelineSessionID == sessionID {
                 voicePipelineSessionID = nil
             }
@@ -1020,7 +1029,15 @@ extension AppModel {
                 validatedVoiceChannelIDs.remove(channelID)
             }
             pendingVoiceJoinIntro = nil
-            if wasConnected, scheduleVoiceAutoRecovery(reason: reason) {
+            guard await voicePlaybackService.failureAllowsRecovery else {
+                cancelVoiceRecovery()
+                voiceConnectionStatus = .failed(reason)
+                deactivateAnnouncerSession()
+                addVoiceLogEntry(VoiceEventLogEntry(time: Date(), description: "Voice recovery stopped. \(reason)"))
+                return
+            }
+            if wasConnected || voiceConnectionStatus == .connecting, !voiceRecovery.inProgress,
+               scheduleVoiceAutoRecovery(reason: reason) {
                 return
             }
             if wasConnected {
@@ -1051,7 +1068,8 @@ extension AppModel {
         let guildID = voicePendingGuildID ?? settings.voice.guildID
         let channelID = voicePendingChannelID ?? settings.voice.voiceChannelID
         guard !shouldSuppressAutomaticAnnouncerConnection(guildID: guildID, channelID: channelID) else { return false }
-        guard status == .running, !guildID.isEmpty, !channelID.isEmpty else { return false }
+        guard status == .running, !guildID.isEmpty, !channelID.isEmpty,
+              let owner = service.voiceOutputGeneration() else { return false }
         voiceRecoveryStabilityTask?.cancel()
         voiceRecoveryStabilityTask = nil
         guard let delay = voiceRecovery.beginAttempt() else {
@@ -1070,15 +1088,25 @@ extension AppModel {
 
         voiceRecoveryTask?.cancel()
         voiceRecoveryTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: delay)
+            try? await Task.sleep(for: VoiceRecoveryBackoff.jittered(delay))
             guard !Task.isCancelled else { return }
-            await self?.performVoiceAutoRecovery(guildID: guildID, channelID: channelID, reason: reason)
+            await self?.performVoiceAutoRecovery(guildID: guildID, channelID: channelID, reason: reason, owner: owner)
         }
         return true
     }
 
-    private func performVoiceAutoRecovery(guildID: String, channelID: String, reason: String) async {
-        guard voiceRecovery.inProgress else { return }
+    private func performVoiceAutoRecovery(guildID: String, channelID: String, reason: String, owner: UInt64) async {
+        func stillAuthorized() -> Bool {
+            guard !Task.isCancelled, voiceRecovery.inProgress else { return false }
+            guard service.voiceOutputGeneration() == owner else {
+                cancelVoiceRecovery()
+                voiceConnectionStatus = .idle
+                deactivateAnnouncerSession()
+                return false
+            }
+            return true
+        }
+        guard stillAuthorized() else { return }
         voiceRecoveryAwaitingExternalDisconnectClosure = false
         guard status == .running else {
             let message = "Voice auto-rejoin stopped because the bot is offline."
@@ -1100,9 +1128,9 @@ extension AppModel {
             preserveAnnouncerSession: true,
             preservingNetworkPathRecoveryCooldown: true
         )
-        guard voiceRecovery.inProgress else { return }
+        guard stillAuthorized() else { return }
         await waitForVoiceLeaveAck()
-        guard voiceRecovery.inProgress else { return }
+        guard stillAuthorized() else { return }
         await connectVoice(guildID: guildID, channelID: channelID, recovering: true)
     }
 
@@ -1286,20 +1314,18 @@ extension AppModel {
         _ = scheduleVoiceAutoRecovery(reason: reason)
     }
 
-    private func applyPreferredVoiceFromSettings(to announcer: VoiceAnnouncementService) {
-        applyPreferredVoice(identifier: settings.voice.preferredVoiceIdentifier, to: announcer)
+    func refreshAnnouncerVoice() {
+        guard let announcer = voiceAnnouncementServiceStorage else { return }
+        applyPreferredVoiceFromSettings(to: announcer)
     }
 
-    /// Resolve `identifier` (empty → best English voice) and apply it to the
-    /// announcer.
-    private func applyPreferredVoice(identifier: String, to announcer: VoiceAnnouncementService) {
-        let voice: AVSpeechSynthesisVoice?
-        if identifier.isEmpty {
-            voice = VoiceTTSSource.preferredEnglishVoice()
-        } else {
-            voice = AVSpeechSynthesisVoice(identifier: identifier) ?? VoiceTTSSource.preferredEnglishVoice()
-        }
-        Task { await announcer.setVoice(voice) }
+    private func applyPreferredVoiceFromSettings(to announcer: VoiceAnnouncementService) {
+        let current = settings.voice
+        let override = current.announcerConfigs.first {
+            !$0.voiceChannelID.isEmpty && $0.voiceChannelID == current.voiceChannelID && $0.enabled
+        }?.preferredVoiceIdentifier ?? ""
+        let identifier = override.isEmpty ? current.preferredVoiceIdentifier : override
+        Task { await announcer.setVoice(identifier: identifier) }
     }
 
     private func persistSettingsIfPossible() {
@@ -1549,7 +1575,7 @@ extension AppModel {
             let identifier = config.preferredVoiceIdentifier.isEmpty
                 ? settings.voice.preferredVoiceIdentifier
                 : config.preferredVoiceIdentifier
-            applyPreferredVoice(identifier: identifier, to: announcer)
+            await announcer.setVoice(identifier: identifier)
         }
 
         let readableNames = channelIDs.map { id in

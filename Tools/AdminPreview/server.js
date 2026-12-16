@@ -117,6 +117,18 @@ function renderGamePostPreview(style) {
   return fixtures.gametrackerStylePreviews[style?.layout] || fixtures.gametrackerStylePreviews.card;
 }
 
+// Synthetic audio for the local soundboard and Announcer fixtures.
+function previewWave(res, duration) {
+  const wave = Buffer.alloc(44 + 16000 * duration);
+  wave.write('RIFF'); wave.writeUInt32LE(wave.length - 8, 4); wave.write('WAVEfmt ', 8);
+  wave.writeUInt32LE(16, 16); wave.writeUInt16LE(1, 20); wave.writeUInt16LE(1, 22);
+  wave.writeUInt32LE(8000, 24); wave.writeUInt32LE(16000, 28); wave.writeUInt16LE(2, 32);
+  wave.writeUInt16LE(16, 34); wave.write('data', 36); wave.writeUInt32LE(wave.length - 44, 40);
+  for (let i = 44; i < wave.length; i += 2) wave.writeInt16LE(Math.sin(i / 6) * 300, i);
+  res.writeHead(200, { 'Content-Type': 'audio/wav' });
+  return res.end(wave);
+}
+
 // Mutable session copy so the editor's save/toggle/delete round-trip.
 let announcer = JSON.parse(JSON.stringify(fixtures.announcer));
 let patchy = JSON.parse(JSON.stringify(fixtures.patchy));
@@ -493,14 +505,7 @@ async function handleAPI(req, res, pathname, query) {
       case '/api/expressions/discover/media':
         if (['short', 'sound', 'long'].includes(query.get('id'))) {
           const duration = query.get('id') === 'short' ? 2 : query.get('id') === 'long' ? 6 : 5.2;
-          const wave = Buffer.alloc(44 + 16000 * duration);
-          wave.write('RIFF'); wave.writeUInt32LE(wave.length - 8, 4); wave.write('WAVEfmt ', 8);
-          wave.writeUInt32LE(16, 16); wave.writeUInt16LE(1, 20); wave.writeUInt16LE(1, 22);
-          wave.writeUInt32LE(8000, 24); wave.writeUInt32LE(16000, 28); wave.writeUInt16LE(2, 32);
-          wave.writeUInt16LE(16, 34); wave.write('data', 36); wave.writeUInt32LE(wave.length - 44, 40);
-          for (let i = 44; i < wave.length; i += 2) wave.writeInt16LE(Math.sin(i / 6) * 300, i);
-          res.writeHead(200, { 'Content-Type': 'audio/wav' });
-          return res.end(wave);
+          return previewWave(res, duration);
         }
         res.writeHead(200, { 'Content-Type': 'image/png' });
         return res.end(fs.readFileSync(path.join(ROOT, 'assets/ranks/the-finals/gold-1.png')));
@@ -707,6 +712,7 @@ async function handleAPI(req, res, pathname, query) {
       return sendJSON(res, { ok: true });
     }
 
+    if (pathname === '/api/announcer/voice-preview') return previewWave(res, 2);
     if (pathname === '/api/announcer/config/upsert') {
       const config = body.config;
       if (!config || !config.id) return sendJSON(res, { ok: false }, 400);
@@ -1363,7 +1369,6 @@ async function handleAPI(req, res, pathname, query) {
     if (pathname === '/api/aibots/try') {
       const message = String(body.message || '').trim();
       if (!message) return sendJSON(res, { error: 'invalid_payload' }, 400);
-      const prompt = String(body.prompt || '');
       // Activity questions answer from "records", like the app's facts block.
       if (fixtures.aibots.activityAnswersEnabled && /usually|busiest|how much|how often|when/i.test(message)) {
         await new Promise(r => setTimeout(r, 900));
@@ -1372,12 +1377,7 @@ async function handleAPI(req, res, pathname, query) {
           : `${(message.match(/is (\w+)/i) || [, 'They'])[1]}’s usually on around 8 PM, mostly on Fridays and Saturdays. Last seen in General last night.`;
         return sendJSON(res, { reply });
       }
-      const style = /solving problems/i.test(prompt) ? 'Two things to check:\n1. SwiftBot can see the channel.\n2. The command is switched on in Commands.\nWhich server is it in?'
-        : /playful/i.test(prompt) ? 'Bold of you to say hello after leaving me on read all week 💀'
-        : /pirate/i.test(prompt) ? 'Arr, that be a fine question, matey!'
-        : 'Ha, good one. Yeah, I can help with that.';
-      await new Promise(r => setTimeout(r, 900));
-      return sendJSON(res, { reply: style });
+      return sendJSON(res, { reply: 'You can use /help in your server to see the enabled commands.' });
     }
     if (pathname === '/api/aibots/memory/clear') {
       const memory = fixtures.aibots.memory;
@@ -1402,7 +1402,6 @@ async function handleAPI(req, res, pathname, query) {
         allowDMs: ['appleIntelligence', 'allowDMs'],
         useAIInGuildChannels: ['appleIntelligence', 'useAIInGuildChannels'],
         localAIDMReplyEnabled: ['appleIntelligence', 'localAIDMReplyEnabled'],
-        localAISystemPrompt: ['appleIntelligence', 'localAISystemPrompt'],
         clusterMode: ['swiftMesh', 'mode'],
         clusterNodeName: ['swiftMesh', 'nodeName'],
         clusterLeaderAddress: ['swiftMesh', 'leaderAddress'],
@@ -1422,10 +1421,6 @@ async function handleAPI(req, res, pathname, query) {
       ai.allowDMs = config.appleIntelligence.allowDMs;
       ai.dmRepliesEnabled = config.appleIntelligence.localAIDMReplyEnabled;
       ai.guildMentionRepliesEnabled = config.appleIntelligence.useAIInGuildChannels;
-      ai.systemPrompt = config.appleIntelligence.localAISystemPrompt;
-      const preset = ai.personalities.find(p => p.prompt.trim() === ai.systemPrompt.trim());
-      ai.isCustomPrompt = !preset;
-      ai.personalities.forEach(p => { p.isSelected = p === preset; });
       console.log('[config]', JSON.stringify(body));
       return sendJSON(res, { ok: true });
     }
@@ -1434,6 +1429,7 @@ async function handleAPI(req, res, pathname, query) {
       const find = (id) => wikibridge.sources.find((s) => s.id === id);
       switch (pathname) {
         case '/api/wikibridge/state':
+          if (Array.isArray(body.inlineChannelIDs)) wikibridge.inlineChannelIDs = body.inlineChannelIDs;
           if (typeof body.enabled === 'boolean') wikibridge.enabled = body.enabled;
           if (typeof body.answersQuestions === 'boolean') wikibridge.answersQuestions = body.answersQuestions;
           break;
@@ -1476,7 +1472,7 @@ async function handleAPI(req, res, pathname, query) {
             description, color: 0x0c8f73, thumbnail: { url: 'https://placehold.co/160x160/png' },
             footer: { text: `${body.source?.name || 'Wiki'} • Lookup` }, fields
           };
-          return sendJSON(res, { embed, fields: raw.map(([name, value]) => ({ key: name.toLowerCase().replace(/[^a-z0-9]/g, ''), name, value })) });
+          return sendJSON(res, { embed: { ...embed, fields: fields.slice(0, 3) }, details: embed, fields: raw.map(([name, value]) => ({ key: name.toLowerCase().replace(/[^a-z0-9]/g, ''), name, value })) });
         }
         case '/api/wikibridge/source/test':
           if (find(body.sourceID)) Object.assign(find(body.sourceID), { lastStatus: 'OK', lastLookupAt: new Date().toISOString() });

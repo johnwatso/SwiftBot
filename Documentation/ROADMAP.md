@@ -9,6 +9,66 @@
 
 ## Recent Engineering Log
 
+### 2026-12-16 — Compact wiki cards and inline links
+
+- Lookup ranks short facts using page type and infobox labels. Details shows the longer summary, larger image and remaining fields. The requester can switch views in place. Other readers and alternative page selections get private replies. SwiftBot keeps up to 128 button sessions in memory for one hour. Wiki links continue to work after a restart.
+- In Lookup, use **Discord → Inline wiki links → Choose channels** to enable a single link such as `[[Monaco]]` in a guild text message. No channels are selected by default. The usual game routing applies. The editor previews both views and promotes the next fact when you hide a field.
+- Scoped THE FINALS parsing to the infobox so site navigation cannot become Notes. Verified FCAR, Monaco, Nuketown and Ancient City using public wiki reads. Tested button privacy, card ranking, opt-in settings and the editor in Chromium and WebKit. No Discord posts or deployment.
+
+### 2026-12-16 — Game-aware Lookup
+
+- Rebuilt the Add Game flow around a wiki link, editable command and Discord preview. Added Call of Duty to the starters. Existing sources, commands, aliases and advanced settings keep their storage format.
+- The automatic `/lookup` command, prefix equivalent and autocomplete use the requester's current game, then a majority of recognised games in their voice channel, then the primary game. Discord presence stays in memory per server. Existing custom `/lookup` commands and automations retain priority. AI wiki reads use the named game first and restrict cached results to the chosen source.
+- Live checks returned game cards for Nuketown, Ancient City and Monaco. A qualified map article now takes precedence over a disambiguation page. The focused Xcode run passed 100 regression tests and one temporary live check. All 18 WebUI unit tests passed. The 198 browser checks had one timing failure in the new rollback assertion. Corrected the selector and passed all 102 checks in the affected suites in Chromium and WebKit. No live Discord changes.
+
+### 2026-12-16 — Browser voice preview
+
+- Local working tree. Added a browser-only preview of Announcer’s unsaved reading voice with a bounded, admin-only WAV response. Kept Discord Test separate. [Usage and validation](VOICE_AUDIO_VALIDATION.md#voice-previews-in-the-webui).
+
+### 2026-12-16 — Optional Kokoro voices for Announcer
+
+- Local working tree. Added Mac-only pack installation, preview, disable and removal in Settings → Speech. The existing WebUI Announcer editor lists each enabled voice and preserves unavailable selections across failover. The embedded SwiftBotSpeech XPC service runs Kokoro Core ML separately from Discord and uses the existing PCM validation and fallback path. [Validation and removal](VOICE_AUDIO_VALIDATION.md#optional-kokoro-speech-on-macos).
+
+### 2026-12-16 — Announcer level, pacing and endurance
+
+- Added speech-only gated RMS leveling, constrained-route bitrate policy, receiver-report simulation, opt-in music settings, reusable packet storage and extra Voice Transport metrics. The integration run used the local Opus package through a temporary workspace. The project pin remains 0.2.1.
+- An accelerated run exposed packet replay when a participant departure paused active playback. The new bounded roster wait keeps the cursor and rechecks authorization. The rerun delivered exactly 15,000 packets for 2,000 announcements. All 133 selected Debug tests passed. See [audio validation](VOICE_AUDIO_VALIDATION.md) for the configuration, results and remaining live checks.
+
+### 2026-12-16 — Opus playback and Announcer audio
+
+- Voice playback now interleaves planar stereo correctly, reuses one PCM buffer per utterance and clears the final frame’s unused samples. The encoder requires 960 frames per channel for the 20 ms RTP clock.
+- Announcer uses maximum-quality sample-rate conversion and bulk PCM copies. Playback drains the codec’s measured delay before the five Discord silence packets, adding at most one 20 ms frame for the current profiles. An encrypted loopback verified the final 5 ms of a test tone. All 94 selected playback, TTS and Announcer tests passed with the existing pin.
+- The local Opus candidate enables Xiph’s NEON implementation on Apple silicon. Seven alternating 5,000-frame Release runs per implementation measured median encode times of 259.3 µs for generic C and 200.8 µs for NEON on the same Mac. These are synthetic benchmark results. A separate synthesized speech check produced the same total encoded byte count and comparable waveform error.
+- SwiftBot still pins swiftbot-opus 0.2.1. The local fork preserves encoder settings across resets and validates native buffers. Its 28 tests passed in Debug, Release and AddressSanitizer. A separate local harness exercised all three SwiftBot encoder profiles and every final frame length in both layouts with the modified fork. A published, validated package revision and live listening checks are still required before rollout.
+
+### 2026-12-16 — Ruru 0.3.0 integration candidate
+
+- Integrated the two newer upstream commits through `b43314f2`. SwiftBot 2.1.0 build 2026121619 pins RuruClient at `01ebe5547ef6d065861514c10e73bd9f9950fe80` in the project, resolved graph and notices. Local verification used a process-scoped Git mapping for the candidate revisions, including the separate voice dependency. Public availability of that dependency remains with its owner.
+- Switch and Quit share a 45-second limit for the final checkpoint. Both require an exact receipt, the same live lease session, matching recipient key and a fresh decision naming the intended successor. A failed transfer cannot authorise an early release. Incomplete imports withdraw readiness and require a fresh verified snapshot. Pairing checks the saved connection by reading it back.
+- Discord REST requests are cancelled at the monotonic deadline even without another coordinator callback. Gateway voice-state and presence updates recheck the captured generation before dispatch. A later grant cannot revive a queued sweep. Already accepted external work cannot be recalled.
+- All 1,133 hosted tests passed against the pinned graph including the local voice helper. A separate isolated rehearsal used the actual standby sync pass and final confirmation, checked a failed credential readback followed by recovery, and moved from term 1 to 2 before Stop. The rehearsal used a disposable application profile. Independent physical Macs, real Keychain, WAN, external output and signed updates still require acceptance.
+- A follow-up snapshot including the stereo padding test passed all 1,134 hosted tests and built unsigned arm64 Release. Xcode ran out of disk space saving diagnostics after the first run. The repeat completed with diagnostics disabled. All 18 WebUI unit tests passed. Sparkle and notice checks passed against the existing published feed and dependency graph. Voice development continued separately after this snapshot.
+- The 19:59 NZDT snapshot with the additional voice tests passed all 1,145 Debug tests using the same resolved file and swiftbot-opus 0.2.1. After publishing the [Ruru candidate](https://github.com/johnwatso/ruru/tree/codex/ruru-0.3.0), a fresh Xcode package resolution with the repository cache disabled fetched `01ebe55` from GitHub. Only libdave-swift used a local Git mapping. The same SwiftBot sources built unsigned arm64 Release and passed the notices check against those fresh checkouts. Ruru's randomized pause drill still exposed a late synthetic action at an unfenced receiver. Hold unattended cutover pending review and independent site testing.
+
+### 2026-12-16 — DAVE and Announcer reliability candidate
+
+- SwiftBot now pins local libdave-swift 5.0.0 candidate `941970ae`. A clean remote checkout needs this commit published first. Voice uses revisioned participants, strict encrypted media gates, bounded recovery and the current Discord output grant. Announcer drops obsolete batches after a session clear.
+- Replaced the bundled OpenSSL 3.0.7 with 3.5.10 LTS. Two clean Xcode 27.0 builds on the same Mac matched byte for byte at different paths. Cross-host CI and live Discord checks remain outstanding.
+- Both arm64 builds and all 1,111 Debug tests passed with the rebuilt local MLS peer enabled. See [evidence, release gates and rollback](DAVE_REMEDIATION.md) for native build constraints and required live testing. No deployment.
+
+### 2026-12-16 — Ruru managed services development build
+
+- Standalone remains independent. New multi-Mac setup uses Create Service or Join Service. Managed instances wait for Ruru selection, verified shared state and an unexpired lease before opening Discord. Legacy workers remain paused. Existing peer deployments need an explicit migration.
+- Added installation-bound pairing, encrypted outbound checkpoint exchange, Keychain readback, handover on Quit, manual transfer and per-service return under Ruru control. Ruru Stop persists for every instance. Managed mode suppresses independent peer elections and competing role actions. Legacy compatibility paths remain in the tree.
+- Xcode passed 131 selected tests in an isolated, ad-hoc Debug host with separate app storage, including Stop during acquisition, worker startup, managed selection, checkpoint validation and transport checks. The complete SwiftBot suite, live Discord, real Keychain, signed Release, large sync, actual WAN handover and performance remain unverified.
+- This earlier build used the sibling `../ruru` package. The integration candidate above replaces it with a revision pin. See `Documentation/MANAGED_SERVICES.md` and `Documentation/RURU_SWIFTBOT_PLAN.md` in Ruru for recovery and cutover. The current SwiftBot target requires Apple silicon and macOS 26. The Intel macOS 15 Mini cannot be the second bot host. No rollout. Passkey-only Ruru management is the next plan. A standalone Ruru Agent remains deferred.
+
+### 2026-12-16 — Native onboarding
+
+- Working tree on base `f63b873d` uses the installed app icon in both setup panels. Cloudflare onboarding tracks token checks, domain lookup, tunnel setup and DNS with animated symbols, VoiceOver announcements and Reduce Motion support. Web Interface shows runtime status. All 1,098 Debug tests passed with Cloudflare requests mocked.
+
+- Working tree on base `f63b873d` shares the native setup layout with SwiftMesh pairing, Ruru approval and connection confirmation. SwiftBot verifies the bot, checks server membership, collects local sign-in and offers Cloudflare in step four. Keep Local is the default for new setups. Reruns preserve active tunnels and onboarding refuses DNS or tunnel conflicts.
+
 ### 2026-12-16 — Authorization and resource limits
 
 - Restricted Sweep commands to the invoking server and revalidated administrator sessions when access rules change.
@@ -1339,6 +1399,11 @@ All implemented types live in `Sources/SwiftBot/Services/SwiftMinerDMEmbedBuilde
 ---
 
 ## Session log
+
+### 2026-12-16 — Apple Intelligence conversations
+
+- Working tree on base `b43314f2` adds read-only Apple Intelligence tools for voice, games, presence, overlap, server activity and wiki facts. SwiftMesh resolves reads on the owner. Settings now opens a private test conversation directly. Legacy style instructions remain stored and inactive. Verified the join-time question on device with synthetic sessions and checked the WebUI in Chromium and WebKit.
+- Working tree on base `b43314f2` restores chat order, uses same-channel quotes and enabled command syntax, separates live activity from Rewind history, limits summary inputs and leaves ambiguous voice destinations for review. Verified with synthetic on-device conversations and the Debug suite (1,163 tests, 4 skipped, no failures).
 
 ### 2026-12-15 — Highlighter companion
 

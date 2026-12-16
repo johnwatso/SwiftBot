@@ -25,10 +25,10 @@ struct DiscordIdentityRESTClient: Sendable {
         session: URLSession,
         identitySession: URLSession,
         restBase: URL = DiscordIdentityRESTClient.defaultRestBase,
-        limiter: DiscordRateLimiter = .shared
+        limiter: DiscordRateLimiter = .shared, writePermit: DiscordWritePermit? = nil
     ) {
         self.restBase = restBase
-        self.transport = DiscordRESTTransport(session: session, limiter: limiter)
+        self.transport = DiscordRESTTransport(session: session, limiter: limiter, writePermit: writePermit)
         self.identityTransport = DiscordRESTTransport(session: identitySession, limiter: limiter)
     }
 
@@ -173,10 +173,8 @@ struct DiscordIdentityRESTClient: Sendable {
             guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
                 return nil
             }
-            guard let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
-                return []
-            }
-            return arr.compactMap { $0["id"] as? String }
+            struct Guild: Decodable { let id: String }
+            return try JSONDecoder().decode([Guild].self, from: data).map(\.id)
         } catch {
             return nil
         }

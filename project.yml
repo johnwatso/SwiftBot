@@ -10,6 +10,9 @@ options:
   findCarthageFrameworks: false
 
 packages:
+  kokoro-coreml:
+    url: https://github.com/Jud/kokoro-coreml.git
+    exactVersion: 0.11.2
   swift-webauthn:
     url: https://github.com/brokenhandsio/swift-webauthn.git
     # Pin the verifier, including discoverable credential selection support.
@@ -43,14 +46,11 @@ packages:
     exactVersion: 0.2.1
   libdave-swift:
     url: https://github.com/johnwatso/libdave-swift.git
-    # Keep this pin centralized: release a new libdave tag, change this one
-    # value, then regenerate the project with `xcodegen`.
-    exactVersion: 4.0.0
+    # 5.0.0 candidate. Publish the library commit before distributing SwiftBot.
+    revision: 941970ae084ff8116e75057a6f00a7eb484a2550
   Ruru:
     url: https://github.com/johnwatso/ruru.git
-    # Pinned to a commit until RuruClient's next tagged release. For local
-    # work against an unreleased client, use `path: ../ruru` temporarily.
-    revision: 574cb5517ed7ae20a6ad683afaedc84b6b958619
+    revision: 01ebe5547ef6d065861514c10e73bd9f9950fe80
 
 targets:
   SwiftBot:
@@ -103,6 +103,8 @@ targets:
         script: "find \"$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH\" -name '* 2.*' -delete"
         basedOnDependencyAnalysis: false
     dependencies:
+      - target: SwiftBotSpeech
+        embed: true
       - target: RecordingsKit
       - package: Sparkle
         product: Sparkle
@@ -152,7 +154,7 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: SwiftBot
         ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS: NO
         COMBINE_HIDPI_IMAGES: YES
-        CURRENT_PROJECT_VERSION: "2026121522"
+        CURRENT_PROJECT_VERSION: "2026121619"
         MARKETING_VERSION: "2.1.0"
         DEVELOPMENT_TEAM: ""
         CODE_SIGN_STYLE: Manual
@@ -198,6 +200,27 @@ targets:
         DEBUG_INFORMATION_FORMAT: "dwarf-with-dsym"
         ENABLE_NS_ASSERTIONS: NO
         MTL_ENABLE_DEBUG_INFO: NO
+
+  SwiftBotSpeech:
+    type: xpc-service
+    platform: macOS
+    deploymentTarget: "26.0"
+    sources:
+      - path: Sources/SwiftBotSpeech
+        excludes: [Info.plist]
+      - path: Sources/SwiftBot/Services/KokoroProtocol.swift
+    dependencies:
+      - package: kokoro-coreml
+        product: KokoroCoreML
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.swiftbot.speech
+        SWIFT_VERSION: "6.0"
+        ARCHS: arm64
+        INFOPLIST_FILE: Sources/SwiftBotSpeech/Info.plist
+        GENERATE_INFOPLIST_FILE: YES
+        ENABLE_HARDENED_RUNTIME: YES
+        SKIP_INSTALL: YES
 
   RecordingsKit:
     type: framework

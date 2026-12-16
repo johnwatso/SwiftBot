@@ -21,8 +21,12 @@ struct VoiceRecoveryBackoff: Sendable, Equatable {
 
     /// The first attempt is fast — it's the one users feel — and the later
     /// ones escalate to avoid hammering a flapping connection.
-    init(schedule: [Duration] = [.milliseconds(750), .seconds(5), .seconds(15)]) {
+    init(schedule: [Duration] = [.seconds(1), .seconds(2), .seconds(4)]) {
         self.schedule = schedule
+    }
+
+    static func jittered(_ delay: Duration, factor: Double = .random(in: 0.8...1.2)) -> Duration {
+        delay * min(1.2, max(0.8, factor))
     }
 
     var attemptsAllowed: Int { schedule.count }

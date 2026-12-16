@@ -85,8 +85,8 @@ extension AppModel {
                     guard let self else { return nil }
                     return await self.wikiLookupService.fetchFinalsMetaFromSkycoach()
                 },
-                resolveWikiCommand: { [weak self] name in
-                    self?.resolveWikiCommand(named: name).map { ($0.source, $0.command) }
+                resolveWikiCommand: { [weak self] name, raw in
+                    self?.resolveWikiCommand(named: name, raw: raw).map { ($0.source, $0.command) }
                 },
                 defaultWikiCommand: { [weak self] in
                     guard let self else { return nil }
@@ -97,13 +97,14 @@ extension AppModel {
                     }
                     return nil
                 },
-                performWikiLookup: { [weak self] command, source, query, channelId in
+                performWikiLookup: { [weak self] command, source, query, channelId, ownerID in
                     guard let self else { return false }
                     return await self.performWikiLookup(
                         command: command,
                         source: source,
                         query: query,
-                        channelId: channelId
+                        channelId: channelId,
+                        ownerID: ownerID
                     )
                 },
                 lookupFinalsWiki: { [weak self] query in

@@ -7,10 +7,12 @@ extension AppModel {
     }
 
     func clearVoicePresence() async {
+        wikiPresence = WikiGamePresence()
         activeVoice = await voicePresenceStore.clearAll()
     }
 
     func clearVoicePresence(guildID: String) async {
+        wikiPresence.clear(guildID: guildID)
         activeVoice = await voicePresenceStore.clearGuild(guildID)
     }
 }

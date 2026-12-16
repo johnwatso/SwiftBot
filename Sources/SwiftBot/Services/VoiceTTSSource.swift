@@ -108,6 +108,25 @@ final class VoiceTTSSource: @unchecked Sendable {
         return candidates.first
     }
 
+    static func kokoroPCM(_ data: Data) throws -> AVAudioPCMBuffer {
+        let count = data.count / MemoryLayout<Float>.size
+        guard count > 0, count <= KokoroVoice.maximumSamples, data.count == count * MemoryLayout<Float>.size,
+              let format = AVAudioFormat(standardFormatWithSampleRate: 24_000, channels: 1),
+              let pcm = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(count)),
+              let channel = pcm.floatChannelData?[0] else { throw VoicePipelineError.audioFormatUnsupported }
+        pcm.frameLength = pcm.frameCapacity
+        data.copyBytes(to: UnsafeMutableRawBufferPointer(start: channel, count: data.count))
+        guard UnsafeBufferPointer(start: channel, count: count).allSatisfy(\.isFinite) else {
+            throw VoicePipelineError.audioRenderInvalid("Invalid Kokoro samples")
+        }
+        return pcm
+    }
+
+    func renderKokoro(_ data: Data) throws -> SendableAudioBuffer {
+        let pcm = try Self.kokoroPCM(data)
+        return SendableAudioBuffer(buffer: try SynthesisCollector.convert(pcm, to: targetFormat))
+    }
+
     /// Synthesize `text` and return one fully-rendered AVAudioPCMBuffer in the
     /// pipeline's target format (48 kHz, stereo, interleaved Float32).
     func render(text: String, voice: AVSpeechSynthesisVoice?) async throws -> AVAudioPCMBuffer {
@@ -148,7 +167,7 @@ final class VoiceTTSSource: @unchecked Sendable {
                     // rendered, for the lifetime of the process.
                     completion.retainUntilResolved { Task { @MainActor in _ = session } }
                     let collector = SynthesisCollector(targetFormat: format) { result in
-                        completion.resolve(result.map(SendableAudioBuffer.init))
+                        completion.resolve(result.map { SendableAudioBuffer(buffer: $0) })
                     }
                     session.synthesizer.write(utterance) { buffer in
                         collector.append(buffer)
@@ -163,6 +182,77 @@ final class VoiceTTSSource: @unchecked Sendable {
             completion.cancel()
         }
         return rendered.buffer
+    }
+}
+
+extension VoiceTTSSource {
+    static let previewSentence = "Welcome to SwiftBot. This is how your announcements will sound."
+
+    /// Preview the requested voice itself. A fallback would mislabel the recording.
+    /// Keep synthesis separate from the Discord queue and local speaker playback.
+    static func browserPreview(identifier: String, kokoro: KokoroSpeech? = nil) async throws -> Data? {
+        try await withThrowingTaskGroup(of: Data?.self) { group in
+            group.addTask {
+                let source = try VoiceTTSSource()
+                let speech = await MainActor.run { kokoro ?? KokoroSpeech.shared }
+                let pcm: AVAudioPCMBuffer
+                if let name = await speech.selection(for: identifier) {
+                    let samples = try await speech.samples(text: previewSentence, voice: name)
+                    pcm = try source.renderKokoro(samples).buffer
+                } else {
+                    let voice: AVSpeechSynthesisVoice?
+                    if identifier.isEmpty {
+                        voice = preferredEnglishVoice()
+                    } else {
+                        guard !identifier.hasPrefix(KokoroVoice.prefix),
+                              selectableVoiceOptions().contains(where: { $0.identifier == identifier }) else { return nil }
+                        voice = AVSpeechSynthesisVoice(identifier: identifier)
+                    }
+                    guard let voice else { return nil }
+                    pcm = try await source.render(text: previewSentence, voice: voice)
+                }
+                try Task.checkCancellation()
+                return try previewWAV(pcm)
+            }
+            group.addTask {
+                try await Task.sleep(for: .seconds(28))
+                throw VoicePipelineError.timeout
+            }
+            defer { group.cancelAll() }
+            guard let response = try await group.next() else { throw VoicePipelineError.timeout }
+            return response
+        }
+    }
+
+    /// Fixed, bounded 48 kHz stereo PCM16 WAV. No temporary file or audio URL.
+    static func previewWAV(_ pcm: AVAudioPCMBuffer) throws -> Data {
+        guard pcm.format.isInterleaved, pcm.stride == 2, pcm.frameLength <= 48_000 * 15 else {
+            throw VoicePipelineError.audioFormatUnsupported
+        }
+        let audio = try AnnouncerAudioGuardrails.validateAndRepair(pcm).buffer
+        guard let samples = audio.floatChannelData?[0] else { throw VoicePipelineError.audioFormatUnsupported }
+        let count = Int(audio.frameLength) * 2
+        var output = Data(capacity: 44 + count * 2)
+        func write<T: FixedWidthInteger>(_ number: T) {
+            withUnsafeBytes(of: number.littleEndian) { output.append(contentsOf: $0) }
+        }
+        output.append(contentsOf: "RIFF".utf8)
+        write(UInt32(36 + count * 2))
+        output.append(contentsOf: "WAVEfmt ".utf8)
+        write(UInt32(16))
+        write(UInt16(1))
+        write(UInt16(2))
+        write(UInt32(48_000))
+        write(UInt32(48_000 * 4))
+        write(UInt16(4))
+        write(UInt16(16))
+        output.append(contentsOf: "data".utf8)
+        write(UInt32(count * 2))
+        let integers = UnsafeBufferPointer(start: samples, count: count).map {
+            Int16((max(-1, min(1, $0)) * 32_767).rounded()).littleEndian
+        }
+        integers.withUnsafeBytes { output.append(contentsOf: $0) }
+        return output
     }
 }
 
@@ -311,7 +401,7 @@ final class SynthesisCollector {
         // and distorted. Reconcile the chunk instead, and say so.
         Self.logger.error("Synthesizer changed output format mid-render: \(sourceFormat, privacy: .public) -> \(pcm.format, privacy: .public); converting the chunk to keep the merge coherent.")
         do {
-            collected.append(try convert(pcm, to: sourceFormat))
+            collected.append(try Self.convert(pcm, to: sourceFormat))
         } catch {
             failure = error
             finishLocked()
@@ -336,8 +426,9 @@ final class SynthesisCollector {
             return
         }
 
-        let totalFrames = collected.reduce(AVAudioFrameCount(0)) { $0 + $1.frameLength }
-        guard let merged = AVAudioPCMBuffer(pcmFormat: sourceFormat, frameCapacity: totalFrames) else {
+        let count = collected.reduce(0) { $0 + Int($1.frameLength) }
+        guard let totalFrames = AVAudioFrameCount(exactly: count),
+              let merged = AVAudioPCMBuffer(pcmFormat: sourceFormat, frameCapacity: totalFrames) else {
             completion(.failure(VoicePipelineError.audioFormatUnsupported))
             return
         }
@@ -353,7 +444,7 @@ final class SynthesisCollector {
         }
 
         do {
-            let converted = try convert(merged, to: targetFormat)
+            let converted = try Self.convert(merged, to: targetFormat)
             completion(.success(converted))
         } catch {
             completion(.failure(error))
@@ -370,38 +461,23 @@ final class SynthesisCollector {
         atOffset offset: AVAudioFrameCount
     ) -> Bool {
         guard source.format == destination.format,
-              offset + source.frameLength <= destination.frameCapacity else {
+              offset <= destination.frameCapacity,
+              source.frameLength <= destination.frameCapacity - offset else {
             return false
         }
-        let frames = Int(source.frameLength)
-        let channels = Int(source.format.channelCount)
-        if let srcF = source.floatChannelData, let dstF = destination.floatChannelData {
-            if source.format.isInterleaved {
-                let s = srcF[0]
-                let d = dstF[0]
-                let off = Int(offset) * channels
-                for i in 0..<(frames * channels) { d[off + i] = s[i] }
-            } else {
-                for c in 0..<channels {
-                    let s = srcF[c]
-                    let d = dstF[c]
-                    for i in 0..<frames { d[Int(offset) + i] = s[i] }
-                }
+
+        // Each planar channel owns a separate contiguous region. Interleaved
+        // audio has one region containing all channels in sample order.
+        let planes = source.format.isInterleaved ? 1 : Int(source.format.channelCount)
+        let start = Int(offset) * source.stride
+        let count = Int(source.frameLength) * source.stride
+        if let src = source.floatChannelData, let dst = destination.floatChannelData {
+            for plane in 0..<planes {
+                dst[plane].advanced(by: start).update(from: src[plane], count: count)
             }
-        } else if let srcI = source.int16ChannelData, let dstI = destination.int16ChannelData {
-            // An Int16 synthesizer previously matched no branch here at all, so
-            // its render merged as silence.
-            if source.format.isInterleaved {
-                let s = srcI[0]
-                let d = dstI[0]
-                let off = Int(offset) * channels
-                for i in 0..<(frames * channels) { d[off + i] = s[i] }
-            } else {
-                for c in 0..<channels {
-                    let s = srcI[c]
-                    let d = dstI[c]
-                    for i in 0..<frames { d[Int(offset) + i] = s[i] }
-                }
+        } else if let src = source.int16ChannelData, let dst = destination.int16ChannelData {
+            for plane in 0..<planes {
+                dst[plane].advanced(by: start).update(from: src[plane], count: count)
             }
         } else {
             return false
@@ -409,14 +485,18 @@ final class SynthesisCollector {
         return true
     }
 
-    private func convert(_ source: AVAudioPCMBuffer, to targetFormat: AVAudioFormat) throws -> AVAudioPCMBuffer {
+    static func convert(_ source: AVAudioPCMBuffer, to targetFormat: AVAudioFormat) throws -> AVAudioPCMBuffer {
         if source.format == targetFormat { return source }
         guard let converter = AVAudioConverter(from: source.format, to: targetFormat) else {
             throw VoicePipelineError.audioFormatUnsupported
         }
         let ratio = targetFormat.sampleRate / source.format.sampleRate
-        let capacity = AVAudioFrameCount(Double(source.frameLength) * ratio + 1024)
-        guard let output = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: capacity) else {
+        if targetFormat.sampleRate != source.format.sampleRate {
+            // One offline conversion per utterance, outside the 20 ms send loop.
+            converter.sampleRateConverterQuality = AVAudioQuality.max.rawValue
+        }
+        guard let capacity = AVAudioFrameCount(exactly: ceil(Double(source.frameLength) * ratio) + 1024),
+              let output = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: capacity) else {
             throw VoicePipelineError.audioFormatUnsupported
         }
 
@@ -434,8 +514,8 @@ final class SynthesisCollector {
             status.pointee = .haveData
             return source
         }
-        if status == .error, let conversionError {
-            throw conversionError
+        if status == .error {
+            throw conversionError ?? VoicePipelineError.audioFormatUnsupported
         }
         return output
     }

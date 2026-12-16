@@ -614,3 +614,43 @@ private actor TestCapture {
         return false
     }
 }
+
+extension TextChannelAnnouncerTests {
+    func testSpeechLevelIgnoresPausesPreservesStereoAndLimitsBoost() throws {
+        for interleaved in [false, true] {
+            let format = try XCTUnwrap(AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48_000,
+                                                   channels: 2, interleaved: interleaved))
+            let pcm = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 2_880))
+            pcm.frameLength = 2_880
+            let channels = try XCTUnwrap(pcm.floatChannelData)
+            for frame in 0..<2880 {
+                channels[0][frame * pcm.stride] = frame < 960 ? 0.08 : 0
+                channels[1][frame * pcm.stride] = frame < 960 ? -0.04 : 0
+            }
+            let level = try XCTUnwrap(AnnouncerAudioGuardrails.validateAndRepair(pcm).speechLevel)
+            XCTAssertEqual(level.gain, 0.1 / sqrt(0.004), accuracy: 0.001)
+            XCTAssertEqual(channels[0][0], -2 * channels[1][0], accuracy: 0.00001)
+            XCTAssertEqual(channels[0][960 * pcm.stride], 0)
+            XCTAssertEqual(level.clippedSamples, 0)
+        }
+        for (input, gain): (Float, Float) in [(0.001, 1), (0.02, 2), (0.1, 1), (0.4, 0.5), (2, 0.46)] {
+            let pcm = makeRenderedBuffer().buffer
+            for channel in 0...1 {
+                for frame in 0..<960 { pcm.floatChannelData![channel][frame] = input }
+            }
+            let level = try XCTUnwrap(AnnouncerAudioGuardrails.validateAndRepair(pcm).speechLevel)
+            XCTAssertEqual(level.gain, gain, accuracy: 0.0001)
+            XCTAssertEqual(level.clippedSamples, input >= 1 ? 1920 : 0)
+        }
+    }
+
+    func testNonfiniteSpeechRejectedBeforeGainChanges() throws {
+        for sample: Float in [.nan, .infinity, -.infinity] {
+            let pcm = makeRenderedBuffer().buffer
+            pcm.floatChannelData![0][0] = 2
+            pcm.floatChannelData![1][959] = sample
+            XCTAssertThrowsError(try AnnouncerAudioGuardrails.validateAndRepair(pcm))
+            XCTAssertEqual(pcm.floatChannelData![0][0], 2)
+        }
+    }
+}

@@ -33,6 +33,18 @@ final class VoiceRecoveryBackoffTests: XCTestCase {
         XCTAssertNil(backoff.beginAttempt(), "budget must be exhausted after the schedule runs out")
     }
 
+    func testExponentialScheduleHasDeterministicJitterBounds() {
+        var recovery = VoiceRecoveryBackoff()
+        for base in [1, 2, 4] {
+            let delay = Duration.seconds(base)
+            XCTAssertEqual(recovery.beginAttempt(), delay)
+            XCTAssertEqual(VoiceRecoveryBackoff.jittered(delay, factor: 0), delay * 0.8)
+            XCTAssertEqual(VoiceRecoveryBackoff.jittered(delay, factor: 2), delay * 1.2)
+            recovery.finishAttempt()
+        }
+        XCTAssertNil(recovery.beginAttempt())
+    }
+
     func testNoConcurrentAttempts() {
         var backoff = VoiceRecoveryBackoff(schedule: [.seconds(1), .seconds(2)])
 

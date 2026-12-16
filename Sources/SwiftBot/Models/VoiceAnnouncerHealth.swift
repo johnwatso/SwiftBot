@@ -1,4 +1,5 @@
 import AVFoundation
+import Accelerate
 import Foundation
 
 enum VoiceAnnouncerPhase: String, Codable, Sendable, Equatable {
@@ -187,71 +188,56 @@ enum AnnouncerAudioGuardrails {
             throw VoicePipelineError.audioRenderInvalid("speech rendered in an unsupported audio format")
         }
 
-        let peak = try peakSample(in: buffer, channelData: channelData)
-        guard peak >= 0.000_01 else {
-            throw VoicePipelineError.audioRenderInvalid("speech rendered silence")
-        }
-        if peak > 0.98 {
-            scale(buffer, channelData: channelData, by: 0.92 / peak)
-        }
-        return SendableAudioBuffer(buffer: buffer)
-    }
-
-    private static func peakSample(
-        in buffer: AVAudioPCMBuffer,
-        channelData: UnsafePointer<UnsafeMutablePointer<Float>>
-    ) throws -> Float {
+        // Use one gain for the entire utterance and both channels. Ignore
+        // pauses below -40 dBFS when estimating active 20 ms speech energy.
+        // This is a gated RMS estimate, not a perceptual LUFS measurement.
         let frames = Int(buffer.frameLength)
         let channels = Int(buffer.format.channelCount)
+        let planes = buffer.format.isInterleaved ? 1 : channels
+        let width = buffer.stride
+        let window = Int(OpusFrameEncoder.samplesPerFrame)
         var peak: Float = 0
-
-        if buffer.format.isInterleaved {
-            let samples = frames * channels
-            let data = channelData[0]
-            for index in 0..<samples {
-                let value = data[index]
-                guard value.isFinite else {
-                    throw VoicePipelineError.audioRenderInvalid("speech rendered invalid samples")
-                }
-                peak = max(peak, abs(value))
-            }
-        } else {
-            for channel in 0..<channels {
-                let data = channelData[channel]
-                for index in 0..<frames {
-                    let value = data[index]
+        var clipped = 0
+        var energy = 0.0
+        var activeSamples = 0
+        for start in stride(from: 0, to: frames, by: window) {
+            let length = min(window, frames - start)
+            var sum = 0.0
+            for plane in 0..<planes {
+                let samples = channelData[plane].advanced(by: start * width)
+                for index in 0..<(length * width) {
+                    let value = samples[index]
                     guard value.isFinite else {
                         throw VoicePipelineError.audioRenderInvalid("speech rendered invalid samples")
                     }
                     peak = max(peak, abs(value))
+                    if abs(value) >= 1 { clipped += 1 }
+                    sum += Double(value) * Double(value)
                 }
             }
-        }
-
-        return peak
-    }
-
-    private static func scale(
-        _ buffer: AVAudioPCMBuffer,
-        channelData: UnsafePointer<UnsafeMutablePointer<Float>>,
-        by factor: Float
-    ) {
-        let frames = Int(buffer.frameLength)
-        let channels = Int(buffer.format.channelCount)
-
-        if buffer.format.isInterleaved {
-            let samples = frames * channels
-            let data = channelData[0]
-            for index in 0..<samples {
-                data[index] *= factor
-            }
-        } else {
-            for channel in 0..<channels {
-                let data = channelData[channel]
-                for index in 0..<frames {
-                    data[index] *= factor
-                }
+            let count = length * channels
+            if sum >= 0.0001 * Double(count) {
+                energy += sum
+                activeSamples += count
             }
         }
+        guard peak >= 0.000_01 else {
+            throw VoicePipelineError.audioRenderInvalid("speech rendered silence")
+        }
+        // Aim for -20 dBFS active RMS. Bound leveling to ±6 dB, always
+        // reserve peak headroom and never boost a noise-only utterance.
+        let rms = activeSamples > 0 ? Float(sqrt(energy / Double(activeSamples))) : 0
+        let gain = min(0.92 / peak, rms > 0 ? min(2, max(0.5, 0.1 / rms)) : 1)
+        if gain != 1 {
+            var factor = gain
+            for plane in 0..<planes {
+                let samples = channelData[plane]
+                vDSP_vsmul(samples, 1, &factor, samples, 1, vDSP_Length(frames * width))
+            }
+        }
+        return SendableAudioBuffer(
+            buffer: buffer,
+            speechLevel: SpeechLevel(inputPeak: peak, gain: gain, clippedSamples: clipped)
+        )
     }
 }

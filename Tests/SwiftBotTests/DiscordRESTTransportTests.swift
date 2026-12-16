@@ -7,6 +7,59 @@ final class DiscordRESTTransportTests: XCTestCase {
         super.tearDown()
     }
 
+    func testQueuedWriteCannotOutliveItsDeadlineOrCrossGenerations() async throws {
+        let attempts = Counter()
+        TransportMockURLProtocol.setHandler { req in
+            _ = attempts.increment()
+            return (HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data())
+        }
+        for renew in [true, false] {
+            let gate = DiscordWritePermit()
+            gate.update(enabled: true, deadline: .now + .seconds(30))
+            let transport = DiscordRESTTransport(session: makeMockSession(), limiter: DiscordRateLimiter(), writePermit: gate)
+            do {
+                _ = try await transport.perform(request("POST", "https://discord.com/api/v10/channels/1/messages")) {
+                    gate.update(enabled: true, deadline: .now - .seconds(1))
+                    if renew { gate.update(enabled: true, deadline: .now + .seconds(30)) }
+                    return true
+                }
+                XCTFail("A queued write escaped its grant")
+            } catch is CancellationError {}
+        }
+        XCTAssertEqual(attempts.value, 0)
+    }
+
+    func testPendingWriteIsCancelledAtExpiryWithoutCoordinatorUpdate() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [HeldDiscordRequest.self]
+        configuration.timeoutIntervalForRequest = 4
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+        let gate = DiscordWritePermit()
+        gate.update(enabled: true, deadline: .now + .milliseconds(500))
+        let generation = try gate.capture()
+        let start = ContinuousClock.now
+        do {
+            _ = try await gate.send(request("POST", "https://fixture.invalid/messages"), session: session, generation: generation)
+            XCTFail("Expired write succeeded")
+        } catch let error as URLError {
+            XCTAssertEqual(error.code, .cancelled)
+        } catch is CancellationError {}
+        XCTAssertLessThan(start.duration(to: .now), .seconds(3))
+        XCTAssertThrowsError(try gate.capture())
+        gate.update(enabled: true, deadline: .now + .seconds(10))
+        XCTAssertNotEqual(try gate.capture(), generation)
+    }
+
+    func testRenewalSupersedesEarlierCancellationTimer() async throws {
+        let gate = DiscordWritePermit()
+        gate.update(enabled: true, deadline: .now + .milliseconds(100))
+        let generation = try gate.capture()
+        gate.update(enabled: true, deadline: .now + .seconds(10))
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(try gate.capture(), generation)
+    }
+
     func testRetriesThrough429AndReturnsTheEventualSuccess() async throws {
         let attempts = Counter()
         TransportMockURLProtocol.setHandler { request in
@@ -103,7 +156,9 @@ final class DiscordRESTTransportTests: XCTestCase {
         await service.setOutputAllowed(true)
         release.signal()
         let deleted = await sweep.value
-        XCTAssertEqual(deleted, 1)
+        // Once ownership is revoked the in-flight task is cancelled. The
+        // external effect is uncertain and cannot count as a confirmed delete.
+        XCTAssertEqual(deleted, 0)
         XCTAssertEqual(attempts.value, 1)
     }
 
@@ -129,6 +184,286 @@ final class DiscordRESTTransportTests: XCTestCase {
         let deleted = await sweep.value
         XCTAssertEqual(deleted, 0)
         XCTAssertEqual(attempts.value, 1)
+    }
+
+    // MARK: - Native setup
+
+    @MainActor
+    func testSetupChecksDraftAndRechecksInviteWithoutChangingSavedBot() async throws {
+        let app = makeSetupApp()
+        app.settings.token = "saved.token"
+        app.resolvedClientID = "100"
+        let attempts = Counter()
+        TransportMockURLProtocol.setHandler { request in
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bot new.token")
+            let body: String
+            switch request.url!.lastPathComponent {
+            case "guilds":
+                switch attempts.increment() {
+                case 1: body = "{}"
+                case 2: body = "[]"
+                default: body = #"[{"id":"12"}]"#
+                }
+            default:
+                body = #"{"id":"200","username":"Test Bot"}"#
+            }
+            return (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data(body.utf8))
+        }
+
+        let draft = try await app.verifySetupBot("  Bot new.token\n").get()
+        XCTAssertEqual(draft.identity.username, "Test Bot")
+        XCTAssertTrue(try XCTUnwrap(draft.inviteURL).absoluteString.contains("client_id=200"))
+        let malformed = await app.setupServerStatus(for: draft)
+        let empty = await app.setupServerStatus(for: draft)
+        let joined = await app.setupServerStatus(for: draft)
+        XCTAssertEqual(malformed, .unknown)
+        XCTAssertEqual(empty, .missing)
+        XCTAssertEqual(joined, .joined)
+        XCTAssertEqual(app.settings.token, "saved.token")
+        XCTAssertEqual(app.resolvedClientID, "100")
+        XCTAssertNil(app.lastTokenValidationResult)
+    }
+
+    @MainActor
+    func testRejectedSetupTokenLeavesExistingCredentialsAlone() async {
+        let app = makeSetupApp()
+        app.settings.token = "original.token"
+        let attempts = Counter()
+        TransportMockURLProtocol.setHandler { request in
+            attempts.increment()
+            return (HTTPURLResponse(url: request.url!, statusCode: 401, httpVersion: nil, headerFields: nil)!, Data())
+        }
+        for input in ["", "an application ID", "revoked.token"] {
+            guard case .failure(.invalidToken) = await app.verifySetupBot(input) else {
+                return XCTFail("Invalid draft accepted")
+            }
+        }
+        XCTAssertEqual(attempts.value, 1)
+        XCTAssertEqual(app.settings.token, "original.token")
+    }
+
+    @MainActor
+    func testSetupRequiresLocalLoginAndActiveOwnershipAtFinish() async throws {
+        let app = makeSetupApp()
+        TransportMockURLProtocol.setHandler { request in
+            let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            return (response, Data(#"{"id":"200","username":"Test Bot"}"#.utf8))
+        }
+        let draft = try await app.verifySetupBot("new.token").get()
+        let missing = await app.completeOnboarding(bot: draft, username: "admin", password: " ", keepLogin: false)
+        let unavailable = await app.completeOnboarding(bot: draft, username: "", password: "", keepLogin: true)
+        app.clusterSnapshot.mode = .standby
+        let managed = await app.completeOnboarding(bot: draft, username: "admin", password: "example", keepLogin: false)
+        XCTAssertFalse(missing)
+        XCTAssertFalse(unavailable)
+        XCTAssertFalse(managed)
+        XCTAssertFalse(app.isOnboardingComplete)
+        XCTAssertTrue(app.settings.token.isEmpty)
+        XCTAssertFalse(app.settings.adminWebUI.localAuthEnabled)
+    }
+
+    @MainActor
+    func testSetupRerunKeepsSavedLoginAndStoppedBot() async throws {
+        let app = makeSetupApp()
+        TransportMockURLProtocol.setHandler { request in
+            let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            return (response, Data(#"{"id":"200","username":"Test Bot"}"#.utf8))
+        }
+        app.settings.token = "saved.token"
+        app.settings.autoStart = false
+        app.settings.adminWebUI.localAuthEnabled = true
+        app.settings.adminWebUI.localAuthUsername = "operator"
+        app.settings.adminWebUI.localAuthPassword = "example"
+        app.settings.adminWebUI.internetAccessEnabled = true
+        app.settings.adminWebUI.cloudflareAPIToken = "saved-api-token"
+        app.settings.adminWebUI.publicAccessTunnelID = "saved-tunnel"
+        app.settings.adminWebUI.publicAccessTunnelToken = "saved-tunnel-token"
+        app.settings.adminWebUI.selectedZoneName = "example.invalid"
+        app.settings.adminWebUI.subdomain = "existing"
+        let draft = try await app.verifySetupBot(app.settings.token).get()
+        app.isOnboardingComplete = true
+        let saved = await app.completeOnboarding(bot: draft, username: "admin", password: "", keepLogin: true)
+        XCTAssertTrue(saved)
+        XCTAssertEqual(app.settings.adminWebUI.localAuthUsername, "operator")
+        XCTAssertEqual(app.settings.adminWebUI.localAuthPassword, "example")
+        XCTAssertTrue(app.settings.adminWebUI.localAuthEnabled)
+        XCTAssertTrue(app.settings.adminWebUI.internetAccessEnabled)
+        XCTAssertEqual(app.settings.adminWebUI.normalizedHostname, "existing.example.invalid")
+        XCTAssertEqual(app.settings.adminWebUI.cloudflareAPIToken, "saved-api-token")
+        XCTAssertEqual(app.settings.adminWebUI.publicAccessTunnelID, "saved-tunnel")
+        XCTAssertEqual(app.settings.adminWebUI.publicAccessTunnelToken, "saved-tunnel-token")
+        XCTAssertTrue(app.isOnboardingComplete)
+        XCTAssertEqual(app.resolvedClientID, "200")
+        XCTAssertFalse(app.settings.autoStart)
+        XCTAssertEqual(app.status, .stopped)
+    }
+
+    func testSetupCloudflareRequiresVerifiedDomainAndValidLabel() {
+        var draft = SetupCloudflareDraft()
+        let first = CloudflareDNSProvider.ZoneSummary(id: "1", name: "Example.invalid")
+        let second = CloudflareDNSProvider.ZoneSummary(id: "2", name: "second.invalid")
+        draft.accept(token: "sample", zones: [], preferredZoneID: "")
+        XCTAssertNil(draft.verifiedToken)
+        draft.accept(token: "sample", zones: [first, second], preferredZoneID: "unavailable")
+        XCTAssertNil(draft.hostname)
+        draft.zoneID = first.id
+        for label in ["", "a.b", "bad name", "-bad", "bad-", "ü", String(repeating: "a", count: 64)] {
+            draft.subdomain = label
+            XCTAssertNil(draft.hostname)
+        }
+        draft.subdomain = "  Bot-2 "
+        XCTAssertEqual(draft.hostname, "bot-2.example.invalid")
+        draft.changeToken()
+        XCTAssertNil(draft.verifiedToken)
+        XCTAssertNil(draft.hostname)
+        XCTAssertTrue(draft.zones.isEmpty)
+        draft.accept(token: "new", zones: [first, second], preferredZoneID: second.id)
+        XCTAssertEqual(draft.hostname, "bot-2.second.invalid")
+        draft.accept(token: "third", zones: [first], preferredZoneID: second.id)
+        XCTAssertEqual(draft.hostname, "bot-2.example.invalid")
+    }
+
+    @MainActor
+    func testCloudflareProgressFollowsRequestsThroughDNSWithoutClaimingLiveHTTPS() async throws {
+        let app = makeSetupApp()
+        let session = makeMockSession()
+        let calls = Counter()
+        let verified = Counter()
+        TransportMockURLProtocol.setHandler { request in
+            let url = try XCTUnwrap(request.url)
+            let reply: String
+            switch (request.httpMethod, url.lastPathComponent) {
+            case ("GET", "verify"):
+                XCTAssertEqual(verified.value, 0)
+                reply = #"{"success":true,"result":{"status":"active"}}"#
+            case ("GET", "zones"):
+                XCTAssertEqual(verified.value, 1)
+                reply = #"{"success":true,"result":[{"id":"zone","name":"example.invalid","account":{"id":"account"}}]}"#
+            case ("GET", "dns_records"), ("GET", "cfd_tunnel"):
+                reply = #"{"success":true,"result":[]}"#
+            case ("POST", "cfd_tunnel"):
+                reply = #"{"success":true,"result":{"id":"id","name":"swiftbot-bot-example-invalid","token":"sample"}}"#
+            case ("PUT", "configurations"):
+                reply = #"{"success":true,"result":{}}"#
+            case ("POST", "dns_records"):
+                reply = #"{"success":true,"result":{"id":"record","type":"CNAME","name":"bot.example.invalid","content":"id.cfargotunnel.com"}}"#
+            default:
+                throw URLError(.badURL)
+            }
+            calls.increment()
+            return (HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data(reply.utf8))
+        }
+        let zones = try await app.verifyCloudflareTokenAndListZones(token: "sample", session: session) {
+            verified.increment()
+        }
+        XCTAssertEqual(verified.value, 1)
+        let zone = try XCTUnwrap(zones.first)
+        var stages: [CloudflareSetupStage] = [.address]
+        var requestCounts = [calls.value]
+        _ = try await app.provisionCloudflareTunnel(
+            hostname: "bot.example.invalid", apiToken: "sample", zone: zone, source: .onboarding, session: session
+        ) { event in
+            if let next = CloudflareSetupStage.next(for: event) {
+                stages.append(next)
+                requestCounts.append(calls.value)
+            } else {
+                XCTFail("Unexpected progress event during onboarding")
+            }
+        }
+        XCTAssertEqual(stages, [.address, .tunnel, .routing, .dns, .save])
+        XCTAssertEqual(stages, CloudflareSetupStage.address.steps)
+        XCTAssertEqual(requestCounts, [2, 3, 5, 6, 8])
+        XCTAssertEqual(CloudflareSetupStage.next(for: .tunnelDetected(name: "existing")), .routing)
+        XCTAssertFalse(app.settings.adminWebUI.internetAccessEnabled)
+    }
+
+    @MainActor
+    func testRejectedCloudflareTokenNeverAdvancesToDomainLookup() async {
+        let app = makeSetupApp()
+        let calls = Counter()
+        TransportMockURLProtocol.setHandler { request in
+            calls.increment()
+            let url = try XCTUnwrap(request.url)
+            XCTAssertEqual(url.lastPathComponent, "verify")
+            let reply = #"{"success":true,"result":{"status":"disabled"}}"#
+            return (HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data(reply.utf8))
+        }
+        do {
+            _ = try await app.verifyCloudflareTokenAndListZones(token: "sample", session: makeMockSession()) {
+                XCTFail("A disabled token must not reach the next step")
+            }
+            XCTFail("Expected a disabled token error")
+        } catch {
+            XCTAssertEqual(calls.value, 1)
+        }
+    }
+
+    @MainActor
+    func testOnboardingRefusesDNSAndTunnelConflictsBeforeWriting() async throws {
+        let app = makeSetupApp()
+        let zone = CloudflareDNSProvider.ZoneSummary(id: "zone", name: "example.invalid", accountID: "account")
+        for occupiedDNS in [true, false] {
+            let calls = Counter()
+            TransportMockURLProtocol.setHandler { request in
+                let index = calls.increment()
+                XCTAssertEqual(request.httpMethod, "GET")
+                let url = try XCTUnwrap(request.url)
+                let reply: String
+                if index == 1 {
+                    XCTAssertEqual(url.lastPathComponent, "dns_records")
+                    reply = occupiedDNS
+                        ? #"{"success":true,"result":[{"id":"old","type":"A","name":"bot.example.invalid","content":"192.0.2.1"}]}"#
+                        : #"{"success":true,"result":[]}"#
+                } else {
+                    XCTAssertEqual(url.lastPathComponent, "cfd_tunnel")
+                    reply = #"{"success":true,"result":[{"id":"other","name":"swiftbot-bot-example-invalid","token":"sample"}]}"#
+                }
+                return (HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data(reply.utf8))
+            }
+            do {
+                _ = try await app.provisionCloudflareTunnel(
+                    hostname: "bot.example.invalid", apiToken: "sample", zone: zone,
+                    source: .onboarding, session: makeMockSession()
+                ) { _ in }
+                XCTFail("Onboarding must stop before changing an existing route")
+            } catch is CloudflareDNSProvider.TunnelDNSConflict {
+                XCTAssertTrue(occupiedDNS)
+            } catch CloudflareTunnelClient.Error.apiFailed(let message) {
+                XCTAssertFalse(occupiedDNS)
+                XCTAssertTrue(message.contains("already exists"))
+            }
+            XCTAssertEqual(calls.value, occupiedDNS ? 1 : 2)
+            XCTAssertFalse(app.settings.adminWebUI.internetAccessEnabled)
+        }
+    }
+
+    func testSetupRemoteAccessKeepsLocalLoginAndUsesVerifiedTunnel() {
+        var website = AdminWebUISettings()
+        website.localAuthUsername = "operator"
+        website.localAuthPassword = "local-login"
+        let access = SetupRemoteAccess(
+            token: "api-token", zone: .init(id: "zone", name: "example.invalid"), subdomain: "bot",
+            tunnel: .init(accountID: "account", id: "tunnel", name: "test", token: "tunnel-token")
+        )
+        access.apply(to: &website)
+        XCTAssertTrue(website.internetAccessEnabled)
+        XCTAssertEqual(website.hostname, "bot.example.invalid")
+        XCTAssertEqual(website.selectedZoneID, "zone")
+        XCTAssertEqual(website.cloudflareAPIToken, "api-token")
+        XCTAssertEqual(website.publicAccessTunnelAccountID, "account")
+        XCTAssertEqual(website.publicAccessTunnelID, "tunnel")
+        XCTAssertEqual(website.publicAccessTunnelName, "test")
+        XCTAssertEqual(website.publicAccessTunnelToken, "tunnel-token")
+        XCTAssertEqual(website.localAuthUsername, "operator")
+        XCTAssertEqual(website.localAuthPassword, "local-login")
+    }
+
+    @MainActor
+    private func makeSetupApp() -> AppModel {
+        let session = makeMockSession()
+        let app = AppModel(discordRESTSession: session)
+        app.identityRESTClient = DiscordIdentityRESTClient(session: session, identitySession: session, limiter: DiscordRateLimiter())
+        return app
     }
 
     // MARK: - Helpers
@@ -205,5 +540,13 @@ private final class TransportMockURLProtocol: URLProtocol {
         }
     }
 
+    override func stopLoading() {}
+}
+
+/// A request that never receives a reply. Only expiry or the test timeout ends it.
+private final class HeldDiscordRequest: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {}
     override func stopLoading() {}
 }

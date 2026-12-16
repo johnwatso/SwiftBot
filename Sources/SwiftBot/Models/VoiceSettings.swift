@@ -89,7 +89,7 @@ struct AnnouncerVoiceChannelConfig: Identifiable, Codable, Hashable {
     /// Avoid repeating one person's name for every read in a solo stretch.
     /// The name returns after another person speaks or two minutes of quiet.
     var suppressRepeatedSpeakerNames: Bool  = true
-    /// Per-rule TTS voice (AVSpeechSynthesisVoice identifier). Empty falls back
+    /// Per-channel system voice ID or kokoro:<voice>. Empty falls back
     /// to the global preferred voice, then the best available English voice.
     var preferredVoiceIdentifier: String    = ""
     var connectionMode: AnnouncerConnectionMode = .fixed
@@ -242,7 +242,7 @@ struct VoiceSettings: Codable, Hashable {
     }
 
     /// `AVSpeechSynthesisVoice.identifier` of the preferred system voice.
-    /// Empty means "best automatic English voice" (Ryan Piper, any Piper, Premium, then Enhanced).
+    /// Empty uses the enabled local Kokoro default, otherwise the usual automatic English voice.
     var preferredVoiceIdentifier: String = ""
 
     /// Whether the text-channel announcement source is enabled.

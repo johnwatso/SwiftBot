@@ -9,10 +9,10 @@ struct DiscordGuildRESTClient {
     init(
         session: URLSession,
         restBase: URL = DiscordGuildRESTClient.defaultRestBase,
-        limiter: DiscordRateLimiter = .shared
+        limiter: DiscordRateLimiter = .shared, writePermit: DiscordWritePermit? = nil
     ) {
         self.restBase = restBase
-        self.transport = DiscordRESTTransport(session: session, limiter: limiter)
+        self.transport = DiscordRESTTransport(session: session, limiter: limiter, writePermit: writePermit)
     }
 
     func fetchGuildInvites(guildID: String, token: String) async throws -> [WelcomeFlowService.InviteSnapshot] {

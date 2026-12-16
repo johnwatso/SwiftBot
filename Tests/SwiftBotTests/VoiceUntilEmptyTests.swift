@@ -245,6 +245,7 @@ final class VoiceUntilEmptyTests: XCTestCase {
     func testExternalDiscordDisconnectStartsOneControlledRecovery() async throws {
         let app = makeConnectedApp()
         app.status = .running
+        await app.service.setOutputAllowed(true)
 
         let event = GatewayVoiceStateUpdateEvent(
             rawMap: ["channel_id": .null],
@@ -267,6 +268,25 @@ final class VoiceUntilEmptyTests: XCTestCase {
 
         // Let the scheduled recovery exit through its ordinary offline guard;
         // do not let this unit test attempt a real Discord connection.
+        app.status = .stopped
+        await app.service.setOutputAllowed(false)
+    }
+
+    @MainActor
+    func testStandbyDoesNotRejoinAfterExternalDisconnect() async {
+        let app = makeConnectedApp()
+        app.status = .running
+        await app.service.setOutputAllowed(false)
+        await app.observeSelfVoiceStateUpdate(GatewayVoiceStateUpdateEvent(
+            rawMap: ["channel_id": .null],
+            guildID: "guild-1",
+            userID: "swiftbot-self",
+            channelID: nil
+        ))
+        XCTAssertFalse(app.voiceRecovery.inProgress)
+        XCTAssertEqual(app.voiceRecovery.attemptsMade, 0)
+        XCTAssertFalse(app.voiceRecoveryAwaitingExternalDisconnectClosure)
+        XCTAssertFalse(app.voiceConnectionStatus.isConnected)
         app.status = .stopped
     }
 

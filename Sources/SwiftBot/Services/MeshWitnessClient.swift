@@ -6,8 +6,7 @@ import RuruClient
 enum RuruUnreachablePolicy: String, Codable, CaseIterable, Hashable, Sendable {
     /// Fail-closed default: stop Discord output and demote once the local lease expires.
     case pauseOnLeaseExpiry
-    /// Fail-open for the active Primary: keep running Discord output and retry Ruru in the background.
-    /// Explicit lease revocation from Ruru still demotes immediately, and Standbys still never promote without Ruru.
+    /// Decode only, migrated on startup. No longer an available policy.
     case stayPrimary
 
     var displayName: String {
@@ -19,6 +18,7 @@ enum RuruUnreachablePolicy: String, Codable, CaseIterable, Hashable, Sendable {
 }
 
 struct MeshWitnessConfiguration: Codable, Equatable, Sendable {
+    var initialSource: Bool?
     var endpoint = ""
     var clusterID = ""
     var token = ""
@@ -170,7 +170,7 @@ struct MeshOperationalReadiness: Sendable {
 
     static func evaluate(automationsLoaded: Bool, hasDiscordToken: Bool,
                          hasSnapshot: Bool, credentialsApproved: Bool,
-                         peerState: RuruOperationalState, discordConnected: Bool) -> Self {
+                         peerState: RuruOperationalState, discordConnected: Bool, passive: Bool = false) -> Self {
         let components: [RuruOperationalComponent] = [
             .init(namespace: "swiftbot", id: "configuration", state: automationsLoaded ? .ready : .synchronizing,
                   reasonCode: automationsLoaded ? "loaded" : "loading"),
@@ -180,8 +180,8 @@ struct MeshOperationalReadiness: Sendable {
                   reasonCode: hasSnapshot ? "current" : "initial_sync_pending"),
             .init(namespace: "swiftbot", id: "peer-sync", state: peerState,
                   reasonCode: peerState == .ready ? "current" : peerState == .degraded ? "peer_unreachable" : "status_unknown"),
-            .init(namespace: "swiftbot", id: "discord", state: hasDiscordToken ? (discordConnected ? .ready : .unknown) : .outdated,
-                  reasonCode: hasDiscordToken ? (discordConnected ? "connected" : "not_connected") : "token_missing")
+            .init(namespace: "swiftbot", id: "discord", state: hasDiscordToken ? (discordConnected || passive ? .ready : .unknown) : .outdated,
+                  reasonCode: hasDiscordToken ? (passive ? "standby" : (discordConnected ? "connected" : "not_connected")) : "token_missing")
         ]
         let state: RuruOperationalState
         if components.contains(where: { $0.state == .degraded }) { state = .degraded }

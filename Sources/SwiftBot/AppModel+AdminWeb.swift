@@ -5,26 +5,6 @@ import AppKit
 import AVFoundation
 import Darwin
 
-/// Web equivalents of the SF Symbol / SwiftUI tint the native personality
-/// tiles use. Lucide icon names and `getTintHex()` keys.
-private extension AppleIntelligencePersonality {
-    var webIcon: String {
-        switch self {
-        case .casual: return "smile"
-        case .helpful: return "life-buoy"
-        case .playful: return "party-popper"
-        }
-    }
-
-    var webTint: String {
-        switch self {
-        case .casual: return "green"
-        case .helpful: return "blue"
-        case .playful: return "pink"
-        }
-    }
-}
-
 func adminWebOAuthRedirectURL(baseURL rawBaseURL: String, redirectPath rawRedirectPath: String) -> String {
     var baseURL = rawBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !baseURL.isEmpty else { return "" }
@@ -122,7 +102,6 @@ extension AppModel {
             localAIDMReplyEnabled: settings.localAIDMReplyEnabled,
             useAIInGuildChannels: settings.behavior.useAIInGuildChannels,
             allowDMs: settings.behavior.allowDMs,
-            localAISystemPrompt: settings.localAISystemPrompt,
             gameTracking: settings.gameTracking,
             gameProviders: settings.gameProviders
         )
@@ -873,8 +852,7 @@ extension AppModel {
             appleIntelligence: .init(
                 localAIDMReplyEnabled: settings.localAIDMReplyEnabled,
                 useAIInGuildChannels: settings.behavior.useAIInGuildChannels,
-                allowDMs: settings.behavior.allowDMs,
-                localAISystemPrompt: settings.localAISystemPrompt
+                allowDMs: settings.behavior.allowDMs
             ),
             wikiBridge: .init(
                 enabled: settings.wikiBot.isEnabled,
@@ -937,10 +915,10 @@ extension AppModel {
         if let value = patch.useAIInGuildChannels { settings.behavior.useAIInGuildChannels = value }
         if let value = patch.allowDMs { settings.behavior.allowDMs = value }
         if let value = patch.aiActivityAnswersEnabled { settings.aiActivityAnswersEnabled = value }
-        if let value = patch.localAISystemPrompt {
-            settings.localAISystemPrompt = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let value = patch.wikiBridgeEnabled {
+            settings.wikiBot.isEnabled = value
+            refreshWikiCommands()
         }
-        if let value = patch.wikiBridgeEnabled { settings.wikiBot.isEnabled = value }
         if let value = patch.patchyMonitoringEnabled { settings.patchy.monitoringEnabled = value }
         if let value = patch.clusterMode,
            let mode = ClusterMode(rawValue: value) {
@@ -1323,13 +1301,12 @@ extension AppModel {
         )
     }
 
-    /// The WebUI's Apple Intelligence settings: status, personality presets,
+    /// The WebUI's Apple Intelligence settings: status,
     /// reply rules, memory and capabilities.
     func adminWebAIBotsSnapshot() -> AdminWebAIBotsPayload {
         let dmReplies = settings.localAIDMReplyEnabled
         let guildReplies = settings.behavior.useAIInGuildChannels
         let allowDMs = settings.behavior.allowDMs
-        let selected = AppleIntelligencePersonality.matching(prompt: settings.localAISystemPrompt)
 
         let replyScope: String
         if dmReplies && guildReplies {
@@ -1361,30 +1338,13 @@ extension AppModel {
             dmRepliesEnabled: dmReplies,
             guildMentionRepliesEnabled: guildReplies,
             allowDMs: allowDMs,
-            systemPrompt: settings.localAISystemPrompt,
-            selectedPersonalityID: selected?.rawValue ?? "custom",
-            isCustomPrompt: selected == nil,
-            defaultPrompt: BotSettings.defaultAISystemPrompt,
             activityAnswersEnabled: settings.aiActivityAnswersEnabled,
             isFailoverManagedNode: isFailoverManagedNode,
-            personalities: AppleIntelligencePersonality.allCases.map { personality in
-                AdminWebAIBotsPayload.Personality(
-                    id: personality.rawValue,
-                    title: personality.title,
-                    summary: personality.summaryValue,
-                    description: personality.description,
-                    preview: personality.preview,
-                    prompt: personality.prompt,
-                    icon: personality.webIcon,
-                    tint: personality.webTint,
-                    isSelected: personality == selected
-                )
-            },
             capabilities: [
                 AdminWebAIBotsPayload.Capability(
                     id: "replies",
                     title: "Replies",
-                    description: "Answers DMs and mentions using the selected personality.",
+                    description: "Answers DMs and mentions using recent conversation context.",
                     icon: "message-square",
                     tint: "blue",
                     status: status(repliesActive)
@@ -1429,11 +1389,8 @@ extension AppModel {
         )
     }
 
-    /// One reply in the Settings test conversation, using the instructions
-    /// being edited. The browser supplies up to eight previous turns; nothing
-    /// is saved and conversation memory isn't touched.
+    /// Preview uses the same tools as Discord without saving the conversation.
     func tryAdminWebAIReply(_ request: AdminWebAITryRequest) async -> AdminWebAITryResponse? {
-        let prompt = request.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         let userID = request.askerID ?? "admin-web"
         let history = (request.history ?? []).suffix(8).compactMap { turn -> Message? in
             guard let role = MessageRole(rawValue: turn.role) else { return nil }
@@ -1454,17 +1411,16 @@ extension AppModel {
             content: request.message.trimmingCharacters(in: .whitespacesAndNewlines),
             role: .user
         )
-        // Same activity lookup a real reply would get, across every server.
-        let activity = await aiActivityLookup(question: message.content, askerID: request.askerID, guildID: nil)
-        if let deterministicReply = activity.deterministicReply {
-            return AdminWebAITryResponse(reply: deterministicReply, activityContext: nil)
+        let lookup = aiChatLookup(for: message.content, history: history, preview: true)
+        if let reply = lookup.deterministicReply {
+            return AdminWebAITryResponse(reply: reply, activityContext: nil)
         }
-        let instructions = prompt.isEmpty ? settings.localAISystemPrompt : prompt
-        guard let reply = await aiService.generateHelpReply(
-            messages: history + [message],
-            systemPrompt: activity.context.isEmpty ? instructions : instructions + "\n\n" + activity.context
-        ) else { return nil }
-        return AdminWebAITryResponse(reply: reply, activityContext: activity.debugSummary)
+        let tools = makeChatTools(question: message.content, history: history, askerID: request.askerID, guildID: nil, preview: true)
+        let generated = await aiService.generateChatReply(
+            messages: history + [message], context: lookup.context, tools: tools
+        )
+        guard let reply = await tools.finalReply(generated) else { return nil }
+        return AdminWebAITryResponse(reply: reply, activityContext: await tools.activityFacts)
     }
 
     func clearAdminWebAIMemory(_ patch: AdminWebAIMemoryClearPatch) async -> Bool {
@@ -1482,18 +1438,30 @@ extension AppModel {
     }
 
     func adminWebWikiBridgeSnapshot() -> AdminWebWikiBridgePayload {
-        AdminWebWikiBridgePayload(
+        let channels = availableTextChannelsByServer.flatMap { serverID, channels in
+            channels.map { AdminWebSimpleOption(id: $0.id, name: "\(connectedServers[serverID] ?? serverID) · #\($0.name)") }
+        }
+        return AdminWebWikiBridgePayload(
             enabled: settings.wikiBot.isEnabled,
             answersQuestions: settings.wikiBot.answersQuestions,
             sources: settings.wikiBot.sources.sorted { lhs, rhs in
                 if lhs.isPrimary != rhs.isPrimary { return lhs.isPrimary && !rhs.isPrimary }
                 return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
             },
-            usage: Dictionary(uniqueKeysWithValues: wikiUsageSummaries.map { ($0.key.uuidString, $0.value) })
+            usage: Dictionary(uniqueKeysWithValues: wikiUsageSummaries.map { ($0.key.uuidString, $0.value) }),
+            reservedCommands: builtInSlashCommandNames().union(automationSlashCommandNames()).sorted().map { "/" + $0 },
+            automaticLookup: wikiCommands().contains { $0.automatic } && isCommandEnabled(name: "lookup", surface: "slash"),
+            inlineChannelIDs: settings.wikiBot.inlineChannelIDs.sorted(),
+            channels: channels.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
         )
     }
 
     func updateAdminWebWikiBridgeState(_ patch: AdminWebWikiBridgeStatePatch) -> Bool {
+        if let ids = patch.inlineChannelIDs {
+            let available = Set(availableTextChannelsByServer.values.flatMap { $0.map(\.id) })
+            guard Set(ids).isSubset(of: available.union(settings.wikiBot.inlineChannelIDs)) else { return false }
+            settings.wikiBot.inlineChannelIDs = Set(ids)
+        }
         if let enabled = patch.enabled {
             settings.wikiBot.isEnabled = enabled
         }
@@ -1501,7 +1469,7 @@ extension AppModel {
             settings.wikiBot.answersQuestions = answersQuestions
         }
         settings.wikiBot.normalizeSources()
-        saveSettings()
+        persistWikiBotEdit()
         return true
     }
 
@@ -1512,6 +1480,18 @@ extension AppModel {
     }
 
     func upsertAdminWebWikiSource(_ source: WikiSource) -> Bool {
+        let previous = settings.wikiBot.sources.first { $0.id == source.id }
+        let existing = Set((previous?.commands ?? []).map { discordSlashSafeWikiCommandName($0.trigger) })
+        var taken = builtInSlashCommandNames().union(automationSlashCommandNames()).union(["lookup", "wiki", "weapon"])
+        for other in settings.wikiBot.sources where other.id != source.id {
+            taken.formUnion(other.commands.map { discordSlashSafeWikiCommandName($0.trigger) })
+        }
+        var names = Set<String>()
+        for command in source.commands {
+            let name = discordSlashSafeWikiCommandName(command.trigger)
+            guard !name.isEmpty, names.insert(name).inserted,
+                  !taken.contains(name) || existing.contains(name) else { return false }
+        }
         if settings.wikiBot.sources.contains(where: { $0.id == source.id }) {
             updateWikiBridgeSourceTarget(source)
         } else {
@@ -1524,7 +1504,7 @@ extension AppModel {
         guard let idx = settings.wikiBot.sources.firstIndex(where: { $0.id == sourceID }) else { return false }
         settings.wikiBot.sources[idx].enabled = enabled
         settings.wikiBot.normalizeSources()
-        saveSettings()
+        persistWikiBotEdit()
         return true
     }
 
@@ -1547,7 +1527,8 @@ extension AppModel {
         }
         var source = request.source
         source.formatting.hiddenEmbedFields = []
-        let embed = wikiEmbed(source: source, result: result)
+        let overview = wikiEmbed(source: source, result: result)
+        let embed = wikiEmbed(source: source, result: result, details: true)
         var seen: Set<String> = []
         let fields: [[String: Any]] = ((embed["fields"] as? [[String: Any]]) ?? []).compactMap { raw in
             guard let name = raw["name"] as? String, let value = raw["value"] as? String else { return nil }
@@ -1555,7 +1536,11 @@ extension AppModel {
             guard !key.isEmpty, seen.insert(key).inserted else { return nil }
             return ["key": key, "name": name, "value": value]
         }
-        return try? JSONSerialization.data(withJSONObject: ["embed": embed, "fields": fields], options: [.sortedKeys])
+        let ranked = wikiOverviewFacts(wikiCardFields(source: source, result: result), kind: WikiPageKind.kind(of: result))
+        let candidates: [[String: Any]] = ranked.map { ["name": $0.name, "value": $0.value, "inline": $0.inline] }
+        return try? JSONSerialization.data(withJSONObject: [
+            "embed": overview, "details": embed, "fields": fields, "overviewCandidates": candidates
+        ], options: [.sortedKeys])
     }
 
     func deleteAdminWebWikiSource(_ sourceID: UUID) -> Bool {
@@ -1895,7 +1880,7 @@ extension AppModel {
                 guard let model = self else {
                     return AdminWebConfigPayload(
                         commands: .init(enabled: true, prefixEnabled: false, slashEnabled: true, prefix: "/"),
-                        appleIntelligence: .init(localAIDMReplyEnabled: false, useAIInGuildChannels: false, allowDMs: false, localAISystemPrompt: ""),
+                        appleIntelligence: .init(localAIDMReplyEnabled: false, useAIInGuildChannels: false, allowDMs: false),
                         wikiBridge: .init(enabled: false, enabledSources: 0, totalSources: 0),
                         patchy: .init(monitoringEnabled: false, enabledTargets: 0, totalTargets: 0),
                         swiftMesh: .init(mode: ClusterMode.standalone.rawValue, nodeName: "SwiftBot", leaderAddress: "", leaderPort: 38787, listenPort: 38787, workerOffloadEnabled: false, offloadAIReplies: true, offloadWikiLookups: true, autoReclaimAfterHours: 0),
@@ -2055,7 +2040,7 @@ extension AppModel {
                         return (serverID, channels)
                     })
 
-                    let installedVoices = VoiceTTSSource.selectableVoiceOptions()
+                    let installedVoices = (KokoroSpeech.shared.options + VoiceTTSSource.selectableVoiceOptions())
                         .map { AdminWebSimpleOption(id: $0.identifier, name: $0.label) }
 
                     return AdminWebAnnouncerPayload(
@@ -2070,7 +2055,8 @@ extension AppModel {
                         textChannelSourceEnabled: model.settings.voice.textChannelSourceEnabled,
                         autoConnect: model.settings.voice.autoConnect,
                         installedVoices: installedVoices,
-                        liveState: model.adminWebAnnouncerLiveState()
+                        liveState: model.adminWebAnnouncerLiveState(),
+                        automaticVoiceIdentifier: KokoroSpeech.shared.selection(for: "").map { KokoroVoice.prefix + $0 }
                     )
                 }
             },
@@ -2084,6 +2070,7 @@ extension AppModel {
                         current.append(config)
                     }
                     model.settings.voice.announcerConfigs = current
+                    model.refreshAnnouncerVoice()
                     model.saveSettings()
                     return true
                 }
@@ -2094,6 +2081,7 @@ extension AppModel {
                     var current = model.settings.voice.announcerConfigs
                     current.removeAll { $0.id == id }
                     model.settings.voice.announcerConfigs = current
+                    model.refreshAnnouncerVoice()
                     model.saveSettings()
                     return true
                 }
@@ -2105,6 +2093,7 @@ extension AppModel {
                     if let index = current.firstIndex(where: { $0.id == id }) {
                         current[index].enabled = enabled
                         model.settings.voice.announcerConfigs = current
+                        model.refreshAnnouncerVoice()
                         model.saveSettings()
                         return true
                     }
@@ -2125,6 +2114,7 @@ extension AppModel {
                     }
                     if let preferredVoiceIdentifier = patch.preferredVoiceIdentifier {
                         model.settings.voice.preferredVoiceIdentifier = preferredVoiceIdentifier
+                        model.refreshAnnouncerVoice()
                     }
                     if let textChannelSourceEnabled = patch.textChannelSourceEnabled {
                         model.settings.voice.textChannelSourceEnabled = textChannelSourceEnabled
@@ -2216,10 +2206,7 @@ extension AppModel {
                         dmRepliesEnabled: false,
                         guildMentionRepliesEnabled: false,
                         allowDMs: false,
-                        systemPrompt: "",
-                        selectedPersonalityID: AppleIntelligencePersonality.casual.rawValue,
                         isFailoverManagedNode: false,
-                        personalities: [],
                         capabilities: [],
                         memory: .init(totalMessages: 0, conversations: [])
                     )
@@ -3407,18 +3394,21 @@ extension AppModel {
     /// Verifies the Cloudflare API token and returns available zones.
     /// - Parameter token: The Cloudflare API token to verify
     /// - Returns: Array of zones available to this token
-    func verifyCloudflareTokenAndListZones(token: String) async throws -> [CloudflareDNSProvider.ZoneSummary] {
+    func verifyCloudflareTokenAndListZones(
+        token: String, session: URLSession = .shared, onVerified: @MainActor () -> Void = {}
+    ) async throws -> [CloudflareDNSProvider.ZoneSummary] {
         let trimmedToken = token.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedToken.isEmpty else {
             throw CertificateManager.Error.missingCloudflareToken
         }
 
-        let dnsProvider = CloudflareDNSProvider(apiToken: trimmedToken)
+        let dnsProvider = CloudflareDNSProvider(apiToken: trimmedToken, session: session)
 
         // First verify the token is valid by checking Cloudflare token status.
         try await dnsProvider.verifyAPITokenDetailed()
 
-        // Then list all available zones
+        try Task.checkCancellation()
+        onVerified()
         return try await dnsProvider.listZones()
     }
 
@@ -3447,7 +3437,6 @@ extension AppModel {
         settings.adminWebUI.enabled = true
 
         let dnsProvider = CloudflareDNSProvider(apiToken: trimmedToken)
-        let tunnelClient = CloudflareTunnelClient(apiToken: trimmedToken)
 
         // Step 1: Verify Cloudflare API (non-blocking, background task)
         progress(.verifyingCloudflareAccess)
@@ -3474,64 +3463,11 @@ extension AppModel {
         logs.append("Cloudflare zone detected: \(zone.name)")
         progress(.cloudflareZoneDetected(zone: zone.name))
 
-        // Step 3: Detect or create tunnel
-        progress(.creatingTunnel(hostname: hostname))
-        let (tunnel, alreadyExists) = try await tunnelClient.createTunnel(hostname: hostname, zone: zone)
-        if alreadyExists {
-            logs.append("Cloudflare tunnel detected")
-            logs.append("Using existing tunnel: \(tunnel.name)")
-            progress(.tunnelDetected(name: tunnel.name))
-        } else {
-            logs.append("Created tunnel: \(tunnel.name)")
-            progress(.tunnelCreated(name: tunnel.name))
-        }
-
-        // Configure tunnel ingress
-        logs.append("Configuring tunnel ingress...")
-        do {
-            try await tunnelClient.configureTunnel(
-                tunnel,
-                hostname: hostname,
-                originURL: "http://localhost:\(settings.adminWebUI.port)",
-                additionalRules: additionalTunnelIngressRules()
-            )
-            logs.append("Tunnel ingress configured")
-        } catch let tunnelError as CloudflareTunnelClient.Error {
-            logs.append("Tunnel configuration error: \(tunnelError.localizedDescription)")
-            if alreadyExists && isTunnelConfigurationAuthError(tunnelError) {
-                logs.append("⚠️ Tunnel configuration skipped (existing tunnel may already be configured)")
-            } else {
-                throw tunnelError
-            }
-        }
-
-        // Step 4: Configure DNS route
-        progress(.creatingTunnelDNSRecord(hostname: hostname))
-        let tunnelTarget = CloudflareTunnelClient.tunnelTargetHostname(for: tunnel.id)
-        logs.append("Tunnel target: \(tunnelTarget)")
-
         let isDismissed = settings.adminWebUI.dismissedDNSConflictHostnames.contains(hostname.lowercased())
-        let dnsResult = try await dnsProvider.configureTunnelDNSRoute(
-            hostname: hostname,
-            tunnelTarget: tunnelTarget,
-            zoneID: zone.id,
-            force: forceReplaceDNS || isDismissed
+        let tunnel = try await provisionCloudflareTunnel(
+            hostname: hostname, apiToken: trimmedToken, zone: zone,
+            source: .settings(forceReplaceDNS: forceReplaceDNS || isDismissed), progress: progress
         )
-
-        switch dnsResult {
-        case .created:
-            logs.append("DNS route created for \(hostname)")
-        case .alreadyConfigured:
-            logs.append("DNS route already configured for \(hostname)")
-        case .replaced(let previousType):
-            logs.append("Replaced existing \(previousType) record with Cloudflare Tunnel route for \(hostname)")
-        }
-        progress(.tunnelDNSRecordCreated(hostname: hostname))
-
-        // Step 5: Issue HTTPS certificate (handled automatically by Cloudflare)
-        progress(.issuingHTTPSCertificate(hostname: hostname))
-        logs.append("HTTPS certificate provisioned by Cloudflare")
-        progress(.httpsCertificateIssued(hostname: hostname))
 
         // Step 6: Save tunnel credentials and start Cloudflare Tunnel
         progress(.startingCloudflareTunnel)
@@ -3559,6 +3495,105 @@ extension AppModel {
         logs.append("Internet Access enabled at \(publicURL)")
         progress(.internetAccessEnabled(url: publicURL))
         return "Internet Access enabled"
+    }
+
+    enum TunnelSetupSource {
+        case onboarding
+        case settings(forceReplaceDNS: Bool)
+    }
+
+    /// Prepare the remote route without changing the local listener or saving
+    /// credentials. First-run setup installs the result with the local login.
+    func provisionCloudflareTunnel(
+        hostname: String, apiToken: String, zone: CloudflareDNSProvider.ZoneSummary,
+        source: TunnelSetupSource, session: URLSession = .shared,
+        progress: @MainActor (InternetAccessSetupEvent) -> Void
+    ) async throws -> CloudflareTunnelClient.TunnelSummary {
+        let dnsProvider = CloudflareDNSProvider(apiToken: apiToken, session: session)
+        let tunnelClient = CloudflareTunnelClient(apiToken: apiToken, session: session)
+        let forceReplaceDNS: Bool
+        switch source {
+        case .settings(let force):
+            forceReplaceDNS = force
+        case .onboarding:
+            // Check before any write. The DNS client checks again when adding the route.
+            forceReplaceDNS = false
+            if let record = try await dnsProvider.findDNSRecord(zoneID: zone.id, hostname: hostname) {
+                let savedID = settings.adminWebUI.publicAccessTunnelID
+                let savedTarget = CloudflareTunnelClient.tunnelTargetHostname(for: savedID)
+                guard !savedID.isEmpty, record.type.uppercased() == "CNAME",
+                      record.content.caseInsensitiveCompare(savedTarget) == .orderedSame else {
+                    throw CloudflareDNSProvider.TunnelDNSConflict.existingRecordOfOtherType(type: record.type, current: record.content)
+                }
+            }
+        }
+
+        // Step 3: Detect or create tunnel
+        progress(.creatingTunnel(hostname: hostname))
+        let (tunnel, alreadyExists) = try await tunnelClient.createTunnel(hostname: hostname, zone: zone)
+        if alreadyExists {
+            if case .onboarding = source, tunnel.id != settings.adminWebUI.publicAccessTunnelID {
+                throw CloudflareTunnelClient.Error.apiFailed(
+                    "A tunnel with this name already exists. Choose another subdomain or manage the existing tunnel in Web Interface."
+                )
+            }
+            logs.append("Cloudflare tunnel detected")
+            logs.append("Using existing tunnel: \(tunnel.name)")
+            progress(.tunnelDetected(name: tunnel.name))
+        } else {
+            logs.append("Created tunnel: \(tunnel.name)")
+            progress(.tunnelCreated(name: tunnel.name))
+        }
+
+        // Configure tunnel ingress
+        logs.append("Configuring tunnel ingress...")
+        do {
+            try await tunnelClient.configureTunnel(
+                tunnel,
+                hostname: hostname,
+                originURL: "http://localhost:\(settings.adminWebUI.port)",
+                additionalRules: additionalTunnelIngressRules()
+            )
+            logs.append("Tunnel ingress configured")
+        } catch let tunnelError as CloudflareTunnelClient.Error {
+            logs.append("Tunnel configuration error: \(tunnelError.localizedDescription)")
+            if case .settings = source, alreadyExists, isTunnelConfigurationAuthError(tunnelError) {
+                logs.append("⚠️ Tunnel configuration skipped (existing tunnel may already be configured)")
+            } else {
+                throw tunnelError
+            }
+        }
+
+        // Step 4: Configure DNS route
+        progress(.creatingTunnelDNSRecord(hostname: hostname))
+        let tunnelTarget = CloudflareTunnelClient.tunnelTargetHostname(for: tunnel.id)
+        logs.append("Tunnel target: \(tunnelTarget)")
+
+        let dnsResult = try await dnsProvider.configureTunnelDNSRoute(
+            hostname: hostname,
+            tunnelTarget: tunnelTarget,
+            zoneID: zone.id,
+            force: forceReplaceDNS
+        )
+
+        switch dnsResult {
+        case .created:
+            logs.append("DNS route created for \(hostname)")
+        case .alreadyConfigured:
+            logs.append("DNS route already configured for \(hostname)")
+        case .replaced(let previousType):
+            logs.append("Replaced existing \(previousType) record with Cloudflare Tunnel route for \(hostname)")
+        }
+        progress(.tunnelDNSRecordCreated(hostname: hostname))
+
+        // Onboarding stops at DNS. This API response does not verify TLS readiness.
+        if case .settings = source {
+            progress(.issuingHTTPSCertificate(hostname: hostname))
+            logs.append("HTTPS certificate provisioned by Cloudflare")
+            progress(.httpsCertificateIssued(hostname: hostname))
+        }
+
+        return tunnel
     }
 
     private func isTunnelConfigurationAuthError(_ error: CloudflareTunnelClient.Error) -> Bool {

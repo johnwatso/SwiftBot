@@ -127,6 +127,29 @@ final class VoiceAnnouncementServiceDrainTests: XCTestCase {
         "\(tag) " + String(repeating: "alpha ", count: 45)
     }
 
+    func testClearedSessionCannotRequeueOldSpeechIntoNextChannel() async throws {
+        let playback = StaleReconnectablePlayback()
+        let announcer = try VoiceAnnouncementService(
+            playback: playback,
+            renderOverride: { _, _ in makeRenderedBuffer() }
+        )
+        await announcer.setPaused(true)
+        await announcer.enqueue(longMessage("old"))
+        await announcer.enqueue(longMessage("prefetched"))
+        await announcer.setPaused(false)
+        await waitUntil { await playback.isWaitingForStaleFailure }
+        await announcer.setPaused(true)
+        await announcer.clearPending()
+        await announcer.enqueue("new channel")
+        await announcer.setPaused(false)
+        await playback.releaseStaleFailure()
+        await waitUntil { await announcer.recentHistory.first?.text == "new channel" }
+        let recent = await announcer.recentHistory
+        let count = await playback.speakCount
+        XCTAssertEqual(recent.map(\.text), ["new channel"])
+        XCTAssertEqual(count, 2)
+    }
+
     func testDrainSpeaksQueuedAnnouncementsInOrder() async throws {
         let playback = FakeAnnouncementPlayback()
         let announcer = try makeAnnouncer(playback: playback)
@@ -459,6 +482,7 @@ final class VoiceAnnouncementServiceDrainTests: XCTestCase {
 
         await announcer.setPaused(true)
         await announcer.enqueue("held deliberately")
+        await announcer.resumeAfterMediaReady()
 
         let health = await announcer.healthSnapshot
         XCTAssertEqual(health.phase, .paused)

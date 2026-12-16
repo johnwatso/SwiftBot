@@ -250,6 +250,7 @@ actor VoiceUDPTransport {
     /// does not (for example after sleep/wake or a route handoff), consider
     /// the one-shot transport unhealthy instead of letting idle keepalives
     /// wait forever and leave voice visibly connected but silent.
+    private let canWrite: @Sendable () -> Bool
     private let sendCompletionTimeout: Duration
     /// Internal test seam for a Network completion that never arrives. The
     /// normal initializer always uses `NWConnection.send`; keeping this
@@ -268,10 +269,11 @@ actor VoiceUDPTransport {
     private var lastObservedPath: NWPath?
     private var onNetworkPathChange: (@Sendable (VoiceNetworkPathSnapshot, VoiceNetworkPathSnapshot) async -> Void)?
 
-    init(host: String, port: UInt16) {
+    init(host: String, port: UInt16, canWrite: @escaping @Sendable () -> Bool = { true }) {
         self.init(
             host: host,
             port: port,
+            canWrite: canWrite,
             sendCompletionTimeout: .seconds(5),
             testingSendImplementation: nil
         )
@@ -289,6 +291,7 @@ actor VoiceUDPTransport {
         self.init(
             host: host,
             port: port,
+            canWrite: { true },
             sendCompletionTimeout: testingSendCompletionTimeout,
             testingSendImplementation: testingSendImplementation
         )
@@ -297,11 +300,13 @@ actor VoiceUDPTransport {
     private init(
         host: String,
         port: UInt16,
+        canWrite: @escaping @Sendable () -> Bool,
         sendCompletionTimeout: Duration,
         testingSendImplementation: (@Sendable (Data, @escaping @Sendable (Error?) -> Void) -> Void)?
     ) {
         self.queue = DispatchQueue(label: "com.swiftbot.voice.udp")
         self.pathMonitorQueue = DispatchQueue(label: "com.swiftbot.voice.udp.path")
+        self.canWrite = canWrite
         self.sendCompletionTimeout = sendCompletionTimeout
         self.testingSendImplementation = testingSendImplementation
         let nwHost = NWEndpoint.Host(host)
@@ -386,7 +391,8 @@ actor VoiceUDPTransport {
         do {
             try await completion.awaitResult(
                 timeout: sendCompletionTimeout,
-                start: { [connection, testingSendImplementation] complete in
+                start: { [connection, testingSendImplementation, canWrite] complete in
+                    guard canWrite() else { complete(VoicePipelineError.socketClosed); return }
                     if let testingSendImplementation {
                         testingSendImplementation(data, complete)
                     } else {
@@ -415,6 +421,11 @@ actor VoiceUDPTransport {
             }
             throw error
         }
+    }
+
+    func mediaFeedback() -> OpusFrameEncoder.Feedback {
+        // Low Data Mode is a bandwidth policy, not a packet-loss measurement.
+        .init(constrained: connection.currentPath?.isConstrained ?? false)
     }
 
     func setOnNetworkPathChange(

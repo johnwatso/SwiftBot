@@ -6,25 +6,29 @@ actor DiscordService {
     /// Secondary safety guard — set by AppModel based on SwiftMesh cluster role.
     /// When `false`, all outbound Discord sends are blocked at the actor level.
     /// The primary gate is `ActionDispatcher`; this is a final backstop.
-    private var outputGeneration: UInt64 = 0
     private var outputEnabled = false
     private var outputLeaseDeadline: ContinuousClock.Instant?
-    private var allowsOutputPastLeaseDeadline = false
+    private let writePermit = DiscordWritePermit()
+    // Share the same revocable generation and monotonic lease as REST writes.
+    // A recovered owner must never revive an old voice socket or UDP stream.
+    nonisolated func voiceOutputGeneration() -> UInt64? { try? writePermit.capture() }
+
     var outputAllowed: Bool {
-        outputEnabled && (allowsOutputPastLeaseDeadline || (outputLeaseDeadline.map { ContinuousClock.now < $0 } ?? true))
+        outputEnabled && (outputLeaseDeadline.map { ContinuousClock.now < $0 } ?? true)
     }
 
     func setOutputLeaseDeadline(_ deadline: ContinuousClock.Instant?) {
         outputLeaseDeadline = deadline
+        writePermit.update(enabled: outputEnabled, deadline: deadline)
     }
 
-    func setAllowsOutputPastLeaseDeadline(_ allowed: Bool) {
-        allowsOutputPastLeaseDeadline = allowed
+    func drainDiscordWrites() async {
+        await writePermit.drain()
     }
 
     func setOutputAllowed(_ allowed: Bool) {
-        if outputEnabled && !allowed { outputGeneration &+= 1 }
         outputEnabled = allowed
+        writePermit.update(enabled: allowed, deadline: outputLeaseDeadline)
     }
 
     /// Channel/role display names (id → name), refreshed from `DiscordCache` so
@@ -64,10 +68,10 @@ actor DiscordService {
     private var channelTypeById: [String: Int] = [:]
     private var guildNamesById: [String: String] = [:]
     private let aiService: DiscordAIService
-    private lazy var guildRESTClient = DiscordGuildRESTClient(session: session, restBase: restBase)
-    private lazy var identityRESTClient = DiscordIdentityRESTClient(session: session, identitySession: identitySession, restBase: restBase)
-    private lazy var interactionRESTClient = DiscordInteractionRESTClient(session: session, restBase: restBase)
-    private lazy var messageRESTClient = DiscordMessageRESTClient(session: session, restBase: restBase)
+    private lazy var guildRESTClient = DiscordGuildRESTClient(session: session, restBase: restBase, writePermit: writePermit)
+    private lazy var identityRESTClient = DiscordIdentityRESTClient(session: session, identitySession: identitySession, restBase: restBase, writePermit: writePermit)
+    private lazy var interactionRESTClient = DiscordInteractionRESTClient(session: session, restBase: restBase, writePermit: writePermit)
+    private lazy var messageRESTClient = DiscordMessageRESTClient(session: session, restBase: restBase, writePermit: writePermit)
     private let wikiLookupService: WikiLookupService
     private lazy var gatewayConnection = DiscordGatewayConnection(session: session, gatewayURL: gatewayURL)
     private var gatewayCallbacksConfigured = false
@@ -80,7 +84,10 @@ actor DiscordService {
             discordLogger.warning("[DiscordService] Voice state update blocked — outputAllowed is false.")
             return false
         }
-        return await gatewayConnection.sendVoiceStateUpdate(guildID: guildID, channelID: channelID)
+        guard let generation = try? writePermit.capture() else { return false }
+        return await gatewayConnection.sendVoiceStateUpdate(guildID: guildID, channelID: channelID) { [writePermit] in
+            (try? writePermit.capture()) == generation
+        }
     }
 
     typealias HistoryProvider = @Sendable (MemoryScope) async -> [Message]
@@ -221,7 +228,7 @@ actor DiscordService {
     // MARK: - Onboarding: Token Validation & Invite Generation
 
     /// Categorized token validation errors with human-readable message and remediation hint.
-    enum TokenValidationError {
+    enum TokenValidationError: Error {
         case invalidToken
         case rateLimited
         case networkFailure
@@ -988,7 +995,7 @@ actor DiscordService {
     func sweepDeleteMessages(channelId: String, messageIds: [String]) async -> Int {
         guard outputAllowed, let token = botToken, !token.isEmpty, !messageIds.isEmpty else { return 0 }
 
-        let generation = outputGeneration
+        guard let generation = try? writePermit.capture() else { return 0 }
         let canSend: @Sendable () async -> Bool = {
             await self.canContinueSweep(generation: generation, token: token)
         }
@@ -1042,7 +1049,7 @@ actor DiscordService {
     }
 
     private func canContinueSweep(generation: UInt64, token: String) -> Bool {
-        outputAllowed && outputGeneration == generation && botToken == token && !Task.isCancelled
+        outputAllowed && (try? writePermit.capture()) == generation && botToken == token && !Task.isCancelled
     }
 
     /// Run a throwing REST call, retrying on HTTP 429 after the server's
@@ -1529,7 +1536,10 @@ actor DiscordService {
             discordLogger.warning("[DiscordService] Secondary guard: updatePresence blocked — outputAllowed is false (node is not Primary).")
             return
         }
+        guard let generation = try? writePermit.capture() else { return }
         await ensureGatewayCallbacksConfigured()
-        await gatewayConnection.sendPresence(text: text)
+        await gatewayConnection.sendPresence(text: text) { [writePermit] in
+            (try? writePermit.capture()) == generation
+        }
     }
 }

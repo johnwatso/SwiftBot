@@ -3,7 +3,7 @@ import AppKit
 
 struct GeneralPreferencesView: View {
     @EnvironmentObject var app: AppModel
-    @State private var showRunSetupPrompt = false
+    @State private var showSetup = false
     @State private var showClearCachePrompt = false
     @State private var showIntelligenceBridgeSetup = false
     @State private var intelligenceBridgeStatus: ShortcutIntelligenceBridge.Status?
@@ -50,25 +50,19 @@ struct GeneralPreferencesView: View {
 
             Section {
                 Button {
-                    showRunSetupPrompt = true
+                    showSetup = true
                 } label: {
                     Label("Run Setup Wizard…", systemImage: "wand.and.stars")
                 }
                 .settingsActionButton()
-                .disabled(app.isFailoverManagedNode)
-                .confirmationDialog(
-                    "Run setup again?",
-                    isPresented: $showRunSetupPrompt,
-                    titleVisibility: .visible
-                ) {
-                    Button("Start Setup", role: .destructive) { app.isOnboardingComplete = false }
-                    Button("Cancel", role: .cancel) {}
-                } message: {
-                    Text("Returns you to the initial configuration screens. Existing settings are preserved.")
+                .disabled(app.isFailoverManagedNode || !app.isOnboardingComplete)
+                .sheet(isPresented: $showSetup) {
+                    StandaloneSetupView(isRerun: true)
+                        .frame(width: 860, height: 540)
                 }
                 SettingsSecondaryText(app.isFailoverManagedNode
                     ? "Run shared bot setup on the active Primary. This Mac’s preferences remain available here."
-                    : "Walk through the initial configuration again. Existing settings are kept.")
+                    : "Review your Discord bot, local sign-in and remote access. Changes apply when you finish.")
 
                 Button(role: .destructive) {
                     showClearCachePrompt = true

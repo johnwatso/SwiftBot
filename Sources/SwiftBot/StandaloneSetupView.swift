@@ -1,756 +1,738 @@
-import SwiftUI
 import AppKit
-
-// MARK: - Standalone Setup View
+import SwiftUI
 
 struct StandaloneSetupView: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @EnvironmentObject var app: AppModel
+    @EnvironmentObject private var app: AppModel
+    @Environment(\.dismiss) private var dismiss
 
-    @State private var step: StandaloneStep = .entry
-    @State private var inviteURL: String?
-    @State private var inviteConfirmed: Bool = false
-    @State private var isLoadingInviteURL: Bool = false
-    @State private var inviteLoadFailed: Bool = false
-    @State private var errorMessage: String?
+    var isRerun = false
+    @State private var step = SetupStep.bot
+    @State private var bot: AppModel.SetupBot?
+    @State private var server: AppModel.SetupServerStatus = .unknown
+    @State private var token = ""
+    @State private var replaceToken = false
+    @State private var username = "admin"
+    @State private var password = ""
+    @State private var changeLogin = false
+    @State private var showPassword = false
     @State private var showRuruSetup = false
+    @State private var ruruConfigured = false
+    @State private var configuringCloudflare = false
+    @State private var cloudflare = SetupCloudflareDraft()
+    @State private var replaceCloudflareToken = false
+    @State private var cloudflareStage: CloudflareSetupStage?
+    @State private var verificationTask: Task<Void, Never>?
+    private var isBusy: Bool { activity != nil || cloudflareStage != nil }
+    @State private var demoInvite = false
+    @State private var copied = false
+    @State private var awaitingInvite = false
+    @State private var error: String?
+    @State private var activity: String?
+    @FocusState private var focus: Field?
 
-    // Local sign-in onboarding state
-    @State private var localUsernameDraft = "admin"
-    @State private var localPasswordDraft = ""
+    private enum Field { case token, username, password, cloudflareToken }
+    private enum SetupStep: Int { case bot, server, login, remote }
 
-    // Internet Access onboarding state
-    @State private var cfTokenDraft = ""
-    @State private var cfTokenError: String?
-    @State private var isCFTokenVerifying = false
-    @State private var cfTokenVerified = false
-    @State private var cfAvailableZones: [CloudflareDNSProvider.ZoneSummary] = []
-    @State private var cfSelectedZoneID = ""
-    @State private var cfSubdomain = AdminWebUISettings.defaultSubdomain
-    @State private var isSettingUpInternetAccess = false
-    @State private var internetAccessSetupProgress: OnboardingInternetAccessProgress?
-    @State private var internetAccessSetupError: String?
-
-    private enum StandaloneStep {
-        case entry, validating, proceedingToDashboard, confirmed, failed
-        case localSignIn, internetAccess, intelligence
+    private var useSavedToken: Bool { isRerun && !replaceToken && !app.settings.token.isEmpty }
+    private var keepLogin: Bool { app.settings.adminWebUI.hasSetupLogin && !changeLogin }
+    private var canSave: Bool {
+        keepLogin || (!username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                      && !password.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     }
 
-    private var errorMessageToShow: String? {
-        if let msg = errorMessage { return msg }
-        if let result = app.lastTokenValidationResult, !result.isValid { return result.errorMessage }
-        return nil
+    private var stages: [SetupStage] {
+        let skipped = server != .joined && (step == .login || step == .remote)
+        return [
+            .init(title: "Discord bot", detail: bot?.identity.username ?? "Verify your token"),
+            .init(title: "Server invite", detail: server == .joined ? "Server found" : skipped ? "Invite later" : "Add your bot", skipped: skipped),
+            .init(title: "Web sign-in", detail: "Local dashboard"),
+            .init(title: "Remote access", detail: app.settings.adminWebUI.internetAccessEnabled ? "Already configured" : "Optional")
+        ]
     }
 
     var body: some View {
-        VStack(spacing: 16) {
-            // Error banner
-            if let errorMsg = errorMessageToShow {
-                HStack(alignment: .top, spacing: 10) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.title3)
-                        .foregroundStyle(.red)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Connection Failed")
-                            .font(.headline)
-                            .foregroundStyle(.red)
-                        Text(errorMsg)
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(3)
-                    }
-                    Spacer()
+        SetupPanel(title: "SwiftBot", stages: stages, current: step.rawValue,
+                   error: app.isFailoverManagedNode ? "Run setup on the active Primary." : error) {
+            if !isRerun {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Using multiple Macs?").font(.headline)
+                    Text("Keep this Mac standalone or join a service managed by Ruru.")
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button(ruruConfigured ? "Manage Ruru…" : "Manage with Ruru…", action: openSwiftMesh)
+                        .buttonStyle(.link)
+                        .disabled(isBusy || app.isFailoverManagedNode)
                 }
-                .padding(14)
-                .background(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(Color.red.opacity(colorSchemeIntensity))
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .strokeBorder(Color.red.opacity(0.35), lineWidth: 1)
-                )
-                .frame(maxWidth: 520)
-                .transition(.opacity.combined(with: .scale(scale: 0.95)))
             }
-
-            switch step {
-            case .entry, .failed:
-                entryView
-                    .transition(.opacity)
-            case .validating:
-                validatingView
-                    .transition(.opacity)
-            case .proceedingToDashboard:
-                proceedingView
-                    .transition(.opacity)
-            case .confirmed:
-                confirmedView
-                    .transition(.opacity)
-            case .localSignIn:
-                localSignInStepView
-                    .transition(.opacity)
-            case .internetAccess:
-                internetAccessStepView
-                    .transition(.opacity)
-            case .intelligence:
-                intelligenceStepView
-                    .transition(.opacity)
+        } content: {
+            if let cloudflareStage {
+                CloudflareSetupProgress(stage: cloudflareStage, hostname: cloudflare.hostname)
+            } else {
+                Group {
+                    switch step {
+                    case .bot: tokenPage
+                    case .server: invitePage
+                    case .login: loginPage
+                    case .remote: remotePage
+                    }
+                }
+                .disabled(activity != nil || app.isFailoverManagedNode)
+            }
+        } actions: {
+            if isRerun && cloudflareStage == nil {
+                Button("Cancel", role: .cancel) { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                    .disabled(activity != nil)
+            }
+            if let cloudflareStage {
+                let steps = cloudflareStage.steps
+                let position = steps.firstIndex(of: cloudflareStage) ?? 0
+                Text("Cloudflare · \(position + 1) of \(steps.count)")
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                Spacer()
+                if cloudflareStage.isCheckingAccess {
+                    Button("Cancel Check", role: .cancel, action: cancelVerification)
+                        .keyboardShortcut(.cancelAction)
+                } else {
+                    Text("Check tunnel status in Web Interface after setup.")
+                        .foregroundStyle(.secondary)
+                }
+            } else if let activity {
+                Spacer()
+                ProgressView().controlSize(.small)
+                Text(activity).foregroundStyle(.secondary)
+            } else {
+                actions.disabled(app.isFailoverManagedNode)
             }
         }
-        .animation(reduceMotion ? nil : .smooth(duration: 0.22), value: step)
+        .interactiveDismissDisabled(isBusy)
+        .onDisappear { cancelVerification() }
+        .onAppear {
+            if ScreenshotDemo.isEnabled {
+                token = "example-bot-token"
+                password = "sample-password"
+                cloudflare.token = "sample-api-token"
+            }
+            if !isRerun { ruruConfigured = MeshWitnessSettingsStore.load().isConfigured }
+            cloudflare.subdomain = app.settings.adminWebUI.subdomain
+            if app.settings.adminWebUI.hasSetupLogin {
+                username = app.settings.adminWebUI.localAuthUsername
+            }
+        }
+        .alert("Invite SwiftBot to Swift Lounge?", isPresented: $demoInvite) {
+            Button("Cancel", role: .cancel) {}
+            Button("Authorise") {
+                server = .joined
+                error = nil
+                step = .login
+            }
+        } message: {
+            Text("This is a sample server. No request will be sent to Discord.")
+        }
+        .onChange(of: step) { showPassword = false }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            if step == .server && awaitingInvite && activity == nil { checkServer() }
+        }
         .sheet(isPresented: $showRuruSetup) {
             MeshWitnessEditor(configuration: MeshWitnessSettingsStore.load(), nodeID: app.meshLocalNodeID,
-                              nodeName: app.settings.clusterNodeName) { _ in
-                Task { await app.configureMeshRecovery() }
+                              nodeName: app.settings.clusterNodeName) { saved in
+                ruruConfigured = saved.isConfigured
+                if !ScreenshotDemo.isEnabled { Task { await app.configureMeshRecovery() } }
             }
         }
     }
 
-    // MARK: - Subviews
-
-    private var entryView: some View {
-        VStack(spacing: 24) {
-            ConsoleIconTile(symbol: "doc.on.clipboard.fill", size: 64)
-            
-            VStack(spacing: 8) {
-                Text("Connect Your Bot")
-                    .font(.title2.weight(.bold))
-                
-                Text("Copy your bot token from the Discord Developer Portal, then click **Paste & Connect** below. SwiftBot will automatically configure and secure your connection.")
-                    .font(.body)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .lineSpacing(4)
-            }
-            .padding(.horizontal, 16)
-            
-            VStack(spacing: 12) {
-                Button {
-                    handlePasteAndConnect()
-                } label: {
-                    Label("Paste & Connect", systemImage: "doc.on.clipboard.fill")
-                        .font(.headline)
-                        .frame(minWidth: 220)
-                }
-                .buttonStyle(GlassActionButtonStyle())
-                .controlSize(.large)
-                
-                Button {
-                    if let url = URL(string: "https://discord.com/developers/applications") {
-                        NSWorkspace.shared.open(url)
+    @ViewBuilder private var tokenPage: some View {
+        ConsolePageHeader(title: "Connect your Discord bot", subtitle: "Use a bot token from the Discord Developer Portal.")
+        VStack(alignment: .leading, spacing: 12) {
+            if useSavedToken {
+                HStack {
+                    Label("Saved bot token", systemImage: "key.fill").font(.headline)
+                    Spacer()
+                    Button("Replace…") {
+                        error = nil
+                        replaceToken = true
                     }
-                } label: {
+                }
+            } else {
+                Text("Bot token").font(.headline)
+                SecureField("Paste your bot token", text: $token)
+                    .textFieldStyle(.roundedBorder)
+                    .controlSize(.large)
+                    .focused($focus, equals: .token)
+                    .onAppear { focus = .token }
+                    .onSubmit { verifyToken() }
+                    .onChange(of: token) { error = nil }
+                if replaceToken {
+                    Button("Use Saved Token") {
+                        token = ""
+                        error = nil
+                        replaceToken = false
+                    }
+                    .buttonStyle(.link)
+                }
+            }
+            Label(replaceToken ? "Finishing setup replaces the token and reconnects a running bot."
+                  : "SwiftBot saves your token in Keychain when you finish.", systemImage: "lock")
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        Divider()
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("Where do I find my token?").font(.headline)
+                Spacer()
+                Link(destination: URL(string: "https://discord.com/developers/applications")!) {
                     Label("Developer Portal", systemImage: "arrow.up.right.square")
                 }
-                .buttonStyle(.plain)
-                .foregroundStyle(.secondary)
-                .font(.callout)
-                .padding(.top, 4)
-
-                Button("Connect to Ruru…") {
-                    Task {
-                        await app.configureMeshRecovery()
-                        showRuruSetup = true
-                    }
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(.secondary)
-                Text("Ruru doesn’t protect a Mac running on its own yet. Don’t run the same bot on a second Mac: both would connect to Discord.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
             }
+            SetupGuideRow(1, "Open or create an application in Discord, then select **Bot**.")
+            SetupGuideRow(2, "Under **Privileged Gateway Intents**, enable **Presence**, **Server Members** and **Message Content**. Save your changes.")
+            SetupGuideRow(3, "Copy the **bot token**. Using **Reset Token** immediately invalidates the old token.")
         }
     }
 
-    private var validatingView: some View {
-        VStack(spacing: 20) {
-            ProgressView()
-                .controlSize(.large)
-            Text("Validating token & connecting…")
+    @ViewBuilder private var invitePage: some View {
+        ConsolePageHeader(title: "Add your bot to a server", subtitle: "Choose a server you manage and review the permissions in Discord.")
+        VStack(alignment: .leading, spacing: 14) {
+            Label("Token verified for \(bot?.identity.username ?? "your bot")", systemImage: "checkmark.circle.fill")
                 .font(.headline)
-                .foregroundStyle(.secondary)
-        }
-        .frame(minHeight: 200)
-    }
-
-    private var proceedingView: some View {
-        VStack(spacing: 20) {
-            Image(systemName: "checkmark")
-                .font(.system(size: 40, weight: .semibold))
-                .foregroundStyle(Color.green)
-                .symbolEffect(.bounce, options: .nonRepeating)
-                .accessibilityHidden(true)
-            
-            VStack(spacing: 8) {
-                if let username = app.lastTokenValidationResult?.username {
-                    Text("Connected as \(username)!")
-                        .font(.title3.weight(.bold))
-                } else {
-                    Text("Connected!")
-                        .font(.title3.weight(.bold))
-                }
-                
-                Text("Your bot is already in a server. Continuing setup…")
-                    .font(.body)
-                    .foregroundStyle(.secondary)
+                .foregroundStyle(.green)
+            if server == .unknown {
+                Label("Discord didn’t return a server list. Check again before sending another invite.", systemImage: "exclamationmark.triangle")
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text("Discord hasn’t listed a server for this bot yet.")
             }
-        }
-        .frame(minHeight: 200)
-    }
-
-    private var confirmedView: some View {
-        VStack(spacing: 20) {
-            VStack(spacing: 8) {
-                if let username = app.lastTokenValidationResult?.username {
-                    HStack(spacing: 8) {
-                        Image(systemName: "checkmark.circle.fill")
-                            .foregroundStyle(.green)
-                        Text("Connected as **\(username)**")
+            if let url = bot?.inviteURL {
+                HStack {
+                    Button(copied ? "Copied" : "Copy Invite Link", systemImage: copied ? "checkmark" : "doc.on.doc") {
+                        if ScreenshotDemo.isEnabled { copied = true; return }
+                        NSPasteboard.general.clearContents()
+                        copied = NSPasteboard.general.setString(url.absoluteString, forType: .string)
+                        awaitingInvite = true
                     }
-                    .font(.headline)
+                    Button("Check Again", systemImage: "arrow.clockwise") { checkServer() }
                 }
-                
-                Text("We've automatically opened the Discord authorization page in your browser. Please invite the bot to your server, then click below to enter.")
-                    .font(.body)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .lineSpacing(4)
-            }
-            .padding(.horizontal, 16)
-
-            if isLoadingInviteURL {
-                loadingInviteView
-            } else if inviteLoadFailed {
-                failedInviteView
-            }
-
-            if let url = inviteURL {
-                inviteLinkView(url: url)
-
-                Toggle(isOn: $inviteConfirmed) {
-                    Text("I have invited SwiftBot already")
-                        .font(.callout)
-                }
-                .toggleStyle(.switch)
-                .frame(maxWidth: 520, alignment: .center)
-            }
-
-            Button { step = .localSignIn } label: {
-                Label("Continue Setup", systemImage: "arrow.right.circle.fill")
-                    .font(.headline)
-                    .frame(minWidth: 200)
-            }
-            .onboardingGlassButton()
-            .disabled(inviteURL != nil && !inviteConfirmed)
-        }
-        .task {
-            if inviteURL == nil {
-                isLoadingInviteURL = true
-                inviteURL = await app.generateInviteURL()
-                isLoadingInviteURL = false
-                inviteLoadFailed = (inviteURL == nil)
+                .controlSize(.large)
             }
         }
-    }
-
-    private var loadingInviteView: some View {
-        HStack(spacing: 8) {
-            ProgressView()
-                .controlSize(.small)
-            Text("Generating invite link…")
-                .font(.callout)
+        Divider()
+        VStack(alignment: .leading, spacing: 8) {
+            Text("After you authorise the invite").font(.headline)
+            Text("Return to SwiftBot and we’ll check for your server. You can also invite the bot later from Discord in the sidebar.")
                 .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("Generating invite link, please wait")
     }
 
-    private var failedInviteView: some View {
-        Text("Could not generate an invite link. Your bot's client ID may not be available yet — you can invite the bot manually from the Discord Developer Portal.")
+    @ViewBuilder private var loginPage: some View {
+        ConsolePageHeader(title: "Local web sign-in", subtitle: "Use this account to manage your bot in a browser on this Mac or your local network.")
+        if keepLogin {
+            HStack {
+                Label("Keep \(app.settings.adminWebUI.localAuthUsername)’s existing sign-in", systemImage: "person.badge.key")
+                Spacer()
+                Button("Change…") {
+                    changeLogin = true
+                }
+            }
+        } else {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Username").font(.headline)
+                TextField("Username", text: $username)
+                    .textContentType(.username)
+                    .focused($focus, equals: .username)
+                    .onSubmit { focus = .password }
+                Text("Password").font(.headline).padding(.top, 6)
+                HStack {
+                    Group {
+                        if showPassword {
+                            TextField("Choose a password", text: $password)
+                        } else {
+                            SecureField("Choose a password", text: $password)
+                        }
+                    }
+                    .textContentType(.newPassword)
+                    .focused($focus, equals: .password)
+                    .onAppear { focus = .password }
+                    .onSubmit { continueFromLogin() }
+                    Button(showPassword ? "Hide Password" : "Show Password", systemImage: showPassword ? "eye.slash" : "eye") {
+                        showPassword.toggle()
+                        focus = .password
+                    }
+                    .buttonStyle(.borderless)
+                    .labelStyle(.iconOnly)
+                    .help(showPassword ? "Hide password" : "Show password")
+                }
+                if changeLogin {
+                    Button("Keep Existing Sign-In") {
+                        changeLogin = false
+                        username = app.settings.adminWebUI.localAuthUsername
+                        password = ""
+                    }
+                    .buttonStyle(.link)
+                }
+            }
+            .controlSize(.large)
+            .textFieldStyle(.roundedBorder)
+        }
+        Divider()
+        VStack(alignment: .leading, spacing: 10) {
+            if server != .joined {
+                Label("Invite your bot later from Discord in the sidebar.", systemImage: "person.badge.plus")
+            }
+            Label(app.settings.adminWebUI.internetAccessEnabled
+                  ? "Next, review your existing remote access settings."
+                  : "Next, choose whether to allow remote access. You can keep the dashboard local.", systemImage: "globe")
+        }
+        .foregroundStyle(.secondary)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func continueFromLogin() {
+        guard step == .login, canSave else { return }
+        step = .remote
+    }
+
+    @ViewBuilder private var actions: some View {
+        if step != .bot {
+            Button("Back", systemImage: "chevron.left") {
+                error = nil
+                awaitingInvite = false
+                if step == .remote {
+                    if configuringCloudflare {
+                        configuringCloudflare = false
+                    } else {
+                        step = .login
+                    }
+                } else if step == .login && server != .joined {
+                    step = .server
+                } else {
+                    bot = nil
+                    server = .unknown
+                    copied = false
+                    step = .bot
+                }
+            }
+        }
+        switch step {
+        case .bot:
+            Spacer()
+            Button(useSavedToken ? "Verify Saved Token" : token.isEmpty ? "Paste & Verify" : "Verify Token") { verifyToken() }
+                .keyboardShortcut(.defaultAction)
+                .buttonStyle(.glassProminent)
+        case .server:
+            Spacer()
+            Button("Invite Later") {
+                awaitingInvite = false
+                error = nil
+                step = .login
+            }
+            if let url = bot?.inviteURL {
+                Button("Open Invite", systemImage: "arrow.up.right.square") {
+                    if ScreenshotDemo.isEnabled { demoInvite = true; return }
+                    awaitingInvite = NSWorkspace.shared.open(url)
+                    error = awaitingInvite ? nil : "Couldn’t open your browser. Copy the invite link and paste it into a browser."
+                }
+                .keyboardShortcut(.defaultAction)
+                .buttonStyle(.glassProminent)
+            } else {
+                Button("Check Again") { checkServer() }
+            }
+        case .login:
+            Spacer()
+            Button("Continue", action: continueFromLogin)
+                .keyboardShortcut(.defaultAction)
+                .buttonStyle(.glassProminent)
+                .disabled(!canSave)
+        case .remote:
+            remoteActions
+        }
+    }
+
+    private func openSwiftMesh() {
+        activity = "Preparing Ruru…"
+        Task {
+            if !ScreenshotDemo.isEnabled { await app.configureMeshRecovery() }
+            activity = nil
+            showRuruSetup = true
+        }
+    }
+
+    private func verifyToken() {
+        guard activity == nil else { return }
+        if ScreenshotDemo.isEnabled {
+            let identity = DiscordService.TokenValidationResult(isValid: true, userId: "123", username: "SwiftBot", discriminator: nil, avatarURL: nil, errorCategory: nil, errorMessage: "")
+            bot = .init(token: "sample", identity: identity, clientID: "123", inviteURL: URL(string: "https://example.invalid/invite"))
+            server = .missing
+            step = .server
+            return
+        }
+        let raw: String
+        if useSavedToken {
+            raw = app.settings.token
+        } else if token.isEmpty {
+            // A default-button press must not send unrelated clipboard text to Discord.
+            let clipboard = NSPasteboard.general.string(forType: .string) ?? ""
+            raw = app.normalizedDiscordToken(from: clipboard)
+            guard raw.split(separator: ".", omittingEmptySubsequences: false).count == 3,
+                  raw.utf8.count >= 40,
+                  raw.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || "._-".contains($0)) })
+            else {
+                error = "Copy the token from the Bot page in Discord, or paste it into the field above."
+                return
+            }
+        } else {
+            raw = token
+        }
+        error = nil
+        activity = "Verifying token…"
+        Task {
+            switch await app.verifySetupBot(raw) {
+            case .failure(let failure):
+                activity = nil
+                if case .invalidToken = failure {
+                    error = useSavedToken ? "Discord rejected the saved token. Choose Replace to verify a new token."
+                        : "Check the bot token in Discord. The application ID and client secret won’t work here."
+                } else {
+                    error = failure.message
+                }
+            case .success(let verified):
+                if !useSavedToken { token = verified.token }
+                bot = verified
+                checkServer()
+            }
+        }
+    }
+
+    private func checkServer() {
+        guard let bot else { return }
+        awaitingInvite = false
+        error = nil
+        if ScreenshotDemo.isEnabled {
+            error = "Choose Open Invite to try the demo invitation."
+            return
+        }
+        activity = "Checking server access…"
+        Task {
+            let rechecking = step == .server
+            server = await app.setupServerStatus(for: bot)
+            activity = nil
+            step = server == .joined ? .login : .server
+            if rechecking && server == .missing {
+                error = "No server found yet. Finish authorising the invite in Discord, then check again."
+            }
+        }
+    }
+
+    private func finish(enableRemote: Bool = false) {
+        guard step == .remote, let bot, canSave, !isBusy, !app.isFailoverManagedNode else { return }
+        error = nil
+        if enableRemote { cloudflareStage = .address } else { activity = "Saving setup…" }
+        Task {
+            defer {
+                activity = nil
+                cloudflareStage = nil
+            }
+            if ScreenshotDemo.isEnabled {
+                if enableRemote, let hostname = cloudflare.hostname {
+                    for stage in CloudflareSetupStage.address.steps {
+                        cloudflareStage = stage
+                        do {
+                            try await Task.sleep(for: .seconds(1.2))
+                        } catch {
+                            return
+                        }
+                    }
+                    app.settings.adminWebUI.internetAccessEnabled = true
+                    app.settings.adminWebUI.hostname = hostname
+                    app.adminWebPublicAccessStatus = .init(state: .enabled, publicURL: "https://\(hostname)")
+                    app.requestedSidebarItem = .webInterface
+                }
+                if isRerun { dismiss() } else { app.isOnboardingComplete = true }
+                return
+            }
+            var access: SetupRemoteAccess?
+            if enableRemote {
+                guard !app.settings.adminWebUI.internetAccessEnabled, let zone = cloudflare.zone,
+                      let hostname = cloudflare.hostname, let token = cloudflare.verifiedToken else { return }
+                do {
+                    let tunnel = try await app.provisionCloudflareTunnel(
+                        hostname: hostname, apiToken: token, zone: zone, source: .onboarding
+                    ) { event in
+                        if let next = CloudflareSetupStage.next(for: event) { cloudflareStage = next }
+                    }
+                    access = SetupRemoteAccess(token: token, zone: zone, subdomain: cloudflare.label, tunnel: tunnel)
+                } catch is CloudflareDNSProvider.TunnelDNSConflict {
+                    error = "This address already has a DNS record. Choose another subdomain or keep the dashboard local."
+                    return
+                } catch {
+                    showCloudflareError(error)
+                    return
+                }
+            }
+            let saved = await app.completeOnboarding(bot: bot, username: username, password: password,
+                                                     keepLogin: keepLogin, remoteAccess: access)
+            if !saved {
+                error = "Setup changed. Check your sign-in details and try again."
+            } else {
+                if enableRemote { app.requestedSidebarItem = .webInterface }
+                if isRerun { dismiss() }
+            }
+        }
+    }
+}
+
+// MARK: - Optional remote access
+
+struct SetupCloudflareDraft {
+    var token = ""
+    var subdomain = AdminWebUISettings.defaultSubdomain
+    var zoneID = ""
+    private(set) var zones: [CloudflareDNSProvider.ZoneSummary] = []
+    private(set) var verifiedToken: String?
+
+    var zone: CloudflareDNSProvider.ZoneSummary? { zones.first { $0.id == zoneID } }
+    var label: String { subdomain.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+    var validLabel: Bool {
+        (1...63).contains(label.utf8.count) && !label.hasPrefix("-") && !label.hasSuffix("-")
+            && label.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }
+    }
+    var hostname: String? {
+        guard validLabel, let zone, !zone.name.isEmpty else { return nil }
+        let host = "\(label).\(zone.name.lowercased())"
+        return host.utf8.count <= 253 ? host : nil
+    }
+
+    mutating func accept(token: String, zones: [CloudflareDNSProvider.ZoneSummary], preferredZoneID: String) {
+        self.token = ""
+        self.zones = zones
+        verifiedToken = zones.isEmpty ? nil : token
+        zoneID = zones.contains { $0.id == preferredZoneID } ? preferredZoneID : zones.count == 1 ? zones[0].id : ""
+    }
+
+    mutating func changeToken() {
+        verifiedToken = nil
+        zones = []
+        zoneID = ""
+        token = ""
+    }
+}
+
+private extension StandaloneSetupView {
+    var useSavedCloudflareToken: Bool {
+        !replaceCloudflareToken && !app.settings.adminWebUI.cloudflareAPIToken.isEmpty
+    }
+
+    @ViewBuilder var remotePage: some View {
+        if app.settings.adminWebUI.internetAccessEnabled {
+            ConsolePageHeader(title: "Remote access", subtitle: "This Mac already has a Cloudflare Tunnel configured.")
+            Label(app.settings.adminWebUI.normalizedHostname, systemImage: "globe").font(.headline)
+            Text("Finishing keeps your current tunnel and address. Manage them in Web Interface under Internet Access.")
+                .foregroundStyle(.secondary)
+        } else if configuringCloudflare {
+            cloudflarePage
+        } else {
+            ConsolePageHeader(title: "Remote access", subtitle: "Choose how you’ll reach your web dashboard. You can change this later in Web Interface.")
+            accessOption("Keep Local", symbol: "desktopcomputer",
+                         detail: "Use the dashboard on this Mac. Your bot can connect to Discord without a public address.")
+            Divider()
+            accessOption("Set Up Cloudflare", symbol: "globe",
+                         detail: "Give the dashboard a public HTTPS address using a domain you manage in Cloudflare. You’ll need a Cloudflare API token.")
+            remoteSignInNote
+        }
+        if !isRerun && !configuringCloudflare {
+            Label("Finishing starts your bot now and each time SwiftBot opens.", systemImage: "power")
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    func accessOption(_ title: String, symbol: String, detail: String) -> some View {
+        HStack(alignment: .top, spacing: 14) {
+            Image(systemName: symbol)
+                .font(.title2)
+                .foregroundStyle(Color.accentColor)
+                .frame(width: 28)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 5) {
+                Text(title).font(.headline)
+                Text(detail).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    var remoteSignInNote: some View {
+        Label("Your local password won’t work through Cloudflare. Set up Discord sign-in under Web Interface › Authentication for remote access.", systemImage: "person.badge.key")
             .font(.callout)
             .foregroundStyle(.secondary)
-            .multilineTextAlignment(.center)
-            .frame(maxWidth: 560)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
-    private func inviteLinkView(url: String) -> some View {
-        VStack(spacing: 8) {
-            Text("Invite your bot to a server:")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-
-            HStack(spacing: 8) {
-                Button {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(url, forType: .string)
-                } label: {
-                    Label("Copy Invite Link", systemImage: "doc.on.doc")
-                }
-                .onboardingGlassButton()
-                .accessibilityHint("Copies the bot invite link to your clipboard")
-
-                Button {
-                    if let u = URL(string: url) {
-                        NSWorkspace.shared.open(u)
-                    }
-                } label: {
-                    Label("Open Invite", systemImage: "arrow.up.right.square")
-                }
-                .onboardingGlassButton()
-                .accessibilityHint("Opens the Discord bot authorization page in your browser")
-            }
-        }
-        .padding(.vertical, 8)
-    }
-
-    // MARK: - Helpers
-
-    @Environment(\.colorScheme) private var colorScheme
-
-    private var colorSchemeIntensity: Double {
-        colorScheme == .dark ? 0.08 : 0.04
-    }
-
-    private func handlePasteAndConnect() {
-        let pasteboard = NSPasteboard.general
-        guard let pastedToken = pasteboard.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !pastedToken.isEmpty else {
-            errorMessage = "Your clipboard is empty or does not contain text. Please copy your bot token first."
-            step = .failed
-            return
-        }
-
-        // Simple sanity check: Discord tokens are long and contain dots.
-        guard pastedToken.contains(".") else {
-            errorMessage = "The text in your clipboard does not look like a valid Discord bot token. Please check and copy the correct token."
-            step = .failed
-            return
-        }
-
-        app.settings.launchMode = .standaloneBot
-        app.settings.token = pastedToken
-        errorMessage = nil
-        step = .validating
-
-        Task {
-            let ok = await app.validateAndOnboard()
-            if ok {
-                let inGuild = await app.checkBotInAnyGuild()
-                if inGuild {
-                    step = .proceedingToDashboard
-                    try? await Task.sleep(nanoseconds: 1_500_000_000)
-                    await MainActor.run {
-                        step = .localSignIn
+    @ViewBuilder var cloudflarePage: some View {
+        if cloudflare.verifiedToken == nil {
+            ConsolePageHeader(title: "Connect to Cloudflare", subtitle: "Verify your token to see which domains you can use.")
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Cloudflare API token").font(.headline)
+                if useSavedCloudflareToken {
+                    HStack {
+                        Label("Saved in Keychain", systemImage: "lock")
+                        Spacer()
+                        Button("Replace…") { changeCloudflareToken() }
                     }
                 } else {
-                    step = .confirmed
-                    // Automatically open the invite link in browser if not in guild!
-                    if let urlString = await app.generateInviteURL(), let url = URL(string: urlString) {
-                        NSWorkspace.shared.open(url)
+                    SecureField("Cloudflare API token", text: $cloudflare.token)
+                        .textFieldStyle(.roundedBorder)
+                        .controlSize(.large)
+                        .focused($focus, equals: .cloudflareToken)
+                        .onAppear { focus = .cloudflareToken }
+                        .onChange(of: cloudflare.token) { error = nil }
+                        .onSubmit { verifyCloudflare() }
+                }
+                if replaceCloudflareToken && !app.settings.adminWebUI.cloudflareAPIToken.isEmpty {
+                    Button("Use Saved Token") {
+                        cloudflare.changeToken()
+                        replaceCloudflareToken = false
+                        error = nil
+                    }
+                    .buttonStyle(.link)
+                }
+                Text("Allow Zone › DNS › Edit and Account › Cloudflare Tunnel › Edit. [Create an API token…](https://dash.cloudflare.com/profile/api-tokens)")
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Divider()
+            Label("Verification makes no changes. SwiftBot saves a new token in Keychain only when you enable remote access.", systemImage: "lock")
+                .foregroundStyle(.secondary)
+        } else {
+            ConsolePageHeader(title: "Choose a public address", subtitle: "Review the address before SwiftBot creates the DNS route.")
+            VStack(alignment: .leading, spacing: 14) {
+                HStack {
+                    Label {
+                        Text("Token verified")
+                    } icon: {
+                        Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                    }
+                    Spacer()
+                    Button("Change Token…", action: changeCloudflareToken)
+                }
+                Picker("Domain", selection: $cloudflare.zoneID) {
+                    if cloudflare.zoneID.isEmpty { Text("Choose a domain").tag("") }
+                    ForEach(cloudflare.zones, id: \.id) { zone in
+                        Text(zone.name).tag(zone.id)
                     }
                 }
-            } else {
-                step = .failed
-            }
-        }
-    }
-
-    // MARK: - Web UI Login
-
-    private var localSignInStepView: some View {
-        VStack(spacing: 24) {
-            ConsoleIconTile(symbol: "person.badge.key.fill", size: 64)
-
-            VStack(spacing: 8) {
-                Text("Web UI Login")
-                    .font(.title2.weight(.bold))
-
-                Text("Create a username and password to sign in to your bot's dashboard.")
-                    .font(.body)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .lineSpacing(4)
-            }
-            .padding(.horizontal, 16)
-
-            VStack(spacing: 14) {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Username")
-                        .font(.subheadline.weight(.semibold))
-                    TextField("admin", text: $localUsernameDraft)
+                .onChange(of: cloudflare.zoneID) { error = nil }
+                LabeledContent("Subdomain") {
+                    TextField("Subdomain", text: $cloudflare.subdomain, prompt: Text("swiftbot"))
                         .textFieldStyle(.roundedBorder)
+                        .onChange(of: cloudflare.subdomain) { error = nil }
                 }
-
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Password")
-                        .font(.subheadline.weight(.semibold))
-                    SecureField("Choose a password", text: $localPasswordDraft)
-                        .textFieldStyle(.roundedBorder)
-                }
-            }
-            .padding(.vertical, 8)
-            .frame(maxWidth: 420)
-
-            VStack(spacing: 12) {
-                Button {
-                    saveLocalAuthSettings()
-                    step = .internetAccess
-                } label: {
-                    Label("Continue", systemImage: "arrow.right.circle.fill")
-                        .font(.headline)
-                        .frame(minWidth: 200)
-                }
-                .buttonStyle(GlassActionButtonStyle())
-                .controlSize(.large)
-                .disabled(localPasswordDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-
-                Button {
-                    saveLocalAuthSettings()
-                    app.saveSettings()
-                    step = .intelligence
-                } label: {
-                    Text("Skip Internet Access")
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(.secondary)
-                .font(.callout)
-                .disabled(localPasswordDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }
-        }
-    }
-
-    // MARK: - Step 3: Internet Access (optional)
-
-    private var internetAccessStepView: some View {
-        VStack(spacing: 24) {
-            if let assetImage = NSImage(named: "CloudflareLogo") {
-                Image(nsImage: assetImage)
-                    .resizable()
-                    .aspectRatio(contentMode: .fit)
-                    .frame(width: 64, height: 64)
-            } else {
-                ConsoleIconTile(symbol: "network", size: 64)
-            }
-
-            VStack(spacing: 8) {
-                Text("Internet Access")
-                    .font(.title2.weight(.bold))
-
-                Text("Connect a Cloudflare account to give your dashboard a public HTTPS address. SwiftBot creates a secure tunnel automatically.")
-                    .font(.body)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .lineSpacing(4)
-            }
-            .padding(.horizontal, 16)
-
-            VStack(spacing: 14) {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Cloudflare API Token")
-                        .font(.subheadline.weight(.semibold))
-
-                    Text("Needs **Zone > DNS > Edit** and **Account > Cloudflare Tunnel > Edit** permissions.")
-                        .font(.caption)
+                if let hostname = cloudflare.hostname {
+                    Label("https://\(hostname)", systemImage: "link")
+                        .font(.body.monospaced())
+                        .textSelection(.enabled)
+                    Text("Enable & Finish checks the address, configures a tunnel and adds DNS. Existing records won’t be overwritten.")
                         .foregroundStyle(.secondary)
-
-                    HStack(spacing: 8) {
-                        SecureField("Cloudflare API Token", text: $cfTokenDraft)
-                            .textFieldStyle(.roundedBorder)
-                            .disabled(isCFTokenVerifying || cfTokenVerified)
-
-                        if cfTokenVerified {
-                            Label("Verified", systemImage: "checkmark.circle.fill")
-                                .foregroundStyle(.green)
-                                .font(.callout)
-                        } else {
-                            Button(isCFTokenVerifying ? "Verifying…" : "Verify") {
-                                verifyCFToken()
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .disabled(isCFTokenVerifying || cfTokenDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                        }
-                    }
-
-                    if let cfTokenError {
-                        Label(cfTokenError, systemImage: "exclamationmark.circle")
-                            .font(.caption)
-                            .foregroundStyle(.red)
-                    }
-
-                    Button {
-                        if let url = URL(string: "https://dash.cloudflare.com/profile/api-tokens") {
-                            NSWorkspace.shared.open(url)
-                        }
-                    } label: {
-                        Label("Create a token…", systemImage: "arrow.up.right.square")
-                            .font(.caption)
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(.secondary)
-                }
-
-                if cfTokenVerified {
-                    Divider()
-
-                    HStack {
-                        Text("Domain")
-                            .font(.subheadline.weight(.semibold))
-                        Spacer()
-                        Picker("Domain", selection: $cfSelectedZoneID) {
-                            if cfSelectedZoneID.isEmpty {
-                                Text("Choose…").tag("")
-                            }
-                            ForEach(cfAvailableZones, id: \.id) { zone in
-                                Text(zone.name).tag(zone.id)
-                            }
-                        }
-                        .labelsHidden()
-                        .fixedSize()
-                    }
-
-                    HStack {
-                        Text("Subdomain")
-                            .font(.subheadline.weight(.semibold))
-                        Spacer()
-                        TextField("swiftbot", text: cfSubdomainBinding)
-                            .textFieldStyle(.roundedBorder)
-                            .frame(maxWidth: 160)
-                    }
-
-                    if !cfOnboardingHostname.isEmpty {
-                        HStack(spacing: 6) {
-                            Image(systemName: "link")
-                                .foregroundStyle(.secondary)
-                            Text("https://\(cfOnboardingHostname)")
-                                .font(.callout.monospaced())
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-
-                    if let internetAccessSetupProgress {
-                        Divider()
-                        VStack(alignment: .leading, spacing: 8) {
-                            ForEach(internetAccessSetupProgress.items) { item in
-                                HStack(spacing: 8) {
-                                    Image(systemName: item.status == .success ? "checkmark.circle.fill" : item.status == .warning ? "arrow.triangle.2.circlepath" : "circle")
-                                        .font(.caption)
-                                        .foregroundStyle(item.status == .success ? .green : item.status == .warning ? .orange : .secondary)
-                                    Text(item.title)
-                                        .font(.caption)
-                                }
-                            }
-                        }
-                    }
-
-                    if let internetAccessSetupError {
-                        Label(internetAccessSetupError, systemImage: "exclamationmark.circle")
-                            .font(.caption)
-                            .foregroundStyle(.red)
-                    }
+                } else if !cloudflare.validLabel {
+                    Text("Use 1–63 letters, digits or hyphens. Start and end with a letter or digit.")
+                        .foregroundStyle(.secondary)
+                } else if cloudflare.zone != nil {
+                    Text("Choose a shorter subdomain for this address.").foregroundStyle(.secondary)
                 }
             }
-            .padding(.vertical, 8)
-            .frame(maxWidth: 420)
-            .animation(reduceMotion ? nil : .smooth(duration: 0.2), value: cfTokenVerified)
+            .controlSize(.large)
+        }
+        remoteSignInNote
+    }
 
-            VStack(spacing: 12) {
-                if cfTokenVerified && !cfSelectedZoneID.isEmpty && !cfSubdomain.isEmpty {
-                    Button {
-                        startInternetAccessSetup()
-                    } label: {
-                        Label(
-                            isSettingUpInternetAccess ? "Setting Up…" : "Enable Internet Access",
-                            systemImage: "bolt.fill"
-                        )
-                        .font(.headline)
-                        .frame(minWidth: 220)
-                    }
-                    .buttonStyle(GlassActionButtonStyle())
-                    .controlSize(.large)
-                    .disabled(isSettingUpInternetAccess)
-                }
-
-                Button {
-                    app.saveSettings()
-                    step = .intelligence
-                } label: {
-                    Text(cfTokenVerified ? "Skip Internet Access" : "Skip for Now")
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(.secondary)
-                .font(.callout)
-                .disabled(isSettingUpInternetAccess)
+    @ViewBuilder var remoteActions: some View {
+        Spacer()
+        if app.settings.adminWebUI.internetAccessEnabled {
+            Button(isRerun ? "Save Changes" : "Finish & Start Bot") { finish() }
+                .keyboardShortcut(.defaultAction)
+                .buttonStyle(.glassProminent)
+        } else if !configuringCloudflare {
+            Button(cloudflare.verifiedToken == nil ? "Set Up Cloudflare…" : "Resume Cloudflare…") {
+                configuringCloudflare = true
+            }
+            Button("Keep Local") { finish() }
+                .keyboardShortcut(.defaultAction)
+                .buttonStyle(.glassProminent)
+        } else {
+            Button("Keep Local") { finish() }
+            if cloudflare.verifiedToken == nil {
+                Button("Verify Token", action: verifyCloudflare)
+                    .buttonStyle(.glassProminent)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(!useSavedCloudflareToken && cloudflare.token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            } else {
+                Button("Enable & Finish") { finish(enableRemote: true) }
+                    .buttonStyle(.glassProminent)
+                    .disabled(cloudflare.hostname == nil)
             }
         }
     }
 
-    // MARK: - Step 4: Cloud summaries (optional)
-
-    private var intelligenceStepView: some View {
-        IntelligenceBridgeSetupView(
-            completionTitle: "Go to Dashboard",
-            skipTitle: "Skip for Now"
-        ) {
-            app.saveSettings()
-            app.completeOnboarding()
-        }
+    func changeCloudflareToken() {
+        cloudflare.changeToken()
+        replaceCloudflareToken = true
+        error = nil
     }
 
-    private func saveLocalAuthSettings() {
-        let username = localUsernameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        let password = localPasswordDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        app.settings.adminWebUI.enabled = true
-        if !password.isEmpty {
-            app.settings.adminWebUI.localAuthEnabled = true
-            app.settings.adminWebUI.localAuthUsername = username.isEmpty ? "admin" : username
-            app.settings.adminWebUI.localAuthPassword = password
-        }
+    func cancelVerification() {
+        guard let verificationTask else { return }
+        verificationTask.cancel()
+        self.verificationTask = nil
+        cloudflareStage = nil
     }
 
-    // MARK: - Internet Access Helpers
+    func showCloudflareError(_ failure: Error) {
+        let message = app.userFacingAdminWebPublicAccessMessage(for: failure)
+        error = cloudflareStage.map { "\($0.title) — \(message)" } ?? message
+    }
 
-    private var cfSubdomainBinding: Binding<String> {
-        Binding(
-            get: { cfSubdomain },
-            set: { newValue in
-                cfSubdomain = newValue.lowercased().filter { $0.isLetter || $0.isNumber || $0 == "-" }
+    func verifyCloudflare() {
+        guard !isBusy, !app.isFailoverManagedNode else { return }
+        let raw = useSavedCloudflareToken ? app.settings.adminWebUI.cloudflareAPIToken : cloudflare.token
+        let token = CloudflareDNSProvider.normalizedAPIToken(from: raw)
+        guard !token.isEmpty else {
+            error = "Enter a Cloudflare API token."
+            return
+        }
+        cloudflareStage = .token
+        error = nil
+        verificationTask = Task {
+            defer {
+                // A cancelled request must not clear a subsequent attempt.
+                if !Task.isCancelled {
+                    cloudflareStage = nil
+                    verificationTask = nil
+                }
             }
-        )
-    }
-
-    private var cfSelectedZoneName: String {
-        cfAvailableZones.first(where: { $0.id == cfSelectedZoneID })?.name ?? ""
-    }
-
-    private var cfOnboardingHostname: String {
-        let sub = cfSubdomain.trimmingCharacters(in: .whitespacesAndNewlines)
-        let zone = cfSelectedZoneName
-        guard !sub.isEmpty, !zone.isEmpty else { return "" }
-        return "\(sub).\(zone)"
-    }
-
-    private func verifyCFToken() {
-        let token = CloudflareDNSProvider.normalizedAPIToken(from: cfTokenDraft)
-        guard !token.isEmpty else { return }
-        isCFTokenVerifying = true
-        cfTokenError = nil
-
-        Task { @MainActor in
             do {
-                let zones = try await app.verifyCloudflareTokenAndListZones(token: token)
-                cfAvailableZones = zones
-                cfTokenVerified = true
-                isCFTokenVerifying = false
-                app.settings.adminWebUI.cloudflareAPIToken = token
-                if zones.count == 1 {
-                    cfSelectedZoneID = zones[0].id
+                let zones: [CloudflareDNSProvider.ZoneSummary]
+                if ScreenshotDemo.isEnabled {
+                    try await Task.sleep(for: .seconds(1.2))
+                    cloudflareStage = .domains
+                    try await Task.sleep(for: .seconds(1.2))
+                    zones = [.init(id: "example", name: "example.invalid")]
+                } else {
+                    zones = try await app.verifyCloudflareTokenAndListZones(token: token) {
+                        cloudflareStage = .domains
+                    }
                 }
+                try Task.checkCancellation()
+                guard !zones.isEmpty else {
+                    error = "No domains found. Check the token’s zone access and try again."
+                    return
+                }
+                cloudflare.accept(token: token, zones: zones, preferredZoneID: app.settings.adminWebUI.selectedZoneID)
             } catch {
-                isCFTokenVerifying = false
-                cfTokenError = app.userFacingAdminWebPublicAccessMessage(for: error)
+                guard !Task.isCancelled else { return }
+                showCloudflareError(error)
             }
         }
     }
-
-    private func startInternetAccessSetup() {
-        let hostname = cfOnboardingHostname
-        guard !hostname.isEmpty else { return }
-
-        app.settings.adminWebUI.enabled = true
-        app.settings.adminWebUI.subdomain = cfSubdomain
-        app.settings.adminWebUI.selectedZoneID = cfSelectedZoneID
-        app.settings.adminWebUI.selectedZoneName = cfSelectedZoneName
-        app.settings.adminWebUI.hostname = hostname
-        app.saveSettings()
-
-        isSettingUpInternetAccess = true
-        internetAccessSetupError = nil
-        internetAccessSetupProgress = OnboardingInternetAccessProgress()
-
-        Task { @MainActor in
-            do {
-                _ = try await app.startInternetAccessSetup(progress: { event in
-                    internetAccessSetupProgress?.apply(event)
-                })
-                isSettingUpInternetAccess = false
-                internetAccessSetupProgress = nil
-                app.saveSettings()
-                step = .intelligence
-            } catch {
-                isSettingUpInternetAccess = false
-                internetAccessSetupError = app.userFacingAdminWebPublicAccessMessage(for: error)
-            }
-        }
-    }
-}
-
-// MARK: - Onboarding Internet Access Progress
-
-private struct OnboardingInternetAccessProgress {
-    private static let orderedStepIDs = [
-        "cloudflare-access", "cloudflare-zone", "create-tunnel",
-        "create-dns", "issue-certificate", "enable-access"
-    ]
-
-    private var itemsByID: [String: CertificateManager.ValidationItem] = [
-        "cloudflare-access": .init(id: "cloudflare-access", title: "Verify Cloudflare API", status: .pending, detail: nil),
-        "cloudflare-zone": .init(id: "cloudflare-zone", title: "Detect zone", status: .pending, detail: nil),
-        "create-tunnel": .init(id: "create-tunnel", title: "Detect or create tunnel", status: .pending, detail: nil),
-        "create-dns": .init(id: "create-dns", title: "Configure DNS route", status: .pending, detail: nil),
-        "issue-certificate": .init(id: "issue-certificate", title: "Issue HTTPS certificate", status: .pending, detail: nil),
-        "enable-access": .init(id: "enable-access", title: "Enable Internet Access", status: .pending, detail: nil)
-    ]
-
-    var items: [CertificateManager.ValidationItem] {
-        Self.orderedStepIDs.compactMap { itemsByID[$0] }
-    }
-
-    mutating func apply(_ event: InternetAccessSetupEvent) {
-        switch event {
-        case .verifyingCloudflareAccess:
-            setItem(id: "cloudflare-access", status: .warning, detail: nil)
-        case .cloudflareAccessVerified:
-            setItem(id: "cloudflare-access", status: .success, detail: nil)
-        case .detectingCloudflareZone:
-            setItem(id: "cloudflare-zone", status: .warning, detail: nil)
-        case .cloudflareZoneDetected:
-            setItem(id: "cloudflare-zone", status: .success, detail: nil)
-        case .creatingTunnel:
-            setItem(id: "create-tunnel", status: .warning, detail: nil)
-        case .tunnelCreated, .tunnelDetected:
-            setItem(id: "create-tunnel", status: .success, detail: nil)
-        case .creatingTunnelDNSRecord:
-            setItem(id: "create-dns", status: .warning, detail: nil)
-        case .tunnelDNSRecordCreated:
-            setItem(id: "create-dns", status: .success, detail: nil)
-        case .issuingHTTPSCertificate:
-            setItem(id: "issue-certificate", status: .warning, detail: nil)
-        case .httpsCertificateIssued:
-            setItem(id: "issue-certificate", status: .success, detail: nil)
-        case .startingCloudflareTunnel:
-            setItem(id: "enable-access", status: .warning, detail: nil)
-        case .cloudflareTunnelStarted:
-            setItem(id: "enable-access", status: .success, detail: nil)
-        case .internetAccessEnabled:
-            break
-        }
-    }
-
-    private mutating func setItem(id: String, status: CertificateManager.ValidationStatus, detail: String?) {
-        guard let existing = itemsByID[id] else { return }
-        itemsByID[id] = .init(id: existing.id, title: existing.title, status: status, detail: detail)
-    }
-}
-
-// MARK: - Preview
-
-#Preview {
-    StandaloneSetupView()
-        .environmentObject(AppModel())
-        .padding()
-        .frame(width: 600, height: 400)
 }

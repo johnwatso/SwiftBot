@@ -111,6 +111,7 @@ extension AppModel {
     }
 
     func handleMemberLeave(_ event: GatewayMemberLeaveEvent) async {
+        wikiPresence.clear(guildID: event.guildID, userID: event.userID)
         let now = Date()
         await communityStatsStore.recordMemberLeave(at: now)
         let guildId = event.guildID
@@ -154,6 +155,7 @@ extension AppModel {
 
     func handleGuildCreate(_ event: GatewayGuildCreateEvent) async {
         guildCreateEventCount += 1
+        wikiPresence.seed(guildID: event.guildID, guild: event.rawMap, settings: settings.wikiBot, bots: knownBotUserIds)
         if let memberCount = event.memberCount {
             welcomeFlowService.seedMemberCount(guildID: event.guildID, count: memberCount)
         }

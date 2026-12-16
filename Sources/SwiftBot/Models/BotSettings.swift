@@ -334,6 +334,7 @@ struct BotSettings: Codable, Hashable {
     var autoStart: Bool = true
     var presenceMode: AppPresenceMode = .dock
     var guildSettings: [String: GuildSettings] = [:]
+    var requiredRuruService: String?
     var clusterMode: ClusterMode = .standalone
     var clusterNodeName: String = Host.current().localizedName ?? "SwiftBot Node"
     var clusterLeaderAddress: String = ""
@@ -387,8 +388,8 @@ struct BotSettings: Codable, Hashable {
     var userTimezones: [String: String] = [:]
 
     var aiMemoryNotes: [AIMemoryNote] = []
-    /// The Casual personality, used until someone writes their own.
-    static let defaultAISystemPrompt = "You are a friendly, casual Discord bot. Keep replies short and conversational — 1 to 3 sentences max unless asked for detail. Use contractions naturally. Don't restate what the user said. Don't open every reply the same way. Match the energy of the conversation." // swiftlint:disable:this line_length
+    /// Retain legacy text for rollback only. Never sent to the model.
+    static let defaultAISystemPrompt = ""
     var localAISystemPrompt: String = BotSettings.defaultAISystemPrompt
     var behavior = BotBehaviorSettings()
     var welcomeFlow = WelcomeFlowSettings()
@@ -407,6 +408,7 @@ struct BotSettings: Codable, Hashable {
     var swiftMeshSettings: SwiftMeshSettings {
         get {
             SwiftMeshSettings(
+                requiredRuruService: requiredRuruService,
                 mode: clusterMode,
                 nodeName: clusterNodeName,
                 leaderAddress: clusterLeaderAddress,
@@ -417,6 +419,7 @@ struct BotSettings: Codable, Hashable {
             )
         }
         set {
+            requiredRuruService = newValue.requiredRuruService
             clusterMode = newValue.mode
             clusterNodeName = newValue.nodeName
             clusterLeaderAddress = newValue.leaderAddress
@@ -1177,6 +1180,7 @@ struct WikiSource: Codable, Hashable, Identifiable {
 
     static let starters: [Starter] = [
         Starter(name: "THE FINALS Wiki", baseURL: "https://www.thefinals.wiki", apiPath: "/w/api.php", commandSlug: "finals", sampleQuery: "AKM"),
+        Starter(name: "Call of Duty Wiki", baseURL: "https://callofduty.fandom.com", apiPath: "/api.php", commandSlug: "cod", sampleQuery: "Nuketown"),
         Starter(name: "Minecraft Wiki", baseURL: "https://minecraft.wiki", apiPath: "/api.php", commandSlug: "minecraft", sampleQuery: "Diamond Sword"),
         Starter(name: "Terraria Wiki", baseURL: "https://terraria.wiki.gg", apiPath: "/api.php", commandSlug: "terraria", sampleQuery: "Night's Edge"),
         Starter(name: "WARFRAME Wiki", baseURL: "https://wiki.warframe.com", apiPath: "/api.php", commandSlug: "warframe", sampleQuery: "Braton"),
@@ -1281,11 +1285,13 @@ struct WikiBotSettings: Codable, Hashable {
     /// Lets AI replies look up an item a question names ("what's the AKM
     /// damage?") on the enabled sources before answering.
     var answersQuestions: Bool = true
+    var inlineChannelIDs: Set<String> = []
     var sources: [WikiSource] = []
 
     private enum CodingKeys: String, CodingKey {
         case isEnabled
         case answersQuestions
+        case inlineChannelIDs
         case sources
         // Legacy key
         case defaultSourceID
@@ -1305,6 +1311,7 @@ struct WikiBotSettings: Codable, Hashable {
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         isEnabled = try container.decodeIfPresent(Bool.self, forKey: .isEnabled) ?? true
+        inlineChannelIDs = try container.decodeIfPresent(Set<String>.self, forKey: .inlineChannelIDs) ?? []
         answersQuestions = try container.decodeIfPresent(Bool.self, forKey: .answersQuestions) ?? true
 
         let allowFinalsCommand = try container.decodeIfPresent(Bool.self, forKey: .allowFinalsCommand) ?? true
@@ -1323,7 +1330,7 @@ struct WikiBotSettings: Codable, Hashable {
                 includeWeaponStats: includeWeaponStats
             )
         } else {
-            sources = []
+            sources = [WikiSource.defaultFinals()]
         }
 
         let legacyPrimaryID = try container.decodeIfPresent(UUID.self, forKey: .defaultSourceID)
@@ -1341,15 +1348,13 @@ struct WikiBotSettings: Codable, Hashable {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(isEnabled, forKey: .isEnabled)
         try container.encode(answersQuestions, forKey: .answersQuestions)
+        try container.encode(inlineChannelIDs.sorted(), forKey: .inlineChannelIDs)
         try container.encode(sources, forKey: .sources)
     }
 
     mutating func normalizeSources() {
-        if sources.isEmpty {
-            let defaultSource = WikiSource.defaultFinals()
-            sources = [defaultSource]
-            return
-        }
+        // An explicitly empty library means the last game was removed.
+        guard !sources.isEmpty else { return }
 
         sources = sources.map { source in
             var updated = source

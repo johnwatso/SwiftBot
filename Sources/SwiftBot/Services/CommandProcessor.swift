@@ -48,9 +48,9 @@ final class CommandProcessor {
         var debugSummaryEmbed: () -> [String: Any]
         var weeklySummary: () -> String
         var fetchFinalsMeta: () async -> String?
-        var resolveWikiCommand: (String) -> ResolvedWikiCommand?
+        var resolveWikiCommand: (String, [String: DiscordJSON]) -> ResolvedWikiCommand?
         var defaultWikiCommand: () -> ResolvedWikiCommand?
-        var performWikiLookup: (WikiCommand, WikiSource, String, String) async -> Bool
+        var performWikiLookup: (WikiCommand, WikiSource, String, String, String?) async -> Bool
         var lookupFinalsWiki: (String) async -> FinalsWikiLookupResult?
         var runMusicLookup: (String?, String?, String?, String, String) async -> (ok: Bool, message: String)
         var pickMusicLookup: (Int, String, String) async -> (ok: Bool, message: String)
@@ -233,7 +233,7 @@ final class CommandProcessor {
                 Self.timestampReply(for: input, savedTimeZoneID: savedTZ)
             )
         default:
-            if let resolvedWikiCommand = dependencies.resolveWikiCommand(command) {
+            if let resolvedWikiCommand = dependencies.resolveWikiCommand(command, context.raw) {
                 guard config.wikiEnabled else {
                     return await dependencies.send(
                         context.channelId,
@@ -245,7 +245,8 @@ final class CommandProcessor {
                     resolvedWikiCommand.command,
                     resolvedWikiCommand.source,
                     query,
-                    context.channelId
+                    context.channelId,
+                    dependencies.authorId(context.raw)
                 )
             }
             _ = await unknown(channelId: context.channelId, prefix: config.prefix)
@@ -533,7 +534,7 @@ final class CommandProcessor {
                 return embed(title: "Discord Timestamp", description: description)
             }
         default:
-            if let resolved = dependencies.resolveWikiCommand(command) {
+            if let resolved = dependencies.resolveWikiCommand(command, context.rawLikeMessage) {
                 let query = Self.slashOptionString(named: "query", in: data) ?? ""
                 guard config.wikiEnabled else {
                     return embed(title: "Lookup", description: "Lookup is disabled.", color: 15_790_767)
@@ -541,7 +542,7 @@ final class CommandProcessor {
                 guard !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                     return embed(title: "Lookup", description: "Usage: `/\(command) query:<text>`", color: 15_790_767)
                 }
-                let ok = await dependencies.performWikiLookup(resolved.command, resolved.source, query, context.channelId)
+                let ok = await dependencies.performWikiLookup(resolved.command, resolved.source, query, context.channelId, dependencies.authorId(context.rawLikeMessage))
                 return statusEmbed(title: "Lookup", ok: ok)
             }
             return embed(title: "Slash Command", description: "Unknown slash command.", color: 15_790_767)

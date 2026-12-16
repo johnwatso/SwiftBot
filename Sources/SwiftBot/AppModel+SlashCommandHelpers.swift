@@ -4,35 +4,35 @@ extension AppModel {
     func allSlashCommandDefinitions() -> [[String: Any]] {
         var definitions = builtInSlashCommandDefinitions()
         var existingNames = Set(definitions.compactMap { $0["name"] as? String })
-        for source in orderedEnabledWikiSources() {
-            for command in source.commands where command.enabled {
-                let name = discordSlashSafeWikiCommandName(command.trigger)
-                guard !name.isEmpty, !existingNames.contains(name) else { continue }
-                existingNames.insert(name)
+        for entry in wikiCommands() {
+            let source = entry.source
+            let command = entry.command
+            let name = discordSlashSafeWikiCommandName(command.trigger)
+            guard !name.isEmpty, !existingNames.contains(name) else { continue }
+            existingNames.insert(name)
 
-                let description = command.description.trimmingCharacters(in: .whitespacesAndNewlines)
-                definitions.append([
-                    "name": name,
-                    "description": description.isEmpty ? "Look something up on \(source.name)" : String(description.prefix(100)),
-                    "type": 1,
-                    "options": [
-                        [
-                            "type": 3,
-                            "name": "query",
-                            "description": "What to look up",
-                            "required": true,
-                            "autocomplete": true
-                        ],
-                        [
-                            "type": 3,
-                            "name": "vs",
-                            "description": "Something to compare it with",
-                            "required": false,
-                            "autocomplete": true
-                        ]
+            let description = command.description.trimmingCharacters(in: .whitespacesAndNewlines)
+            definitions.append([
+                "name": name,
+                "description": description.isEmpty ? "Look something up on \(source.name)" : String(description.prefix(100)),
+                "type": 1,
+                "options": [
+                    [
+                        "type": 3,
+                        "name": "query",
+                        "description": "What to look up",
+                        "required": true,
+                        "autocomplete": true
+                    ],
+                    [
+                        "type": 3,
+                        "name": "vs",
+                        "description": "Something to compare it with",
+                        "required": false,
+                        "autocomplete": true
                     ]
-                ])
-            }
+                ]
+            ])
         }
         definitions += automationSlashCommandDefinitions()
         return definitions

@@ -8,6 +8,29 @@ final class WikiLookupServiceTests: XCTestCase {
         super.tearDown()
     }
 
+    func testIndexPageResolvesToQualifiedGameArticle() async {
+        MockURLProtocol.setHandler { request in
+            let url = try XCTUnwrap(request.url)
+            let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            let data: Data
+            if url.path == "/wiki/Nuketown" {
+                data = Data("<h1>Nuketown</h1><p>There are several matches. You may be looking for:</p>".utf8)
+            } else if query.contains(URLQueryItem(name: "list", value: "search")) {
+                data = Data(#"{"query":{"search":[{"title":"Nuketown (map)"}]}}"#.utf8)
+            } else if query.contains(URLQueryItem(name: "page", value: "Nuketown (map)")) {
+                data = Data(#"{"parse":{"title":"Nuketown (map)","displaytitle":"Nuketown","text":{"*":"<p>This multiplayer map appears in several editions of the game.</p>"}}}"#.utf8)
+            } else {
+                data = Data(#"{"query":{"general":{"sitename":"Game Wiki"}}}"#.utf8)
+            }
+            return (HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!, data)
+        }
+        let service = WikiLookupService(session: makeSession())
+        let game = WikiSource(name: "Game Wiki", baseURL: "https://example.fandom.com")
+        let answer = await service.lookupWiki(query: "Nuketown", source: game)
+        XCTAssertEqual(answer?.url, "https://example.fandom.com/wiki/Nuketown_(map)")
+        XCTAssertTrue(answer?.extract.contains("multiplayer map") == true)
+    }
+
     func testLookupWikiFallsBackToSearchAndSummary() async {
         MockURLProtocol.setHandler { request in
             guard let url = request.url else {

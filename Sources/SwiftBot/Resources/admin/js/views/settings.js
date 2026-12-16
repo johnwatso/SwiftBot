@@ -777,7 +777,7 @@
     }
 
     // Apple Intelligence lives in Settings: a status row, the two reply
-    // switches, and Personality / Memory rows that open dialogs. The features
+    // switches, and Test conversation / Memory rows that open dialogs. The features
     // that use it (Patchy summaries, Announcer, automation AI steps, Sweep
     // digests) keep their own switches on their own pages.
     function aiSettingsGroupHTML(group, switchRow, cfg) {
@@ -804,7 +804,7 @@
         ${switchRow('setAIMentions', 'Reply when mentioned', 'Answer when someone @mentions SwiftBot in a server channel.', ai.useAIInGuildChannels)}
         ${switchRow('setAIDMs', 'Reply to DMs', ai.allowDMs ? 'Chat with people who message SwiftBot directly.' : 'SwiftBot isn’t accepting DMs. Turn on Accept direct messages above first.', ai.localAIDMReplyEnabled, ai.allowDMs || ai.localAIDMReplyEnabled ? '' : 'disabled')}
         ${switchRow('setAIActivity', 'Answer questions about members', 'Lets SwiftBot answer things like “when is Sam usually on?” or “what does Max play?” from voice and Rewind’s in-voice game history.', data ? data.activityAnswersEnabled : true, data ? '' : 'disabled')}
-        ${linkRow('setAIPersonality', 'Personality', 'How SwiftBot talks when it replies.', (data?.personalities || []).find(p => p.isSelected)?.title || 'Custom')}
+        ${linkRow('setAITry', 'Test conversation', 'Try a question privately and check the facts SwiftBot used.', '')}
         ${linkRow('setAIMemory', 'Memory', 'Recent messages kept so replies follow the conversation.', memory.totalMessages ? `${memory.totalMessages.toLocaleString()} messages · ${conversations.length} ${conversations.length === 1 ? 'conversation' : 'conversations'}` : 'Empty')}
       `);
     }
@@ -814,145 +814,87 @@
       panels.querySelector('#setAIMentions')?.addEventListener('change', e => saveConfigSwitch(e.currentTarget, { useAIInGuildChannels: e.target.checked }));
       panels.querySelector('#setAIDMs')?.addEventListener('change', e => saveConfigSwitch(e.currentTarget, { localAIDMReplyEnabled: e.target.checked }));
       panels.querySelector('#setAIActivity')?.addEventListener('change', e => saveConfigSwitch(e.currentTarget, { aiActivityAnswersEnabled: e.target.checked }));
-      panels.querySelector('#setAIPersonality')?.addEventListener('click', openPersonalityEditor);
+      panels.querySelector('#setAITry')?.addEventListener('click', openAITestConversation);
       panels.querySelector('#setAIMemory')?.addEventListener('click', openAIMemory);
       if (!aiBotsData) loadAIBots().then(() => { if (currentView === 'settings') renderSettingsView(); }).catch(() => {});
     }
 
-    function openPersonalityEditor() {
+    function openAITestConversation() {
       const data = aiBotsData;
       if (!data) return;
-      const saved = (data.systemPrompt || '').trim();
-      const presets = data.personalities || [];
-      let prompt = data.systemPrompt || '';
-      const matching = () => presets.find(p => p.prompt.trim() === prompt.trim());
-      // Custom brings back your own instructions (saved or typed this time).
-      let lastCustom = matching() ? '' : prompt;
       const someone = (dashboardConfig?.userTimezones?.members || []).find(m => m.name)?.name?.split(' ')[0] || 'Sam';
-      const suggestions = [`When is ${someone} usually on?`, 'When is the server busiest?', 'How much have I been in voice?'];
+      const suggestions = data.activityAnswersEnabled
+        ? [`When is ${someone} usually on?`, 'When is the server busiest?', 'How much have I been in voice?']
+        : ['What can you do?', 'How do I create a poll?'];
 
-      showModal('Personality', `
+      showModal('Test conversation', data.online ? `
         <div class="automation-editor-section">
-          ${presets.length ? `<div class="ai-presets" role="group" aria-label="Start from">
-            ${presets.map(p => `
-              <button class="ai-preset" type="button" data-preset="${escapeHTML(p.id)}" style="--tint:${getTintHex(p.tint)};" aria-pressed="false">
-                <span class="ai-preset-icon"><i class="lucide" data-lucide="${escapeHTML(p.icon)}"></i></span>
-                <span class="ai-preset-text"><span class="ai-preset-title">${escapeHTML(p.title)}</span><span class="ai-preset-sub">${escapeHTML(p.summary)}</span></span>
-              </button>`).join('')}
-            <button class="ai-preset" type="button" data-preset="custom" style="--tint:${getTintHex('purple')};" aria-pressed="false">
-              <span class="ai-preset-icon"><i class="lucide" data-lucide="pencil"></i></span>
-              <span class="ai-preset-text"><span class="ai-preset-title">Custom</span><span class="ai-preset-sub">Your own words</span></span>
-            </button>
-          </div>` : ''}
-          <h3><i class="lucide" data-lucide="align-left"></i> Instructions <span id="aiPromptKind" class="ai-prompt-kind"></span></h3>
-          <textarea id="aiPromptInput" class="field-input" rows="6" maxlength="4000" spellcheck="true" placeholder="Describe how SwiftBot should talk. For example: You're the friendly bot for our THE FINALS squad. Keep it short, hype people up after wins, and never use more than one emoji.">${escapeHTML(prompt)}</textarea>
-          <div class="ub-help">Pick a starting point, then change anything: tone, length, what to avoid. Edited instructions count as Custom.</div>
+          <div class="ub-help">Nothing is posted to Discord or saved to memory. ${data.activityAnswersEnabled ? 'Activity answers can use records from connected servers.' : 'Member activity is off.'}</div>
+          <div id="aiTryOutput" class="ai-try-output hidden" role="log" aria-label="Conversation"></div>
+          <form id="aiTryForm" class="ai-try">
+            <input id="aiTryInput" class="field-input" type="text" maxlength="1000" aria-label="Message" placeholder="Ask SwiftBot a question…" autocomplete="off">
+            <button id="aiTrySend" class="primary-action" type="submit"><i class="lucide" data-lucide="send"></i> Send</button>
+          </form>
+          <div class="ai-try-suggestions">${suggestions.map(q => `<button class="mini-btn" type="button" data-try="${escapeHTML(q)}">${escapeHTML(q)}</button>`).join('')}</div>
+          <div id="aiTryError" class="inline-result hidden" role="alert"></div>
         </div>
-        <div class="automation-editor-section">
-          <h3><i class="lucide" data-lucide="message-circle"></i> Test conversation</h3>
-          ${data.online ? `
-            <form id="aiTryForm" class="ai-try">
-              <input id="aiTryInput" class="field-input" type="text" maxlength="1000" placeholder="Send a message as a member…" autocomplete="off">
-              <button id="aiTrySend" class="secondary-action" type="submit"><i class="lucide" data-lucide="send"></i> Send</button>
-            </form>
-            <div class="ai-try-suggestions">${suggestions.map(q => `<button class="ai-try-chip" type="button" data-try="${escapeHTML(q)}">${escapeHTML(q)}</button>`).join('')}</div>
-            <div class="ai-try-toolbar"><div class="ub-help">A private, temporary conversation.</div><button id="aiTryClear" class="ai-try-clear" type="button" disabled>Clear</button></div>
-            <div id="aiTryOutput" class="ai-try-output hidden"></div>
-            <div class="ub-help">Uses the instructions above, even before you save${data.activityAnswersEnabled ? ', plus the same activity facts a real reply gets' : ''}. Nothing is posted to Discord or remembered.</div>
-          ` : '<div class="placeholder">Apple Intelligence is offline on this Mac, so replies can’t be tried here.</div>'}
-        </div>
-      `, `
-        <button class="secondary-action" type="button" data-action="hideModal">Cancel</button>
-        <button id="aiPromptSave" class="primary-action" type="button">Save</button>
-      `, { wide: true });
-
-      const input = document.getElementById('aiPromptInput');
-      const update = () => {
-        const trimmed = prompt.trim();
-        const match = matching();
-        document.getElementById('aiPromptKind').textContent = `· ${match ? match.title : 'Custom'}`;
-        document.querySelectorAll('[data-preset]').forEach(btn => {
-          const on = btn.dataset.preset === (match ? match.id : 'custom');
-          btn.classList.toggle('is-selected', on);
-          btn.setAttribute('aria-pressed', on ? 'true' : 'false');
-        });
-        document.getElementById('aiPromptSave').disabled = !trimmed || trimmed === saved;
-      };
-      input.addEventListener('input', () => {
-        prompt = input.value;
-        if (!matching()) lastCustom = prompt;
-        update();
-      });
-      document.querySelectorAll('[data-preset]').forEach(btn => btn.addEventListener('click', () => {
-        if (btn.dataset.preset === 'custom') {
-          prompt = lastCustom;
-          input.value = prompt;
-          update();
-          input.focus();
-          return;
-        }
-        const preset = presets.find(p => p.id === btn.dataset.preset);
-        if (!preset) return;
-        prompt = preset.prompt;
-        input.value = prompt;
-        update();
-      }));
-      document.querySelectorAll('[data-try]').forEach(chip => chip.addEventListener('click', () => {
-        document.getElementById('aiTryInput').value = chip.dataset.try;
-        document.getElementById('aiTryForm').requestSubmit();
-      }));
-      update();
-      refreshIcons();
-
+      ` : '<div class="placeholder">Apple Intelligence is offline on this Mac.</div>', `
+        ${data.online ? '<button id="aiTryClear" class="tertiary-action" type="button" disabled>Clear</button>' : ''}
+        <button class="secondary-action" type="button" data-action="hideModal">Done</button>
+      `);
+      if (!data.online) return;
+      const form = document.getElementById('aiTryForm');
+      const input = document.getElementById('aiTryInput');
+      const send = document.getElementById('aiTrySend');
+      const output = document.getElementById('aiTryOutput');
+      const clear = document.getElementById('aiTryClear');
+      const error = document.getElementById('aiTryError');
+      const chips = document.querySelectorAll('#modalBody [data-try]');
       const dialogue = [];
-      const renderDialogue = (thinking = false) => {
-        const output = document.getElementById('aiTryOutput');
-        const clear = document.getElementById('aiTryClear');
-        if (!output || !clear) return;
-        clear.disabled = dialogue.length === 0;
-        output.classList.toggle('hidden', dialogue.length === 0 && !thinking);
+      function renderDialogue(pending = '') {
+        const busy = Boolean(pending);
+        send.disabled = input.disabled = busy;
+        clear.disabled = busy || !dialogue.length;
+        chips.forEach(chip => { chip.disabled = busy; });
+        output.classList.toggle('hidden', !dialogue.length && !busy);
         output.innerHTML = dialogue.map(turn => `
           <div class="ai-try-bubble ${turn.role === 'user' ? 'is-you' : 'is-bot'}">${escapeHTML(turn.content)}</div>${turn.activityContext ? `
           <details class="ai-try-context"><summary>Verified activity context</summary><pre>${escapeHTML(turn.activityContext)}</pre></details>` : ''}`).join('')
-          + (thinking ? '<div class="ai-try-bubble is-bot is-thinking">Thinking…</div>' : '');
+          + (busy ? `<div class="ai-try-bubble is-you">${escapeHTML(pending)}</div><div class="ai-try-bubble is-bot is-thinking">Thinking…</div>` : '');
         output.scrollTop = output.scrollHeight;
-      };
-
-      document.getElementById('aiTryForm')?.addEventListener('submit', async (e) => {
-        e.preventDefault();
-        const tryInput = document.getElementById('aiTryInput');
-        const send = document.getElementById('aiTrySend');
-        const output = document.getElementById('aiTryOutput');
-        const message = tryInput.value.trim();
-        if (!message) return;
-        send.disabled = true;
-        const history = dialogue
-          .filter(turn => turn.role === 'user' || turn.role === 'assistant')
-          .slice(-8)
-          .map(({ role, content }) => ({ role, content }));
-        dialogue.push({ role: 'user', content: message });
-        tryInput.value = '';
-        renderDialogue(true);
+      }
+      chips.forEach(chip => chip.addEventListener('click', () => {
+        input.value = chip.dataset.try;
+        form.requestSubmit();
+      }));
+      form.addEventListener('submit', async event => {
+        event.preventDefault();
+        const message = input.value.trim();
+        if (!message || send.disabled) return;
+        const history = dialogue.slice(-8).map(({ role, content }) => ({ role, content: Array.from(content).slice(0, 1000).join('') }));
+        while (history.reduce((n, turn) => n + turn.content.length, 0) > 6000) history.splice(0, 2);
+        error.classList.add('hidden');
+        input.value = '';
+        renderDialogue(message);
         try {
-          const result = await postJSON('/api/aibots/try', { message, prompt, history });
-          dialogue.push({ role: 'assistant', content: result.reply, activityContext: result.activityContext });
+          const result = await postJSON('/api/aibots/try', { message, history });
+          if (!form.isConnected) return;
+          if (!result?.reply) throw new Error('Missing reply');
+          dialogue.push({ role: 'user', content: message }, { role: 'assistant', content: result.reply, activityContext: result.activityContext });
         } catch {
-          dialogue.push({ role: 'error', content: 'No reply came back. Try a shorter message.' });
+          if (!form.isConnected) return;
+          input.value = message;
+          error.textContent = 'No reply came back. Try again or rephrase the question.';
+          error.classList.remove('hidden');
         } finally {
-          send.disabled = false;
-          renderDialogue();
+          if (form.isConnected) { renderDialogue(); input.focus(); }
         }
       });
-      document.getElementById('aiTryClear')?.addEventListener('click', () => {
+      clear.addEventListener('click', () => {
         dialogue.length = 0;
+        error.classList.add('hidden');
         renderDialogue();
-        document.getElementById('aiTryInput')?.focus();
-      });
-
-      document.getElementById('aiPromptSave').addEventListener('click', event => {
-        const patch = { localAISystemPrompt: prompt.trim() };
-        commitEditor(event.currentTarget, () => postJSON('/api/config', patch),
-          () => refreshSettingsData('personality', loadAIBots));
+        input.focus();
       });
       SwiftBotLifecycle.setViewTimeout('settings', () => { if (input.isConnected) input.focus(); }, 50);
     }

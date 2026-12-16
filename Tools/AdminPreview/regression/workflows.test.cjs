@@ -15,6 +15,192 @@ async function overrideRead(p, path, change) {
 
 for (const engine of [undefined, webkit]) {
   const browser = engine ? 'WebKit' : 'Chromium';
+  test('Lookup opts in only selected channels and previews both views ' + browser, async t => {
+    const { open } = await fixture(t, { engine });
+    const p = await open(390);
+    await p.goto('/#wikibridge');
+    await p.click('#wikiChannels');
+    assert.deepEqual(await p.locator('#wikiInlineChannels').evaluate(el => Array.from(el.selectedOptions)), []);
+    await p.getByRole('combobox', { name: 'Inline wiki channels' }).click();
+    await p.getByRole('option', { name: /#games/ }).click();
+    await p.locator('#wikiInlineSave').focus();
+    await p.click('#wikiInlineSave');
+    await p.waitForSelector('#wikiInlineSave', { state: 'hidden' });
+    const writes = p.writes.filter(r => r.url().endsWith('/wikibridge/state'));
+    assert.deepEqual(writes.map(r => r.postDataJSON()), [{ inlineChannelIDs: ['101'] }]);
+    const facts = [{ name: 'Location', value: 'Monaco' }, { name: 'Terrain', value: 'Urban' }];
+    await p.route('**/api/wikibridge/source/preview', route => route.fulfill({
+      json: {
+        embed: { title: 'Monaco', fields: facts.slice(0, 1) },
+        details: { title: 'Monaco', description: 'Map details', fields: facts },
+        overviewCandidates: facts, fields: facts.map(f => ({ ...f, key: f.name.toLowerCase() }))
+      }
+    }));
+    await p.locator('[data-wiki-edit]').first().click();
+    await p.fill('#weTryQuery', 'Monaco');
+    await p.click('#weTryRun');
+    await p.click('#weCardView');
+    await p.locator('.wiki-preview').getByText('Map details').waitFor();
+    await p.click('#weCardView');
+    assert.equal(await p.locator('.wiki-preview').getByText('Map details').count(), 0);
+    await p.click('.wiki-advanced summary');
+    await p.click('[data-field-key="location"]');
+    assert.deepEqual(await p.locator('.wiki-preview .dc-field-name').allTextContents(), ['Terrain']);
+    assert.equal(p.writes.filter(r => r.url().endsWith('/source/upsert')).length, 0);
+  });
+
+  test('Lookup adds a game from a pasted article and protects custom commands ' + browser, async t => {
+    const { open } = await fixture(t, { engine });
+    const p = await open(390);
+    await p.goto('/#wikibridge');
+    await p.route('**/api/wikibridge/source/detect', async route => {
+      const { baseURL } = route.request().postDataJSON();
+      if (baseURL.includes('example')) return route.fulfill({ status: 404, json: { error: 'not_mediawiki' } });
+      assert.equal(baseURL, 'https://callofduty.fandom.com');
+      await route.fulfill({ json: { siteName: 'Call of Duty Wiki', apiPath: '/api.php' } });
+    });
+    await p.route('**/api/wikibridge/source/preview', route => route.fulfill({
+      json: { embed: { title: 'Nuketown', description: 'Game map' }, fields: [] }
+    }));
+    await p.click('#wikiAddSource');
+    await p.fill('#weBase', 'https://example.com');
+    await p.press('#weBase', 'Tab');
+    await p.getByText(/Could not connect\. Check the link/).waitFor();
+    assert.ok(await p.isDisabled('#wikiEditorSave'));
+    await p.fill('#weBase', 'https://callofduty.fandom.com/wiki/Nuketown?test=1');
+    await p.press('#weBase', 'Tab');
+    await p.getByText('Connected to Call of Duty Wiki.').waitFor();
+    assert.equal(await p.inputValue('#weName'), 'Call of Duty');
+    assert.equal(await p.inputValue('#weCommand'), '/cod');
+    await p.fill('#weCommand', '/lookup');
+    assert.ok(await p.isDisabled('#wikiEditorSave'));
+    await p.fill('#weCommand', '/minecraft');
+    assert.ok(await p.isDisabled('#wikiEditorSave'));
+    await p.fill('#weCommand', '/warzone');
+    await p.press('#weTryQuery', 'Enter');
+    await p.locator('.wiki-preview').getByText('Nuketown').waitFor();
+    assert.equal(await p.inputValue('#weCommand'), '/warzone');
+    await p.click('#wikiEditorSave');
+    await p.waitForSelector('#wikiEditorSave', { state: 'hidden' });
+    const writes = p.writes.filter(r => r.url().endsWith('/source/upsert'));
+    assert.equal(writes.length, 1);
+    const { source } = writes[0].postDataJSON();
+    assert.equal(source.baseURL, 'https://callofduty.fandom.com');
+    assert.equal(source.commands[0].trigger, '/warzone');
+    assert.ok(Object.keys(source).every(key => !key.startsWith('__')));
+  });
+
+  test('Lookup presets work without a network probe and a failed switch rolls back ' + browser, async t => {
+    const { open } = await fixture(t, { engine });
+    const p = await open();
+    await p.goto('/#wikibridge');
+    await p.click('#wikiAddSource');
+    await p.locator('[data-wiki-starter]').filter({ hasText: 'Call of Duty' }).click();
+    assert.equal(await p.inputValue('#weCommand'), '/cod');
+    assert.equal(await p.inputValue('#weTryQuery'), 'Nuketown');
+    assert.ok(await p.isEnabled('#wikiEditorSave'));
+    await p.keyboard.press('Escape');
+    assert.equal(p.writes.length, 0);
+    p.writeStatus = 503;
+    await p.locator('#wikiSources .switch').first().click();
+    await p.waitForFunction(() => {
+      const first = document.querySelector('.wiki-enabled');
+      return first.checked && !first.disabled;
+    });
+    assert.equal(p.writes.filter(r => r.url().endsWith('/source/toggle')).length, 1);
+    assert.ok(await p.locator('.wiki-enabled').first().isChecked());
+  });
+
+  test('Announcer previews the unsaved voice in this browser and releases audio ' + browser, async t => {
+    const { open } = await fixture(t, { engine });
+    const p = await open(engine ? 390 : 1440);
+    await p.goto('/#announcer');
+    const requests = [];
+    let release, ready;
+    const held = new Promise(resolve => { release = resolve; });
+    const started = new Promise(resolve => { ready = resolve; });
+    await p.route(new URL('/api/announcer/voice-preview', p.url()).href, async route => {
+      requests.push(route.request());
+      if (requests.length === 1) return route.fulfill({ status: 429, json: { error: 'busy' } });
+      if (requests.length === 4) { ready(); await held; }
+      return route.fulfill({ response: await route.fetch() });
+    });
+    const edit = p.locator('#announcerView .ub-item-main').first();
+    await edit.click();
+    await p.fill('#acName', 'Unsaved draft');
+    const button = p.locator('#acPreviewVoice');
+    const status = p.locator('#acPreviewStatus');
+    await button.click();
+    await status.filter({ hasText: 'Try again' }).waitFor();
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].method(), 'POST');
+    assert.equal(requests[0].headers()['x-admin-csrf'], 'preview-csrf-token');
+    assert.deepEqual(requests[0].postDataJSON(), { voiceID: '' });
+    await button.click();
+    await status.filter({ hasText: 'Playing' }).waitFor();
+    assert.equal(await button.innerText(), 'Stop');
+    await p.selectOption('#acPreferredVoice', { index: 1 });
+    assert.equal(await button.innerText(), 'Preview');
+    await button.click();
+    await status.filter({ hasText: 'Playing' }).waitFor();
+    assert.deepEqual(requests[2].postDataJSON(), { voiceID: await p.inputValue('#acPreferredVoice') });
+    await button.click();
+    assert.equal(await status.textContent(), '');
+    assert.equal(await p.inputValue('#acName'), 'Unsaved draft');
+    await button.click();
+    await status.filter({ hasText: 'Preparing' }).waitFor();
+    await started;
+    await p.keyboard.press('Escape');
+    await p.waitForSelector('#acPreviewVoice', { state: 'hidden' });
+    release();
+    await edit.click();
+    await button.click();
+    await status.filter({ hasText: 'Playing' }).waitFor();
+    await p.goto('/#commands');
+    await p.waitForSelector('#commandsView h1:visible');
+    assert.equal(await p.evaluate(() => SwiftBotLifecycle.activeTimerCount('announcer')), 0);
+    assert.deepEqual(p.writes, []);
+  });
+
+  test('Announcer keeps per-channel Kokoro choices across unavailable nodes and refused writes ' + browser, async t => {
+    const { open } = await fixture(t, { engine });
+    for (const installed of [true, false]) {
+      const p = await open(installed ? 641 : 390, installed ? 'light' : 'dark');
+      await p.goto('/#commands');
+      await overrideRead(p, '/api/announcer', data => {
+        data.preferredVoiceIdentifier = '';
+        data.configs[0].preferredVoiceIdentifier = installed ? '' : 'kokoro:bm_george';
+        if (installed) {
+          data.automaticVoiceIdentifier = 'kokoro:af_heart';
+          data.installedVoices.push({ id: 'kokoro:af_heart', name: 'Heart (Kokoro · US)' },
+            { id: 'kokoro:bm_george', name: 'George (Kokoro · UK)' });
+        }
+      });
+      await p.goto('/#announcer');
+      await p.locator('#announcerView .ub-item-main').first().click();
+      const picker = p.locator('#acPreferredVoice');
+      if (installed) {
+        assert.match(await picker.locator('option:checked').innerText(), /Auto.*Heart/);
+        await picker.selectOption('kokoro:bm_george');
+        assert.match(await p.innerText('#acVoiceNote'), /runs locally/);
+      } else {
+        assert.match(await p.innerText('#acVoiceNote'), /unavailable/);
+        assert.ok(await p.isDisabled('#acPreviewVoice'));
+      }
+      p.writeStatus = 503;
+      await p.click('#announcerEditorSave');
+      await p.waitForSelector('#editorError[role=alert]:visible');
+      assert.equal(await picker.inputValue(), 'kokoro:bm_george');
+      p.writeStatus = 0;
+      const refreshed = p.waitForResponse(response => new URL(response.url()).pathname === '/api/announcer');
+      await p.click('#announcerEditorSave');
+      await refreshed;
+      await p.waitForSelector('#announcerEditorSave', { state: 'hidden' });
+      assert.equal(p.writes.at(-1).postDataJSON().config.preferredVoiceIdentifier, 'kokoro:bm_george');
+      await p.close();
+    }
+  });
+
   test('Healthy Overview keeps quiet-feed notes in diagnostics and shows stale data honestly ' + browser, async t => {
     const { open } = await fixture(t, { engine });
     const p = await open(320, 'dark');
@@ -571,6 +757,42 @@ function testWave() {
 
 for (const engine of [undefined, webkit]) {
   const browser = engine ? 'WebKit' : 'Chromium';
+  test('Soundboard previews play, switch and stop locally ' + browser, async t => {
+    const { open } = await fixture(t, { engine });
+    const p = await open(engine ? 390 : 1440);
+    const wav = testWave().buffer;
+    wav.fill(0, 44);
+    await p.route('**/fixture-preview.wav', route => route.fulfill({ contentType: 'audio/wav', body: wav }));
+    await p.route('**/api/expressions{,?*}', async route => {
+      const response = await route.fetch();
+      const json = await response.json();
+      for (const sound of json.sounds) sound.audioURL = '/fixture-preview.wav';
+      await route.fulfill({ response, json });
+    });
+    await p.addInitScript(() => {
+      window.previews = [];
+      window.Audio = class extends Audio {
+        constructor(url) {
+          super(url);
+          window.previews.push(this);
+        }
+      };
+    });
+    await p.goto('/#expressions');
+    await p.click('#expr-soundboard');
+    const buttons = p.locator('#exprResults [data-expr-play]');
+    for (const index of [0, 1]) {
+      await buttons.nth(index).click();
+      await p.waitForFunction(i => window.previews[i]?.currentTime > 0, index);
+      assert.equal(await buttons.nth(index).getAttribute('aria-label'), 'Stop preview');
+    }
+    assert.equal(await p.evaluate(() => window.previews[0].paused), true);
+    await buttons.nth(1).click();
+    assert.equal(await p.evaluate(() => window.previews.every(item => item.paused)), true);
+    assert.equal(await p.locator('[data-expr-play].is-playing').count(), 0);
+    assert.equal(p.writes.length, 0);
+  });
+
   test('Expressions trim, preview, refused import and explicit publish ' + browser, async t => {
     const { open } = await fixture(t, { engine });
     const p = await open(engine ? 390 : 1440);

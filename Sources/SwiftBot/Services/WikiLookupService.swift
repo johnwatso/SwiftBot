@@ -66,7 +66,7 @@ actor WikiLookupService {
             return cached.result
         }
         let result: FinalsWikiLookupResult?
-        let isFinalsSource = source.baseURL.lowercased().contains("thefinals.wiki")
+        let isFinalsSource = ["thefinals.wiki", "www.thefinals.wiki"].contains(normalizedWikiBaseURL(from: source.baseURL)?.host?.lowercased() ?? "")
         if isFinalsSource, let finalsResult = await lookupFinalsWiki(query: query) {
             result = finalsResult
         } else {
@@ -151,14 +151,6 @@ actor WikiLookupService {
         return Array((related.isEmpty ? unique : related).prefix(limit))
     }
 
-    /// Resolves each source's API path ahead of time, so the first
-    /// autocomplete after launch already uses the layout that answers.
-    func warmUp(sources: [WikiSource]) async {
-        for source in sources {
-            _ = await resolvedAPIURL(for: source)
-        }
-    }
-
     /// Finds the MediaWiki API behind a wiki address and the site's own name.
     /// Tries the given path, then the two common layouts (/api.php, /w/api.php).
     func detectSite(baseURL raw: String, apiPath: String) async -> WikiSiteInfo? {
@@ -207,13 +199,11 @@ actor WikiLookupService {
             Task { _ = await self.resolvedAPIURL(for: source) }
             return configured
         }
-        var resolved = configured
-        if await siteName(apiURL: configured) == nil,
-           let detected = await detectSite(baseURL: source.baseURL, apiPath: source.apiPath),
-           let url = mediaWikiAPIURL(baseURL: baseURL, apiPath: detected.apiPath) {
-            resolved = url
+        let detected = await detectSite(baseURL: source.baseURL, apiPath: source.apiPath)
+        let resolved = detected.flatMap { mediaWikiAPIURL(baseURL: baseURL, apiPath: $0.apiPath) } ?? configured
+        if detected != nil {
+            resolvedAPIURLs[key] = (resolved, Date())
         }
-        resolvedAPIURLs[key] = (resolved, Date())
         return resolved
     }
 
@@ -737,36 +727,46 @@ actor WikiLookupService {
     ]
 
     private func lookupGenericMediaWiki(query: String, source: WikiSource) async -> FinalsWikiLookupResult? {
-        let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedQuery.isEmpty else { return nil }
-        let searchScope = source.searchScope.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard
-            let baseURL = normalizedWikiBaseURL(from: source.baseURL),
-            let apiURL = await resolvedAPIURL(for: source)
-        else {
-            return nil
-        }
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !term.isEmpty, let base = normalizedWikiBaseURL(from: source.baseURL) else { return nil }
+        let scope = source.searchScope.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        if let direct = await fetchGenericWikiPage(baseURL: baseURL, query: trimmedQuery, searchScope: searchScope) {
-            if direct.fields.isEmpty,
-               let parsed = await fetchMediaWikiParsedPage(title: direct.title, apiURL: apiURL, baseURL: baseURL, searchScope: searchScope),
-               !parsed.fields.isEmpty {
-                return parsed
+        // Exact links need no service discovery. A shell page or a challenge
+        // without content is not a hit. Ask MediaWiki for the rendered article.
+        let direct = await fetchGenericWikiPage(baseURL: base, query: term, searchScope: scope)
+        if let direct, !direct.fields.isEmpty { return direct }
+        guard !Task.isCancelled, let api = await resolvedAPIURL(for: source) else { return nil }
+        // Some exact titles are index pages, e.g. "Nuketown" points at
+        // "Nuketown (map)". Let search resolve the qualified article first.
+        func isIndex(_ article: FinalsWikiLookupResult) -> Bool {
+            let intro = article.extract.lowercased()
+            return article.fields.isEmpty && ["you may be looking for", "may refer to:", "can refer to:"].contains {
+                intro.contains($0)
             }
-            return direct
+        }
+        var index: FinalsWikiLookupResult?
+        if let direct, isIndex(direct) {
+            index = direct
+        } else if let direct, !direct.extract.isEmpty || WikiAlias.key(direct.title) == WikiAlias.key(term) {
+            if let parsed = await fetchMediaWikiParsedPage(title: direct.title, apiURL: api, baseURL: base, searchScope: scope) {
+                if isIndex(parsed) { index = parsed }
+                else if !parsed.fields.isEmpty || (direct.extract.isEmpty && !parsed.extract.isEmpty) { return parsed }
+            }
+            if index == nil, !direct.extract.isEmpty { return direct }
         }
 
-        var title = await searchMediaWikiTitle(query: scopedSearchQuery(query: trimmedQuery, scope: searchScope), apiURL: apiURL)
-        if title == nil {
-            title = await searchMediaWikiTitle(query: trimmedQuery, apiURL: apiURL)
+        // Search only once per distinct term, retaining custom scopes on
+        // franchise wikis that host multiple games on the same page.
+        let terms = scope.isEmpty ? [term] : [scopedSearchQuery(query: term, scope: scope), term]
+        for candidate in terms {
+            guard !Task.isCancelled else { return nil }
+            guard let title = await searchMediaWikiTitle(query: candidate, apiURL: api) else { continue }
+            if let index, !title.lowercased().hasPrefix(index.title.lowercased() + " (") { continue }
+            if let article = await fetchMediaWikiParsedPage(title: title, apiURL: api, baseURL: base, searchScope: scope),
+               !article.extract.isEmpty || !article.fields.isEmpty { return article }
+            if let summary = await fetchMediaWikiSummary(title: title, apiURL: api, baseURL: base) { return summary }
         }
-        guard let title else {
-            return nil
-        }
-        if let parsed = await fetchMediaWikiParsedPage(title: title, apiURL: apiURL, baseURL: baseURL, searchScope: searchScope) {
-            return parsed
-        }
-        return await fetchMediaWikiSummary(title: title, apiURL: apiURL, baseURL: baseURL)
+        return index
     }
 
     private func scopedSearchQuery(query: String, scope: String) -> String {
@@ -800,7 +800,7 @@ actor WikiLookupService {
         guard let url = components?.url else { return nil }
 
         do {
-            guard let data = await fetchData(url, timeout: 60) else { return nil }
+            guard let data = await fetchData(url, timeout: 8) else { return nil }
             let decoded = try JSONDecoder().decode(MediaWikiSearchResponse.self, from: data)
             let title = decoded.query?.search.first?.title.trimmingCharacters(in: .whitespacesAndNewlines)
             return title?.isEmpty == false ? title : nil
@@ -826,7 +826,7 @@ actor WikiLookupService {
         guard let url = components?.url else { return nil }
 
         do {
-            guard let data = await fetchData(url, timeout: 60) else { return nil }
+            guard let data = await fetchData(url, timeout: 8) else { return nil }
             let decoded = try JSONDecoder().decode(MediaWikiPageResponse.self, from: data)
             guard let page = decoded.query?.pages.values.first, page.missing == nil else { return nil }
 
@@ -866,7 +866,7 @@ actor WikiLookupService {
 
         do {
             var request = URLRequest(url: url)
-            request.timeoutInterval = 15
+            request.timeoutInterval = 8
             request.setValue("SwiftBot/1.0", forHTTPHeaderField: "User-Agent")
             guard let data = await fetchData(request) else { return nil }
             let decoded = try JSONDecoder().decode(MediaWikiParseResponse.self, from: data)
@@ -875,9 +875,8 @@ actor WikiLookupService {
             let pageTitle = stripHTML(parsed.displayTitle ?? parsed.title)
                 .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
-            let slug = (pageTitle.isEmpty ? title : pageTitle)
+            let slug = (parsed.title.isEmpty ? title : parsed.title)
                 .replacingOccurrences(of: " ", with: "_")
-                .addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? ""
             let pageURL = baseURL.appendingPathComponent("wiki/\(slug)")
             return parseWikiHTMLPage(
                 html: parsed.text.html,
@@ -893,12 +892,11 @@ actor WikiLookupService {
     private func fetchGenericWikiPage(baseURL: URL, query: String, searchScope: String = "") async -> FinalsWikiLookupResult? {
         let slug = query
             .replacingOccurrences(of: " ", with: "_")
-            .addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? ""
         guard !slug.isEmpty else { return nil }
         let pageURL = baseURL.appendingPathComponent("wiki/\(slug)")
 
         var request = URLRequest(url: pageURL)
-        request.timeoutInterval = 15
+        request.timeoutInterval = 8
         request.setValue("SwiftBot/1.0", forHTTPHeaderField: "User-Agent")
         guard let data = await fetchData(request),
               let html = String(data: data, encoding: .utf8) else { return nil }
@@ -1017,21 +1015,8 @@ actor WikiLookupService {
         guard let data = await fetchData(request),
               let html = String(data: data, encoding: .utf8) else { return nil }
 
-        let parsed = parseWikiHTMLPage(html: html, pageURL: pageURL, fallbackTitle: nil)
-        if !isMeaningfulFinalsWikiTitle(parsed.title) {
-            return nil
-        }
-
-        let weaponStats = extractWeaponStats(from: html)
-        return FinalsWikiLookupResult(
-            title: parsed.title,
-            extract: parsed.extract,
-            url: parsed.url,
-            imageURL: parsed.imageURL,
-            pageType: weaponStats == nil ? parsed.pageType : "weapon",
-            fields: parsed.fields,
-            weaponStats: weaponStats
-        )
+        let parsed = parseWikiHTMLPage(html: html, pageURL: pageURL, fallbackTitle: nil, finals: true)
+        return isMeaningfulFinalsWikiTitle(parsed.title) ? parsed : nil
     }
 
     private func searchFinalsWikiViaSiteSearch(query: String) async -> FinalsWikiLookupResult? {
@@ -1105,11 +1090,12 @@ actor WikiLookupService {
         return true
     }
 
-    private func parseWikiHTMLPage(
+    func parseWikiHTMLPage(
         html: String,
         pageURL: URL,
         fallbackTitle: String?,
-        searchScope: String = ""
+        searchScope: String = "",
+        finals: Bool = false
     ) -> FinalsWikiLookupResult {
         guard let document = try? SwiftSoup.parse(html, pageURL.absoluteString) else {
             let title = extractHTMLTitle(from: html)
@@ -1120,7 +1106,9 @@ actor WikiLookupService {
             return FinalsWikiLookupResult(title: title, extract: extract, url: resolvedURL.absoluteString)
         }
         let scopedDocument = scopedMediaWikiDocument(from: document, scope: searchScope, baseURL: pageURL)
-        let contentRoot: Element = scopedDocument ?? document
+        let article = try? document.select(".mw-parser-output, #mw-content-text, .page-content, article, main").first()
+        let contentRoot: Element = scopedDocument ?? article ?? document
+        _ = try? contentRoot.select("nav, script, style, noscript, .navbox, .toc, .mw-editsection, .mw-jump-link, .mw-portlet, .printfooter").remove()
 
         let headingText = (try? document.select("h1#firstHeading, h1.page-header__title, h1").first()?.text()) ?? ""
         let docTitle = (try? document.title()) ?? ""
@@ -1155,7 +1143,7 @@ actor WikiLookupService {
         )
 
         var imageURL = firstSoupAttribute(
-            in: contentRoot,
+            in: scopedDocument ?? document,
             selector: "meta[property=og:image], meta[name=twitter:image]",
             attributes: ["content"],
             baseURL: pageURL
@@ -1178,7 +1166,10 @@ actor WikiLookupService {
         }
 
         let fields = extractSoupFields(from: contentRoot)
-        let pageType = inferredPageType(from: fields, title: title)
+        // Never flatten the site chrome. A "Patch Notes" menu link used to become the Notes field.
+        let box = finals ? try? contentRoot.select(".infobox, .portable-infobox").first()?.outerHtml() : nil
+        let stats = box.flatMap { extractWeaponStats(from: $0) }
+        let pageType = stats == nil ? WikiPageKind.infer(fields: fields)?.rawValue : "weapon"
 
         return FinalsWikiLookupResult(
             title: title,
@@ -1187,7 +1178,7 @@ actor WikiLookupService {
             imageURL: imageURL,
             pageType: pageType,
             fields: fields,
-            weaponStats: nil
+            weaponStats: stats
         )
     }
 
@@ -1323,16 +1314,6 @@ actor WikiLookupService {
     /// a second HTML pass would read labels like "<impact>" as tags.
     private func extractSoupFields(from document: Element) -> [WikiResultField] {
         WikiInfoboxParser.fields(in: document)
-    }
-
-    private func inferredPageType(from fields: [WikiResultField], title: String) -> String? {
-        let labels = Set(fields.map { normalizedLabel($0.name) })
-        if labels.contains("damage") || labels.contains("body") || labels.contains("rpm") || labels.contains("magazine") {
-            return "weapon"
-        }
-        let lowered = title.lowercased()
-        if lowered.contains("weapon") { return "weapon" }
-        return nil
     }
 
     private func absoluteWikiURL(from raw: String, baseURL: URL) -> String? {
@@ -1626,7 +1607,6 @@ actor WikiLookupService {
         let falloffText = sectionText(in: normalized, heading: "Damage Falloff", nextHeadings: ["Technical", "Stats", "Usage"])
         let technicalText = sectionText(in: normalized, heading: "Technical", nextHeadings: ["Usage", "Stats", "Controls", "Properties"])
         let propertiesText = sectionText(in: normalized, heading: "Properties", nextHeadings: ["Item Mastery", "Weapon Skins", "Trivia", "History"])
-        let notesText = sectionText(in: normalized, heading: "Notes", nextHeadings: ["Trivia", "History", "Weapon Skins", "Item Mastery"])
 
         let type = firstCapturedValue(
             in: profileText,
@@ -1705,7 +1685,7 @@ actor WikiLookupService {
                 #"Long Reload\s*:?\s*([0-9]+(?:\.[0-9]+)?s)(?=\s+Short Reload\b|\s+Controls\b|$)"#
             ]
         )
-        let notes = notesText.isEmpty ? nil : notesText
+        let notes = extractTableValue(label: "Notes", from: html)
 
         let headshotDamage: String?
         if propertiesText.localizedCaseInsensitiveContains("No Critical Hit") ||

@@ -204,7 +204,8 @@ actor DiscordGatewayConnection {
 
     /// Send Voice State Update (op 4) to join or leave a voice channel.
     /// Pass `channelID: nil` to leave the current voice channel.
-    func sendVoiceStateUpdate(guildID: String, channelID: String?, selfMute: Bool = false, selfDeaf: Bool = true) async -> Bool {
+    func sendVoiceStateUpdate(guildID: String, channelID: String?, selfMute: Bool = false, selfDeaf: Bool = true,
+                              canWrite: @Sendable () -> Bool) async -> Bool {
         let payload: [String: Any] = [
             "op": 4,
             "d": [
@@ -214,10 +215,10 @@ actor DiscordGatewayConnection {
                 "self_deaf": selfDeaf
             ]
         ]
-        return await sendRaw(payload)
+        return await sendRaw(payload, canWrite: canWrite)
     }
 
-    func sendPresence(text: String) async {
+    func sendPresence(text: String, canWrite: @Sendable () -> Bool) async {
         let payload: [String: Any] = [
             "op": 3,
             "d": [
@@ -227,7 +228,7 @@ actor DiscordGatewayConnection {
                 "afk": false
             ]
         ]
-        _ = await sendRaw(payload)
+        _ = await sendRaw(payload, canWrite: canWrite)
     }
 
     private func receiveLoop(token: String, generation: Int) async {
@@ -550,7 +551,7 @@ actor DiscordGatewayConnection {
     }
 
     @discardableResult
-    private func sendRaw(_ dictionary: [String: Any]) async -> Bool {
+    private func sendRaw(_ dictionary: [String: Any], canWrite: @Sendable () -> Bool = { true }) async -> Bool {
         guard let socket else {
             Self.logger.warning("Gateway send skipped: socket is not connected")
             return false
@@ -558,8 +559,9 @@ actor DiscordGatewayConnection {
         do {
             let data = try dependencies.encodeJSON(dictionary)
             if let text = String(data: data, encoding: .utf8) {
+                guard !Task.isCancelled, canWrite() else { return false }
                 try await socket.send(.string(text))
-                return true
+                return !Task.isCancelled && canWrite()
             }
         } catch {
             Self.logger.warning("Gateway send failed: \(error.localizedDescription)")

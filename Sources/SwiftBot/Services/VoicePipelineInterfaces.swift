@@ -1,4 +1,17 @@
 import Foundation
+import libdave_swift
+
+/// Error descriptions can contain URLs, payloads or native diagnostics.
+/// Keep only known categories and numeric codes in exported logs.
+func voiceErrorSummary(_ error: Error) -> String {
+    if let dave = error as? DaveError {
+        return "code=\(dave.failureCode.rawValue) origin=\(dave.failureOrigin.rawValue)"
+    }
+    if let url = error as? URLError { return "network=\(url.errorCode)" }
+    if error is CancellationError { return "cancelled" }
+    if let voice = error as? VoicePipelineError, case .timeout = voice { return "timeout" }
+    return "\(String(describing: type(of: error))) code=\((error as NSError).code)"
+}
 
 /// A privacy-safe summary of the system route observed by the UDP transport.
 /// The transport records its first snapshot as a baseline, then only reports
@@ -35,6 +48,7 @@ struct VoiceNetworkPathSnapshot: Sendable, Equatable {
 /// scripted fake gateway instead of a live socket.
 protocol VoicePlaybackGateway: Actor {
     nonisolated var server: VoiceServerInfo { get }
+    nonisolated var requiresDave: Bool { get }
     func connect() async throws
     func disconnect() async
     func resume() async throws
@@ -73,6 +87,7 @@ protocol VoiceMediaTransport: Actor {
     func stop()
     func discoverAddress(ssrc: UInt32) async throws -> VoiceUDPTransport.DiscoveredAddress
     func send(_ data: Data) async throws
+    func mediaFeedback() -> OpusFrameEncoder.Feedback
     /// The first path observed after `start()` is a baseline only. The handler
     /// receives only a genuine later route change, with snapshots before and
     /// after the change so the pipeline can defer recovery while offline.

@@ -150,15 +150,17 @@ final class ClusterSettingsTests: XCTestCase {
         
         // Verify that the bot did not start and log message was added
         XCTAssertEqual(app.status, .stopped)
-        XCTAssertTrue(app.logs.lines.contains { $0.contains("Worker mode is temporarily unavailable") })
+        XCTAssertTrue(app.logs.lines.contains { $0.contains("legacy worker is paused") })
     }
 
     @MainActor
-    func testWorkerModeMigrationFlag() async {
+    func testWorkerCannotBecomeACandidateByStartingTwice() async {
         let app = AppModel()
-        // By default on a clean init (or matching current store), it should be false
-        // (unless the test machine has a legacy settings.json with worker mode)
-        // This just proves the property exists and is accessible.
-        XCTAssertFalse(app.workerModeMigrated)
+        app.settings.clusterMode = .worker
+        await app.startBot()
+        await app.startBot()
+        XCTAssertEqual(app.settings.clusterMode, .worker)
+        XCTAssertEqual(app.status, .stopped)
+        XCTAssertNil(app.currentRuruLease)
     }
 }

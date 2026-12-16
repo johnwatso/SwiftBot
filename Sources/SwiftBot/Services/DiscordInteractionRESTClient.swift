@@ -5,9 +5,9 @@ struct DiscordInteractionRESTClient {
     private let transport: DiscordRESTTransport
     private static let webhookSession = OutboundURLValidator.makeNoRedirectSession(timeoutInterval: 15)
 
-    init(session: URLSession, restBase: URL, limiter: DiscordRateLimiter = .shared) {
+    init(session: URLSession, restBase: URL, limiter: DiscordRateLimiter = .shared, writePermit: DiscordWritePermit? = nil) {
         self.restBase = restBase
-        self.transport = DiscordRESTTransport(session: session, limiter: limiter)
+        self.transport = DiscordRESTTransport(session: session, limiter: limiter, writePermit: writePermit)
     }
 
     func registerGlobalApplicationCommands(

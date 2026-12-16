@@ -12,7 +12,7 @@ struct WikiLookupReply {
     var found: Bool { !embeds.isEmpty }
 
     var payload: [String: Any] {
-        var payload: [String: Any] = [:]
+        var payload: [String: Any] = ["allowed_mentions": ["parse": [String]()]]
         if let content { payload["content"] = String(content.prefix(1900)) }
         if !embeds.isEmpty { payload["embeds"] = embeds }
         // Always sent, so an edited message drops buttons it no longer needs.
@@ -98,16 +98,45 @@ enum WikiStatComparison {
     }
 }
 
+/// A bounded snapshot keeps button clicks consistent with the original result.
+struct WikiCardSession {
+    let sourceID: UUID
+    let ownerID: String?
+    let result: FinalsWikiLookupResult
+    let alternatives: [String]
+    let created = Date()
+
+    func mayUpdate(userID: String?, message: DiscordJSON?) -> Bool {
+        if case let .object(raw) = message, case let .int(flags) = raw["flags"], flags & 64 != 0 { return true }
+        return ownerID != nil && ownerID == userID
+    }
+}
+
 extension AppModel {
     static let wikiAlternativesCustomIDPrefix = "wiki:alt:"
     static let wikiPickCustomIDPrefix = "wiki:pick:"
+
+    /// Only a single deliberate, plain-text link is expanded per guild message.
+    static func inlineWikiQuery(_ content: String) -> String? {
+        let text = content.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.hasPrefix("/"), !text.hasPrefix("!"), !text.hasPrefix(">"),
+              !text.contains("`"), !text.contains("||"), !text.contains("\\[["),
+              let start = text.range(of: "[["), let end = text.range(of: "]]"),
+              start.upperBound < end.lowerBound,
+              !text[end.upperBound...].contains("[["), !text[end.upperBound...].contains("]]") else { return nil }
+        let query = text[start.upperBound..<end.lowerBound].trimmingCharacters(in: .whitespaces)
+        guard (1...100).contains(query.utf16.count), !query.contains("://"),
+              query.rangeOfCharacter(from: CharacterSet(charactersIn: "[]<>|@").union(.newlines)) == nil,
+              !WikiAlias.key(query).isEmpty else { return nil }
+        return query
+    }
 
     // MARK: - Building replies
 
     /// The answer to one Lookup command, from Discord's slash or prefix form.
     /// `versus` comes from the slash `vs` option; prefix commands write
     /// "akm vs fcar" in the query instead.
-    func wikiLookupReply(command: WikiCommand, source: WikiSource, query: String, versus: String? = nil) async -> WikiLookupReply {
+    func wikiLookupReply(command: WikiCommand, source: WikiSource, query: String, versus: String? = nil, ownerID: String? = nil) async -> WikiLookupReply {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let trigger = normalizedWikiCommandTrigger(command.trigger)
         let usage = trigger.isEmpty ? command.trigger : "/\(trigger)"
@@ -144,20 +173,56 @@ extension AppModel {
         guard let result = await runWikiLookup(source: target, query: resolved.query) else {
             return WikiLookupReply(content: "❌ I couldn't find a page on \(target.name) for \"\(resolved.query)\".")
         }
-        return wikiCardReply(source: target, query: resolved.query, result: result)
+        return await matchedWikiCard(source: target, query: resolved.query, result: result, ownerID: ownerID)
     }
 
-    func wikiCardReply(source: WikiSource, query: String, result: FinalsWikiLookupResult) -> WikiLookupReply {
-        var buttons = wikiLinkButtons([result]).first?["components"] as? [[String: Any]] ?? []
-        buttons.append([
-            "type": 2,
-            "style": 2,
-            "label": "Not this one?",
-            "custom_id": Self.wikiAlternativesCustomID(sourceID: source.id, query: query)
-        ])
+    func matchedWikiCard(source: WikiSource, query: String, result: FinalsWikiLookupResult, ownerID: String?) async -> WikiLookupReply {
+        let term = source.resolvingAlias(query)
+        let key = WikiAlias.key(term)
+        let shown = WikiAlias.key(result.title)
+        var alternatives: [String] = []
+        if key.count >= 2 && key != shown {
+            let titles = await wikiLookupService.suggestTitles(prefix: term, source: source)
+            var seen = Set([shown])
+            alternatives = titles.filter {
+                let candidate = WikiAlias.key($0)
+                return candidate.contains(key) && !(shown.hasPrefix(candidate) && candidate.count >= 3)
+                    && $0.utf16.count <= 100 && seen.insert(candidate).inserted
+            }
+        }
+        return wikiCardReply(source: source, result: result, ownerID: ownerID, alternatives: alternatives)
+    }
+
+    func wikiCardReply(source: WikiSource, result: FinalsWikiLookupResult, ownerID: String?, alternatives: [String] = []) -> WikiLookupReply {
+        let card = WikiCardSession(sourceID: source.id, ownerID: ownerID, result: result, alternatives: alternatives)
+        let id = UUID()
+        let reply = renderWikiCard(source: source, card: card, id: id, details: false)
+        if let buttons = reply.components.first?["components"] as? [[String: Any]], buttons.contains(where: { $0["custom_id"] != nil }) {
+            wikiCards = wikiCards.filter { $0.value.created.timeIntervalSinceNow > -3600 }
+            if wikiCards.count >= 128, let oldest = wikiCards.min(by: { $0.value.created < $1.value.created }) {
+                wikiCards.removeValue(forKey: oldest.key)
+            }
+            wikiCards[id] = card
+        }
+        return reply
+    }
+
+    private func renderWikiCard(source: WikiSource, card: WikiCardSession, id: UUID, details: Bool) -> WikiLookupReply {
+        let result = card.result
+        let overview = wikiEmbed(source: source, result: result)
+        let expanded = wikiEmbed(source: source, result: result, details: true)
+        var buttons: [[String: Any]] = []
+        if !(overview as NSDictionary).isEqual(to: expanded) {
+            let view = details ? "overview" : "details"
+            buttons.append(["type": 2, "style": 2, "label": details ? "Overview" : "Details", "custom_id": "wiki:\(view):\(id)"])
+        }
+        if !card.alternatives.isEmpty {
+            buttons.append(["type": 2, "style": 2, "label": "Other results", "custom_id": "wiki:more:\(id)"])
+        }
+        buttons += wikiLinkButtons([result]).first?["components"] as? [[String: Any]] ?? []
         return WikiLookupReply(
-            embeds: [wikiEmbed(source: source, result: result)],
-            components: [["type": 1, "components": buttons]],
+            embeds: [details ? expanded : overview],
+            components: buttons.isEmpty ? [] : [["type": 1, "components": buttons]],
             fallbackText: formattedWikiResponse(source: source, result: result)
         )
     }
@@ -180,15 +245,11 @@ extension AppModel {
     }
 
     func wikiCompareEmbed(source: WikiSource, left: FinalsWikiLookupResult, right: FinalsWikiLookupResult) -> [String: Any] {
-        func statFields(_ result: FinalsWikiLookupResult) -> [WikiResultField] {
-            let embed = wikiEmbed(source: source, result: result)
-            return ((embed["fields"] as? [[String: Any]]) ?? []).compactMap { raw in
-                guard let name = raw["name"] as? String, let value = raw["value"] as? String,
-                      name != "Notes", value != "-" else { return nil }
-                return WikiResultField(name: name, value: value)
-            }
-        }
-        let rows = WikiStatComparison.rows(left: statFields(left), right: statFields(right))
+        let rows = WikiStatComparison.rows(
+            left: wikiCardFields(source: source, result: left).filter { $0.name != "Notes" },
+            right: wikiCardFields(source: source, result: right).filter { $0.name != "Notes" },
+            limit: 18
+        )
         func cell(_ value: String?, wins: Bool) -> String {
             guard let value else { return "—" }
             let short = String(value.prefix(60))
@@ -275,7 +336,8 @@ extension AppModel {
             command: resolved.command,
             source: resolved.source,
             query: slashOptionString(named: "query", in: event.data) ?? "",
-            versus: slashOptionString(named: "vs", in: event.data)
+            versus: slashOptionString(named: "vs", in: event.data),
+            ownerID: authorId(from: context.rawLikeMessage)
         )
         stats.commandsRun += 1
         let execution = await commandExecutionDetails(for: name)
@@ -297,11 +359,17 @@ extension AppModel {
     func handleWikiAutocomplete(event: GatewayInteractionCreateEvent) async {
         var choices: [[String: Any]] = []
         if settings.wikiBot.isEnabled,
-           let resolved = resolveWikiCommand(named: event.commandName ?? ""),
+           settings.commandsEnabled, settings.slashCommandsEnabled,
+           isCommandEnabled(name: event.commandName ?? "", surface: "slash"),
+           let resolved = resolveWikiCommand(named: event.commandName ?? "", raw: interactionContext(from: event.rawMap).rawLikeMessage),
            let focused = focusedOptionValue(in: event.data) {
             var source = resolved.source
             var typed = focused
             var selector = ""
+            if let query = slashOptionString(named: "query", in: event.data),
+               query.contains("::"), let target = resolveWikiSourceAndQuery(defaultSource: source, query: query) {
+                source = target.source
+            }
             if focused.contains("::"), let explicit = resolveWikiSourceAndQuery(defaultSource: source, query: focused) {
                 source = explicit.source
                 typed = explicit.query
@@ -310,7 +378,8 @@ extension AppModel {
             let titles = await wikiAutocompleteTitles(source: source, typed: typed)
             choices = titles.prefix(25).map { title in
                 let value = String((selector + title).prefix(100))
-                return ["name": String(title.prefix(100)), "value": value]
+                let label = resolved.automatic ? "\(title) · \(source.name)" : title
+                return ["name": String(label.prefix(100)), "value": value]
             }
         }
         do {
@@ -356,15 +425,52 @@ extension AppModel {
     }
 
     func handleWikiComponentInteraction(event: GatewayInteractionCreateEvent, context: SlashContext) async {
+        guard settings.wikiBot.isEnabled, settings.commandsEnabled else {
+            try? await service.respondToInteraction(interactionID: event.interactionID, interactionToken: event.interactionToken,
+                                                    payload: ["type": 4, "data": ["content": "Lookup is off.", "flags": 64]])
+            return
+        }
         let customID = slashCustomID(in: event.data)
         if customID.hasPrefix(Self.wikiAlternativesCustomIDPrefix) {
             await showWikiAlternatives(event: event, customID: customID)
         } else if customID.hasPrefix(Self.wikiPickCustomIDPrefix) {
-            await postPickedWikiPage(event: event, context: context, customID: customID)
+            await showPickedWikiPage(event: event, context: context, customID: customID)
+        } else {
+            let response = wikiButtonResponse(customID: customID, userID: authorId(from: context.rawLikeMessage), message: event.rawMap["message"])
+            do {
+                let data = try JSONSerialization.data(withJSONObject: response)
+                try await service.respondToInteraction(interactionID: event.interactionID, interactionToken: event.interactionToken, payloadData: data)
+            } catch {
+                logs.append("Failed to update Lookup card: \(error.localizedDescription)")
+            }
         }
     }
 
-    /// "Not this one?": a private list of other pages the query could mean.
+    func wikiButtonResponse(customID: String, userID: String?, message: DiscordJSON?) -> [String: Any] {
+        let parts = customID.split(separator: ":")
+        guard parts.count == 3, parts[0] == "wiki", ["details", "overview", "more"].contains(parts[1]),
+              let id = UUID(uuidString: String(parts[2])), let card = wikiCards[id],
+              card.created.timeIntervalSinceNow > -3600,
+              let source = settings.wikiBot.sources.first(where: { $0.enabled && $0.id == card.sourceID }) else {
+            return ["type": 4, "data": ["content": "This card expired or its wiki is unavailable. Run the lookup again.", "flags": 64]]
+        }
+        if parts[1] == "more", !card.alternatives.isEmpty {
+            let menu: [String: Any] = [
+                "type": 3, "custom_id": "\(Self.wikiPickCustomIDPrefix)\(source.id)",
+                "placeholder": "Choose a page",
+                "options": card.alternatives.map { ["label": $0, "value": $0] }
+            ]
+            return ["type": 4, "data": ["flags": 64, "components": [["type": 1, "components": [menu]]]]]
+        }
+        var payload = renderWikiCard(source: source, card: card, id: id, details: parts[1] == "details").payload
+        if card.mayUpdate(userID: userID, message: message) {
+            return ["type": 7, "data": payload]
+        }
+        payload["flags"] = 64
+        return ["type": 4, "data": payload]
+    }
+
+    /// Legacy "Not this one?" buttons: a private list of other pages the query could mean.
     private func showWikiAlternatives(event: GatewayInteractionCreateEvent, customID: String) async {
         let rest = customID.dropFirst(Self.wikiAlternativesCustomIDPrefix.count)
         let sourceID = UUID(uuidString: String(rest.prefix(36)))
@@ -402,14 +508,12 @@ extension AppModel {
             "options": titles.map { ["label": String($0.prefix(100)), "value": String($0.prefix(100))] }
         ]
         await editWikiInteraction(event: event, payload: [
-            "content": "Pick the page you meant, and I'll post it.",
+            "content": "Choose a page to view privately.",
             "components": [["type": 1, "components": [menu]]]
         ])
     }
 
-    /// A page picked from the "Not this one?" list: posted to the channel,
-    /// and the private list updated to say so.
-    private func postPickedWikiPage(event: GatewayInteractionCreateEvent, context: SlashContext, customID: String) async {
+    private func showPickedWikiPage(event: GatewayInteractionCreateEvent, context: SlashContext, customID: String) async {
         let sourceID = UUID(uuidString: String(customID.dropFirst(Self.wikiPickCustomIDPrefix.count)))
         guard let title = slashComponentValues(in: event.data).first else { return }
         do {
@@ -427,12 +531,10 @@ extension AppModel {
             await editWikiInteraction(event: event, payload: ["content": "I couldn't load \"\(title)\".", "components": []])
             return
         }
-        let reply = wikiCardReply(source: source, query: title, result: result)
-        let posted = await sendPayload(channelId: context.channelId, payload: reply.payload, action: "sendMessage(wiki-pick)")
-        await editWikiInteraction(event: event, payload: [
-            "content": posted ? "Posted **\(result.title)**." : "I couldn't post **\(result.title)** here.",
-            "components": []
-        ])
+        let reply = wikiCardReply(source: source, result: result, ownerID: authorId(from: context.rawLikeMessage))
+        var payload = reply.payload
+        payload["content"] = ""
+        await editWikiInteraction(event: event, payload: payload)
     }
 
     private func shownEmbedTitle(in raw: [String: DiscordJSON]) -> String? {
@@ -465,36 +567,29 @@ extension AppModel {
     /// When someone asks the AI about an item ("what's the AKM damage?"),
     /// looks it up first so the answer uses the wiki's numbers. Returns an
     /// empty string when the message doesn't name anything a source has.
-    func proactiveWikiContext(for prompt: String) async -> String {
+    func proactiveWikiContext(for prompt: String, subject: String, source: WikiSource) async -> String {
         guard settings.wikiBot.isEnabled, settings.wikiBot.answersQuestions,
-              let query = Self.wikiQuestionSubject(in: prompt) else { return "" }
-        let promptKey = WikiAlias.key(prompt)
-        // A source the message names ("in terraria") goes first.
-        let enabled = orderedEnabledWikiSources()
-        let isNamed = { (source: WikiSource) in
-            promptKey.contains(WikiAlias.key(source.name.replacingOccurrences(of: "Wiki", with: "")))
+              source.enabled, !subject.isEmpty else { return "" }
+        let aliased = source.resolvingAlias(subject)
+        let title: String
+        if aliased != subject {
+            title = aliased
+        } else {
+            let promptKey = WikiAlias.key(prompt)
+            let candidates = await wikiLookupService.searchTitles(query: subject, source: source, limit: 3)
+            guard let match = candidates.first(where: { WikiAlias.key($0) == WikiAlias.key(subject) })
+                ?? candidates.first(where: {
+                    let key = WikiAlias.key($0)
+                    return key.count >= 2 && promptKey.contains(key)
+                }) else { return "" }
+            title = match
         }
-        let sources = (enabled.filter(isNamed) + enabled.filter { !isNamed($0) }).prefix(2)
-
-        for source in sources {
-            let aliased = source.resolvingAlias(query)
-            var title: String? = aliased != query ? aliased : nil
-            if title == nil {
-                title = await wikiLookupService.searchTitles(query: query, source: source, limit: 3)
-                    .first { candidate in
-                        let key = WikiAlias.key(candidate)
-                        return key.count >= 2 && promptKey.contains(key)
-                    }
-            }
-            guard let title, let result = await cluster.lookupWiki(query: title, source: source) else { continue }
-            await wikiContextCache.store(sourceName: source.name, query: query, result: result)
-            return renderLiveWikiContext(source: source, result: result)
-        }
-        return ""
+        guard let result = await runWikiLookup(source: source, query: title) else { return "" }
+        return renderLiveWikiContext(source: source, result: result)
     }
 
     private func renderLiveWikiContext(source: WikiSource, result: FinalsWikiLookupResult) -> String {
-        let embed = wikiEmbed(source: source, result: result)
+        let embed = wikiEmbed(source: source, result: result, details: true)
         let stats = ((embed["fields"] as? [[String: Any]]) ?? []).compactMap { raw -> String? in
             guard let name = raw["name"] as? String, let value = raw["value"] as? String, value != "-" else { return nil }
             return "\(name): \(value)"

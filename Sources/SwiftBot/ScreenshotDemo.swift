@@ -11,7 +11,7 @@ import AppKit
 /// folder, and the Keychain is in memory, so nothing touches this Mac's real
 /// configuration or secrets. The console is filled with a healthy sample host.
 /// Add `-SwiftBotScreenshotDemoScenario recording-onboarding` to preview the
-/// first-launch setup flow with synthetic host details.
+/// first-launch flow with simulated Discord, Ruru and Cloudflare responses.
 /// Release builds ignore the argument.
 enum ScreenshotDemo {
     nonisolated static var isRecordingOnboarding: Bool {
@@ -78,10 +78,12 @@ extension AppModel {
         if ScreenshotDemo.isRecordingOnboarding {
             settings.clusterMode = .standalone
             settings.clusterNodeName = "Max’s Mac"
-            settings.adminWebUI.publicBaseURL = "https://max.swiftbot.app"
+            settings.adminWebUI.internetAccessEnabled = false
+            settings.adminWebUI.subdomain = "swiftbot"
+            meshLocalNodeID = "demo-node"
             clusterSnapshot.mode = .standalone
             status = .stopped
-            adminWebPublicAccessStatus = .init(state: .enabled, publicURL: "https://max.swiftbot.app")
+            adminWebPublicAccessStatus = .init()
             isOnboardingComplete = false
         }
         Task { await ScreenshotDemo.prepareMainWindow() }

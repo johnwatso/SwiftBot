@@ -1,5 +1,12 @@
 import Foundation
 
+/// Direct answers bypass generation. Only activity facts are shown in the
+/// admin preview's verified activity panel.
+struct AIChatLookup: Sendable {
+    var context = ""
+    var deterministicReply: String?
+}
+
 extension AppModel {
     // MARK: - AI typing indicator + timeout
 
@@ -73,13 +80,66 @@ extension AppModel {
         }
     }
 
+    /// Discord includes the message being replied to. Use only inline text
+    /// from this channel and never store the quote in conversation memory.
+    nonisolated static func aiReplyQuote(_ map: [String: DiscordJSON], channelID: String) -> String {
+        guard case let .object(message)? = map["referenced_message"],
+              message["channel_id"] == .string(channelID),
+              case let .string(text)? = message["content"],
+              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return "" }
+        return "Message being replied to: " + text.prefix(1_500)
+    }
+
+    func replyToChat(_ event: GatewayMessageCreateEvent, prompt: String, scope: MemoryScope) async {
+        let history = await aiHistory(for: scope)
+        let question = Message(
+            id: event.messageID, channelID: scope.id, userID: event.userID,
+            username: event.displayName, content: prompt, role: .user
+        )
+        let lookup = aiChatLookup(
+            for: prompt, history: history,
+            quote: Self.aiReplyQuote(event.rawMap, channelID: event.channelID)
+        )
+        let reply: String
+        if let direct = lookup.deterministicReply {
+            reply = direct
+        } else {
+            var serverName: String?
+            if let guild = event.guildID { serverName = await discordCache.guildName(for: guild) }
+            let tools = makeChatTools(question: prompt, history: history, askerID: event.userID, guildID: event.guildID)
+            let outcome = await generateAIReplyWithTimeout(
+                channelId: event.channelID, messages: history + [question], serverName: serverName,
+                channelName: await discordCache.channelName(for: event.channelID), wikiContext: lookup.context, tools: tools
+            )
+            switch outcome {
+            case .handledFallback: return
+            case .noReply:
+                _ = await send(event.channelID, "I couldn’t generate a reply. Try rephrasing the question or asking about one thing at a time.")
+                return
+            case .reply(let text): reply = text
+            }
+        }
+        // Echoing a quote or a model-generated mention should never ping users.
+        guard await sendPayload(
+            channelId: event.channelID,
+            payload: ["content": reply, "allowed_mentions": ["parse": [String]()]],
+            action: "sendMessage"
+        ) else { return }
+        await conversationStore.append(
+            scope: scope, messageID: event.messageID, userID: event.userID,
+            content: prompt, timestamp: question.timestamp, role: .user
+        )
+        await appendAssistantMessage(scope: scope, content: reply)
+    }
+
     /// Runs AI generation with a typing indicator, a 10s soft notice, and a 30s hard timeout.
     func generateAIReplyWithTimeout(
         channelId: String,
         messages: [Message],
         serverName: String?,
         channelName: String?,
-        wikiContext: String?
+        wikiContext: String?,
+        tools: AIChatTools? = nil
     ) async -> AIReplyOutcome {
         await sendTypingIndicator(channelId)
 
@@ -108,12 +168,14 @@ extension AppModel {
         return await withTaskGroup(of: String?.self) { group in
             // Main generation task
             group.addTask {
-                await self.cluster.generateAIReply(
+                let generated = await self.cluster.generateAIReply(
                     messages: messages,
                     serverName: serverName,
                     channelName: channelName,
-                    wikiContext: wikiContext
+                    wikiContext: wikiContext, tools: tools
                 )
+                guard let tools else { return generated }
+                return await tools.finalReply(generated)
             }
 
             // Soft notice
