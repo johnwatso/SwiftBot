@@ -4,7 +4,7 @@ import Foundation
 /// applies to every tracked player so a channel reads consistently.
 struct GameAnnouncementStyle: Codable, Hashable, Sendable {
     enum Layout: String, Codable, CaseIterable, Sendable {
-        /// One rich embed per player: tier colour, progress bar, stat fields.
+        /// A rich card with progress and stats; multiple players share a card.
         case card
         /// Every player in a single embed, one field each.
         case compact

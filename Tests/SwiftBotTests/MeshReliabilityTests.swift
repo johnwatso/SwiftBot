@@ -303,6 +303,256 @@ final class MeshReliabilityTests: XCTestCase {
         let acquired = await client.acquire(minimumTerm: 0)
         XCTAssertEqual(acquired, 1)
     }
+
+    func testDelayedGrantsCannotCrossWitnessConfiguration() async {
+        for action in ["acquire", "renew"] {
+            let pending = PendingWitnessReply()
+            let configuration = URLSessionConfiguration.ephemeral
+            configuration.protocolClasses = [DelayedWitnessURLProtocol.self]
+            let session = URLSession(configuration: configuration)
+            let client = MeshWitnessClient(session: session)
+            let original = MeshWitnessConfiguration(endpoint: "https://old.example.com", clusterID: "old-service", token: String(repeating: "a", count: 43))
+            await client.configure(original, nodeID: "node-a")
+            DelayedWitnessURLProtocol.setHandler { request in
+                if request.request.url?.lastPathComponent == action { pending.capture(request) }
+                else { request.reply() }
+            }
+            if action == "renew" {
+                let term = await client.acquire(minimumTerm: 1)
+                XCTAssertEqual(term, 7)
+            }
+            let operation = Task {
+                if action == "acquire" { return await client.acquire(minimumTerm: 1) != nil }
+                return await client.renew(term: 7)
+            }
+            await fulfillment(of: [pending.started], timeout: 2)
+            await client.configure(.init(endpoint: "https://new.example.com", clusterID: "new-service", token: String(repeating: "b", count: 43)), nodeID: "node-a")
+            pending.reply()
+            let accepted = await operation.value
+            let deadline = await client.leaseDeadline()
+            XCTAssertFalse(accepted, action)
+            XCTAssertNil(deadline, action)
+            session.invalidateAndCancel()
+            DelayedWitnessURLProtocol.setHandler(nil)
+        }
+    }
+
+    func testReleaseFencesPendingRenewal() async {
+        let pending = PendingWitnessReply()
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [DelayedWitnessURLProtocol.self]
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel(); DelayedWitnessURLProtocol.setHandler(nil) }
+        DelayedWitnessURLProtocol.setHandler { request in
+            if request.request.url?.lastPathComponent == "renew" { pending.capture(request) }
+            else { request.reply() }
+        }
+        let client = MeshWitnessClient(session: session)
+        await client.configure(.init(endpoint: "https://ruru.example.com", clusterID: "service", token: String(repeating: "a", count: 43)), nodeID: "node-a")
+        let term = await client.acquire(minimumTerm: 1)
+        XCTAssertEqual(term, 7)
+        let renewal = Task { await client.renew(term: 7) }
+        await fulfillment(of: [pending.started], timeout: 2)
+        await client.release(term: 7)
+        pending.reply()
+        let renewed = await renewal.value
+        let deadline = await client.leaseDeadline()
+        XCTAssertFalse(renewed)
+        XCTAssertNil(deadline)
+    }
+
+    func testOldReleaseCompletionPreservesNewServiceLease() async {
+        let pending = PendingWitnessReply()
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [DelayedWitnessURLProtocol.self]
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel(); DelayedWitnessURLProtocol.setHandler(nil) }
+        DelayedWitnessURLProtocol.setHandler { request in
+            if request.request.url?.lastPathComponent == "release" { pending.capture(request) }
+            else { request.reply() }
+        }
+        let client = MeshWitnessClient(session: session)
+        await client.configure(.init(endpoint: "https://old.example.com", clusterID: "old", token: String(repeating: "a", count: 43)), nodeID: "node-a")
+        _ = await client.acquire(minimumTerm: 1)
+        let release = Task { await client.release(term: 7) }
+        await fulfillment(of: [pending.started], timeout: 2)
+        await client.configure(.init(endpoint: "https://new.example.com", clusterID: "new", token: String(repeating: "b", count: 43)), nodeID: "node-a")
+        let term = await client.acquire(minimumTerm: 1)
+        XCTAssertEqual(term, 7)
+        let before = await client.leaseDeadline()
+        XCTAssertNotNil(before)
+        pending.reply()
+        await release.value
+        let after = await client.leaseDeadline()
+        XCTAssertEqual(after, before)
+    }
+}
+
+final class MeshWitnessRecoveryTests: XCTestCase {
+    private actor Authority {
+        var available = true
+        var term = 0
+        func setAvailable(_ value: Bool) { available = value }
+        func observeOtherOwner() { term += 1 }
+        func acquire(_ minimumTerm: Int) -> Int? {
+            guard available else { return nil }
+            // Match Ruru LeaseStore: increment max(stored, requested).
+            term = max(term, minimumTerm) + 1
+            return term
+        }
+        func renew(_ expected: Int) -> Bool { available && expected == term }
+    }
+
+    private func primary(port: Int, onPromotion: @escaping @Sendable () async -> Void = {}) async -> (ClusterCoordinator, Authority) {
+        let node = ClusterCoordinator()
+        let authority = Authority()
+        await node.configureHandlers(aiHandler: { _, _, _, _ in nil }, wikiHandler: { _, _ in nil }, onSnapshot: { _ in }, onJobLog: { _ in }, onSync: { _ in }, meshHandler: { _ in nil }, conversationFetcher: { _, _ in ([], false) }, onPromotion: onPromotion)
+        await node.setOwnershipHandlers(acquire: { await authority.acquire($0) }, renew: { await authority.renew($0) }, release: { _ in })
+        await node.applySettings(mode: .leader, nodeName: "Lone Primary", leaderAddress: "", listenPort: port, sharedSecret: "mesh")
+        // A lone Primary has no replicated snapshot from a peer. Resuming its
+        // existing local state must not require that failover-only prerequisite.
+        await node.setPromotionReadinessHandler { "no peer snapshot" }
+        return (node, authority)
+    }
+
+    func testLonePrimaryAutomaticallyReacquiresAfterWitnessReturns() async {
+        let promoted = expectation(description: "Local Primary resumed by retry loop")
+        let (node, authority) = await primary(port: 48301, onPromotion: { promoted.fulfill() })
+        let before = await node.currentLeaderTerm()
+        await authority.setAvailable(false)
+        await node.renewOwnershipForTesting()
+        let demoted = await node.currentSnapshot()
+        let ownsAfterFailure = await node.hasActiveOwnership()
+        XCTAssertEqual(demoted.mode, .standby)
+        XCTAssertFalse(ownsAfterFailure)
+        await node.resumeLocalOwnershipForTesting()
+        let ownsWhileUnavailable = await node.hasActiveOwnership()
+        XCTAssertFalse(ownsWhileUnavailable)
+
+        await authority.setAvailable(true)
+        await fulfillment(of: [promoted], timeout: 8)
+        let ownsAfterRecovery = await node.hasActiveOwnership()
+        let after = await node.currentLeaderTerm()
+        XCTAssertTrue(ownsAfterRecovery)
+        XCTAssertGreaterThan(after, before)
+        await node.stopAll()
+    }
+
+    func testStoppedPrimaryDoesNotRecoverAutomatically() async {
+        let (node, authority) = await primary(port: 48302)
+        await authority.setAvailable(false)
+        await node.renewOwnershipForTesting()
+        await node.setDesiredBotRunning(false)
+        await node.stopAll()
+        await authority.setAvailable(true)
+        await node.resumeLocalOwnershipForTesting()
+        let owns = await node.hasActiveOwnership()
+        XCTAssertFalse(owns)
+    }
+
+    func testHigherPeerTermInvalidatesLocalOwnershipRecovery() async {
+        let (node, authority) = await primary(port: 48303)
+        await authority.setAvailable(false)
+        await node.renewOwnershipForTesting()
+        let term = await node.currentLeaderTerm()
+        await node.updateLeaderTerm(term + 1)
+        await authority.setAvailable(true)
+        await node.resumeLocalOwnershipForTesting()
+        let owns = await node.hasActiveOwnership()
+        XCTAssertFalse(owns)
+        await node.stopAll()
+    }
+
+    func testInterveningWitnessOwnershipRequiresPeerCatchup() async {
+        let (node, authority) = await primary(port: 48305)
+        await authority.setAvailable(false)
+        await node.renewOwnershipForTesting()
+        await authority.observeOtherOwner()
+        await authority.setAvailable(true)
+        await node.resumeLocalOwnershipForTesting()
+        let owns = await node.hasActiveOwnership()
+        let snapshot = await node.currentSnapshot()
+        XCTAssertFalse(owns)
+        XCTAssertTrue(snapshot.diagnostics.contains("peer catchup"))
+        await node.stopAll()
+    }
+
+    func testStopDiscardsInFlightRecoveryGrant() async {
+        actor PendingAcquire {
+            let started: XCTestExpectation
+            var continuation: CheckedContinuation<Int?, Never>?
+            init(_ started: XCTestExpectation) { self.started = started }
+            func acquire() async -> Int? {
+                await withCheckedContinuation {
+                    continuation = $0
+                    started.fulfill()
+                }
+            }
+            func finish(_ term: Int) { continuation?.resume(returning: term); continuation = nil }
+        }
+        let (node, authority) = await primary(port: 48304)
+        await authority.setAvailable(false)
+        await node.renewOwnershipForTesting()
+        let term = await node.currentLeaderTerm()
+        let started = expectation(description: "Recovery acquire is in flight")
+        let pending = PendingAcquire(started)
+        await node.setOwnershipHandlers(acquire: { _ in await pending.acquire() }, renew: { _ in false }, release: { _ in })
+        let recovery = Task { await node.resumeLocalOwnershipForTesting() }
+        await fulfillment(of: [started], timeout: 2)
+        await node.setDesiredBotRunning(false)
+        await node.stopAll()
+        await pending.finish(term + 1)
+        await recovery.value
+        let owns = await node.hasActiveOwnership()
+        let finalTerm = await node.currentLeaderTerm()
+        XCTAssertFalse(owns)
+        XCTAssertEqual(finalTerm, term)
+    }
+}
+
+private final class PendingWitnessReply: @unchecked Sendable {
+    let started = XCTestExpectation(description: "Witness request is in flight")
+    private let lock = NSLock()
+    private var pending: DelayedWitnessURLProtocol?
+
+    func capture(_ request: DelayedWitnessURLProtocol) {
+        lock.withLock { pending = request }
+        started.fulfill()
+    }
+
+    func reply() {
+        let request = lock.withLock { let value = pending; pending = nil; return value }
+        request?.reply()
+    }
+}
+
+private final class DelayedWitnessURLProtocol: URLProtocol {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var handler: (@Sendable (DelayedWitnessURLProtocol) -> Void)?
+
+    static func setHandler(_ value: (@Sendable (DelayedWitnessURLProtocol) -> Void)?) {
+        lock.withLock { handler = value }
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        guard let handler = Self.lock.withLock({ Self.handler }) else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
+            return
+        }
+        handler(self)
+    }
+    override func stopLoading() {}
+
+    func reply() {
+        let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+        let body = request.url?.lastPathComponent == "release"
+            ? #"{"released":true}"# : #"{"ownerNodeID":"node-a","term":7,"expiresInSeconds":30}"#
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(body.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
 }
 
 private final class WitnessNameURLProtocol: URLProtocol {

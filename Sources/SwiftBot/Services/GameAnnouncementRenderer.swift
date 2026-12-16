@@ -10,8 +10,7 @@ import Foundation
 /// - sessions: `{player}` `{game}` `{duration}` `{matches}` `{wins}` `{kd}` `{sr}` `{rank}`
 /// - footer: `{game}` `{provider}` `{season}`
 enum GameAnnouncementRenderer {
-    /// Discord's per-message embed limit.
-    static let maxEmbedsPerMessage = 10
+    private static let maxEmbedTextLength = 6_000
     private static let maxContentLength = 2_000
     private static let fallbackColor = 0x5865F2
     private static let upColor = 0x3BA55D
@@ -40,14 +39,12 @@ enum GameAnnouncementRenderer {
 
         switch style.layout {
         case .card:
-            return stride(from: 0, to: sorted.count, by: maxEmbedsPerMessage).map { start in
-                let batch = Array(sorted[start..<min(start + maxEmbedsPerMessage, sorted.count)])
-                var payload: [String: Any] = [
-                    "embeds": batch.map { rankCard($0, checkedAt: checkedAt, style: style, isTest: isTest) }
-                ]
-                applyMentions(batch.map(\.discordUserID), style: style, to: &payload)
-                return Message(payload: payload, targetIDs: batch.map(\.targetID))
+            if sorted.count > 1 {
+                return combinedRankCards(changes: sorted, checkedAt: checkedAt, style: style, isTest: isTest)
             }
+            var payload: [String: Any] = ["embeds": [rankCard(sorted[0], checkedAt: checkedAt, style: style, isTest: isTest)]]
+            applyMentions(sorted.map(\.discordUserID), style: style, to: &payload)
+            return [Message(payload: payload, targetIDs: sorted.map(\.targetID))]
 
         case .compact:
             var embed = GameTrackingNotificationBuilder.embed(changes: sorted, checkedAt: checkedAt, shared: style.sharedStats)
@@ -75,6 +72,73 @@ enum GameAnnouncementRenderer {
                 return Message(payload: payload, targetIDs: batch.map(\.targetID))
             }
         }
+    }
+
+    /// One shared card for everyone changing in the same check and destination.
+    /// Split only at Discord's field/text limits; retain delivery IDs per batch.
+    private static func combinedRankCards(
+        changes: [GameRankChange], checkedAt: Date, style: GameAnnouncementStyle, isTest: Bool
+    ) -> [Message] {
+        let first = changes[0]
+        let title = "\(first.game.displayName) · Ranked Update"
+        let season = changes.allSatisfy { $0.season == first.season } ? first.season : ""
+        let footerText = boundedEmbedText(
+            footer(style: style, game: first.game, providerName: first.provider.displayName, season: season, isTest: isTest),
+            limit: 2_048
+        )
+        let baseLength = title.utf16.count + footerText.utf16.count
+        var messages: [Message] = []
+        var batch: [GameRankChange] = []
+        var fields: [[String: Any]] = []
+        var textLength = baseLength
+
+        func flush() {
+            guard !batch.isEmpty else { return }
+            let directions = batch.map(direction)
+            let movement = directions.allSatisfy { $0 > 0 } ? 1 : (directions.allSatisfy { $0 < 0 } ? -1 : 0)
+            let sharedTier = style.shares(.rankTier) && batch.allSatisfy { $0.currentTier?.color == batch[0].currentTier?.color }
+                ? batch[0].currentTier : nil
+            let color = accentColor(style: style, tier: sharedTier, direction: movement)
+                ?? (movement > 0 ? upColor : (movement < 0 ? downColor : mixedColor))
+            let embed: [String: Any] = [
+                "title": title, "fields": fields, "color": color,
+                "footer": ["text": footerText],
+                "timestamp": ISO8601DateFormatter().string(from: checkedAt)
+            ]
+            var payload: [String: Any] = ["embeds": [embed]]
+            applyMentions(batch.map(\.discordUserID), style: style, to: &payload)
+            messages.append(Message(payload: payload, targetIDs: batch.map(\.targetID)))
+            batch = []; fields = []; textLength = baseLength
+        }
+
+        for change in changes {
+            let card = rankCard(change, checkedAt: checkedAt, style: style, isTest: isTest)
+            let name = boundedEmbedText("\(change.displayName) · \(card["title"] as? String ?? "Stats updated")", limit: 256)
+            let details = (card["fields"] as? [[String: Any]] ?? []).map {
+                "**\($0["name"] as? String ?? "")**: \($0["value"] as? String ?? "")"
+            }
+            let value = boundedEmbedText(([card["description"] as? String ?? ""] + details).joined(separator: "\n"), limit: 1_024)
+            let length = name.utf16.count + value.utf16.count
+            if fields.count == 25 || textLength + length > maxEmbedTextLength { flush() }
+            fields.append(["name": name, "value": value, "inline": false])
+            batch.append(change)
+            textLength += length
+        }
+        flush()
+        return messages
+    }
+
+    private static func boundedEmbedText(_ text: String, limit: Int) -> String {
+        guard text.utf16.count > limit else { return text }
+        var result = ""
+        var length = 0
+        for character in text {
+            let size = String(character).utf16.count
+            guard length + size < limit else { break }
+            result.append(character)
+            length += size
+        }
+        return result + "…"
     }
 
     static func rankCard(

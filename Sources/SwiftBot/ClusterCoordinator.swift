@@ -269,6 +269,10 @@ actor ClusterCoordinator {
     private var ownershipRenew: (@Sendable (Int) async -> Bool)?
     private var ownershipRelease: (@Sendable (Int) async -> Void)?
     private var ownershipTask: Task<Void, Never>?
+    private var ownershipGeneration = 0
+    /// A previously running Primary with no peer address can resume its own
+    /// local state after a Ruru outage. This is not a peer failover or handback.
+    private var localOwnershipRecoveryTerm: Int?
     private var ownershipGranted = false
     private var promotionInProgress = false
     private var handbackInProgress = false
@@ -300,7 +304,14 @@ actor ClusterCoordinator {
     }
 
     func setPrimaryPreference(_ preference: MeshPrimaryPreference) {
-        if preference != primaryPreference { standbyHealthySince = nil }
+        // Successful polls refresh receivedAt every five seconds. Preserve the
+        // healthy window unless intent/readiness changes or the old read expired.
+        if preference.status != primaryPreference.status
+            || preference.policy != primaryPreference.policy
+            || preference.authorityReady != primaryPreference.authorityReady
+            || (primaryPreference.status == .current && !primaryPreference.isFresh(at: .now)) {
+            standbyHealthySince = nil
+        }
         primaryPreference = preference
     }
 
@@ -350,6 +361,7 @@ actor ClusterCoordinator {
         renew: (@Sendable (Int) async -> Bool)?,
         release: (@Sendable (Int) async -> Void)?
     ) async {
+        ownershipGeneration += 1
         ownershipAcquire = acquire
         ownershipRenew = renew
         ownershipRelease = release
@@ -386,10 +398,12 @@ actor ClusterCoordinator {
     }
 
     private func acquireOwnership(minimumTerm: Int) async -> Bool {
+        let generation = ownershipGeneration
         let grantedTerm: Int
         if let acquire = ownershipAcquire {
             guard let granted = await acquire(minimumTerm), granted >= minimumTerm,
-                  granted >= leaderTerm else { return false }
+                  granted >= leaderTerm, generation == ownershipGeneration,
+                  !Task.isCancelled else { return false }
             grantedTerm = granted
         } else {
             grantedTerm = max(leaderTerm, minimumTerm)
@@ -417,10 +431,13 @@ actor ClusterCoordinator {
     private func renewOwnership() async {
         guard mode == .leader, ownershipGranted, let renew = ownershipRenew else { return }
         let expectedTerm = leaderTerm
+        let generation = ownershipGeneration
         let renewed = await renew(expectedTerm)
-        guard mode == .leader, leaderTerm == expectedTerm else { return }
+        guard mode == .leader, leaderTerm == expectedTerm, generation == ownershipGeneration else { return }
         if !renewed {
-            await demoteToStandby(observedTerm: expectedTerm, newLeaderAddress: nil)
+            let recoverLocally = configuredMode == .leader
+                && leaderAddress.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            await demoteToStandby(observedTerm: expectedTerm, newLeaderAddress: nil, recoverLocalOwnership: recoverLocally)
             snapshot.diagnostics = "Ownership renewal failed; bot output and writes paused"
             await publishSnapshot()
         }
@@ -1355,6 +1372,18 @@ actor ClusterCoordinator {
             lastSeen: Date()
         )
     }
+
+    func checkLeaderHealthForTesting(_ baseURL: String) async {
+        await monitorLeaderHealth(baseURL)
+    }
+
+    func renewOwnershipForTesting() async {
+        await renewOwnership()
+    }
+
+    func resumeLocalOwnershipForTesting() async {
+        await resumeLocalOwnershipIfNeeded()
+    }
     #endif
 
     func applyRestoredCursors(_ cursors: [String: ReplicationCursor]) {
@@ -1473,6 +1502,8 @@ actor ClusterCoordinator {
         self.leaderPort = resolvedLeaderPort
         let previousLeaderAddress = self.leaderAddress
         if placementChanged {
+            ownershipGeneration += 1
+            localOwnershipRecoveryTerm = nil
             self.leaderAddress = normalizedConfiguredAddress
         }
         self.sharedSecret = sharedSecret.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1581,6 +1612,8 @@ actor ClusterCoordinator {
 
     func stopAll() async {
         meshLogger.notice("Stopping all cluster services")
+        ownershipGeneration += 1
+        localOwnershipRecoveryTerm = nil
         ownershipTask?.cancel()
         ownershipTask = nil
         handbackTimeoutTask?.cancel()
@@ -2664,6 +2697,15 @@ actor ClusterCoordinator {
 
         guard mode == .standby else { return }
         guard let leaderBaseURL = normalizedBaseURL(leaderAddress, defaultPort: leaderPort), !leaderBaseURL.isEmpty else {
+            if canResumeLocalOwnership {
+                standbyMonitorTask = Task { [weak self] in
+                    while !Task.isCancelled {
+                        try? await Task.sleep(for: .seconds(5))
+                        guard !Task.isCancelled, let self else { return }
+                        await self.resumeLocalOwnershipIfNeeded()
+                    }
+                }
+            }
             return
         }
 
@@ -2822,19 +2864,49 @@ actor ClusterCoordinator {
         }
         return true
     }
+    private var canResumeLocalOwnership: Bool {
+        mode == .standby && desiredBotRunning && configuredMode == .leader
+            && ownershipAcquire != nil && localOwnershipRecoveryTerm == leaderTerm
+            && leaderAddress.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private func resumeLocalOwnershipIfNeeded() async {
+        guard canResumeLocalOwnership else { return }
+        await promoteToLeader()
+    }
+
     func promoteToLeader(grantedTerm: Int? = nil) async {
         guard mode == .standby, !promotionInProgress, !handbackInProgress, desiredBotRunning, leaderTerm < Int.max else { return }
+        let generation = ownershipGeneration
+        let resumingLocalOwnership = canResumeLocalOwnership
         promotionInProgress = true
         defer { promotionInProgress = false }
-        if let failure = await promotionReadinessHandler?() {
+        // The same previously running Primary retains its local state. There
+        // is no peer to catch up from; normal failover still requires readiness.
+        if !resumingLocalOwnership, let failure = await promotionReadinessHandler?() {
             snapshot.diagnostics = "Takeover blocked: \(failure)"
             await publishSnapshot()
             return
         }
-        guard mode == .standby, pendingHandback == nil else { return }
+        guard mode == .standby, pendingHandback == nil, desiredBotRunning,
+              generation == ownershipGeneration, !Task.isCancelled else { return }
+        let previousTerm = leaderTerm
         let nextTerm = max(leaderTerm + 1, grantedTerm ?? 0)
-        guard await acquireOwnership(minimumTerm: nextTerm), mode == .standby else {
+        // Ruru increments max(stored term, requested term) on a new grant.
+        // Present the old term on local recovery so an unexplained jump can
+        // reveal intervening ownership, rather than manufacturing one ourselves.
+        guard await acquireOwnership(minimumTerm: resumingLocalOwnership ? previousTerm : nextTerm), mode == .standby else {
             snapshot.diagnostics = "Takeover blocked: exclusive ownership unavailable"
+            await publishSnapshot()
+            return
+        }
+        if resumingLocalOwnership, leaderTerm != previousTerm, leaderTerm != nextTerm {
+            // Another ownership term may have written newer state while this
+            // Mac was paused. Do not resume old local state without peer catchup.
+            ownershipGranted = false
+            localOwnershipRecoveryTerm = nil
+            await ownershipRelease?(leaderTerm)
+            snapshot.diagnostics = "Recovery paused: newer ownership term requires peer catchup"
             await publishSnapshot()
             return
         }
@@ -2849,8 +2921,11 @@ actor ClusterCoordinator {
         // Surface the in-flight promotion in the dashboard / logs.
         snapshot.runtimeState = .promoting
         await publishSnapshot()
+        guard mode == .standby, ownershipGranted, desiredBotRunning,
+              generation == ownershipGeneration, !Task.isCancelled else { return }
 
         mode = .leader
+        localOwnershipRecoveryTerm = nil
         snapshot.mode = .leader
         snapshot.leaderTerm = leaderTerm
         snapshot.diagnostics = "PROMOTED TO PRIMARY (Term \(leaderTerm))"
@@ -2862,6 +2937,8 @@ actor ClusterCoordinator {
         await outboundJobs.observeLeadership(term: leaderTerm)
         restartOutboundPolling()
         await onTermChanged?(leaderTerm)
+        guard mode == .leader, ownershipGranted, desiredBotRunning,
+              generation == ownershipGeneration, !Task.isCancelled else { return }
         // Notify AppModel to start bot services
         await onPromotion?()
         guard mode == .leader, ownershipGranted else { return }
@@ -3002,6 +3079,8 @@ actor ClusterCoordinator {
             await demoteToStandby(observedTerm: newTerm, newLeaderAddress: nil)
             return
         }
+        ownershipGeneration += 1
+        localOwnershipRecoveryTerm = nil
         meshLogger.notice("Adopting higher leader term \(newTerm, privacy: .public) from peer (was \(self.leaderTerm, privacy: .public))")
         leaderTerm = newTerm
         persistRecoveryState()
@@ -3032,8 +3111,10 @@ actor ClusterCoordinator {
     /// Step the leader down to standby after detecting a higher-term peer.
     /// Adopts the peer's term so we don't immediately attempt to promote again,
     /// then restarts standby monitoring against the new leader address (if any).
-    private func demoteToStandby(observedTerm: Int, newLeaderAddress: String?) async {
+    private func demoteToStandby(observedTerm: Int, newLeaderAddress: String?, recoverLocalOwnership: Bool = false) async {
         guard mode == .leader else { return }
+        ownershipGeneration += 1
+        localOwnershipRecoveryTerm = recoverLocalOwnership ? observedTerm : nil
 
         // Cancel any in-flight handover test task before demoting.
         handoverTestTask?.cancel()

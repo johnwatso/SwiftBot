@@ -67,6 +67,10 @@ client's current lease and deadline and never determines Primary preference.
 
 The witness grants one owner per cluster, uses monotonically increasing terms, and refuses expired renewals. Live expiry uses a monotonic clock. After a witness restart with outstanding leases, it waits a full 30-second lease before new acquisitions; a wall-clock change or reboot cannot prematurely release the previous owner's lease. The owner renews every five seconds. SwiftBot's Discord output gate and WebUI write gate check a local monotonic lease deadline even if the renewal task stalls. Loss of the witness stops bot output instead of permitting both Macs to operate. This trades availability for exclusive ownership when the authority is unavailable.
 
+A previously running, configured Primary with no Primary Address retries ownership every five seconds after a failed renewal. It resumes its existing local state only after Ruru grants the same or next ownership term. If Ruru reports an intervening term, or a peer announces a newer term, local recovery stops pending peer catchup. Stop or a placement change cancels recovery. This path does not cover an initial startup lease refusal; normal peer failover and coordinated handback keep their shared-state readiness checks.
+
+Successful reads of an unchanged Preferred Primary refresh its freshness without restarting the Auto-Reclaim countdown. Changes to intent or authority readiness, failed reads, and expired policy reads reset the healthy window. Lease responses from a previous configuration or from before a local release are discarded.
+
 The protocol fences ownership decisions; already-sent Discord HTTP requests can still complete. Discord does not enforce SwiftMesh fencing tokens. This is not a guarantee of exactly-once external effects.
 
 ## What is shared

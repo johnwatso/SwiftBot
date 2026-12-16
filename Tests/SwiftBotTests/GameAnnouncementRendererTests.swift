@@ -47,10 +47,10 @@ final class GameAnnouncementRendererTests: XCTestCase {
 
     // MARK: - Rendering
 
-    private func promotion() -> GameRankChange {
+    private func promotion(name: String = "Tyr") -> GameRankChange {
         GameRankChange(
             targetID: UUID(), game: .theFinals, provider: .finalsID, destinationChannelID: "c",
-            playerID: "tyr#1234", displayName: "Tyr", season: "s11", rankName: "Gold 1",
+            playerID: "\(name)#1234", displayName: name, season: "s11", rankName: "Gold 1",
             previousScore: 27_300, currentScore: 28_160,
             metricChanges: [
                 GameMetricChange(metric: .rankedScore, previous: 27_300, current: 28_160),
@@ -79,11 +79,67 @@ final class GameAnnouncementRendererTests: XCTestCase {
         XCTAssertFalse(fields.contains { ($0["value"] as? String)?.contains("12") == true && ($0["name"] as? String) == "Rank" })
     }
 
-    func testCardSplitsIntoMessagesOfTenEmbeds() {
-        let changes = (0..<12).map { _ in promotion() }
+    func testThreePlayersShareOneRankCard() throws {
+        let changes = [promotion(name: "Tyr"), promotion(name: "Alex"), promotion(name: "Sam")]
         let messages = GameAnnouncementRenderer.rankUpdateMessages(changes: changes, checkedAt: Date(), style: GameAnnouncementStyle())
-        XCTAssertEqual(messages.map { ($0.payload["embeds"] as? [Any])?.count }, [10, 2])
-        XCTAssertEqual(messages.flatMap(\.targetIDs).count, 12)
+        XCTAssertEqual(messages.count, 1)
+        let embeds = try XCTUnwrap(messages[0].payload["embeds"] as? [[String: Any]])
+        XCTAssertEqual(embeds.count, 1)
+        let fields = try XCTUnwrap(embeds[0]["fields"] as? [[String: Any]])
+        XCTAssertEqual(fields.count, 3)
+        XCTAssertTrue((fields[0]["name"] as? String)?.hasPrefix("Alex ·") == true)
+        XCTAssertTrue((fields[1]["name"] as? String)?.hasPrefix("Sam ·") == true)
+        XCTAssertTrue((fields[2]["name"] as? String)?.hasPrefix("Tyr ·") == true)
+        XCTAssertTrue(fields.allSatisfy { ($0["value"] as? String)?.contains("1,840 SR to Platinum 4") == true })
+        XCTAssertEqual(Set(messages[0].targetIDs), Set(changes.map(\.targetID)))
+    }
+
+    func testCombinedCardsSplitAtDiscordLimitsWithoutLosingPlayers() throws {
+        let changes = (0..<60).map { promotion(name: "Player \($0) " + String(repeating: "🎮", count: 180)) }
+        var style = GameAnnouncementStyle()
+        style.footerText = String(repeating: "🎮", count: 1_500)
+        let messages = GameAnnouncementRenderer.rankUpdateMessages(changes: changes, checkedAt: Date(), style: style)
+        XCTAssertGreaterThan(messages.count, 1)
+        XCTAssertEqual(messages.flatMap(\.targetIDs).count, changes.count)
+        XCTAssertEqual(Set(messages.flatMap(\.targetIDs)), Set(changes.map(\.targetID)))
+        for message in messages {
+            let embeds = try XCTUnwrap(message.payload["embeds"] as? [[String: Any]])
+            XCTAssertEqual(embeds.count, 1)
+            let embed = embeds[0]
+            let fields = try XCTUnwrap(embed["fields"] as? [[String: Any]])
+            XCTAssertLessThanOrEqual(fields.count, 25)
+            XCTAssertEqual(fields.count, message.targetIDs.count)
+            let footer = (embed["footer"] as? [String: String])?["text"] ?? ""
+            let textLength = (embed["title"] as? String ?? "").utf16.count + footer.utf16.count
+                + fields.reduce(0) { $0 + ($1["name"] as? String ?? "").utf16.count + ($1["value"] as? String ?? "").utf16.count }
+            XCTAssertLessThanOrEqual(textLength, 6_000)
+            XCTAssertLessThanOrEqual(footer.utf16.count, 2_048)
+            for field in fields {
+                XCTAssertLessThanOrEqual((field["name"] as? String ?? "").utf16.count, 256)
+                XCTAssertLessThanOrEqual((field["value"] as? String ?? "").utf16.count, 1_024)
+            }
+        }
+    }
+
+    func testCombinedCardsRespectSharingTemplatesAndMentions() throws {
+        var style = GameAnnouncementStyle()
+        style.sharedStats = [.rankedScore]
+        style.rankTitleTemplate = "{player}: {delta} {unit}"
+        style.accent = .custom
+        style.customColor = "#123ABC"
+        style.mentionPlayer = true
+        let messages = GameAnnouncementRenderer.rankUpdateMessages(changes: [promotion(name: "Alex"), promotion()], checkedAt: Date(), style: style)
+        let message = try XCTUnwrap(messages.first)
+        let embed = try XCTUnwrap((message.payload["embeds"] as? [[String: Any]])?.first)
+        XCTAssertEqual(embed["color"] as? Int, 0x123ABC)
+        let text = String(describing: embed)
+        XCTAssertTrue(text.contains("Alex: +860 SR"))
+        XCTAssertFalse(text.contains("Gold"))
+        XCTAssertFalse(text.contains("Leaderboard"))
+        XCTAssertEqual(message.payload["content"] as? String, "<@412378964087275541>")
+        let allowed = try XCTUnwrap(message.payload["allowed_mentions"] as? [String: Any])
+        XCTAssertEqual(allowed["parse"] as? [String], [])
+        XCTAssertEqual(allowed["users"] as? [String], ["412378964087275541"])
     }
 
     func testMentionsOnlyWhenEnabledAndNeverParseEveryone() throws {

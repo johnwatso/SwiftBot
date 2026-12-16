@@ -9,6 +9,19 @@
 
 ## Recent Engineering Log
 
+### 2026-12-10 — Combined rank cards and explicit Patchy release selection
+
+- [x] Game Tracker's Card layout combines players changing in the same check, channel, game and provider into one rich embed. Single-player cards retain their current layout. Per-player headlines, progress, shared stats and mentions carry through; larger updates split at Discord's 25-field/6,000-character limits, preserving delivery IDs so only delivered players advance their baselines.
+- [x] Patchy's GitHub editor now offers **Releases only** / **Commits**, reusing `githubWatchAllCommits` for compatibility. Release targets hide branch controls and ignore branch validation; the target summary shows the chosen mode. The existing release backend fetches published releases and never falls back to commits or standalone tags.
+- [x] Debug Xcode app/test build and 68 focused tests passed (renderer, finals.id, GitHub, Patchy validation and Game Tracker API input). Added coverage for three-player consolidation, Discord text/field limits, sharing/templates/mentions, persisted release/commit modes and no-release behaviour. Admin inline JS passes `node --check`; browser-checked mode switching, branch validation and save/reopen using AdminPreview fixtures. No live Discord posts. Working tree only; no commit, version bump or release.
+
+### 2026-12-10 — Ruru lease races, reclaim countdown and local recovery
+
+- [x] Unchanged Preferred Primary polls now refresh freshness without clearing the healthy Auto-Reclaim window. Intent/readiness changes and stale reads still reset it.
+- [x] Witness requests are fenced across configuration changes, release and cancellation. Release clears local permission before awaiting HTTP, so a delayed renewal cannot resurrect it and an old release cannot clear a new service's lease. Coordinator ownership generations also discard acquisitions completing after Stop, placement changes or newer peer terms.
+- [x] A previously running configured Primary with no Primary Address retries Ruru every five seconds after renewal failure. It resumes local state only with a same/next-term grant; intervening ownership requires peer catchup. Stop cancels recovery. Initial startup refusals are unchanged, and peer failover/handback retain their readiness checks. The fake authority follows Ruru's `max(stored, requested) + 1` grant semantics.
+- [x] Debug Xcode app build passed. Final focused Xcode run passed all 85 tests, including 10 new regressions for repeated policy refreshes, stale policy/readiness resets, acquire/renew configuration races, release races, scheduled recovery after an outage, intervening ownership and Stop during recovery. Existing SwiftLint warnings remain; no new compiler warnings in the changed code. Working tree only; no commit, publish or version metadata changes. Live two-Mac validation awaits the replacement/repaired Ruru Mac.
+
 ### 2026-11-27 — SwiftBot 1.27.7: finals.id Team key, session stats, weekly club recap
 
 - [x] Optional finals.id Team key alongside the personal key (`GameProviderConnectionSettings.teamToken`, Keychain `game-provider-team-token-finalsID`, SwiftMesh `gameProviderTokens["finalsID.team"]`). Rank and session requests try the team key first and fall through on 401/403/404 (`AppModel.firstVisible`); `/v1/me`, club sync, roster fallback and the recap stay on the personal key. Set from Game Tracker › Connections in the WebUI.

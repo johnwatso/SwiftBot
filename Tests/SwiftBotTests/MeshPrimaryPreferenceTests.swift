@@ -293,6 +293,44 @@ final class MeshPrimaryPreferenceHandbackTests: XCTestCase {
         await owner.stopAll()
     }
 
+    func testRepeatedPolicyRefreshesPreserveHealthyReclaimWindow() async {
+        let (owner, returning, _) = await pair(port: 48215)
+        await returning.setPrimaryPreference(preference("node-b"))
+        await returning.checkLeaderHealthForTesting("http://127.0.0.1:48215")
+        let initial = await returning.autoReclaimCountdownSeconds()
+        XCTAssertNotNil(initial)
+        for _ in 0..<3 {
+            // Same policy and authority, with a new successful poll timestamp.
+            await returning.setPrimaryPreference(preference("node-b"))
+            let remaining = await returning.autoReclaimCountdownSeconds()
+            XCTAssertNotNil(remaining)
+            XCTAssertLessThanOrEqual(remaining ?? .infinity, initial ?? 0)
+        }
+        // A real change starts a new healthy window.
+        await returning.setPrimaryPreference(preference("node-a"))
+        let changed = await returning.autoReclaimCountdownSeconds()
+        XCTAssertNil(changed)
+        await returning.stopAll()
+        await owner.stopAll()
+    }
+
+    func testExpiredPolicyOrAuthorityFailureResetsReclaimWindow() async {
+        let (owner, returning, _) = await pair(port: 48217)
+        for old in [preference("node-b", ready: false),
+                    MeshPrimaryPreference(status: .current, policy: .init(preferredPrimaryNodeID: "node-b", revision: 1), receivedAt: .now - .seconds(30), authorityReady: true)] {
+            await returning.setPrimaryPreference(preference("node-b"))
+            await returning.checkLeaderHealthForTesting("http://127.0.0.1:48217")
+            let started = await returning.autoReclaimCountdownSeconds()
+            XCTAssertNotNil(started)
+            await returning.setPrimaryPreference(old)
+            await returning.setPrimaryPreference(preference("node-b"))
+            let reset = await returning.autoReclaimCountdownSeconds()
+            XCTAssertNil(reset)
+        }
+        await returning.stopAll()
+        await owner.stopAll()
+    }
+
     func testAutomaticHandbackNeedsVerifiedStableIdentity() async {
         let (owner, returning, authority) = await pair(port: 48205, approveB: false)
         await owner.setPrimaryPreference(preference("node-b"))

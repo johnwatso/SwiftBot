@@ -206,7 +206,7 @@ extension AppModel {
         }
         let style = settings.gameTracking.announcementStyle
         for (key, entries) in groups {
-            // Card layout can need several messages (10 embeds each); only the
+            // Large updates can need several messages within Discord's limits; only the
             // players in a delivered message advance their baseline.
             let messages = GameAnnouncementRenderer.rankUpdateMessages(
                 changes: entries.map(\.change),

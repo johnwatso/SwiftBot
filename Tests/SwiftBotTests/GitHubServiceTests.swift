@@ -55,6 +55,42 @@ final class GitHubServiceTests: XCTestCase {
         configuration.protocolClasses = [GitHubMockURLProtocol.self]
         return URLSession(configuration: configuration)
     }
+
+    func testPatchyReleasesOnlyIgnoresSavedCommitBranchSettings() throws {
+        for branchMode in PatchyGitHubBranchMode.allCases {
+            let target = PatchySourceTarget(source: .github, githubRepo: "acme/widget", githubBranch: "development", githubWatchAllCommits: false, githubBranchMode: branchMode)
+            let saved = try JSONDecoder().decode(PatchySourceTarget.self, from: JSONEncoder().encode(target))
+            let source = try XCTUnwrap(try PatchyRuntime.makeSource(from: saved) as? GitHubUpdateSource)
+            XCTAssertEqual(source.mode, .releases)
+        }
+        let legacy = try JSONDecoder().decode(PatchySourceTarget.self, from: Data(#"{"source":"GitHub","githubRepo":"acme/widget"}"#.utf8))
+        let source = try XCTUnwrap(try PatchyRuntime.makeSource(from: legacy) as? GitHubUpdateSource)
+        XCTAssertEqual(source.mode, .releases)
+    }
+
+    func testPatchyCommitSelectionPreservesBranchModesAndSeparateBaseline() throws {
+        for (branchMode, expected) in [(PatchyGitHubBranchMode.main, GitHubWatchMode.commits(branch: "")), (.specific, .commits(branch: "development")), (.all, .allCommits)] {
+            var target = PatchySourceTarget(source: .github, githubRepo: "acme/widget", githubBranch: "development", githubWatchAllCommits: true, githubBranchMode: branchMode)
+            let commits = try XCTUnwrap(try PatchyRuntime.makeSource(from: target) as? GitHubUpdateSource)
+            XCTAssertEqual(commits.mode, expected)
+            target.githubWatchAllCommits = false
+            let releases = try XCTUnwrap(try PatchyRuntime.makeSource(from: target) as? GitHubUpdateSource)
+            XCTAssertNotEqual(commits.sourceKey, releases.sourceKey)
+        }
+    }
+
+    func testMissingReleaseDoesNotFallBackToCommits() async {
+        GitHubMockURLProtocol.requestHandler = { request in
+            XCTAssertEqual(request.url?.path, "/repos/acme/widget/releases/latest")
+            return (HTTPURLResponse(url: request.url!, statusCode: 404, httpVersion: nil, headerFields: nil)!, Data(#"{"message":"Not Found"}"#.utf8))
+        }
+        do {
+            _ = try await GitHubService(session: mockedSession()).fetchLatest(owner: "acme", repo: "widget", mode: .releases)
+            XCTFail("A repository without a published release must not return a commit")
+        } catch {
+            // No commit fallback: releases-only remains releases-only.
+        }
+    }
 }
 
 private final class GitHubMockURLProtocol: URLProtocol {

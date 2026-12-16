@@ -197,6 +197,8 @@ actor MeshWitnessClient {
     private var nodeName: String?
     private var currentTerm: Int?
     private var deadline: ContinuousClock.Instant?
+    /// Fences responses across configuration changes and local lease release.
+    private var leaseGeneration = 0
     private let session: URLSession
 
     init(session: URLSession? = nil) {
@@ -212,6 +214,7 @@ actor MeshWitnessClient {
         self.nodeName = !name.isEmpty && name.utf8.count <= 256 && name.rangeOfCharacter(from: .controlCharacters) == nil ? name : nil
         // A name change is cosmetic and must preserve the existing permission.
         guard config != configuration || self.nodeID != nodeID else { return }
+        leaseGeneration += 1
         config = configuration
         self.nodeID = nodeID
         currentTerm = nil
@@ -267,6 +270,10 @@ actor MeshWitnessClient {
     }
 
     func release(term: Int) async {
+        // Invalidate pending renewals before suspending. A late response must
+        // neither restore released permission nor clear a subsequently acquired lease.
+        leaseGeneration += 1
+        if currentTerm == term { currentTerm = nil; deadline = nil }
         guard config.isValid, let url = URL(string: config.endpoint.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + "/v1/lease/release") else { return }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
@@ -274,13 +281,14 @@ actor MeshWitnessClient {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try? JSONEncoder().encode(Request(clusterID: config.clusterID, nodeID: nodeID, term: term, nodeName: nodeName))
         _ = try? await session.data(for: request)
-        if currentTerm == term { currentTerm = nil; deadline = nil }
     }
 
     private func request(_ action: String, term: Int) async -> Grant? {
         guard config.isValid, !nodeID.isEmpty,
               let url = URL(string: config.endpoint.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + "/v1/lease/\(action)") else { return nil }
         let began = ContinuousClock.now
+        let generation = leaseGeneration
+        let requestedNodeID = nodeID
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("Bearer \(config.token)", forHTTPHeaderField: "Authorization")
@@ -288,9 +296,11 @@ actor MeshWitnessClient {
         request.httpBody = try? JSONEncoder().encode(Request(clusterID: config.clusterID, nodeID: nodeID, term: term, nodeName: nodeName))
         do {
             let (data, response) = try await session.data(for: request)
-            guard let response = response as? HTTPURLResponse, response.statusCode == 200,
+            guard generation == leaseGeneration, !Task.isCancelled,
+                  let response = response as? HTTPURLResponse, response.statusCode == 200,
                   let grant = try? JSONDecoder().decode(Grant.self, from: data),
-                  grant.ownerNodeID == nodeID, grant.term >= 0,
+                  grant.ownerNodeID == requestedNodeID, grant.term >= 0, grant.term >= term,
+                  action != "renew" || grant.term == term,
                   grant.expiresInSeconds >= 3, grant.expiresInSeconds <= 60 else { return nil }
             // Start the local deadline before the HTTP request, with a safety
             // margin. Slow requests can never extend our permission to act.
