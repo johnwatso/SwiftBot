@@ -11,15 +11,39 @@ struct PlaylistImportResult: Codable, Sendable, Hashable {
 }
 
 actor PlaylistImportService {
+    static let maximumHTMLBytes = 8 * 1024 * 1024
+
+    private enum Provider {
+        case appleMusic
+        case spotify
+        case youtube
+    }
+
+    private static let playlistHosts: Set<String> = [
+        "music.apple.com",
+        "music.youtube.com",
+        "m.youtube.com",
+        "open.spotify.com",
+        "www.youtube.com",
+        "youtube.com",
+        "youtu.be"
+    ]
+    private static let spotifyHosts: Set<String> = ["open.spotify.com"]
+    private static let iTunesLookupHosts: Set<String> = ["itunes.apple.com"]
+    private static let maximumLookupBytes = 1024 * 1024
+
     private let session: URLSession
     private let iTunesLookupURL: URL
+    private let performsDNSValidation: Bool
 
     init(
         session: URLSession,
-        iTunesLookupURL: URL = URL(string: "https://itunes.apple.com/lookup")!
+        iTunesLookupURL: URL = URL(string: "https://itunes.apple.com/lookup")!,
+        performsDNSValidation: Bool = true
     ) {
         self.session = session
         self.iTunesLookupURL = iTunesLookupURL
+        self.performsDNSValidation = performsDNSValidation
     }
 
     func importTracks(from playlistURL: URL, limit: Int) async -> [PlaylistTrackSeed] {
@@ -29,11 +53,12 @@ actor PlaylistImportService {
 
     func importPlaylist(from playlistURL: URL, limit: Int) async -> PlaylistImportResult {
         let clampedLimit = max(1, min(limit, 100))
-        guard let html = await fetchHTML(url: playlistURL) else {
+        guard let provider = Self.provider(for: playlistURL),
+              let fetchURL = Self.fetchURL(for: playlistURL, provider: provider),
+              let html = await fetchHTML(url: fetchURL) else {
             return PlaylistImportResult(playlistTitle: nil, tracks: [])
         }
 
-        let host = playlistURL.host?.lowercased() ?? ""
         let listID = URLComponents(url: playlistURL, resolvingAgainstBaseURL: false)?
             .queryItems?
             .first(where: { $0.name == "list" })?
@@ -43,8 +68,9 @@ actor PlaylistImportService {
         var workingHTML = html
         var title = extractPlaylistTitle(from: html)
         let candidates: [PlaylistTrackSeed]
-        if host.contains("youtube.com") || host.contains("youtu.be") {
-            if host.contains("music.youtube.com"), !listID.isEmpty {
+        switch provider {
+        case .youtube:
+            if Self.normalizedHost(of: playlistURL) == "music.youtube.com", !listID.isEmpty {
                 // music.youtube.com often returns sparse HTML in non-browser contexts.
                 // Fallback to equivalent www.youtube.com playlist page with the same list ID.
                 let initial = parseYouTubePlaylistHTML(workingHTML)
@@ -67,12 +93,10 @@ actor PlaylistImportService {
                 // watch URL with no list: treat as single-track import.
                 candidates = parseYouTubeWatchHTML(workingHTML)
             }
-        } else if host.contains("spotify.com") {
+        case .spotify:
             candidates = await parseSpotifyPlaylistHTML(html, limit: clampedLimit)
-        } else if host.contains("music.apple.com") {
+        case .appleMusic:
             candidates = await parseAppleMusicPlaylistHTML(html, limit: clampedLimit)
-        } else {
-            candidates = parseGenericPlaylistHTML(html)
         }
 
         return PlaylistImportResult(
@@ -82,16 +106,113 @@ actor PlaylistImportService {
     }
 
     private func fetchHTML(url: URL) async -> String? {
+        guard let data = await fetchData(
+            url: url,
+            allowedHosts: Self.playlistHosts,
+            timeout: 20,
+            maximumBytes: Self.maximumHTMLBytes
+        ) else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    private func fetchData(
+        url: URL,
+        allowedHosts: Set<String>,
+        timeout: TimeInterval,
+        maximumBytes: Int
+    ) async -> Data? {
+        guard let validatedURL = Self.validatedURL(
+            url,
+            allowedHosts: allowedHosts,
+            resolveDNS: performsDNSValidation
+        ) else { return nil }
+
         do {
-            var request = URLRequest(url: url)
-            request.timeoutInterval = 20
+            var request = URLRequest(url: validatedURL)
+            request.timeoutInterval = timeout
             request.setValue("SwiftBot/1.0", forHTTPHeaderField: "User-Agent")
-            let (data, response) = try await session.data(for: request)
-            guard let http = response as? HTTPURLResponse, (200..<400).contains(http.statusCode) else { return nil }
-            return String(data: data, encoding: .utf8)
+            request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+            let (stream, response) = try await session.bytes(
+                for: request,
+                delegate: NoRedirectURLSessionDelegate.shared
+            )
+            defer { stream.task.cancel() }
+
+            guard let http = response as? HTTPURLResponse,
+                  (200..<300).contains(http.statusCode) else { return nil }
+            let contentEncoding = http.value(forHTTPHeaderField: "Content-Encoding")?.lowercased()
+            guard contentEncoding == nil || contentEncoding == "identity" else { return nil }
+
+            let expectedBytes = response.expectedContentLength
+            guard expectedBytes < 0 || expectedBytes <= Int64(maximumBytes) else { return nil }
+
+            var data = Data()
+            if expectedBytes > 0 {
+                data.reserveCapacity(Int(expectedBytes))
+            }
+            for try await byte in stream {
+                guard data.count < maximumBytes else { return nil }
+                data.append(byte)
+            }
+            return data
         } catch {
             return nil
         }
+    }
+
+    private static func provider(for url: URL) -> Provider? {
+        guard let validatedURL = validatedURL(url, allowedHosts: playlistHosts, resolveDNS: false),
+              let host = normalizedHost(of: validatedURL) else { return nil }
+        switch host {
+        case "music.apple.com":
+            return .appleMusic
+        case "open.spotify.com":
+            return .spotify
+        case "music.youtube.com", "m.youtube.com", "www.youtube.com", "youtube.com", "youtu.be":
+            return .youtube
+        default:
+            return nil
+        }
+    }
+
+    private static func fetchURL(for url: URL, provider: Provider) -> URL? {
+        guard case .youtube = provider, normalizedHost(of: url) == "youtu.be" else {
+            return url
+        }
+        let pathComponents = url.pathComponents.filter { $0 != "/" }
+        guard let videoID = pathComponents.first, !videoID.isEmpty else { return nil }
+
+        var components = URLComponents(string: "https://www.youtube.com/watch")
+        let originalItems = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        components?.queryItems = [URLQueryItem(name: "v", value: videoID)]
+            + originalItems.filter { $0.name != "v" }
+        return components?.url
+    }
+
+    private static func validatedURL(
+        _ url: URL,
+        allowedHosts: Set<String>,
+        resolveDNS: Bool
+    ) -> URL? {
+        guard let structurallyValid = try? OutboundURLValidator.validatePublicHTTPSURL(
+            url,
+            resolveDNS: false
+        ),
+        let host = normalizedHost(of: structurallyValid),
+        allowedHosts.contains(host) else { return nil }
+
+        guard resolveDNS else { return structurallyValid }
+        return try? OutboundURLValidator.validatePublicHTTPSURL(structurallyValid, resolveDNS: true)
+    }
+
+    private static func normalizedHost(of url: URL) -> String? {
+        guard var host = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+            .host?
+            .lowercased() else { return nil }
+        while host.hasSuffix(".") {
+            host.removeLast()
+        }
+        return host.isEmpty ? nil : host
     }
 
     private func parseYouTubePlaylistHTML(_ html: String) -> [PlaylistTrackSeed] {
@@ -257,7 +378,7 @@ actor PlaylistImportService {
         for pattern in patterns {
             for raw in regexCaptures(pattern: pattern, in: html) {
                 let decoded = decodeHTMLEntities(raw).trimmingCharacters(in: .whitespacesAndNewlines)
-                guard let url = URL(string: decoded) else { continue }
+                guard let url = URL(string: decoded), Self.isSpotifyTrackURL(url) else { continue }
                 let key = url.absoluteString
                 if seen.insert(key).inserted {
                     results.append(url)
@@ -268,7 +389,7 @@ actor PlaylistImportService {
         // Last-resort extraction from script blobs / embedded payloads.
         let directPattern = #"(https:\/\/open\.spotify\.com\/track\/[A-Za-z0-9]+)"#
         for raw in regexCaptures(pattern: directPattern, in: html) {
-            guard let url = URL(string: raw) else { continue }
+            guard let url = URL(string: raw), Self.isSpotifyTrackURL(url) else { continue }
             let key = url.absoluteString
             if seen.insert(key).inserted {
                 results.append(url)
@@ -276,6 +397,11 @@ actor PlaylistImportService {
         }
 
         return results
+    }
+
+    private static func isSpotifyTrackURL(_ url: URL) -> Bool {
+        validatedURL(url, allowedHosts: spotifyHosts, resolveDNS: false) != nil
+            && url.pathComponents.contains("track")
     }
 
     private func parseAppleMusicPlaylistHTML(_ html: String, limit: Int) async -> [PlaylistTrackSeed] {
@@ -314,41 +440,23 @@ actor PlaylistImportService {
     private func lookupAppleSong(id: String) async -> PlaylistTrackSeed? {
         var components = URLComponents(url: iTunesLookupURL, resolvingAgainstBaseURL: false)
         components?.queryItems = [URLQueryItem(name: "id", value: id)]
-        guard let url = components?.url else { return nil }
+        guard let url = components?.url,
+              let data = await fetchData(
+                url: url,
+                allowedHosts: Self.iTunesLookupHosts,
+                timeout: 15,
+                maximumBytes: Self.maximumLookupBytes
+              ),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let results = json["results"] as? [[String: Any]],
+              let track = results.first(where: { ($0["wrapperType"] as? String) == "track" }) ?? results.first,
+              let name = track["trackName"] as? String else { return nil }
 
-        do {
-            var request = URLRequest(url: url)
-            request.timeoutInterval = 15
-            request.setValue("SwiftBot/1.0", forHTTPHeaderField: "User-Agent")
-            let (data, response) = try await session.data(for: request)
-            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
-                  let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let results = json["results"] as? [[String: Any]],
-                  let track = results.first(where: { ($0["wrapperType"] as? String) == "track" }) ?? results.first,
-                  let name = track["trackName"] as? String else {
-                return nil
-            }
-            let artist = track["artistName"] as? String
-            let cleanTitle = name.trimmingCharacters(in: .whitespacesAndNewlines)
-            let cleanArtist = artist?.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !cleanTitle.isEmpty else { return nil }
-            return PlaylistTrackSeed(title: cleanTitle, artist: cleanArtist?.isEmpty == false ? cleanArtist : nil)
-        } catch {
-            return nil
-        }
-    }
-
-    private func parseGenericPlaylistHTML(_ html: String) -> [PlaylistTrackSeed] {
-        let titles = regexCaptures(pattern: #""trackName":"([^"]+)""#, in: html)
-        if !titles.isEmpty {
-            return titles.map {
-                PlaylistTrackSeed(
-                    title: decodeJSONEscapes($0).trimmingCharacters(in: .whitespacesAndNewlines),
-                    artist: nil
-                )
-            }.filter { !$0.title.isEmpty }
-        }
-        return []
+        let artist = track["artistName"] as? String
+        let cleanTitle = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanArtist = artist?.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanTitle.isEmpty else { return nil }
+        return PlaylistTrackSeed(title: cleanTitle, artist: cleanArtist?.isEmpty == false ? cleanArtist : nil)
     }
 
     private func deduplicate(_ seeds: [PlaylistTrackSeed]) -> [PlaylistTrackSeed] {

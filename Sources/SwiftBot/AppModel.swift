@@ -261,7 +261,7 @@ final class AppModel: ObservableObject {
     )
     lazy var guildRESTClient = DiscordGuildRESTClient(session: discordRESTSession)
     lazy var messageRESTClient = DiscordMessageRESTClient(session: discordRESTSession)
-    lazy var wikiLookupService = WikiLookupService(session: discordRESTSession)
+    lazy var wikiLookupService = WikiLookupService()
     /// Real Discord lookups per source, for the Lookup pages' usage lines.
     let wikiUsageStore = WikiLookupUsageStore()
     lazy var musicLookupService = MusicLookupService(session: discordRESTSession)
@@ -276,8 +276,12 @@ final class AppModel: ObservableObject {
     var lastObservedClusterMode: ClusterMode?
     /// Clip lengths read from local files, keyed by library item ID.
     var clipDurationCache: [String: TimeInterval] = [:]
-    /// Who was in each clip, keyed "node|itemID"; rebuilt at most once a minute.
-    var clipPeopleCache: (builtAt: Date, people: [String: [String]])?
+    /// Suggested and member-authorized people per "node|itemID"; rebuilt at most once a minute.
+    var clipPeopleCache: (
+        builtAt: Date,
+        suggestedPeople: [String: [String]],
+        authorizedPeople: [String: [String]]
+    )?
     var gameSessionSweeperTask: Task<Void, Never>?
     lazy var playlistImportService = PlaylistImportService(session: discordRESTSession)
     lazy var service = DiscordService(

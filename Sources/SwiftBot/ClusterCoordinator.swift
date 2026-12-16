@@ -2033,6 +2033,9 @@ actor ClusterCoordinator {
     /// opportunistic rather than scheduled.
     static let meshNonceRetention: TimeInterval = 3 * meshTimestampSkewWindow
 
+    private static let meshResponseNonceHeader = "X-Mesh-Request-Nonce"
+    private static let meshResponseSignatureHeader = "X-Mesh-Response-Signature"
+
     /// Computes HMAC-SHA256 over `METHOD:path:nonce:timestamp:` + body bytes using sharedSecret as key.
     /// Returns a lowercase hex string. Returns empty string if sharedSecret is empty.
     private func pruneNonces(now: Date) {
@@ -2048,6 +2051,57 @@ actor ClusterCoordinator {
         input.append(body)
         let mac = HMAC<SHA256>.authenticationCode(for: input, using: key)
         return mac.map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// Authenticates a response to one exact mesh request. The request nonce
+    /// prevents replay, while the method and target stop a response from one
+    /// route being reused to authorize a state change on another route.
+    func meshResponseSignature(
+        method: String,
+        nonce: String,
+        path: String,
+        statusCode: Int,
+        body: Data
+    ) -> String {
+        let normalizedSecret = sharedSecret.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !normalizedSecret.isEmpty,
+              let keyData = normalizedSecret.data(using: .utf8) else { return "" }
+        let key = SymmetricKey(data: keyData)
+        var input = Data("SwiftMesh-response-v1:\(method.uppercased()):\(path):\(nonce):\(statusCode):".utf8)
+        input.append(body)
+        let mac = HMAC<SHA256>.authenticationCode(for: input, using: key)
+        return mac.map { String(format: "%02x", $0) }.joined()
+    }
+
+    private func verifyMeshResponseSignature(
+        _ supplied: String,
+        method: String,
+        nonce: String,
+        path: String,
+        statusCode: Int,
+        body: Data
+    ) -> Bool {
+        let normalizedSecret = sharedSecret.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !normalizedSecret.isEmpty,
+              let keyData = normalizedSecret.data(using: .utf8),
+              supplied.count % 2 == 0 else { return false }
+
+        var suppliedBytes = [UInt8]()
+        var index = supplied.startIndex
+        while index < supplied.endIndex {
+            let next = supplied.index(index, offsetBy: 2)
+            guard let byte = UInt8(supplied[index..<next], radix: 16) else { return false }
+            suppliedBytes.append(byte)
+            index = next
+        }
+
+        var input = Data("SwiftMesh-response-v1:\(method.uppercased()):\(path):\(nonce):\(statusCode):".utf8)
+        input.append(body)
+        return HMAC<SHA256>.isValidAuthenticationCode(
+            suppliedBytes,
+            authenticating: input,
+            using: SymmetricKey(data: keyData)
+        )
     }
 
     /// Adds `X-Mesh-Nonce`, `X-Mesh-Timestamp`, `X-Mesh-Signature`, and (when
@@ -2458,6 +2512,11 @@ actor ClusterCoordinator {
             }
         }
 
+        let response = await routeAuthenticatedRequest(request, remoteHost: remoteHost)
+        return bindAuthoritativeStaleTermResponse(response, to: request)
+    }
+
+    private func routeAuthenticatedRequest(_ request: HTTPRequest, remoteHost: String?) async -> Data {
         if request.path.hasPrefix("/v1/media/") {
             guard !sharedSecret.isEmpty, await recordingAccessProvider?() == true else {
                 return httpResponse(status: "403 Forbidden", body: Data(#"{"error":"recording_sharing_disabled"}"#.utf8))
@@ -2710,6 +2769,45 @@ actor ClusterCoordinator {
         }
     }
 
+    /// Adds a request-bound HMAC only when this node is the active owner and
+    /// the 409 body describes its current term. Plain or stale-owner conflicts
+    /// remain useful diagnostics, but callers cannot use them to change terms.
+    private func bindAuthoritativeStaleTermResponse(_ response: Data, to request: HTTPRequest) -> Data {
+        guard mode == .leader,
+              hasActiveOwnership(),
+              let requestNonce = request.headers["x-mesh-nonce"],
+              !requestNonce.isEmpty,
+              let marker = response.range(of: Data("\r\n\r\n".utf8)),
+              let header = String(data: response[..<marker.lowerBound], encoding: .utf8),
+              let statusField = header.components(separatedBy: "\r\n").first?.split(separator: " ").dropFirst().first,
+              Int(statusField) == 409 else {
+            return response
+        }
+
+        let body = Data(response[marker.upperBound...])
+        guard let stale = try? decoder.decode(StaleTermResponse.self, from: body),
+              stale.currentTerm == leaderTerm,
+              stale.responderNodeName == nodeName,
+              stale.responderHasOwnership else {
+            return response
+        }
+
+        let signature = meshResponseSignature(
+            method: request.method,
+            nonce: requestNonce,
+            path: request.rawTarget,
+            statusCode: 409,
+            body: body
+        )
+        guard !signature.isEmpty else { return response }
+
+        var bound = Data(response[..<marker.lowerBound])
+        bound.append(Data("\r\n\(Self.meshResponseNonceHeader): \(requestNonce)".utf8))
+        bound.append(Data("\r\n\(Self.meshResponseSignatureHeader): \(signature)".utf8))
+        bound.append(response[marker.lowerBound...])
+        return bound
+    }
+
     private func parseRequest(_ data: Data) -> HTTPRequest? {
         guard let marker = data.range(of: Data("\r\n\r\n".utf8)),
               let headerText = String(data: data[..<marker.lowerBound], encoding: .utf8) else {
@@ -2952,7 +3050,13 @@ actor ClusterCoordinator {
             applyMeshAuth(to: &request, path: "/v1/mesh/leader-changed")
             request.timeoutInterval = 5
             let (data, response) = try await meshSession.data(for: request)
-            await detectStaleSelfFromResponse(data: data, response: response)
+            await detectStaleSelfFromResponse(
+                data: data,
+                response: response,
+                request: request,
+                path: "/v1/mesh/leader-changed",
+                expectedPeerName: worker.nodeName
+            )
         } catch {
             // Best effort — worker will re-register on its own next cycle if missed
         }
@@ -2994,7 +3098,13 @@ actor ClusterCoordinator {
             applyMeshAuth(to: &request, path: "/v1/mesh/sync/conversations")
             request.timeoutInterval = 10
             let (data, response) = try await meshSession.data(for: request)
-            await detectStaleSelfFromResponse(data: data, response: response)
+            await detectStaleSelfFromResponse(
+                data: data,
+                response: response,
+                request: request,
+                path: "/v1/mesh/sync/conversations",
+                expectedPeerName: worker.nodeName
+            )
             guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return false }
             return true
         } catch {
@@ -3012,7 +3122,13 @@ actor ClusterCoordinator {
             applyMeshAuth(to: &request, path: path)
             request.timeoutInterval = 10
             let (data, response) = try await meshSession.data(for: request)
-            await detectStaleSelfFromResponse(data: data, response: response)
+            await detectStaleSelfFromResponse(
+                data: data,
+                response: response,
+                request: request,
+                path: path,
+                expectedPeerName: worker.nodeName
+            )
         } catch {
             // best effort
         }
@@ -3034,21 +3150,78 @@ actor ClusterCoordinator {
         await onTermChanged?(leaderTerm)
     }
 
-    /// Split-brain backstop: if a peer rejects our request with a
-    /// StaleTermResponse carrying a term higher than ours, we adopt it.
-    /// If we were leader, we must also demote.
-    private func detectStaleSelfFromResponse(data: Data, response: URLResponse) async {
-        guard let http = response as? HTTPURLResponse,
-              http.statusCode == 409,
-              let stale = try? decoder.decode(StaleTermResponse.self, from: data),
-              stale.currentTerm > leaderTerm else { return }
+    /// Split-brain backstop: only an active owner's authenticated response to
+    /// this exact request may advance our term or demote this node.
+    private func detectStaleSelfFromResponse(
+        data: Data,
+        response: URLResponse,
+        request: URLRequest,
+        path: String,
+        expectedPeerName: String
+    ) async {
+        guard let stale = validatedStaleTermClaim(
+            data: data,
+            response: response,
+            request: request,
+            path: path,
+            expectedPeerName: expectedPeerName
+        ) else { return }
 
         if mode == .leader {
-            meshLogger.critical("Detected higher term \(stale.currentTerm, privacy: .public) from peer (was \(self.leaderTerm, privacy: .public)) — demoting self to standby")
-            await demoteToStandby(observedTerm: stale.currentTerm, newLeaderAddress: stale.currentLeaderAddress)
+            meshLogger.critical("Detected higher term \(stale.term, privacy: .public) from peer (was \(self.leaderTerm, privacy: .public)) — demoting self to standby")
+            await demoteToStandby(observedTerm: stale.term, newLeaderAddress: stale.leaderAddress)
         } else {
-            await updateLeaderTerm(stale.currentTerm)
+            await updateLeaderTerm(stale.term)
         }
+    }
+
+    /// Validates the response's request binding, sender identity, ownership
+    /// claim, bounded term advance and leader address before state can change.
+    func validatedStaleTermClaim(
+        data: Data,
+        response: URLResponse,
+        request: URLRequest,
+        path: String,
+        expectedPeerName: String
+    ) -> (term: Int, leaderAddress: String)? {
+        guard let http = response as? HTTPURLResponse,
+              http.statusCode == 409,
+              let requestNonce = request.value(forHTTPHeaderField: "X-Mesh-Nonce"),
+              let responseNonce = http.value(forHTTPHeaderField: Self.meshResponseNonceHeader),
+              responseNonce == requestNonce,
+              let suppliedSignature = http.value(forHTTPHeaderField: Self.meshResponseSignatureHeader) else {
+            return nil
+        }
+
+        let signedTarget: String
+        if !path.contains("?"), let query = request.url?.query, !query.isEmpty {
+            signedTarget = "\(path)?\(query)"
+        } else {
+            signedTarget = path
+        }
+        guard verifyMeshResponseSignature(
+            suppliedSignature,
+            method: request.httpMethod ?? "GET",
+            nonce: requestNonce,
+            path: signedTarget,
+            statusCode: http.statusCode,
+            body: data
+        ),
+        let stale = try? decoder.decode(StaleTermResponse.self, from: data),
+        stale.responderHasOwnership,
+        stale.responderNodeName == expectedPeerName else {
+            return nil
+        }
+
+        let advance = stale.currentTerm.subtractingReportingOverflow(leaderTerm)
+        guard !advance.overflow, advance.partialValue > 0, advance.partialValue <= 1_000,
+              let claimedAddress = stale.currentLeaderAddress,
+              claimedAddress.hasPrefix("http://") || claimedAddress.hasPrefix("https://"),
+              let validatedAddress = normalizedBaseURL(claimedAddress),
+              !validatedAddress.isEmpty else {
+            return nil
+        }
+        return (stale.currentTerm, validatedAddress)
     }
 
     /// Step the leader down to standby after detecting a higher-term peer.
@@ -3109,7 +3282,9 @@ actor ClusterCoordinator {
         let body = StaleTermResponse(
             error: reason,
             currentTerm: leaderTerm,
-            currentLeaderAddress: mode == .leader ? localWorkerAdvertisedBaseURL() : leaderAddress
+            currentLeaderAddress: mode == .leader ? localWorkerAdvertisedBaseURL() : leaderAddress,
+            responderNodeName: nodeName,
+            responderHasOwnership: mode == .leader && hasActiveOwnership()
         )
         return (try? encoder.encode(body)) ?? Data(#"{"error":"\#(reason)"}"#.utf8)
     }

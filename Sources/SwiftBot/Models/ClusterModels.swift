@@ -865,6 +865,8 @@ struct StaleTermResponse: Codable, Sendable {
     let error: String
     let currentTerm: Int
     let currentLeaderAddress: String?
+    let responderNodeName: String
+    let responderHasOwnership: Bool
 }
 
 /// Leader tracks one cursor per registered node (keyed by node base URL).

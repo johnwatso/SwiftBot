@@ -57,7 +57,7 @@ final class CommandProcessor {
         var swiftMinerCommand: (String, String, String) async -> (ok: Bool, message: String)
         var swiftMinerSlashCommand: (String, String?, String, String) async -> (ok: Bool, message: String, embed: [String: Any]?)
         var fetchSteamAppInfo: (String) async -> (ok: Bool, embed: [String: Any]?)
-        var sweepCommand: (String) async -> (ok: Bool, message: String)
+        var sweepCommand: (String, [String: DiscordJSON]) async -> (ok: Bool, message: String)
         var announceCommand: (String, [String: DiscordJSON]) async -> (ok: Bool, message: String)
         var randomTeamsCommand: (Int, Int?, [String: DiscordJSON]) async -> (ok: Bool, message: String)
         var lookupUserTimeZone: (String) -> String?
@@ -178,8 +178,20 @@ final class CommandProcessor {
             let action = tokens.dropFirst().first?.lowercased() ?? "status"
             return await dependencies.clusterCommand(action, context.channelId)
         case "setchannel":
+            guard await dependencies.canRunDebugCommand(context.raw) else {
+                return await dependencies.send(
+                    context.channelId,
+                    "⛔ `\(config.prefix)setchannel` is restricted to server owners or admins."
+                )
+            }
             return await dependencies.setNotificationChannel(context.raw, context.channelId)
         case "ignorechannel":
+            guard await dependencies.canRunDebugCommand(context.raw) else {
+                return await dependencies.send(
+                    context.channelId,
+                    "⛔ `\(config.prefix)ignorechannel` is restricted to server owners or admins."
+                )
+            }
             return await dependencies.updateIgnoredChannels(tokens, context.raw, context.channelId)
         case "notifystatus":
             return await dependencies.notifyStatus(context.raw, context.channelId)
@@ -325,8 +337,11 @@ final class CommandProcessor {
             }
             return embed(title: "Replay", description: result.message, color: result.ok ? 3_062_954 : 15_790_767)
         case "sweep":
+            guard await dependencies.canRunDebugCommand(context.rawLikeMessage) else {
+                return embed(title: "Sweep", description: "⛔ Restricted to server owners or admins.", color: 15_790_767)
+            }
             let action = Self.slashOptionString(named: "action", in: data) ?? "status"
-            let result = await dependencies.sweepCommand(action)
+            let result = await dependencies.sweepCommand(action, context.rawLikeMessage)
             return embed(title: "Sweep", description: result.message, color: result.ok ? 3_062_954 : 15_790_767)
         case "announce":
             let action = Self.slashOptionString(named: "action", in: data) ?? "join"
@@ -349,11 +364,17 @@ final class CommandProcessor {
             await dependencies.refreshDebugSnapshot()
             return (content: nil, embeds: [dependencies.debugSummaryEmbed()])
         case "setchannel":
+            guard await dependencies.canRunDebugCommand(context.rawLikeMessage) else {
+                return embed(title: "Notifications", description: "⛔ Restricted to server owners or admins.", color: 15_790_767)
+            }
             if await dependencies.setNotificationChannel(context.rawLikeMessage, context.channelId) {
                 return embed(title: "Notifications", description: "✅ Notification channel set.")
             }
             return embed(title: "Notifications", description: "❌ Failed setting notification channel.", color: 15_790_767)
         case "ignorechannel":
+            guard await dependencies.canRunDebugCommand(context.rawLikeMessage) else {
+                return embed(title: "Ignored Channels", description: "⛔ Restricted to server owners or admins.", color: 15_790_767)
+            }
             let action = Self.slashOptionString(named: "action", in: data) ?? "list"
             if action == "list" {
                 let ok = await dependencies.updateIgnoredChannels(["ignorechannel", "list"], context.rawLikeMessage, context.channelId)

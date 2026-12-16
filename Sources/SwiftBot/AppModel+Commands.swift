@@ -522,15 +522,7 @@ extension AppModel {
         guard let guildId = guildId(from: raw) else { return false }
         guard let userId = authorId(from: raw) else { return false }
 
-        if await isGuildOwner(userId: userId, guildId: guildId) {
-            return true
-        }
-
         if hasAdministratorPermission(raw: raw) {
-            return true
-        }
-
-        if hasAdminRoleName(raw: raw, guildId: guildId) {
             return true
         }
 
@@ -548,20 +540,16 @@ extension AppModel {
             return true
         }
 
+        // Owner identity is fetched for each authorization decision. The
+        // cached value is useful state, but must not keep a former owner
+        // authorized after ownership changes.
+        if await isGuildOwner(userId: userId, guildId: guildId) {
+            return true
+        }
+
         // Fallback for events that don't include `member` (e.g. some reaction payloads):
-        // fetch member role IDs via REST and match against known admin role names.
+        // fetch current member role IDs and require Discord's administrator bit.
         if let memberRoleIDs = await guildMemberRoleIDs(guildID: guildId, userID: userId) {
-            let adminRoleIDs = Set(
-                (availableRolesByServer[guildId] ?? [])
-                    .filter { role in
-                        let lowered = role.name.lowercased()
-                        return lowered == "admin" || lowered == "administrator"
-                    }
-                    .map(\.id)
-            )
-            if memberRoleIDs.contains(where: { adminRoleIDs.contains($0) }) {
-                return true
-            }
             if hasAdministratorPermissionRole(guildId: guildId, roleIds: memberRoleIDs) {
                 return true
             }
@@ -586,10 +574,6 @@ extension AppModel {
     func guildOwnerID(guildID: String) async -> String? {
         let trimmedGuildID = guildID.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedGuildID.isEmpty else { return nil }
-
-        if let cached = guildOwnerIdByGuild[trimmedGuildID], !cached.isEmpty {
-            return cached
-        }
 
         let token = settings.token.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !token.isEmpty else { return nil }
@@ -625,30 +609,6 @@ extension AppModel {
             return (permissions & adminBit) != 0
         }
         return false
-    }
-
-    func hasAdminRoleName(raw: [String: DiscordJSON], guildId: String) -> Bool {
-        guard case let .object(member)? = raw["member"],
-              case let .array(rolesArray)? = member["roles"] else {
-            return false
-        }
-
-        let roleIds = rolesArray.compactMap { roleValue -> String? in
-            if case let .string(id) = roleValue { return id }
-            return nil
-        }
-        guard !roleIds.isEmpty else { return false }
-
-        let roles = availableRolesByServer[guildId] ?? []
-        let adminRoleIDs = Set(
-            roles
-                .filter { role in
-                    let lowered = role.name.lowercased()
-                    return lowered == "admin" || lowered == "administrator"
-                }
-                .map(\.id)
-        )
-        return roleIds.contains(where: { adminRoleIDs.contains($0) })
     }
 
     func hasAdministratorPermissionRole(guildId: String, roleIds: [String]) -> Bool {

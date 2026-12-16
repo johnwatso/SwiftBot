@@ -613,6 +613,7 @@ struct SweepSnapshot: Codable {
     var schemaVersion: Int = 1
     var policies: [SweepPolicy] = []
     var globalPaused: Bool = false
+    var pausedGuildIDs: Set<String>?
     var recentReports: [SweepRunReport] = []
     var suggestions: [SweepSuggestion] = []
     var lastSuggestionScanAt: Date?
@@ -1066,6 +1067,15 @@ final class SweepService: ObservableObject {
     @Published private(set) var recentReports: [SweepRunReport] = []
     @Published private(set) var state: SweepRuntimeState = .idle
     @Published private(set) var lastError: String?
+    @Published private(set) var pausedGuildIDs: Set<String> = []
+
+    func setScheduledPause(_ paused: Bool, for guildID: String) {
+        if paused { pausedGuildIDs.insert(guildID) }
+        else { pausedGuildIDs.remove(guildID) }
+        refreshAggregateState()
+        Task { await persist() }
+    }
+
     @Published var globalPaused: Bool = false {
         didSet { if oldValue != globalPaused { Task { await persist() } } }
     }
@@ -1121,6 +1131,7 @@ final class SweepService: ObservableObject {
         let snapshot = await store.load()
         self.policies = snapshot.policies
         self.recentReports = snapshot.recentReports
+        self.pausedGuildIDs = snapshot.pausedGuildIDs ?? []
         self.globalPaused = snapshot.globalPaused
         // Scans before 2026-10 could leave several cards per channel; keep
         // each channel's first (best-ranked) one.
@@ -1137,6 +1148,7 @@ final class SweepService: ObservableObject {
             schemaVersion: 1,
             policies: policies,
             globalPaused: globalPaused,
+            pausedGuildIDs: pausedGuildIDs,
             recentReports: recentReports,
             suggestions: suggestions,
             lastSuggestionScanAt: lastSuggestionScanAt,
@@ -1175,13 +1187,14 @@ final class SweepService: ObservableObject {
     // Sweep policies live in their own store (not the replicated BotSettings),
     // so they ride a dedicated pull channel — see `pullSweepPoliciesFromLeader`.
 
-    /// Encode the replicated slice of state (policies + global pause) for a
+    /// Encode the replicated slice of state (policies + pause settings) for a
     /// Failover to pull. Run reports / suggestions stay node-local.
     func exportSyncData() -> Data? {
         let snapshot = SweepSnapshot(
             schemaVersion: 1,
             policies: policies,
             globalPaused: globalPaused,
+            pausedGuildIDs: pausedGuildIDs,
             recentReports: [],
             suggestions: [],
             lastSuggestionScanAt: nil
@@ -1192,12 +1205,13 @@ final class SweepService: ObservableObject {
     }
 
     /// Adopt a Primary-authored snapshot on a Failover. Only policies and the
-    /// global-pause flag are replaced; local run history is preserved.
+    /// pause settings are replaced; local run history is preserved.
     func importSyncData(_ data: Data) {
         let dec = JSONDecoder()
         dec.dateDecodingStrategy = .iso8601
         guard let snapshot = try? dec.decode(SweepSnapshot.self, from: data) else { return }
         policies = snapshot.policies
+        pausedGuildIDs = snapshot.pausedGuildIDs ?? []
         if globalPaused != snapshot.globalPaused {
             globalPaused = snapshot.globalPaused   // didSet persists
         }
@@ -1227,13 +1241,13 @@ final class SweepService: ObservableObject {
         if globalPaused { state = .paused; return }
         if activePolicyID != nil { state = .running; return }
         if lastError != nil { state = .error; return }
-        let hasScheduled = policies.contains { $0.isEnabled && $0.nextRunAt != nil }
+        let hasScheduled = policies.contains { $0.isEnabled && $0.nextRunAt != nil && !pausedGuildIDs.contains($0.guildID) }
         state = hasScheduled ? .scheduled : .idle
     }
 
     var nextRunDescription: String {
         guard !globalPaused else { return "Paused" }
-        let upcoming = policies.compactMap { $0.nextRunAt }.min()
+        let upcoming = policies.filter { !pausedGuildIDs.contains($0.guildID) }.compactMap { $0.nextRunAt }.min()
         guard let upcoming else { return "No schedule" }
         let delta = upcoming.timeIntervalSince(Date())
         if delta <= 0 { return "Due now" }
@@ -1297,7 +1311,7 @@ final class SweepService: ObservableObject {
     private func announceWeeklyMVPs(now: Date) async {
         for index in policies.indices {
             let policy = policies[index]
-            guard policy.isEnabled,
+            guard policy.isEnabled, !pausedGuildIDs.contains(policy.guildID),
                   let announcement = policy.weeklyMVP,
                   announcement.isDue(at: now),
                   await dispatcher.canExecute() else {
@@ -1396,7 +1410,7 @@ final class SweepService: ObservableObject {
     @discardableResult
     func run(policyID: UUID, manual: Bool) async -> SweepRunReport? {
         guard var policy = policies.first(where: { $0.id == policyID }) else { return nil }
-        if globalPaused && !manual { return nil }
+        if !manual && (globalPaused || pausedGuildIDs.contains(policy.guildID)) { return nil }
 
         activePolicyID = policyID
         refreshAggregateState()

@@ -107,7 +107,7 @@ actor DiscordService {
         self.identitySession = identitySession
         self.expressionAssetSession = expressionAssetSession
         self.aiService = aiService ?? DiscordAIService(session: session)
-        self.wikiLookupService = wikiLookupService ?? WikiLookupService(session: session)
+        self.wikiLookupService = wikiLookupService ?? WikiLookupService()
     }
 
     var onPayload: (@Sendable (GatewayPayload) async -> Void)?

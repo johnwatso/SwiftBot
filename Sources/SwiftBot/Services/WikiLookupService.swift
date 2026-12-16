@@ -8,7 +8,17 @@ struct WikiSiteInfo: Sendable, Equatable {
 }
 
 actor WikiLookupService {
+    static let maximumResponseBytes = 4 * 1024 * 1024
+    private static let maximumConcurrentResponses = 4
+    private static let maximumConcurrentResponsesPerSource = 2
+
+    private var activeResponseCount = 0
+    private var activeResponseCountsBySource: [String: Int] = [:]
+
+    /// Dedicated outbound session. Wiki responses must never share Discord's transport
+    /// or follow a supplier-controlled redirect to another destination.
     private let session: URLSession
+    private let resolveDNSForRequests: Bool
     private let finalsWikiAPI: URL
     private let duckDuckGoHTML: URL
     private let skycoachFinalsMetaURL: URL
@@ -24,13 +34,27 @@ actor WikiLookupService {
     private var resolvedAPIURLs: [String: (url: URL, at: Date)] = [:]
 
     init(
-        session: URLSession,
+        session: URLSession? = nil,
         // THE FINALS wiki serves its API under /w/; /api.php is a 404.
         finalsWikiAPI: URL = URL(string: "https://www.thefinals.wiki/w/api.php")!,
         duckDuckGoHTML: URL = URL(string: "https://duckduckgo.com/html/")!,
         skycoachFinalsMetaURL: URL = URL(string: "https://skycoach.gg/blog/the-finals/articles/the-finals-best-builds")!
     ) {
-        self.session = session
+        let injectedConfiguration = session?.configuration
+        let hasInjectedProtocol = !(injectedConfiguration?.protocolClasses?.isEmpty ?? true)
+        if hasInjectedProtocol, let injectedConfiguration {
+            // Preserve URLProtocol fixtures while enforcing the production redirect policy.
+            self.session = URLSession(
+                configuration: injectedConfiguration,
+                delegate: NoRedirectURLSessionDelegate.shared,
+                delegateQueue: nil
+            )
+        } else {
+            self.session = OutboundURLValidator.makeNoRedirectSession(
+                timeoutInterval: session?.configuration.timeoutIntervalForRequest ?? 60
+            )
+        }
+        resolveDNSForRequests = !hasInjectedProtocol
         self.finalsWikiAPI = finalsWikiAPI
         self.duckDuckGoHTML = duckDuckGoHTML
         self.skycoachFinalsMetaURL = skycoachFinalsMetaURL
@@ -194,20 +218,57 @@ actor WikiLookupService {
     }
 
     private func fetchData(_ url: URL, timeout: TimeInterval) async -> Data? {
-        let hasCustomProtocol = !(session.configuration.protocolClasses?.isEmpty ?? true)
-        guard (try? OutboundURLValidator.validatePublicHTTPSURL(url, resolveDNS: !hasCustomProtocol)) != nil else {
-            return nil
-        }
         var request = URLRequest(url: url)
         request.timeoutInterval = timeout
         request.setValue("SwiftBot/1.0", forHTTPHeaderField: "User-Agent")
-        let effectiveSession: URLSession = hasCustomProtocol
-            ? session
-            : OutboundURLValidator.makeNoRedirectSession(timeoutInterval: timeout)
-        guard let (data, response) = try? await effectiveSession.data(for: request),
-              let http = response as? HTTPURLResponse,
-              (200..<300).contains(http.statusCode) else { return nil }
-        return data
+        return await fetchData(request)
+    }
+
+    private func fetchData(_ originalRequest: URLRequest) async -> Data? {
+        guard let source = originalRequest.url?.host?.lowercased(), !source.isEmpty,
+              activeResponseCount < Self.maximumConcurrentResponses,
+              activeResponseCountsBySource[source, default: 0] < Self.maximumConcurrentResponsesPerSource else {
+            return nil
+        }
+
+        activeResponseCount += 1
+        activeResponseCountsBySource[source, default: 0] += 1
+        defer {
+            activeResponseCount -= 1
+            let remaining = activeResponseCountsBySource[source, default: 1] - 1
+            if remaining > 0 {
+                activeResponseCountsBySource[source] = remaining
+            } else {
+                activeResponseCountsBySource.removeValue(forKey: source)
+            }
+        }
+
+        do {
+            guard let url = originalRequest.url,
+                  (try? OutboundURLValidator.validatePublicHTTPSURL(url, resolveDNS: resolveDNSForRequests)) != nil
+            else { return nil }
+            var request = originalRequest
+            request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+            let (stream, response) = try await session.bytes(for: request)
+            defer { stream.task.cancel() }
+            guard let http = response as? HTTPURLResponse,
+                  (200..<300).contains(http.statusCode),
+                  response.expectedContentLength <= Int64(Self.maximumResponseBytes) else {
+                return nil
+            }
+
+            var data = Data()
+            if response.expectedContentLength > 0 {
+                data.reserveCapacity(Int(response.expectedContentLength))
+            }
+            for try await byte in stream {
+                guard data.count < Self.maximumResponseBytes else { return nil }
+                data.append(byte)
+            }
+            return data
+        } catch {
+            return nil
+        }
     }
 
     func lookupFinalsWiki(query: String) async -> FinalsWikiLookupResult? {
@@ -227,8 +288,7 @@ actor WikiLookupService {
             var request = URLRequest(url: skycoachFinalsMetaURL)
             request.timeoutInterval = 15
             request.setValue("SwiftBot/1.0", forHTTPHeaderField: "User-Agent")
-            let (data, response) = try await session.data(for: request)
-            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+            guard let data = await fetchData(request),
                   let html = String(data: data, encoding: .utf8) else { return nil }
 
             let cleanedHTML = html
@@ -478,8 +538,7 @@ actor WikiLookupService {
             guard let url = components?.url else { break }
 
             do {
-                let (data, response) = try await session.data(from: url)
-                guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+                guard let data = await fetchData(url, timeout: 60),
                       let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
                       let query = json["query"] as? [String: Any],
                       let members = query["categorymembers"] as? [[String: Any]] else {
@@ -541,8 +600,7 @@ actor WikiLookupService {
         guard let url = components?.url else { return nil }
 
         do {
-            let (data, response) = try await session.data(from: url)
-            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+            guard let data = await fetchData(url, timeout: 60),
                   let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let query = object["query"] as? [String: Any],
                   let pages = query["pages"] as? [String: Any] else { return nil }
@@ -742,8 +800,7 @@ actor WikiLookupService {
         guard let url = components?.url else { return nil }
 
         do {
-            let (data, response) = try await session.data(from: url)
-            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return nil }
+            guard let data = await fetchData(url, timeout: 60) else { return nil }
             let decoded = try JSONDecoder().decode(MediaWikiSearchResponse.self, from: data)
             let title = decoded.query?.search.first?.title.trimmingCharacters(in: .whitespacesAndNewlines)
             return title?.isEmpty == false ? title : nil
@@ -769,8 +826,7 @@ actor WikiLookupService {
         guard let url = components?.url else { return nil }
 
         do {
-            let (data, response) = try await session.data(from: url)
-            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return nil }
+            guard let data = await fetchData(url, timeout: 60) else { return nil }
             let decoded = try JSONDecoder().decode(MediaWikiPageResponse.self, from: data)
             guard let page = decoded.query?.pages.values.first, page.missing == nil else { return nil }
 
@@ -812,8 +868,7 @@ actor WikiLookupService {
             var request = URLRequest(url: url)
             request.timeoutInterval = 15
             request.setValue("SwiftBot/1.0", forHTTPHeaderField: "User-Agent")
-            let (data, response) = try await session.data(for: request)
-            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return nil }
+            guard let data = await fetchData(request) else { return nil }
             let decoded = try JSONDecoder().decode(MediaWikiParseResponse.self, from: data)
             guard let parsed = decoded.parse, !parsed.text.html.isEmpty else { return nil }
 
@@ -842,19 +897,13 @@ actor WikiLookupService {
         guard !slug.isEmpty else { return nil }
         let pageURL = baseURL.appendingPathComponent("wiki/\(slug)")
 
-        do {
-            var request = URLRequest(url: pageURL)
-            request.timeoutInterval = 15
-            request.setValue("SwiftBot/1.0", forHTTPHeaderField: "User-Agent")
-            let (data, response) = try await session.data(for: request)
-            guard let http = response as? HTTPURLResponse,
-                  (200..<300).contains(http.statusCode),
-                  let html = String(data: data, encoding: .utf8) else { return nil }
+        var request = URLRequest(url: pageURL)
+        request.timeoutInterval = 15
+        request.setValue("SwiftBot/1.0", forHTTPHeaderField: "User-Agent")
+        guard let data = await fetchData(request),
+              let html = String(data: data, encoding: .utf8) else { return nil }
 
-            return parseWikiHTMLPage(html: html, pageURL: pageURL, fallbackTitle: query, searchScope: searchScope)
-        } catch {
-            return nil
-        }
+        return parseWikiHTMLPage(html: html, pageURL: pageURL, fallbackTitle: query, searchScope: searchScope)
     }
 
     private func searchFinalsWikiTitle(query: String) async -> String? {
@@ -870,8 +919,7 @@ actor WikiLookupService {
         guard let url = components?.url else { return nil }
 
         do {
-            let (data, response) = try await session.data(from: url)
-            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return nil }
+            guard let data = await fetchData(url, timeout: 60) else { return nil }
             let decoded = try JSONDecoder().decode(MediaWikiSearchResponse.self, from: data)
             let title = decoded.query?.search.first?.title.trimmingCharacters(in: .whitespacesAndNewlines)
             return title?.isEmpty == false ? title : nil
@@ -897,8 +945,7 @@ actor WikiLookupService {
         guard let url = components?.url else { return nil }
 
         do {
-            let (data, response) = try await session.data(from: url)
-            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return nil }
+            guard let data = await fetchData(url, timeout: 60) else { return nil }
             let decoded = try JSONDecoder().decode(MediaWikiPageResponse.self, from: data)
             guard let page = decoded.query?.pages.values.first, page.missing == nil else { return nil }
 
@@ -965,32 +1012,26 @@ actor WikiLookupService {
     }
 
     private func fetchFinalsWikiPage(at pageURL: URL) async -> FinalsWikiLookupResult? {
-        do {
-            var request = URLRequest(url: pageURL)
-            request.setValue("SwiftBot/1.0 (+https://www.thefinals.wiki/wiki/Main_Page)", forHTTPHeaderField: "User-Agent")
-            let (data, response) = try await session.data(for: request)
-            guard let http = response as? HTTPURLResponse,
-                  (200..<300).contains(http.statusCode),
-                  let html = String(data: data, encoding: .utf8) else { return nil }
+        var request = URLRequest(url: pageURL)
+        request.setValue("SwiftBot/1.0 (+https://www.thefinals.wiki/wiki/Main_Page)", forHTTPHeaderField: "User-Agent")
+        guard let data = await fetchData(request),
+              let html = String(data: data, encoding: .utf8) else { return nil }
 
-            let parsed = parseWikiHTMLPage(html: html, pageURL: pageURL, fallbackTitle: nil)
-            if !isMeaningfulFinalsWikiTitle(parsed.title) {
-                return nil
-            }
-
-            let weaponStats = extractWeaponStats(from: html)
-            return FinalsWikiLookupResult(
-                title: parsed.title,
-                extract: parsed.extract,
-                url: parsed.url,
-                imageURL: parsed.imageURL,
-                pageType: weaponStats == nil ? parsed.pageType : "weapon",
-                fields: parsed.fields,
-                weaponStats: weaponStats
-            )
-        } catch {
+        let parsed = parseWikiHTMLPage(html: html, pageURL: pageURL, fallbackTitle: nil)
+        if !isMeaningfulFinalsWikiTitle(parsed.title) {
             return nil
         }
+
+        let weaponStats = extractWeaponStats(from: html)
+        return FinalsWikiLookupResult(
+            title: parsed.title,
+            extract: parsed.extract,
+            url: parsed.url,
+            imageURL: parsed.imageURL,
+            pageType: weaponStats == nil ? parsed.pageType : "weapon",
+            fields: parsed.fields,
+            weaponStats: weaponStats
+        )
     }
 
     private func searchFinalsWikiViaSiteSearch(query: String) async -> FinalsWikiLookupResult? {
@@ -1001,23 +1042,17 @@ actor WikiLookupService {
 
         guard let url = components?.url else { return nil }
 
-        do {
-            var request = URLRequest(url: url)
-            request.setValue("SwiftBot/1.0", forHTTPHeaderField: "User-Agent")
-            let (data, response) = try await session.data(for: request)
-            guard let http = response as? HTTPURLResponse,
-                  (200..<300).contains(http.statusCode),
-                  let html = String(data: data, encoding: .utf8) else { return nil }
+        var request = URLRequest(url: url)
+        request.setValue("SwiftBot/1.0", forHTTPHeaderField: "User-Agent")
+        guard let data = await fetchData(request),
+              let html = String(data: data, encoding: .utf8) else { return nil }
 
-            let hrefMatches = html.matches(for: "href=\\\"(/wiki/[^\\\"#?]+)\\\"")
-            for href in hrefMatches {
-                guard let pageURL = URL(string: "https://www.thefinals.wiki\(href)"),
-                      isAcceptableFinalsWikiPage(pageURL),
-                      let result = await fetchFinalsWikiPage(at: pageURL) else { continue }
-                return result
-            }
-        } catch {
-            return nil
+        let hrefMatches = html.matches(for: "href=\\\"(/wiki/[^\\\"#?]+)\\\"")
+        for href in hrefMatches {
+            guard let pageURL = URL(string: "https://www.thefinals.wiki\(href)"),
+                  isAcceptableFinalsWikiPage(pageURL),
+                  let result = await fetchFinalsWikiPage(at: pageURL) else { continue }
+            return result
         }
 
         return nil
@@ -1036,32 +1071,26 @@ actor WikiLookupService {
 
         guard let url = components?.url else { return nil }
 
-        do {
-            var request = URLRequest(url: url)
-            request.setValue("SwiftBot/1.0", forHTTPHeaderField: "User-Agent")
-            let (data, response) = try await session.data(for: request)
-            guard let http = response as? HTTPURLResponse,
-                  (200..<300).contains(http.statusCode),
-                  let html = String(data: data, encoding: .utf8) else { return nil }
+        var request = URLRequest(url: url)
+        request.setValue("SwiftBot/1.0", forHTTPHeaderField: "User-Agent")
+        guard let data = await fetchData(request),
+              let html = String(data: data, encoding: .utf8) else { return nil }
 
-            let matches = html.matches(for: #"https?%3A%2F%2Fwww\.thefinals\.wiki%2Fwiki%2F[^"&<]+"#)
-            for encoded in matches {
-                let decoded = encoded.removingPercentEncoding ?? encoded
-                if let url = URL(string: decoded),
-                   isAcceptableFinalsWikiPage(url) {
-                    return url
-                }
+        let matches = html.matches(for: #"https?%3A%2F%2Fwww\.thefinals\.wiki%2Fwiki%2F[^"&<]+"#)
+        for encoded in matches {
+            let decoded = encoded.removingPercentEncoding ?? encoded
+            if let url = URL(string: decoded),
+               isAcceptableFinalsWikiPage(url) {
+                return url
             }
+        }
 
-            let directMatches = html.matches(for: #"https://www\.thefinals\.wiki/wiki/[^"'&< ]+"#)
-            for match in directMatches {
-                if let url = URL(string: match),
-                   isAcceptableFinalsWikiPage(url) {
-                    return url
-                }
+        let directMatches = html.matches(for: #"https://www\.thefinals\.wiki/wiki/[^"'&< ]+"#)
+        for match in directMatches {
+            if let url = URL(string: match),
+               isAcceptableFinalsWikiPage(url) {
+                return url
             }
-        } catch {
-            return nil
         }
 
         return nil

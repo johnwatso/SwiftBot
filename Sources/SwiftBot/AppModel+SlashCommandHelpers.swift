@@ -55,8 +55,8 @@ extension AppModel {
             ["name": "cluster", "description": "Cluster status/probe/test", "type": 1, "options": [["type": 3, "name": "action", "description": "status | test | probe", "required": false, "choices": [["name": "status", "value": "status"], ["name": "test", "value": "test"], ["name": "probe", "value": "probe"]]]]],
             ["name": "debug", "description": "Admin diagnostics", "type": 1],
             ["name": "notifystatus", "description": "Show notification config status", "type": 1],
-            ["name": "setchannel", "description": "Set this channel as notifications channel", "type": 1],
-            ["name": "ignorechannel", "description": "Manage ignored voice channels", "type": 1, "options": [
+            ["name": "setchannel", "description": "Set this channel as notifications channel", "type": 1, "default_member_permissions": "8"],
+            ["name": "ignorechannel", "description": "Manage ignored voice channels", "type": 1, "default_member_permissions": "8", "options": [
                 ["type": 3, "name": "action", "description": "add | remove | list", "required": true, "choices": [["name": "add", "value": "add"], ["name": "remove", "value": "remove"], ["name": "list", "value": "list"]]],
                 ["type": 7, "name": "channel", "description": "Channel for add/remove", "required": false]
             ]],
@@ -122,7 +122,7 @@ extension AppModel {
                     ["name": "Send me Replay DMs", "value": "start"]
                 ]]
             ]],
-            ["name": "sweep", "description": "Run, preview, or pause Sweep rules", "type": 1, "options": [
+            ["name": "sweep", "description": "Run, preview, or pause Sweep rules", "type": 1, "default_member_permissions": "8", "options": [
                 ["type": 3, "name": "action", "description": "run | preview | pause | resume | status", "required": false, "choices": [
                     ["name": "run", "value": "run"],
                     ["name": "preview", "value": "preview"],
