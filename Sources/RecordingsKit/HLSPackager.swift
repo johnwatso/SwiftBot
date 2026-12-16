@@ -30,8 +30,6 @@ public actor HLSPackager {
     private var inFlight: [String: Task<URL?, Never>] = [:]
     private let targetSegmentSeconds: Double
     private var streamingJobs: [String: Task<Void, Never>] = [:]
-    private var streamingItems: [String: String] = [:]
-    private var streamingAccess: [String: Date] = [:]
     private var failedStreams: [String: Date] = [:]
 
     public init(cacheRoot: URL, targetSegmentSeconds: Double = 6) {
@@ -77,24 +75,14 @@ public actor HLSPackager {
     }
 
     /// Starts hardware encoding directly into HLS, without first exporting a
-    /// complete MP4. At most two renditions encode concurrently on this Mac.
+    /// complete MP4. At most two renditions encode concurrently on this Mac;
+    /// fresh seeks wait for capacity and never replace an active viewer's job.
     /// Partial caches left by an interrupted process are discarded on restart.
     public func prepareStream(itemID: String, sourceURL: URL, quality: MediaTranscodeCache.Quality, startSeconds: Int = 0) {
         guard startSeconds >= 0, startSeconds <= 604_800, let dir = streamDirectory(itemID: itemID, sourceURL: sourceURL, quality: quality, startSeconds: startSeconds) else { return }
         let key = dir.lastPathComponent
         failedStreams = failedStreams.filter { Date().timeIntervalSince($0.value) < 60 }
         touch(dir)
-        // A seek takes priority over this recording's least recently requested
-        // encode. Published chunks remain playable; its viewers can continue at
-        // their current timestamp rather than losing their already buffered video.
-        if startSeconds > 0, streamingJobs[key] == nil, streamingJobs.count >= 2,
-           failedStreams[key] == nil,
-           !streamingJobs.values.contains(where: { $0.isCancelled }),
-           !FileManager.default.fileExists(atPath: dir.appendingPathComponent(".complete").path),
-           let victim = streamingJobs.keys.filter({ streamingItems[$0] == itemID && streamingJobs[$0]?.isCancelled == false })
-            .min(by: { (streamingAccess[$0] ?? .distantPast) < (streamingAccess[$1] ?? .distantPast) }) {
-            streamingJobs[victim]?.cancel()
-        }
         guard streamingJobs[key] == nil,
               !FileManager.default.fileExists(atPath: dir.appendingPathComponent(".complete").path),
               streamingJobs.count < 2,
@@ -102,8 +90,6 @@ public actor HLSPackager {
         try? FileManager.default.removeItem(at: dir)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         touch(dir)
-        streamingItems[key] = itemID
-        streamingAccess[key] = Date()
         streamingJobs[key] = Task { [sourceURL, quality, dir, targetSegmentSeconds, startSeconds] in
             do {
                 try await Self.package(sourceURL: sourceURL, into: dir, segmentSeconds: targetSegmentSeconds, quality: quality, startSeconds: startSeconds)
@@ -120,8 +106,6 @@ public actor HLSPackager {
                 }
             }
             streamingJobs[key] = nil
-            streamingItems[key] = nil
-            streamingAccess[key] = nil
             trimCache(protecting: Set(inFlight.keys).union(streamingJobs.keys))
         }
     }
@@ -179,7 +163,6 @@ public actor HLSPackager {
     }
 
     private func touch(_ directory: URL) {
-        if streamingJobs[directory.lastPathComponent] != nil { streamingAccess[directory.lastPathComponent] = Date() }
         try? Data().write(to: directory.appendingPathComponent(".access"))
     }
 

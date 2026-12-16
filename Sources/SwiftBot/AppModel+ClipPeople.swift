@@ -9,14 +9,13 @@ enum ClipPeopleMatcher {
     /// node, or not read yet). Most clips are short highlights.
     static let assumedClipLength: TimeInterval = 90
 
-    /// `ownerID` is the folder's "Recorded by" member. With one, it's whoever
-    /// shared their voice channel during the clip, plus them. Without one,
-    /// it's everyone in voice, but only if a single channel was active;
-    /// otherwise nobody, rather than a guess.
+    /// `ownerID` is the folder's "Recorded by" member. Admin views may show a
+    /// single-channel timing suggestion without one, but authorization may not.
     static func people(
         window: DateInterval,
         sessions: [VoiceSession],
         ownerID: String?,
+        requireConfiguredOwner: Bool = false,
         excluding excluded: Set<String> = [],
         now: Date = Date()
     ) -> [String] {
@@ -30,6 +29,7 @@ enum ClipPeopleMatcher {
                 people.insert(session.userId)
             }
         } else {
+            guard !requireConfiguredOwner else { return [] }
             let channels = Set(overlapping.map(channelKey))
             guard channels.count == 1 else { return [] }
             people = Set(overlapping.map(\.userId))
@@ -40,9 +40,13 @@ enum ClipPeopleMatcher {
 
 extension AppModel {
     /// "node|itemID" → the Discord IDs of everyone in that clip.
-    func clipPeopleIndex(payloads: [MediaLibraryPayload]? = nil, now: Date = Date()) async -> [String: [String]] {
+    func clipPeopleIndex(
+        payloads: [MediaLibraryPayload]? = nil,
+        now: Date = Date(),
+        forMemberAuthorization: Bool = false
+    ) async -> [String: [String]] {
         if let cached = clipPeopleCache, now.timeIntervalSince(cached.builtAt) < 60 {
-            return cached.people
+            return forMemberAuthorization ? cached.authorizedPeople : cached.suggestedPeople
         }
         let payloads: [MediaLibraryPayload] = await {
             if let payloads { return payloads }
@@ -50,14 +54,15 @@ extension AppModel {
         }()
         let localNode = localMediaNodeName
         let excluded = knownBotUserIds.union(botUserId.map { [$0] } ?? [])
-        var index: [String: [String]] = [:]
+        var suggestedIndex: [String: [String]] = [:]
+        var authorizedIndex: [String: [String]] = [:]
         var unread: [MediaLibraryItem] = []
 
         // One trip to the voice history for the whole library, rather than
         // one per clip: big libraries made the Recordings page slow.
         let allItems = payloads.flatMap(\.items)
         guard let earliest = allItems.map(\.modifiedAt).min(), let latest = allItems.map(\.modifiedAt).max() else {
-            clipPeopleCache = (now, [:])
+            clipPeopleCache = (now, [:], [:])
             return [:]
         }
         let span = DateInterval(start: earliest.addingTimeInterval(-4 * 3_600), end: max(latest, earliest))
@@ -73,13 +78,22 @@ extension AppModel {
                 guard !sessions.isEmpty else { continue }
                 let owner = settings.recordingSourceOwners["\(payload.identity)|\(item.sourceID.uuidString)"]
                     ?? settings.recordingSourceOwners["\(payload.nodeName)|\(item.sourceID.uuidString)"]
-                let people = ClipPeopleMatcher.people(window: window, sessions: sessions, ownerID: owner, excluding: excluded, now: now)
-                if !people.isEmpty { index["\(payload.identity)|\(item.id)"] = people }
+                let key = "\(payload.identity)|\(item.id)"
+                let suggestedPeople = ClipPeopleMatcher.people(
+                    window: window, sessions: sessions, ownerID: owner,
+                    excluding: excluded, now: now
+                )
+                if !suggestedPeople.isEmpty { suggestedIndex[key] = suggestedPeople }
+                let authorizedPeople = ClipPeopleMatcher.people(
+                    window: window, sessions: sessions, ownerID: owner,
+                    requireConfiguredOwner: true, excluding: excluded, now: now
+                )
+                if !authorizedPeople.isEmpty { authorizedIndex[key] = authorizedPeople }
             }
         }
-        clipPeopleCache = (now, index)
+        clipPeopleCache = (now, suggestedIndex, authorizedIndex)
         if !unread.isEmpty { readClipDurations(unread) }
-        return index
+        return forMemberAuthorization ? authorizedIndex : suggestedIndex
     }
 
     private var localMediaNodeName: String {
@@ -115,7 +129,7 @@ extension AppModel {
     /// details.
     func memberClips(userID: String, query: [String: String]) async -> AdminWebMediaLibraryPayload {
         let payloads = await allMediaLibraryPayloads()
-        let people = await clipPeopleIndex(payloads: payloads)
+        let people = await clipPeopleIndex(payloads: payloads, forMemberAuthorization: true)
         let mine = Set(people.filter { $0.value.contains(userID) }.keys)
         var memberQuery = query
         memberQuery["source"] = nil
@@ -153,7 +167,7 @@ extension AppModel {
     func memberMayPlay(userID: String, token: String) async -> Bool {
         guard let descriptor = decodedMediaStreamToken(token) else { return false }
         guard await recordingRoute(for: descriptor) != nil else { return false }
-        let people = await clipPeopleIndex()
+        let people = await clipPeopleIndex(forMemberAuthorization: true)
         return people["\(descriptor.ownerNodeID ?? descriptor.ownerNodeName)|\(descriptor.itemID)"]?.contains(userID) == true
     }
 

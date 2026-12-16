@@ -257,6 +257,25 @@ final class WikiLookupServiceTests: XCTestCase {
         XCTAssertFalse(result?.fields.contains(WikiResultField(name: "Damage", value: "40-20")) == true)
     }
 
+    func testLookupWikiRefusesRedirectsForEveryGenericFetchPath() async {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForResource = 3
+        configuration.protocolClasses = [WikiRedirectURLProtocol.self]
+        let source = WikiSource(name: "Example Wiki", baseURL: "https://example.fandom.com", apiPath: "/api.php")
+
+        for scenario in WikiRedirectURLProtocol.Scenario.allCases {
+            WikiRedirectURLProtocol.prepare(for: scenario)
+            let service = WikiLookupService(session: URLSession(configuration: configuration))
+
+            let result = await service.lookupWiki(query: "AKM", source: source)
+            let counts = WikiRedirectURLProtocol.requestCounts()
+
+            XCTAssertNil(result, "Redirected content must not produce a result for \(scenario)")
+            XCTAssertGreaterThan(counts.redirects, 0, "Expected the \(scenario) path to receive a redirect")
+            XCTAssertEqual(counts.privateRequests, 0, "The \(scenario) path must not request the private destination")
+        }
+    }
+
     func testFetchFinalsMetaFromSkycoachParsesSections() async {
         MockURLProtocol.setHandler { request in
             let html = """
@@ -288,6 +307,55 @@ final class WikiLookupServiceTests: XCTestCase {
         XCTAssertTrue(summary?.contains("Best Specialization: Cloaking Device") == true)
         XCTAssertTrue(summary?.contains("Heavy:") == true)
         XCTAssertTrue(summary?.contains("Best Gadgets: Dome Shield, RPG-7, C4") == true)
+    }
+
+    func testFetchRejectsDeclaredResponseOverByteLimit() async {
+        MockURLProtocol.setHandler { request in
+            let padding = String(repeating: "x", count: WikiLookupService.maximumResponseBytes)
+            let html = """
+            <html><body><h2>Best Light Build</h2><p>Best Weapon: XP-54</p><script>\(padding)</script></body></html>
+            """
+            let data = Data(html.utf8)
+            return (
+                HTTPURLResponse(
+                    url: request.url!,
+                    statusCode: 200,
+                    httpVersion: nil,
+                    headerFields: ["Content-Length": String(data.count)]
+                )!,
+                data
+            )
+        }
+
+        let service = WikiLookupService(session: makeSession())
+
+        let summary = await service.fetchFinalsMetaFromSkycoach()
+
+        XCTAssertNil(summary)
+    }
+
+    func testFetchRejectsChunkedResponseOverByteLimit() async {
+        MockURLProtocol.setHandler { request in
+            let padding = String(repeating: "x", count: WikiLookupService.maximumResponseBytes)
+            let html = """
+            <html><body><h2>Best Light Build</h2><p>Best Weapon: XP-54</p><script>\(padding)</script></body></html>
+            """
+            return (
+                HTTPURLResponse(
+                    url: request.url!,
+                    statusCode: 200,
+                    httpVersion: nil,
+                    headerFields: ["Transfer-Encoding": "chunked"]
+                )!,
+                Data(html.utf8)
+            )
+        }
+
+        let service = WikiLookupService(session: makeSession())
+
+        let summary = await service.fetchFinalsMetaFromSkycoach()
+
+        XCTAssertNil(summary)
     }
 
     private func makeSession() -> URLSession {
@@ -342,4 +410,132 @@ private final class MockURLProtocol: URLProtocol {
     }
 
     override func stopLoading() {}
+}
+
+private final class WikiRedirectURLProtocol: URLProtocol {
+    enum Scenario: CaseIterable, Equatable {
+        case directPage
+        case search
+        case parsedPage
+        case summary
+    }
+
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var scenario = Scenario.directPage
+    nonisolated(unsafe) private static var redirects = 0
+    nonisolated(unsafe) private static var privateRequests = 0
+
+    static func prepare(for newScenario: Scenario) {
+        lock.lock()
+        scenario = newScenario
+        redirects = 0
+        privateRequests = 0
+        lock.unlock()
+    }
+
+    static func requestCounts() -> (redirects: Int, privateRequests: Int) {
+        lock.lock()
+        defer { lock.unlock() }
+        return (redirects, privateRequests)
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool {
+        true
+    }
+
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest {
+        request
+    }
+
+    override func startLoading() {
+        guard let url = request.url else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badURL))
+            return
+        }
+
+        Self.lock.lock()
+        let scenario = Self.scenario
+        if url.host == "127.0.0.1" {
+            Self.privateRequests += 1
+        }
+        Self.lock.unlock()
+
+        if url.host == "127.0.0.1" {
+            respond(status: 200, body: privateResponse(for: scenario))
+            return
+        }
+
+        let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        let items = Dictionary(uniqueKeysWithValues: (components?.queryItems ?? []).map { ($0.name, $0.value ?? "") })
+
+        if items["meta"] == "siteinfo" {
+            respond(status: 200, body: #"{"query":{"general":{"sitename":"Example Wiki"}}}"#)
+        } else if url.path == "/wiki/AKM" {
+            if scenario == .directPage {
+                redirectToPrivateDestination()
+            } else {
+                respond(status: 404)
+            }
+        } else if items["list"] == "search" {
+            if scenario == .search {
+                redirectToPrivateDestination()
+            } else if scenario == .parsedPage || scenario == .summary {
+                respond(status: 200, body: #"{"query":{"search":[{"title":"AKM"}]}}"#)
+            } else {
+                respond(status: 404)
+            }
+        } else if items["action"] == "parse" {
+            if scenario == .parsedPage {
+                redirectToPrivateDestination()
+            } else {
+                respond(status: 404)
+            }
+        } else if items["prop"]?.contains("extracts") == true {
+            if scenario == .summary {
+                redirectToPrivateDestination()
+            } else {
+                respond(status: 404)
+            }
+        } else {
+            respond(status: 404)
+        }
+    }
+
+    override func stopLoading() {}
+
+    private func redirectToPrivateDestination() {
+        let privateURL = URL(string: "https://127.0.0.1/internal/wiki-data")!
+        let response = HTTPURLResponse(
+            url: request.url!,
+            statusCode: 302,
+            httpVersion: nil,
+            headerFields: ["Location": privateURL.absoluteString]
+        )!
+        Self.lock.lock()
+        Self.redirects += 1
+        Self.lock.unlock()
+        client?.urlProtocol(self, wasRedirectedTo: URLRequest(url: privateURL), redirectResponse: response)
+        // Complete the original stream even when the session refuses the redirect.
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    private func respond(status: Int, body: String = "") {
+        let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(body.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    private func privateResponse(for scenario: Scenario) -> String {
+        switch scenario {
+        case .directPage:
+            return "<html><body><h1>Internal Secret</h1><p>This private response must never reach Discord output.</p></body></html>"
+        case .search:
+            return #"{"query":{"search":[{"title":"Internal Secret"}]}}"#
+        case .parsedPage:
+            return #"{"parse":{"title":"Internal Secret","text":{"*":"<p>Private parsed content must not escape.</p>"}}}"#
+        case .summary:
+            return #"{"query":{"pages":{"1":{"title":"Internal Secret","extract":"Private summary must not escape."}}}}"#
+        }
+    }
 }

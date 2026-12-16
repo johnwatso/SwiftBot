@@ -359,8 +359,8 @@ final class RecordingReliabilityTests: XCTestCase {
         let source = root.appendingPathComponent("source.mov")
         try await Self.writeStreamingFixture(to: source)
         let packager = HLSPackager(cacheRoot: root.appendingPathComponent("cache"), targetSegmentSeconds: 2)
-        // Occupy both encoder slots before a new seek; it must get capacity
-        // without waiting for two entire recording exports to finish.
+        // Occupy both encoder slots before a new seek; it must wait for capacity
+        // rather than cancelling either active viewer's export.
         await packager.prepareStream(itemID: "clip", sourceURL: source, quality: .low)
         await packager.prepareStream(itemID: "clip", sourceURL: source, quality: .standard)
         async let first = packager.streamingPlaylistURL(itemID: "clip", sourceURL: source, quality: .low, startSeconds: 8)

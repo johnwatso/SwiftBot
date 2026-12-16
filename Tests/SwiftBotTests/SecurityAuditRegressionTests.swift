@@ -62,6 +62,149 @@ final class SecurityAuditRegressionTests: XCTestCase {
         XCTAssertNoThrow(try AdminWebWikiSourcePatch(source: source).validate())
     }
 
+    // MARK: - Playlist Import SSRF & Response Limits
+
+    func testPlaylistImportRejectsUnsupportedDestinationsBeforeTransport() async {
+        defer { PlaylistImportMockURLProtocol.requestHandler = nil }
+        PlaylistImportMockURLProtocol.requestHandler = { request in
+            XCTFail("Rejected playlist URL reached transport: \(request.url?.absoluteString ?? "nil")")
+            return Self.playlistResponse(for: request, body: Data())
+        }
+        let service = PlaylistImportService(session: playlistSession(), performsDNSValidation: false)
+        let blocked = [
+            "http://open.spotify.com/playlist/example",
+            "https://user:pass@open.spotify.com/playlist/example",
+            "https://open.spotify.com:8443/playlist/example",
+            "https://open.spotify.com.evil.example/playlist/example",
+            "https://music.apple.com.evil.example/us/playlist/example",
+            "https://127.0.0.1/internal",
+            "https://2130706433/internal",
+            "https://example.com/playlist"
+        ]
+
+        for rawURL in blocked {
+            let result = await service.importPlaylist(from: URL(string: rawURL)!, limit: 25)
+            XCTAssertNil(result.playlistTitle, "Rejected URL must not expose a response title: \(rawURL)")
+            XCTAssertTrue(result.tracks.isEmpty, "Rejected URL must not expose response tracks: \(rawURL)")
+        }
+    }
+
+    func testPlaylistImportPreservesSupportedProviderParsing() async {
+        defer { PlaylistImportMockURLProtocol.requestHandler = nil }
+        PlaylistImportMockURLProtocol.requestHandler = { request in
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Accept-Encoding"), "identity")
+            let body: Data
+            switch request.url?.host {
+            case "open.spotify.com":
+                body = Data(#"{"trackName":"Spotify Song","artistName":"Spotify Artist"}"#.utf8)
+            case "music.apple.com":
+                body = Data(#"{"name":"Apple Song","artistName":"Apple Artist"}"#.utf8)
+            case "www.youtube.com":
+                body = Data(#"<meta property="og:title" content="YouTube Song"><meta property="og:description" content="YouTube Artist">"#.utf8)
+            default:
+                XCTFail("Unexpected supported-provider request: \(request.url?.absoluteString ?? "nil")")
+                body = Data()
+            }
+            return Self.playlistResponse(for: request, body: body)
+        }
+        let service = PlaylistImportService(session: playlistSession(), performsDNSValidation: false)
+
+        let spotify = await service.importPlaylist(
+            from: URL(string: "https://open.spotify.com/playlist/example")!,
+            limit: 25
+        )
+        XCTAssertEqual(spotify.tracks, [PlaylistTrackSeed(title: "Spotify Song", artist: "Spotify Artist")])
+
+        let apple = await service.importPlaylist(
+            from: URL(string: "https://music.apple.com/us/playlist/example")!,
+            limit: 25
+        )
+        XCTAssertEqual(apple.tracks, [PlaylistTrackSeed(title: "Apple Song", artist: "Apple Artist")])
+
+        let youtube = await service.importPlaylist(
+            from: URL(string: "https://www.youtube.com/watch?v=example")!,
+            limit: 25
+        )
+        XCTAssertEqual(youtube.tracks, [PlaylistTrackSeed(title: "YouTube Song", artist: "YouTube Artist")])
+
+        let youtubeShortLink = await service.importPlaylist(
+            from: URL(string: "https://youtu.be/example?list=playlist")!,
+            limit: 25
+        )
+        XCTAssertEqual(youtubeShortLink.tracks, [PlaylistTrackSeed(title: "YouTube Song", artist: "YouTube Artist")])
+    }
+
+    func testPlaylistImportRefusesRedirects() async {
+        defer { PlaylistImportMockURLProtocol.requestHandler = nil }
+        PlaylistImportMockURLProtocol.requestHandler = { request in
+            XCTAssertNotEqual(request.url?.host, "127.0.0.1", "Playlist import followed a private redirect")
+            let response = HTTPURLResponse(
+                url: request.url!,
+                statusCode: 302,
+                httpVersion: nil,
+                headerFields: ["Location": "https://127.0.0.1/internal"]
+            )!
+            return (response, Data(#"{"trackName":"Redirected Secret"}"#.utf8))
+        }
+        let service = PlaylistImportService(session: playlistSession(), performsDNSValidation: false)
+
+        let result = await service.importPlaylist(
+            from: URL(string: "https://open.spotify.com/playlist/redirect")!,
+            limit: 25
+        )
+        XCTAssertTrue(result.tracks.isEmpty)
+    }
+
+    func testPlaylistImportRejectsDeclaredAndStreamedOversizedBodies() async {
+        defer { PlaylistImportMockURLProtocol.requestHandler = nil }
+        PlaylistImportMockURLProtocol.requestHandler = { request in
+            let validPrefix = Data(#"{"trackName":"Oversized Secret"}"#.utf8)
+            if request.url?.lastPathComponent == "declared" {
+                return Self.playlistResponse(
+                    for: request,
+                    body: validPrefix,
+                    headers: ["Content-Length": String(PlaylistImportService.maximumHTMLBytes + 1)]
+                )
+            }
+            var streamed = validPrefix
+            streamed.append(Data(repeating: 0x20, count: PlaylistImportService.maximumHTMLBytes))
+            return Self.playlistResponse(for: request, body: streamed)
+        }
+        let service = PlaylistImportService(session: playlistSession(), performsDNSValidation: false)
+
+        let declared = await service.importPlaylist(
+            from: URL(string: "https://open.spotify.com/playlist/declared")!,
+            limit: 25
+        )
+        XCTAssertTrue(declared.tracks.isEmpty)
+
+        let streamed = await service.importPlaylist(
+            from: URL(string: "https://open.spotify.com/playlist/streamed")!,
+            limit: 25
+        )
+        XCTAssertTrue(streamed.tracks.isEmpty)
+    }
+
+    private func playlistSession() -> URLSession {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [PlaylistImportMockURLProtocol.self]
+        return URLSession(configuration: configuration)
+    }
+
+    private static func playlistResponse(
+        for request: URLRequest,
+        body: Data,
+        headers: [String: String]? = nil
+    ) -> (HTTPURLResponse, Data) {
+        let response = HTTPURLResponse(
+            url: request.url!,
+            statusCode: 200,
+            httpVersion: nil,
+            headerFields: headers
+        )!
+        return (response, body)
+    }
+
     // MARK: - AUD-02: Companion Tunnel Registration Restrictions
 
     @MainActor
@@ -167,4 +310,34 @@ final class SecurityAuditRegressionTests: XCTestCase {
         let allowed = await server.testProcessRequest(withCSRFReq, peerIP: "127.0.0.1")
         XCTAssertTrue((String(data: allowed, encoding: .utf8) ?? "").hasPrefix("HTTP/1.1 200"))
     }
+}
+
+private final class PlaylistImportMockURLProtocol: URLProtocol {
+    nonisolated(unsafe) static var requestHandler: ((URLRequest) throws -> (HTTPURLResponse, Data))?
+
+    override class func canInit(with request: URLRequest) -> Bool {
+        true
+    }
+
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest {
+        request
+    }
+
+    override func startLoading() {
+        guard let handler = Self.requestHandler else {
+            XCTFail("Missing request handler for PlaylistImportMockURLProtocol.")
+            return
+        }
+
+        do {
+            let (response, data) = try handler(request)
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: data)
+            client?.urlProtocolDidFinishLoading(self)
+        } catch {
+            client?.urlProtocol(self, didFailWithError: error)
+        }
+    }
+
+    override func stopLoading() {}
 }

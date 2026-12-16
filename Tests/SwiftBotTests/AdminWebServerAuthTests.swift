@@ -267,6 +267,27 @@ final class AdminWebServerAuthTests: XCTestCase {
         XCTAssertEqual(statusCode(from: response), 401, "A revoked session must stop working immediately")
     }
 
+    func testDisablingAllowListRevokesDiscordAdminsButPreservesOtherSessionTypes() async {
+        let server = AdminWebServer()
+        await server.testApplyAllowedUserIDs(["412378964087275541"])
+        let formerListedAdmin = await server.testSeedSession(userID: "412378964087275541")
+        let localAdmin = await server.testSeedSession(userID: "local:admin")
+        let member = await server.testSeedSession(memberRole: true, userID: "280129381292318720")
+
+        await server.testApplyAllowedUserIDs([" 412378964087275541 ", "412378964087275541"])
+        let stillListed = await server.testProcessRequest(makeRequest(path: "/api/me", cookie: formerListedAdmin.id))
+        XCTAssertEqual(statusCode(from: stillListed), 200, "Equivalent list formatting must not revoke a still-authorized administrator")
+
+        await server.testApplyAllowedUserIDs([])
+
+        let revoked = await server.testProcessRequest(makeRequest(path: "/api/me", cookie: formerListedAdmin.id))
+        XCTAssertEqual(statusCode(from: revoked), 401, "Changing to manager authorization must end sessions granted by the old list")
+        for preserved in [localAdmin, member] {
+            let response = await server.testProcessRequest(makeRequest(path: "/api/me", cookie: preserved.id))
+            XCTAssertEqual(statusCode(from: response), 200, "The policy transition must not revoke unrelated session types")
+        }
+    }
+
     // MARK: - Sign-in handoff
 
     private func rawRequest(_ method: String, _ path: String, host: String, extraHeaders: [String] = [], body: Data = Data()) -> Data {
@@ -661,6 +682,56 @@ final class AdminWebServerAuthTests: XCTestCase {
         XCTAssertFalse(payload.isEmpty)
         XCTAssertFalse(payload.contains(session.id), "The media token payload must not contain the session ID")
         XCTAssertFalse(token.contains(session.id))
+    }
+
+    func testHLSSeekWorkIsBudgetedPerAccountWithoutChargingRetries() async {
+        let server = AdminWebServer()
+        await server.testSetRecordingComments(
+            read: { _ in [] },
+            write: { _, _, _, _, _ in nil },
+            mayPlay: { _, token in token == "clip" }
+        )
+        let started = Date(timeIntervalSince1970: 1_000)
+        await server.testSetMediaSeekNow { started }
+        let member = await server.testSeedSession(memberRole: true, userID: "member")
+        let renewedSession = await server.testSeedSession(memberRole: true, userID: "member")
+        let otherMember = await server.testSeedSession(memberRole: true, userID: "other")
+
+        func seek(_ offset: Int, sessionID: String, suffix: String = "master.m3u8") async -> Data {
+            await server.testProcessRequest(makeRequest(
+                path: "/api/media/hls-segment?id=clip&seg=seek-\(offset)-\(suffix)",
+                cookie: sessionID
+            ))
+        }
+
+        for offset in stride(from: 2, through: 16, by: 2) {
+            let initial = await seek(offset, sessionID: member.id)
+            XCTAssertEqual(statusCode(from: initial), 404)
+        }
+        let retry = await seek(2, sessionID: member.id, suffix: "low-revision-playlist.m3u8")
+        XCTAssertEqual(statusCode(from: retry),
+            404,
+            "Playlist retries for an admitted offset must not spend another slot"
+        )
+        let limited = await seek(18, sessionID: renewedSession.id)
+        XCTAssertEqual(statusCode(from: limited), 429, "A renewed session must not reset the account budget")
+        XCTAssertTrue(String(decoding: limited, as: UTF8.self).contains("Retry-After: 60"))
+        let playback = await server.testProcessRequest(makeRequest(
+                path: "/api/media/hls-segment?id=clip&seg=low-revision-playlist.m3u8",
+                cookie: member.id
+            ))
+        XCTAssertEqual(statusCode(from: playback),
+            404,
+            "Ordinary playback must remain available when the seek budget is full"
+        )
+        let separateAccount = await seek(18, sessionID: otherMember.id)
+        XCTAssertEqual(statusCode(from: separateAccount), 404,
+                       "One member must not consume another member's seek budget")
+
+        await server.testSetMediaSeekNow { started.addingTimeInterval(61) }
+        let afterWindow = await seek(18, sessionID: member.id)
+        XCTAssertEqual(statusCode(from: afterWindow), 404,
+                       "Fresh seeks must resume after the rolling window")
     }
 
     // MARK: - Anonymous sign-in budgets

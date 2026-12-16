@@ -1,3 +1,4 @@
+import Foundation
 import XCTest
 @testable import SwiftBot
 
@@ -115,6 +116,84 @@ final class MeshFailoverTests: XCTestCase {
         XCTAssertEqual(termAfter, 5, "Term must not regress")
     }
 
+    func testStaleTermClaimRejectsForgedUnownedAndPoisonedResponses() async throws {
+        let coordinator = await makeClaimValidator()
+        let path = "/v1/mesh/sync/conversations"
+        let url = try XCTUnwrap(URL(string: "http://127.0.0.1:39114\(path)"))
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("request-nonce", forHTTPHeaderField: "X-Mesh-Nonce")
+
+        let valid = StaleTermResponse(
+            error: "standby_mode_required", currentTerm: 6,
+            currentLeaderAddress: "http://127.0.0.1:39114",
+            responderNodeName: "ExpectedPeer", responderHasOwnership: true
+        )
+        let cases: [(String, String, Bool, StaleTermResponse)] = [
+            ("unsigned plaintext", "request-nonce", false, valid),
+            ("another request nonce", "other-nonce", true, valid),
+            ("another peer", "request-nonce", true, StaleTermResponse(
+                error: valid.error, currentTerm: valid.currentTerm,
+                currentLeaderAddress: valid.currentLeaderAddress,
+                responderNodeName: "DifferentPeer", responderHasOwnership: true
+            )),
+            ("peer without ownership", "request-nonce", true, StaleTermResponse(
+                error: valid.error, currentTerm: valid.currentTerm,
+                currentLeaderAddress: valid.currentLeaderAddress,
+                responderNodeName: valid.responderNodeName, responderHasOwnership: false
+            )),
+            ("Int.max term", "request-nonce", true, StaleTermResponse(
+                error: valid.error, currentTerm: Int.max,
+                currentLeaderAddress: valid.currentLeaderAddress,
+                responderNodeName: valid.responderNodeName, responderHasOwnership: true
+            )),
+            ("unsafe leader address", "request-nonce", true, StaleTermResponse(
+                error: valid.error, currentTerm: valid.currentTerm,
+                currentLeaderAddress: "http://169.254.169.254/latest/meta-data",
+                responderNodeName: valid.responderNodeName, responderHasOwnership: true
+            ))
+        ]
+
+        for (name, responseNonce, signed, body) in cases {
+            let claim = try await validateClaim(
+                body,
+                coordinator: coordinator,
+                request: request,
+                path: path,
+                responseNonce: responseNonce,
+                signed: signed
+            )
+            XCTAssertNil(claim, "\(name) must not authorize demotion")
+        }
+        await coordinator.stopAll()
+    }
+
+    func testStaleTermClaimAcceptsBoundedCurrentOwnerResponse() async throws {
+        let coordinator = await makeClaimValidator()
+        let path = "/v1/mesh/sync/conversations"
+        let url = try XCTUnwrap(URL(string: "http://127.0.0.1:39116\(path)"))
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("valid-request", forHTTPHeaderField: "X-Mesh-Nonce")
+        let body = StaleTermResponse(
+            error: "standby_mode_required",
+            currentTerm: 6,
+            currentLeaderAddress: "http://127.0.0.1:39116",
+            responderNodeName: "ExpectedPeer",
+            responderHasOwnership: true
+        )
+        let claim = try await validateClaim(
+            body,
+            coordinator: coordinator,
+            request: request,
+            path: path,
+            responseNonce: "valid-request"
+        )
+        XCTAssertEqual(claim?.term, 6)
+        XCTAssertEqual(claim?.leaderAddress, "http://127.0.0.1:39116")
+        await coordinator.stopAll()
+    }
+
     // MARK: - Startup Reconciliation
 
     func testReturningPrimaryWaitsForRuruWhenAnotherNodeHoldsTheLease() async {
@@ -195,6 +274,66 @@ final class MeshFailoverTests: XCTestCase {
     }
 
     // MARK: - Helpers
+
+    private func makeClaimValidator() async -> ClusterCoordinator {
+        let coordinator = ClusterCoordinator()
+        await coordinator.applySettings(
+            mode: .leader,
+            nodeName: "ClaimValidator",
+            leaderAddress: "",
+            listenPort: 0,
+            sharedSecret: "claim-secret",
+            leaderTerm: 5
+        )
+        return coordinator
+    }
+
+    private func validateClaim(
+        _ stale: StaleTermResponse,
+        coordinator: ClusterCoordinator,
+        request: URLRequest,
+        path: String,
+        responseNonce: String,
+        signed: Bool = true
+    ) async throws -> (term: Int, leaderAddress: String)? {
+        let data = try JSONEncoder().encode(stale)
+        let signature: String?
+        if signed {
+            signature = await coordinator.meshResponseSignature(
+                method: request.httpMethod ?? "GET",
+                nonce: responseNonce,
+                path: path,
+                statusCode: 409,
+                body: data
+            )
+        } else {
+            signature = nil
+        }
+        let response = makeStaleHTTPResponse(
+            url: try XCTUnwrap(request.url),
+            nonce: responseNonce,
+            signature: signature
+        )
+        return await coordinator.validatedStaleTermClaim(
+            data: data,
+            response: response,
+            request: request,
+            path: path,
+            expectedPeerName: "ExpectedPeer"
+        )
+    }
+
+    private func makeStaleHTTPResponse(url: URL, nonce: String?, signature: String?) -> HTTPURLResponse {
+        var headers: [String: String] = ["Content-Type": "application/json"]
+        headers["X-Mesh-Request-Nonce"] = nonce
+        headers["X-Mesh-Response-Signature"] = signature
+        return HTTPURLResponse(
+            url: url,
+            statusCode: 409,
+            httpVersion: "HTTP/1.1",
+            headerFields: headers
+        )!
+    }
 
     private func makeRequest(method: String, path: String, headers: [String: String], body: Data) -> Data {
         var raw = "\(method) \(path) HTTP/1.1\r\n"

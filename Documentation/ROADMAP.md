@@ -9,6 +9,11 @@
 
 ## Recent Engineering Log
 
+### 2026-12-16 — Authorization and resource limits
+
+- Restricted Sweep commands to the invoking server and revalidated administrator sessions when access rules change.
+- Scoped recording access, bounded media seeks and remote imports, and authenticated SwiftMesh conflict responses.
+
 ### 2026-12-16 — Native Integrations
 
 - Working tree on base `a5c90cbd` uses [shared rows and configuration sheets](DESIGN.md#native-integrations) with appearance-aware companion icons. All 1,084 Debug tests passed, including artwork packaging and status coverage.

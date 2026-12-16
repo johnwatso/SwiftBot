@@ -148,9 +148,9 @@ extension AppModel {
                     guard let self else { return (ok: false, embed: nil) }
                     return await self.fetchSteamAppInfo(query: query)
                 },
-                sweepCommand: { [weak self] action in
+                sweepCommand: { [weak self] action, raw in
                     guard let self else { return (ok: false, message: "Sweep is unavailable.") }
-                    return await self.handleSweepSlash(action: action)
+                    return await self.handleSweepSlash(action: action, raw: raw)
                 },
                 announceCommand: { [weak self] action, raw in
                     guard let self else { return (ok: false, message: "Announcer is unavailable.") }
@@ -188,19 +188,27 @@ extension AppModel {
         )
     }
 
-    func handleSweepSlash(action: String) async -> (ok: Bool, message: String) {
+    func handleSweepSlash(
+        action: String,
+        raw: [String: DiscordJSON]
+    ) async -> (ok: Bool, message: String) {
+        guard let guildID = guildId(from: raw) else {
+            return (false, "Sweep commands can only be used in a server.")
+        }
+
         let sweep = self.sweepService
+        let guildPolicies = sweep.policies.filter { $0.guildID == guildID }
         let normalised = action.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         switch normalised {
         case "pause":
-            sweep.globalPaused = true
-            return (true, "Sweep paused. Scheduled runs will not fire until resumed.")
+            sweep.setScheduledPause(true, for: guildID)
+            return (true, "Scheduled Sweep runs paused for this server.")
         case "resume":
-            sweep.globalPaused = false
-            return (true, "Sweep resumed.")
+            sweep.setScheduledPause(false, for: guildID)
+            return (true, sweep.globalPaused ? "This server is ready. The bot-wide pause is still active." : "Sweep resumed for this server.")
         case "preview":
-            guard let first = sweep.policies.first(where: { $0.isEnabled }) else {
-                return (false, "No enabled Sweep rules to preview.")
+            guard let first = guildPolicies.first(where: { $0.isEnabled }) else {
+                return (false, "No enabled Sweep rules to preview for this server.")
             }
             if let report = await sweep.preview(policyID: first.id) {
                 let matched = report.matched
@@ -209,8 +217,8 @@ extension AppModel {
             }
             return (false, "Preview failed for \(first.name).")
         case "run", "":
-            let enabled = sweep.policies.filter(\.isEnabled)
-            guard !enabled.isEmpty else { return (false, "No enabled Sweep rules.") }
+            let enabled = guildPolicies.filter(\.isEnabled)
+            guard !enabled.isEmpty else { return (false, "No enabled Sweep rules for this server.") }
             var total = 0
             for policy in enabled {
                 if let report = await sweep.run(policyID: policy.id, manual: true) {
@@ -219,10 +227,10 @@ extension AppModel {
             }
             return (true, "Ran \(enabled.count) rule(s) · \(total) message(s) tidied.")
         case "status":
-            let enabled = sweep.enabledPolicyCount
-            let total = sweep.policies.count
-            let paused = sweep.globalPaused ? " (paused)" : ""
-            return (true, "Sweep · \(enabled)/\(total) rules enabled · next \(sweep.nextRunDescription)\(paused)")
+            let enabled = guildPolicies.filter(\.isEnabled).count
+            let total = guildPolicies.count
+            let paused = sweep.globalPaused || sweep.pausedGuildIDs.contains(guildID) ? " (paused)" : ""
+            return (true, "Sweep · \(enabled)/\(total) rules enabled in this server\(paused)")
         default:
             return (false, "Unknown action ‘\(action)’. Try run · preview · pause · resume · status.")
         }

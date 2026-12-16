@@ -21,6 +21,11 @@ final class ClipPeopleMatcherTests: XCTestCase {
         ]
         let people = ClipPeopleMatcher.people(window: clip, sessions: sessions, ownerID: "john", now: t0.addingTimeInterval(1_000))
         XCTAssertEqual(people, ["gabe", "john"])
+        let authorized = ClipPeopleMatcher.people(
+            window: clip, sessions: sessions, ownerID: "john",
+            requireConfiguredOwner: true, now: t0.addingTimeInterval(1_000)
+        )
+        XCTAssertEqual(authorized, ["gabe", "john"])
     }
 
     func testRecorderNotInVoiceIsJustThem() {
@@ -28,12 +33,21 @@ final class ClipPeopleMatcherTests: XCTestCase {
         XCTAssertEqual(ClipPeopleMatcher.people(window: clip, sessions: sessions, ownerID: "john"), ["john"])
     }
 
-    func testWithoutARecorderOnlyAnObviousChannelCounts() {
+    func testWithoutARecorderOnlyAnObviousChannelCountsForSuggestions() {
         let one = [session("gabe", channel: "squad", from: 0, to: 3_600), session("sam", channel: "squad", from: 0, to: 3_600)]
         XCTAssertEqual(ClipPeopleMatcher.people(window: clip, sessions: one, ownerID: nil), ["gabe", "sam"])
 
         let two = one + [session("alex", channel: "afk", from: 0, to: 3_600)]
         XCTAssertEqual(ClipPeopleMatcher.people(window: clip, sessions: two, ownerID: nil), [], "Two busy channels: don't guess")
+    }
+
+    func testMemberAuthorizationRequiresARecorder() {
+        let one = [session("gabe", channel: "squad", from: 0, to: 3_600), session("sam", channel: "squad", from: 0, to: 3_600)]
+        XCTAssertEqual(ClipPeopleMatcher.people(window: clip, sessions: one, ownerID: nil, requireConfiguredOwner: true), [])
+        XCTAssertEqual(ClipPeopleMatcher.people(window: clip, sessions: one, ownerID: "", requireConfiguredOwner: true), [])
+
+        let two = one + [session("alex", channel: "afk", from: 0, to: 3_600)]
+        XCTAssertEqual(ClipPeopleMatcher.people(window: clip, sessions: two, ownerID: nil, requireConfiguredOwner: true), [])
     }
 
     func testBotsAreLeftOut() {

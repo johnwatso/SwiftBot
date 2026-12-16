@@ -2111,6 +2111,14 @@ actor AdminWebServer {
     private var oauthStartBuckets: [String: [Date]] = [:]
     private let maxPendingOAuthStates = 1_000
     private let oauthStartsPerClientPerMinute = 30
+    /// Distinct HLS seek offsets are expensive because each admitted offset can
+    /// start a hardware encoder. Key the rolling budget by the stable account,
+    /// not its renewable session or media token, while letting playlist/segment
+    /// retries for an already admitted offset continue normally.
+    private var mediaSeekStarts: [String: [String: Date]] = [:]
+    private let mediaSeekStartsPerAccountPerMinute = 8
+    private let maxTrackedMediaSeekAccounts = 1_000
+    private var mediaSeekNow: @Sendable () -> Date = { Date() }
     /// Analytics takes seconds to build (Rewind and media scans), so recent
     /// results are reused and concurrent requests share one build instead of
     /// piling up and starving /api/overview.
@@ -4580,12 +4588,24 @@ actor AdminWebServer {
                 headers: response.headers
             )
         case ("GET", "/api/media/hls-segment"):
-            guard mediaAccessAuthorized(request) else {
+            guard let mediaSession = mediaSession(for: request) else {
                 return unauthorizedResponse()
             }
             guard let token = request.query["id"], !token.isEmpty,
                   let segment = request.query["seg"], !segment.isEmpty else {
                 return jsonResponse(["error": "missing_id"], status: "400 Bad Request")
+            }
+            if let retryAfter = mediaSeekRetryAfter(
+                session: mediaSession,
+                itemToken: token,
+                segment: segment,
+                now: mediaSeekNow()
+            ) {
+                return jsonResponse(
+                    ["error": "hls_seek_rate_limited"],
+                    status: "429 Too Many Requests",
+                    headers: ["Retry-After": String(retryAfter)]
+                )
             }
             guard let response = await mediaHLSSegmentProvider?(token, segment, request.query["token"]) else {
                 return jsonResponse(["error": "hls_segment_unavailable"], status: "404 Not Found")
@@ -5894,6 +5914,39 @@ actor AdminWebServer {
         return session
     }
 
+    /// Returns the number of seconds before a fresh seek may be attempted, or
+    /// nil when this request is not a seek or reuses an admitted item/offset.
+    private func mediaSeekRetryAfter(
+        session: Session,
+        itemToken: String,
+        segment: String,
+        now: Date
+    ) -> Int? {
+        let parts = segment.split(separator: "-", maxSplits: 2, omittingEmptySubsequences: false)
+        guard parts.count == 3, parts[0] == "seek", let offset = Int(parts[1]),
+              (0...604_800).contains(offset), String(offset) == parts[1] else { return nil }
+
+        mediaSeekStarts = mediaSeekStarts
+            .mapValues { starts in starts.filter { now.timeIntervalSince($0.value) < 60 } }
+            .filter { !$0.value.isEmpty }
+
+        let accountKey = sha256Hex("hls-seek-account:\(session.userID)")
+        let seekKey = sha256Hex("\(itemToken)|\(offset)")
+        var starts = mediaSeekStarts[accountKey] ?? [:]
+        if starts[seekKey] != nil { return nil }
+
+        guard starts.count < mediaSeekStartsPerAccountPerMinute else {
+            let oldest = starts.values.min() ?? now
+            return max(1, Int(ceil(60 - now.timeIntervalSince(oldest))))
+        }
+        guard mediaSeekStarts[accountKey] != nil || mediaSeekStarts.count < maxTrackedMediaSeekAccounts else {
+            return 60
+        }
+        starts[seekKey] = now
+        mediaSeekStarts[accountKey] = starts
+        return nil
+    }
+
     private func validateCSRF(session: Session, request: HTTPRequest) -> Bool {
         guard let provided = request.headers["x-admin-csrf"] else { return false }
         return constantTimeEquals(provided, session.csrfToken)
@@ -5914,16 +5967,26 @@ actor AdminWebServer {
     }
 
     /// Signs out Discord sessions the allow-list no longer covers, so removing
-    /// someone takes effect immediately rather than when their session expires.
+    /// someone or switching authorization modes takes effect immediately rather
+    /// than when their session expires.
     /// Local fallback sessions (`local:`) never go through the list.
     private func revokeSessionsOutsideAllowList(previous: [String]) {
-        let allowed = Set(config.allowedUserIDs.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty })
-        guard !allowed.isEmpty, allowed != Set(previous) else { return }
-        let revoked = sessions.values.filter { $0.role != .member && !$0.userID.hasPrefix("local:") && !allowed.contains($0.userID) }
+        func normalizedIDs(_ ids: [String]) -> Set<String> {
+            Set(ids.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty })
+        }
+
+        let allowed = normalizedIDs(config.allowedUserIDs)
+        guard allowed != normalizedIDs(previous) else { return }
+        let revoked = sessions.values.filter {
+            $0.role != .member
+                && !$0.userID.hasPrefix("local:")
+                && (allowed.isEmpty || !allowed.contains($0.userID))
+        }
         guard !revoked.isEmpty else { return }
+        let detail = allowed.isEmpty ? "Sign-in policy changed to server managers" : "Removed from the access list"
         for session in revoked {
             sessions[session.id] = nil
-            audit(source: "Web Auth", actor: "\(session.username) (\(session.userID))", action: "Signed out", detail: "Removed from the access list", level: "warning")
+            audit(source: "Web Auth", actor: "\(session.username) (\(session.userID))", action: "Signed out", detail: detail, level: "warning")
         }
         persistSessions()
     }
@@ -7562,6 +7625,13 @@ extension AdminWebServer {
         return (session.id, session.csrfToken)
     }
 
+    func testApplyAllowedUserIDs(_ allowedUserIDs: [String]) {
+        persistAuthenticationState = false
+        let previous = config.allowedUserIDs
+        config.allowedUserIDs = allowedUserIDs
+        revokeSessionsOutsideAllowList(previous: previous)
+    }
+
     /// Feeds raw request bytes through the same entry point the NIO and Network
     /// listeners use, and hands back the raw response bytes.
     func testProcessRequest(_ raw: Data, peerIP: String? = nil,
@@ -7581,6 +7651,10 @@ extension AdminWebServer {
 
     func testSetMediaStreamProvider(_ provider: @escaping @Sendable (String, String?, String?) async -> BinaryHTTPResponse?) {
         mediaStreamProvider = provider
+    }
+
+    func testSetMediaSeekNow(_ now: @escaping @Sendable () -> Date) {
+        mediaSeekNow = now
     }
 
     func testSetRecordingComments(
