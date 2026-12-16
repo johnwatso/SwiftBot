@@ -2,8 +2,16 @@
 // applies to Swift package targets too. KokoroCoreML requires Float16.
 ARCHS = arm64
 
-// The speech packages contain data-only bundles. SwiftBotSpeech.xpc seals
-// these resources in its signature. Keep normal signing for all code.
+// The app seals the package privacy manifests and SwiftBotSpeech.xpc seals
+// the model data. Avoid separate signing and timestamp requests for these
+// data-only bundles. Inherit normal signing for code and unlisted products.
+SWIFTBOT_SIGN_swift_crypto_CCryptoBoringSSL = NO
+SWIFTBOT_SIGN_swift_crypto_CCryptoBoringSSLShims = NO
+SWIFTBOT_SIGN_swift_crypto_Crypto = NO
+SWIFTBOT_SIGN_swift_crypto_CryptoBoringWrapper = NO
+SWIFTBOT_SIGN_swift_crypto__CryptoExtras = NO
+SWIFTBOT_SIGN_swift_nio_ssl_NIOSSL = NO
+SWIFTBOT_SIGN_swift_nio_NIOPosix = NO
 SWIFTBOT_SIGN_swift_bart_g2p_BARTG2P = NO
 SWIFTBOT_SIGN_KokoroCoreML_KokoroCoreML = NO
 CODE_SIGNING_ALLOWED = $(SWIFTBOT_SIGN_$(PRODUCT_NAME:identifier):default=$(inherited))
