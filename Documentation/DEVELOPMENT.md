@@ -35,6 +35,24 @@ For the nested `UpdateEngine` Swift package only:
 cd Sources/UpdateEngine && swift test
 ```
 
+## Apple silicon archives
+
+Run the archive from the repository root. The app and speech service target
+arm64, but Xcode can still build Swift package dependencies for Intel.
+KokoroCoreML uses Swift's `Float16`, which is unavailable on Intel Macs.
+Pass [SwiftBotArchive.xcconfig](../SwiftBotArchive.xcconfig) to the entire build
+so the same architecture applies to those packages.
+
+```sh
+XCODE_XCCONFIG_FILE=SwiftBotArchive.xcconfig \
+  xcodebuild -project SwiftBot.xcodeproj -scheme SwiftBot -configuration Release \
+  archive -archivePath "$TMPDIR/SwiftBot.xcarchive"
+```
+
+In ShipHook, keep `XCODE_XCCONFIG_FILE` set to `SwiftBotArchive.xcconfig` in
+SwiftBot’s **Advanced Build Settings → Environment**. The relative path works
+in both the release checkout and isolated preview checkouts.
+
 ## Repository layout
 
 | Directory | Contents |

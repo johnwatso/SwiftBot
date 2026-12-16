@@ -1,0 +1,3 @@
+// Pass this file to xcodebuild with XCODE_XCCONFIG_FILE so the architecture
+// applies to Swift package targets too. KokoroCoreML requires Float16.
+ARCHS = arm64
