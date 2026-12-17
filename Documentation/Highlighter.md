@@ -28,6 +28,12 @@ SwiftBot reads only the selected message again on submission. Grant **Read Messa
 
 This is a manual export. Highlighter’s current WebUI has no quote import control. SwiftBot does not change an edit plan, follow later edits or publish a reel. Review the quote before rendering.
 
+## Sync direct replies for weekly reels
+
+In Highlighter, open **Publishing → SwiftBot replies** and generate a pairing key. In SwiftBot’s Highlighter settings, select the same Discord channel, turn on **Sync direct replies to Highlighter posts**, and paste the key. Use `http://127.0.0.1:8797` when both apps run on this Mac, or Highlighter’s HTTPS address across Macs. SwiftBot keeps the key in this Mac’s Keychain. Discord names and avatars are a separate opt-in.
+
+The active primary reads a bounded window of the selected channel while connected. It sends short quotes and aggregate emoji counts for direct replies to confirmed Highlighter webhook posts. Enable nearby messages to suggest normal chat sent within three minutes after a post. Grant View Channel and Read Message History and enable the Message Content intent to read reply text. Highlighter lets the editor choose a play and approve a quote before rendering a new reel copy.
+
 ## SwiftMesh
 
 The server address, channel and delivery progress stay on this Mac. Only a standalone bot or active primary can send alerts or reply. Configure one active monitor per Highlighter library. Separate Macs do not share delivery progress.

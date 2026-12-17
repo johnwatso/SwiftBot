@@ -246,6 +246,7 @@ private struct HighlighterConfigurationSheet: View {
     @State var draft: HighlighterSettings
     @State private var checking = false
     @State private var result: String?
+    @State private var replyKey = ""
 
     private var channels: [GuildTextChannel] {
         app.availableTextChannelsByServer[draft.guildID] ?? []
@@ -260,7 +261,7 @@ private struct HighlighterConfigurationSheet: View {
             title: CompanionApp.highlighter.rawValue,
             subtitle: "These settings apply when this Mac controls Discord.",
             icon: IntegrationIcon(asset: CompanionApp.highlighter.icon),
-            height: 610
+            height: 690
         ) {
             Section("Discord Destination") {
                 Picker("Server", selection: $draft.guildID) {
@@ -283,7 +284,7 @@ private struct HighlighterConfigurationSheet: View {
                 .disabled(channels.isEmpty)
                 if app.connectedServers.isEmpty {
                     Text("Connect SwiftBot to Discord to choose a server.").foregroundStyle(.secondary)
-                } else if (draft.notify || draft.quotes) && !validDestination {
+                } else if (draft.notify || draft.quotes || draft.syncReplies == true) && !validDestination {
                     Text("Choose an available server and channel to save.").foregroundStyle(.secondary)
                 }
             }
@@ -326,14 +327,38 @@ private struct HighlighterConfigurationSheet: View {
             } footer: {
                 Text("In the selected channel, choose Apps → Export to Highlighter on a message. Review the quote and enter a source time to receive private JSON for a reel.")
             }
+            Section {
+                Toggle("Sync Discord replies", isOn: Binding(
+                    get: { draft.syncReplies == true }, set: { draft.syncReplies = $0 }))
+                if draft.syncReplies == true {
+                    TextField("Highlighter reply address", text: Binding(
+                        get: { draft.replyServer ?? "http://127.0.0.1:8797" }, set: { draft.replyServer = $0 }))
+                        .autocorrectionDisabled()
+                    SecureField("Highlighter pairing key", text: $replyKey)
+                    Toggle("Suggest messages posted within three minutes", isOn: Binding(
+                        get: { draft.nearbyReplies == true }, set: { draft.nearbyReplies = $0 }))
+                    Toggle("Include Discord names and avatars", isOn: Binding(
+                        get: { draft.replyCredit == true }, set: { draft.replyCredit = $0 }))
+                    if let issue = app.highlighterReplyIssue {
+                        Text(issue).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            } header: {
+                Text("Reply Sync")
+            } footer: {
+                Text("Generate a key in Highlighter → Publishing → SwiftBot replies. Use port 8797 on this Mac or Highlighter’s HTTPS address on another Mac. Choose the same channel as its webhook.")
+            }
         } actions: {
             Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
             Button("Save") {
-                app.configureHighlighter(draft)
-                dismiss()
+                if app.configureHighlighter(draft, replyKey: replyKey.trimmingCharacters(in: .whitespacesAndNewlines)) {
+                    dismiss()
+                }
             }
             .keyboardShortcut(.defaultAction)
-            .disabled(checking || draft.jobsURL == nil || ((draft.notify || draft.quotes) && !validDestination))
+            .disabled(checking || (draft.notify && draft.jobsURL == nil)
+                || ((draft.notify || draft.quotes || draft.syncReplies == true) && !validDestination)
+                || (draft.syncReplies == true && draft.replyURL == nil))
         }
     }
 

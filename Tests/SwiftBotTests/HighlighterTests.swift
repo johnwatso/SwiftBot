@@ -82,6 +82,67 @@ final class HighlighterTests: XCTestCase {
         }
     }
 
+    func testReplySyncBindsAuthToLoopbackOrHTTPSAndTheSelectedChannel() throws {
+        var config = settings
+        config.replyServer = "http://192.168.1.55:8798"
+        XCTAssertNil(config.replyURL)
+        config.replyServer = "https://highlighter.example.test"
+        XCTAssertEqual(config.replyURL?.absoluteString, "https://highlighter.example.test/api/v1/swiftbot/replies")
+        let key = "hl_bot_" + String(repeating: "a", count: 64)
+        defer { KeychainHelper.delete(account: "highlighter-reply-key") }
+        XCTAssertTrue(HighlighterReplyBridge.save(key, for: config))
+        XCTAssertEqual(HighlighterReplyBridge.key(for: config), key)
+        config.channelID = "22"
+        XCTAssertNil(HighlighterReplyBridge.key(for: config))
+    }
+
+    func testReplyScanIncludesOnlyDirectRepliesToConfirmedPosts() throws {
+        var config = settings
+        config.replyCredit = false
+        var direct = message("Nice save! https://example.test/private")
+        direct["id"] = .string("1000")
+        direct["type"] = .int(19)
+        direct["message_reference"] = .object(["message_id": .string("500"), "channel_id": .string("20"), "guild_id": .string("10")])
+        direct["reactions"] = .array([.object(["count": .int(4), "emoji": .object(["name": .string("🔥"), "id": .null])])])
+        var unrelated = direct
+        unrelated["id"] = .string("1001")
+        unrelated["message_reference"] = .object(["message_id": .string("501"), "channel_id": .string("20")])
+        var forward = direct
+        forward["id"] = .string("1002")
+        forward["type"] = .int(0)
+        var unreadable = direct
+        unreadable["id"] = .string("1003")
+        unreadable["content"] = .string("")
+        let scan = HighlighterReplyBridge.scan([unrelated, forward, unreadable, direct], postIDs: ["500"], settings: config)
+        XCTAssertTrue(scan.unreadableReplies)
+        XCTAssertEqual(scan.replies.map(\.id), ["1000"])
+        XCTAssertEqual(scan.replies.first?.text, "Nice save!")
+        XCTAssertNil(scan.replies.first?.author)
+        XCTAssertEqual(scan.replies.first?.reactions.first?.count, 4)
+        XCTAssertNil(scan.oldestSeenID)
+    }
+
+    func testNearbyMessagesUseThreeMinutesAndIncludeIdentityOnlyWhenEnabled() {
+        var config = settings
+        config.nearbyReplies = true
+        config.replyCredit = true
+        let post = UInt64(20_000) << 22
+        var nearby = message("Monaco on the roof")
+        nearby["id"] = .string(String(post + (15_000 << 22)))
+        nearby["type"] = .int(0)
+        nearby["author"] = .object(["id": .string("123456789012345678"), "username": .string("sky"),
+                                     "avatar": .string(String(repeating: "a", count: 32))])
+        var late = nearby
+        late["id"] = .string(String(post + (181_000 << 22)))
+        let scan = HighlighterReplyBridge.scan([late, nearby], postIDs: [String(post)], settings: config)
+        XCTAssertEqual(scan.replies.count, 1)
+        XCTAssertEqual(scan.replies.first?.relation, "nearby")
+        XCTAssertEqual(scan.replies.first?.username, "sky")
+        XCTAssertNotNil(scan.replies.first?.avatarHash)
+        config.replyCredit = false
+        XCTAssertNil(HighlighterReplyBridge.scan([nearby], postIDs: [String(post)], settings: config).replies.first?.userID)
+    }
+
     func testJobsAPIAndNotificationPrivacy() async throws {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [HighlighterFixture.self]

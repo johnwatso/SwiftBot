@@ -9,6 +9,10 @@
 
 ## Recent Engineering Log
 
+### 2026-12-17 — Highlighter replies
+
+- Added channel-scoped sync for replies to confirmed Highlighter posts, with optional nearby messages and author profiles. Pairing credentials are kept in Keychain.
+
 ### 2026-12-17 — Patchy GitHub posts and Ruru lease changes
 
 - Patchy shows whether each GitHub target follows published releases or commits. Only commit targets require a branch choice. Switching back to commits restores the branch draft.
