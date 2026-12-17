@@ -83,6 +83,7 @@ extension AppModel {
             adminWebHost: settings.adminWebUI.bindHost,
             adminWebPort: settings.adminWebUI.port,
             adminWebBaseURL: settings.adminWebUI.publicBaseURL,
+            adminWebReverseProxyEnabled: settings.adminWebUI.reverseProxyEnabled,
             adminWebHTTPSEnabled: settings.adminWebUI.httpsEnabled,
             adminWebLocalMinerEnabled: settings.adminWebUI.localSwiftMinerEnabled,
             adminWebRequireHTTPS: settings.adminWebUI.requireHTTPS,
@@ -792,6 +793,9 @@ extension AppModel {
     }
 
     func adminWebBaseURL() -> String {
+        if settings.adminWebUI.reverseProxyEnabled, let origin = settings.adminWebUI.proxyHTTPSOrigin {
+            return origin
+        }
         if adminWebPublicAccessStatus.isEnabled, !adminWebPublicAccessStatus.publicURL.isEmpty {
             return adminWebPublicAccessStatus.publicURL
         }
@@ -814,6 +818,9 @@ extension AppModel {
     }
 
     func adminWebLaunchURL() -> URL? {
+        if settings.adminWebUI.reverseProxyEnabled, let origin = settings.adminWebUI.proxyHTTPSOrigin {
+            return URL(string: origin)
+        }
         if adminWebPublicAccessStatus.isEnabled,
            let publicURL = URL(string: adminWebPublicAccessStatus.publicURL) {
             return publicURL
@@ -843,7 +850,7 @@ extension AppModel {
         let paired = value.configured && HighlighterReplyBridge.key(for: value) != nil
         var issues: [String] = []
         if value.active {
-            if value.syncReplies == true && !paired { issues.append("Renew the pairing key on the Mac.") }
+            if value.syncReplies == true && !paired { issues.append("Open Configure and enter a new Highlighter pairing key.") }
             if !shouldProcessPrimaryGatewayActions || status != .running { issues.append("Waiting for the active bot to connect.") }
             if availableTextChannelsByServer[value.guildID]?.contains(where: { $0.id == value.channelID }) != true {
                 issues.append("The selected Discord channel is unavailable.")
@@ -857,7 +864,7 @@ extension AppModel {
         let servers = connectedServers.map { AdminWebSimpleOption(id: $0.key, name: $0.value) }
             .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
         return AdminWebIntegrations(
-            highlighter: .init(value), lastReplySync: highlighterLastReplySync,
+            highlighter: .init(value), connection: .init(value), lastReplySync: highlighterLastReplySync,
             lastMinerContact: settings.swiftMiner.isPaired ? swiftMinerLastContact : nil, paired: paired,
             issues: issues, swiftMiner: .init(enabled: settings.swiftMiner.enabled, paired: settings.swiftMiner.isPaired),
             providers: providers.map { .init(id: $0.id, name: $0.info.name, enabled: $0.enabled,
@@ -869,30 +876,57 @@ extension AppModel {
 
     func adminWebHighlighter(_ request: AdminWebHighlighterRequest) async -> (Bool, String) {
         let current = highlighter.settings
-        guard request.current == AdminWebHighlighterSettings(current) else {
+        guard request.current == AdminWebHighlighterSettings(current),
+              request.currentConnection == AdminWebHighlighterConnection(current)
+                || (request.currentConnection == nil && request.connection == nil && request.replyKey == nil) else {
             return (false, "Highlighter settings changed. Close the editor and refresh Integrations.")
+        }
+        if request.action == .check {
+            guard let connection = request.connection else { return (false, "Enter a reel server address.") }
+            var probe = current
+            probe.server = connection.server
+            guard probe.jobsURL != nil else { return (false, "Use HTTP with a private IPv4 address and port.") }
+            do {
+                let jobs = try await HighlighterJob.fetch(from: probe)
+                return (true, "Connected. Found \(jobs.filter(\.exported).count) completed exports.")
+            } catch {
+                return (false, "Check the reel address and trusted network access.")
+            }
         }
         if request.action == .save {
             guard let edit = request.settings else { return (false, "Missing Highlighter settings.") }
-            let draft = edit.applying(to: current)
+            var draft = edit.applying(to: current)
+            let key = request.replyKey?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if let connection = request.connection {
+                draft.server = connection.server.trimmingCharacters(in: .whitespacesAndNewlines)
+                draft.replyServer = connection.replyServer.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
             let changed = draft.guildID != current.guildID || draft.channelID != current.channelID
-            if changed || draft.notify || draft.quotes || draft.syncReplies == true {
+            if changed || draft.notify || draft.quotes || draft.syncReplies == true || !key.isEmpty {
                 guard connectedServers[draft.guildID] != nil,
                       availableTextChannelsByServer[draft.guildID]?.contains(where: { $0.id == draft.channelID }) == true else {
                     return (false, "Choose an available Discord server and text channel.")
                 }
             }
-            guard !draft.notify || draft.jobsURL != nil else { return (false, "Set the reel server address on the Mac first.") }
-            if draft.syncReplies == true && HighlighterReplyBridge.key(for: draft) == nil {
-                return (false, "Pair this channel on the Mac before enabling reply sync.")
+            guard draft.jobsURL != nil || (!draft.notify && draft.server == current.server) else {
+                return (false, "Use HTTP with a private IPv4 address and port for reels.")
             }
-            guard configureHighlighter(draft) else { return (false, "Check the pairing key on the Mac.") }
+            guard draft.replyURL != nil || (draft.syncReplies != true && key.isEmpty && draft.replyServer == current.replyServer) else {
+                return (false, "Use HTTPS for replies or HTTP on localhost. Omit paths and credentials.")
+            }
+            guard key.isEmpty || HighlighterReplyBridge.validKey(key) else {
+                return (false, "Paste a valid pairing key from Highlighter → Publishing.")
+            }
+            if draft.syncReplies == true && key.isEmpty && HighlighterReplyBridge.key(for: draft) == nil {
+                return (false, "Enter a pairing key for this reply address and Discord channel.")
+            }
+            guard configureHighlighter(draft, replyKey: key) else { return (false, "Could not save the pairing key in Keychain.") }
             return (true, "Highlighter settings saved.")
         }
         guard shouldProcessPrimaryGatewayActions, status == .running, current.configured,
               let action = HighlighterReplyBridge.Action(rawValue: request.action.rawValue),
               let key = HighlighterReplyBridge.key(for: current) else {
-            return (false, "Connect SwiftBot and pair Highlighter on the active Mac first.")
+            return (false, "Connect SwiftBot and pair Highlighter in Configure first.")
         }
         do {
             return try await HighlighterReplyBridge.control(action, settings: current, key: key)
@@ -1802,13 +1836,16 @@ extension AppModel {
     ///    than the bind address (127.0.0.1) so redirect URIs match Discord developer portal
     ///    registrations, which typically list localhost not the loopback IP.
     func adminWebOAuthBaseURL() -> String {
+        if settings.adminWebUI.reverseProxyEnabled, let origin = settings.adminWebUI.proxyHTTPSOrigin {
+            return origin
+        }
         let explicit = settings.adminWebUI.publicBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
         if !explicit.isEmpty {
             return explicit.contains("://") ? explicit : "https://" + explicit
         }
 
         let hostname = settings.adminWebUI.normalizedHostname
-        if settings.adminWebUI.internetAccessEnabled || settings.adminWebUI.localNetworkEnabled, !hostname.isEmpty {
+        if settings.adminWebUI.internetAccessEnabled || settings.adminWebUI.httpsEnabled, !hostname.isEmpty {
             return "https://\(hostname)"
         }
 
@@ -1853,7 +1890,8 @@ extension AppModel {
         }
 
         // A custom TLS terminator still needs the private HTTP listener.
-        let proxy = settings.adminWebUI.proxyHTTPSOrigin != nil && !settings.adminWebUI.internetAccessEnabled
+        let proxy = settings.adminWebUI.proxyHTTPSOrigin != nil
+            && (settings.adminWebUI.reverseProxyEnabled || !settings.adminWebUI.internetAccessEnabled)
         let requireLocalHTTPS = settings.adminWebUI.requireHTTPS
             && !settings.adminWebUI.internetAccessEnabled && !proxy
         let config = AdminWebServer.Configuration(
@@ -3792,13 +3830,13 @@ extension AppModel {
         return nil
     }
 
-    private func updateAdminWebCertificateRenewalTask() async {
+    func updateAdminWebCertificateRenewalTask() async {
         let ui = settings.adminWebUI
         let configuration = AdminWebCertificateRenewalConfiguration(
-            enabled: ui.enabled && ui.localNetworkEnabled,
+            enabled: ui.enabled && ui.httpsEnabled,
             domain: ui.normalizedHostname,
             cloudflareToken: ui.cloudflareAPIToken,
-            miner: ui.localSwiftMinerEnabled ? registeredLocalMiner : nil,
+            miner: ui.httpsEnabled && ui.localSwiftMinerEnabled ? registeredLocalMiner : nil,
             publicBaseURL: adminWebOAuthBaseURL()
         )
         guard adminWebCertificateRenewalConfiguration != configuration else { return }
@@ -3859,7 +3897,7 @@ extension AppModel {
                     localWebRoute = nil
                     adminWebIsListening = adminWebOriginListening
                     let detail = address == nil ? "Waiting for a private Wi-Fi or Ethernet address." :
-                        "Check the certificate and availability of port 443. \(error.localizedDescription)"
+                        AdminWebServer.localHTTPSFailureDescription(error)
                     if localWebError != detail { logs.append("Local HTTPS unavailable. \(detail)") }
                     localWebError = detail
                     nextCheck = Date().addingTimeInterval(15 * 60)

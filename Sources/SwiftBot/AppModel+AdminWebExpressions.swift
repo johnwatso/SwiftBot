@@ -443,7 +443,7 @@ extension AppModel {
                 }
                 if item.kind == .sound {
                     if let duration = item.durationSeconds {
-                        guard duration <= 5.2 else { return "Trim the sound to 5.2 seconds before publishing." }
+                        guard duration <= 5.2 else { return ExpressionVaultStore.soundTooLong }
                     } else { _ = try ExpressionVaultStore.originalSound(media.data) }
                 }
                 let targetName = ExpressionIntelligence.sanitizeDiscordName(request.name ?? item.name, kind: item.kind) ?? item.name
@@ -476,7 +476,7 @@ extension AppModel {
             return "Select both an active expression to swap out and a Vault expression to add."
         }
 
-        if (incomingItem.durationSeconds ?? 0) > 5.2 { return "Trim the sound to 5.2 seconds before swapping." }
+        if (incomingItem.durationSeconds ?? 0) > 5.2 { return ExpressionVaultStore.soundTooLong }
         let maxBytes = kind == .emoji ? 256 * 1024 : 512 * 1024
         guard incomingMedia.data.count <= maxBytes else {
             return "The selected Vault asset exceeds Discord's \(maxBytes / 1024) KB upload limit."
@@ -576,8 +576,12 @@ extension AppModel {
                 }
             }
         } else {
+            var upload = media.data
+            if media.mimeType == "audio/ogg", (item.durationSeconds ?? 5.2) > 5.1935 {
+                upload = try ExpressionVaultStore.originalSound(media.data, forDiscord: true).bytes
+            }
             let newID = try await service.createGuildSoundboardSound(
-                guildID: guildID, name: name, soundData: media.data,
+                guildID: guildID, name: name, soundData: upload,
                 mimeType: media.mimeType, volume: item.volume ?? 1.0,
                 emojiID: item.emojiID, emojiName: item.emojiName, token: token
             )

@@ -542,6 +542,40 @@ struct DiscordMessageRESTClient {
         return obj?["sound_id"] as? String
     }
 
+    // Only expose Discord's validation message for known soundboard fields.
+    // Never forward the full response, which can include submitted data.
+    private static func soundboardRejection(_ data: Data) -> String {
+        let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        let fields = body?["errors"] as? [String: Any]
+        func detail(_ value: Any?) -> String? {
+            guard let text = value as? String, !text.isEmpty, text.utf8.count <= 240,
+                  !text.lowercased().contains("base64,") else { return nil }
+            return text
+        }
+        func exceedsDuration(_ error: [String: Any]) -> Bool {
+            let code = (error["code"] as? String)?.uppercased() ?? ""
+            let message = detail(error["message"])?.lowercased() ?? ""
+            return code.hasSuffix("SOUND_TOO_LONG") || code.hasSuffix("DURATION_TOO_LONG")
+                || message.contains("sound is too long") || message.contains("audio is too long")
+                || message.contains("duration is too long") || message.contains("5.2 seconds")
+                || message.contains("5200 ms") || message.contains("5200 milliseconds")
+        }
+        if let sound = fields?["sound"] as? [String: Any],
+           let errors = sound["_errors"] as? [[String: Any]], errors.contains(where: exceedsDuration) {
+            return ExpressionVaultStore.soundTooLong
+        }
+        if let body, exceedsDuration(body) { return ExpressionVaultStore.soundTooLong }
+        for (key, label) in [("sound", "Audio"), ("name", "Name"), ("emoji_name", "Emoji"),
+                             ("emoji_id", "Emoji"), ("volume", "Volume")] {
+            if let field = fields?[key] as? [String: Any],
+               let errors = field["_errors"] as? [[String: Any]],
+               let reason = detail(errors.first?["message"]) {
+                return "Discord rejected the sound (400). \(label) — \(reason)"
+            }
+        }
+        return "Discord rejected the sound (400). " + (detail(body?["message"]) ?? "Check the clip, name and emoji.")
+    }
+
     private func expressionRequest(method: String, path: String, token: String, body: Data? = nil,
                                    canSend: (@Sendable () async -> Bool)? = nil) async throws -> Data {
         var request = URLRequest(url: restBase.appendingPathComponent(path))
@@ -560,6 +594,8 @@ struct DiscordMessageRESTClient {
             let code = (response as? HTTPURLResponse)?.statusCode ?? -1
             let message: String
             switch code {
+            case 400 where method == "POST" && path.hasSuffix("/soundboard-sounds"):
+                message = Self.soundboardRejection(data)
             case 403: message = "SwiftBot is missing Manage Expressions permission in this server."
             case 404: message = "That expression no longer exists on Discord."
             case 429: message = "Discord rate-limited this request. Try again in a moment."

@@ -1,6 +1,6 @@
 # Highlighter in SwiftBot
 
-Open **Integrations → Companion Apps → Highlighter** on the Mac running SwiftBot. Select one Discord server and text channel. The features start off and can be enabled independently. **Cancel** discards edits.
+In the WebUI, open **Services → Integrations → Highlighter → Configure**. On the Mac running SwiftBot, open **Integrations → Companion Apps → Highlighter**. Select one Discord server and text channel. The features start off and can be enabled independently. **Cancel** discards edits.
 
 ## Announce finished reels
 
@@ -30,15 +30,17 @@ This is a manual export. Highlighter’s current WebUI has no quote import contr
 
 ## Sync direct replies for weekly reels
 
-In Highlighter, open **Publishing → SwiftBot replies** and generate a pairing key. In SwiftBot’s Highlighter settings, select the same Discord channel, turn on **Sync direct replies to Highlighter posts**, and paste the key. Use `http://127.0.0.1:8797` when both apps run on this Mac, or Highlighter’s HTTPS address across Macs. SwiftBot keeps the key in this Mac’s Keychain. Discord names and avatars are a separate opt-in.
+In Highlighter, open **Publishing → SwiftBot replies** and generate a pairing key. In SwiftBot’s Highlighter settings, select the same Discord channel as the webhook. In the WebUI, enter the reply address and pairing key, then turn on **Sync direct replies**. In the Mac app, turn on reply sync to reveal the address and key fields. Use `http://127.0.0.1:8797` when both apps run on this Mac, or Highlighter’s HTTPS address across Macs. SwiftBot keeps the key in Keychain on the Mac running the bot. Discord names and avatars are a separate opt-in.
 
 The active primary reads a bounded window of the selected channel while connected. It sends short quotes and aggregate emoji counts for direct replies to confirmed Highlighter webhook posts. Enable nearby messages to suggest normal chat sent within three minutes after a post. Grant View Channel and Read Message History and enable the Message Content intent to read reply text. Current Highlighter versions match eligible replies automatically for weekly reels.
 
 ## Control Highlighter from the WebUI or Discord
 
-In the WebUI, open **Services → Integrations → Highlighter → Configure**. Administrators can select a Discord server and text channel, announce reels, allow quote exports and choose whether to include names. Pairing and server addresses stay on the Mac.
+Administrators can configure both addresses and all Discord options in the WebUI. **Check Highlighter** tests the reel server before saving. The reply address and pairing key are separate from the reel server.
 
-Once paired, administrators can enable reply sync and Discord commands together, include nearby messages and opt in to names and avatars. Changing the destination pauses sync until the new channel is paired on the Mac. **Check status**, **Scan folders** and **Build reel** act on the saved pairing. Scan and build require confirmation and command access in Highlighter. The WebUI never retries a write automatically.
+Leave the key blank to keep the existing pairing for the same reply address, Discord server and channel. The WebUI never displays the saved key. If you change the reply address or destination, enter a key for the new pairing to keep sync enabled. You can also pair with sync off.
+
+**Check status**, **Scan folders** and **Build reel** act on the saved pairing. Scan and build require confirmation and command access in Highlighter. The WebUI never retries a write automatically.
 
 In the paired text channel, Discord administrators can run `/highlighter status`, `/highlighter scan`, or `/highlighter reel`. Responses are private. The scan and reel actions require command access in Highlighter’s Publishing settings. The reel action queues a build for the latest completed session and leaves uploading to Highlighter’s existing publishing controls.
 

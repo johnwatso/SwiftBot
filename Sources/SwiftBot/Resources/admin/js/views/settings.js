@@ -1069,7 +1069,7 @@ const enterIntegrations = (() => {
     refreshIcons();
   }
 
-  function edit({ highlighter: current, paired, servers, textChannelsByServer }) {
+  function edit({ highlighter: current, connection: currentConnection, paired, servers, textChannelsByServer }) {
     const options = (items, value, prompt, prefix = '') => {
       const missing = value && !items.some(item => item.id === value);
       const empty = missing ? 'Unavailable' : prompt;
@@ -1092,45 +1092,62 @@ const enterIntegrations = (() => {
         editorRow('Text channel', `<div id="hlChannelHost">${channelSelect(current.guildID, current.channelID)}</div>`, 'hlChannel')),
       editorSection('clapperboard', 'Reels and quotes',
         toggle('announcing', 'Announce new reels and montages') +
+        editorRow('Reel server address', `<input class="field-input" type="url" id="hlJobs" spellcheck="false" value="${escapeHTML(currentConnection.server)}" aria-describedby="hlJobsHint">`, 'hlJobs') +
+        '<div class="ub-row-desc" id="hlJobsHint">Use HTTP with a private IPv4 address and port, such as http://127.0.0.1:8797 on the bot’s Mac.</div>' +
+        '<button class="secondary-action" type="button" data-hl="check">Check Highlighter</button><div id="hlCheck" class="ub-row-desc" role="status"></div>' +
         toggle('quotes', 'Allow administrators to export quotes') +
         toggle('credit', 'Include author display names in exports', '', true)),
       editorSection('messages-square', 'Reply sync and commands',
+        editorRow('Reply address', `<input class="field-input" type="url" id="hlReply" spellcheck="false" value="${escapeHTML(currentConnection.replyServer)}" aria-describedby="hlReplyHint">`, 'hlReply') +
+        '<div class="ub-row-desc" id="hlReplyHint">Use HTTPS on another Mac or http://127.0.0.1:8797 on the bot’s Mac.</div>' +
+        editorRow('Pairing key', '<input class="field-input" type="password" autocomplete="new-password" id="hlKey" aria-describedby="hlPairing">', 'hlKey') +
+        '<div class="ub-row-desc" id="hlPairing" role="status"></div>' +
         toggle('syncReplies', 'Sync direct replies', 'Makes /highlighter available to Discord administrators in the paired channel.') +
         toggle('nearbyReplies', 'Suggest nearby messages', 'Include chat from the three minutes after a post.', true) +
-        toggle('replyCredit', 'Include Discord names and avatars', '', true) +
-        '<div class="ub-row-desc" id="hlPairing" role="status"></div>'),
+        toggle('replyCredit', 'Include Discord names and avatars', '', true)),
       controls
     ].join(''), `<button type="button" class="secondary-action" data-action="hideModal">Cancel</button>
       <button type="button" class="primary-action" id="saveHighlighter">Save</button>`,
-    { wide: true, subtitle: 'Manage server addresses and pairing keys on the Mac.' });
+    { wide: true, subtitle: 'Choose the Discord channel where Highlighter posts its reels.' });
     const field = id => document.getElementById(id);
     const server = field('hlServer');
     const host = field('hlChannelHost');
     const save = field('saveHighlighter');
     const buttons = [...document.querySelectorAll('#modalBody [data-hl]')];
     const sync = field('hl-syncReplies');
-    let wantsSync = paired && current.syncReplies;
+    const jobs = field('hlJobs');
+    const reply = field('hlReply');
+    const key = field('hlKey');
+    modalDismissHandler = () => { key.value = ''; };
+    const connection = () => ({ server: jobs.value.trim(), replyServer: reply.value.trim() });
+    let wantsSync = current.syncReplies;
     sync.addEventListener('change', () => { wantsSync = sync.checked; });
     const endpoint = '/api/integrations/highlighter';
     let pending = false;
     function update() {
       const channel = field('hlChannel').value;
       const changed = server.value !== current.guildID || channel !== current.channelID;
-      sync.disabled = !paired || changed;
+      const samePair = paired && !changed && reply.value.trim() === currentConnection.replyServer;
+      const replacing = !!key.value.trim();
+      sync.disabled = !samePair && !replacing;
       sync.checked = !sync.disabled && wantsSync;
-      field('hlPairing').textContent = !paired && current.syncReplies ? 'The pairing key is missing. Saving pauses sync until you pair again on the Mac.'
-        : !paired ? 'Pair the selected channel in Integrations on the Mac to enable reply sync.'
-        : changed ? 'Changing the destination turns off reply sync. Pair the new channel on the Mac to resume.' : '';
+      field('hlPairing').textContent = replacing ? 'Save to pair this address and channel. The key is stored in Keychain.'
+        : samePair ? 'Paired. Leave blank to keep the saved key.'
+        : 'Enter a key from Publishing in Highlighter to enable reply sync for this address and channel.' +
+          (wantsSync ? ' Saving without a key turns off sync.' : '');
       field('hl-credit').disabled = !field('hl-quotes').checked;
       field('hl-nearbyReplies').disabled = field('hl-replyCredit').disabled = sync.disabled || !sync.checked;
-      buttons.forEach(button => button.disabled = changed || pending);
+      buttons.forEach(button => button.disabled = pending || (button.dataset.hl === 'check'
+        ? !jobs.value.trim() : !samePair || replacing));
       const active = field('hl-announcing').checked || field('hl-quotes').checked || (!sync.disabled && sync.checked);
-      save.disabled = pending || ((active || changed) && !channels(server.value).some(c => c.id === channel));
+      save.disabled = pending || ((active || changed || replacing) && !channels(server.value).some(c => c.id === channel));
     }
     server.onchange = () => {
       host.innerHTML = channelSelect(server.value, server.value === current.guildID ? current.channelID : '');
       update();
     };
+    jobs.oninput = () => { field('hlCheck').textContent = ''; update(); };
+    reply.oninput = key.oninput = update;
     host.onchange = sync.onchange = field('hl-quotes').onchange = field('hl-announcing').onchange = update;
     save.onclick = () => {
       const settings = { guildID: server.value, channelID: field('hlChannel').value };
@@ -1138,25 +1155,37 @@ const enterIntegrations = (() => {
         settings[key] = field('hl-' + key).checked;
       }
       if (sync.disabled) settings.syncReplies = false;
-      commitEditor(save, () => postJSON(endpoint, { action: 'save', current, settings }), load);
+      const payload = { action: 'save', current, settings, currentConnection, connection: connection() };
+      if (key.value.trim()) payload.replyKey = key.value.trim();
+      commitEditor(save, async () => {
+        await postJSON(endpoint, payload);
+        key.value = '';
+      }, load);
     };
     for (const button of buttons) button.onclick = async () => {
       const action = button.dataset.hl;
-      if (action !== 'status' && !await confirmDialog(action === 'scan'
+      const checking = action === 'check';
+      if (!checking && action !== 'status' && !await confirmDialog(action === 'scan'
         ? { title: 'Scan Highlighter folders?', message: 'Highlighter will scan its watched folders now.', confirmLabel: 'Scan folders' }
         : { title: 'Build a reel?', message: 'Queue a reel for the latest completed session. This does not upload it.', confirmLabel: 'Build reel' })) return;
       if (!button.isConnected || button.disabled) return;
-      const result = field('hlResult');
+      const result = field(checking ? 'hlCheck' : 'hlResult');
+      const payload = { action, current, currentConnection };
+      if (checking) {
+        payload.connection = connection();
+        jobs.readOnly = true;
+      }
       pending = true;
       update();
       result.textContent = 'Waiting for Highlighter…';
       try {
-        const response = await postJSON(endpoint, { action, current });
+        const response = await postJSON(endpoint, payload);
         result.textContent = response.message;
       } catch (error) {
-        result.textContent = requestErrorText(error, 'Check Highlighter’s Activity page before trying again.');
+        result.textContent = requestErrorText(error, checking ? 'Check the address and trusted network access.' : 'Check Highlighter’s Activity page before trying again.');
       } finally {
         pending = false;
+        jobs.readOnly = false;
         if (button.isConnected) update();
       }
     };

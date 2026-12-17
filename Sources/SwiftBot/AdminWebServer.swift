@@ -1397,6 +1397,17 @@ struct AdminWebHighlighterSettings: Codable, Equatable, Sendable {
     }
 }
 
+// Keep addresses scoped to the administrator's integration editor. Never encode a key.
+struct AdminWebHighlighterConnection: Codable, Equatable, Sendable {
+    let server: String
+    let replyServer: String
+
+    init(_ value: HighlighterSettings) {
+        server = value.jobsURL == nil ? "" : value.server
+        replyServer = value.replyURL == nil ? "" : (value.replyServer ?? HighlighterSettings().server)
+    }
+}
+
 struct AdminWebIntegrations: Encodable, Sendable {
     struct Provider: Encodable, Sendable {
         let id: String
@@ -1406,6 +1417,7 @@ struct AdminWebIntegrations: Encodable, Sendable {
         let connected: Bool?
     }
     let highlighter: AdminWebHighlighterSettings
+    let connection: AdminWebHighlighterConnection
     let lastReplySync: Date?
     let lastMinerContact: Date?
     let paired: Bool
@@ -1417,10 +1429,13 @@ struct AdminWebIntegrations: Encodable, Sendable {
 }
 
 struct AdminWebHighlighterRequest: Decodable, Sendable {
-    enum Action: String, Decodable, Sendable { case save, status, scan, reel }
+    enum Action: String, Decodable, Sendable { case save, check, status, scan, reel }
     let action: Action
     let current: AdminWebHighlighterSettings
     let settings: AdminWebHighlighterSettings?
+    var currentConnection: AdminWebHighlighterConnection?
+    var connection: AdminWebHighlighterConnection?
+    var replyKey: String?
 }
 
 struct AdminWebConfigPatch: Codable {
@@ -2801,6 +2816,16 @@ actor AdminWebServer {
         } catch {
             await logger?("Admin Web UI failed to start: \(error.localizedDescription)")
         }
+    }
+
+    nonisolated static func localHTTPSFailureDescription(_ error: Error) -> String {
+        if let io = error as? NIOCore.IOError {
+            if io.errnoCode == EADDRINUSE {
+                return "Port 443 is in use. If a proxy handles HTTPS, turn on Reverse Proxy. Otherwise free port 443."
+            }
+            return "Couldn’t start local HTTPS on port 443. " + String(cString: strerror(io.errnoCode))
+        }
+        return "Check the local HTTPS certificate and port 443. " + error.localizedDescription
     }
 
     func stopLocalHTTPS() async {
@@ -5253,7 +5278,10 @@ actor AdminWebServer {
             } catch {
                 let failure = error as? DiscoveryFailure ?? .unavailable
                 if case .expired = failure { return jsonResponse(["error": failure.message], status: "410 Gone") }
-                if case .throttle = failure { return jsonResponse(["error": failure.message], status: "429 Too Many Requests") }
+                if case .throttle(let seconds) = failure {
+                    return jsonResponse(["error": failure.message, "retryAfter": seconds],
+                                        status: "429 Too Many Requests", headers: ["Retry-After": String(seconds)])
+                }
                 return jsonResponse(["error": failure.message], status: "400 Bad Request")
             }
         case ("GET", "/api/expressions"):
@@ -5331,6 +5359,10 @@ actor AdminWebServer {
                 return jsonResponse(["error": "invalid_payload"], status: "400 Bad Request")
             }
             if let problem = await runExpressionsAction?(action) {
+                if action.action == "restoreVaultItem" {
+                    audit(source: "Expressions", actor: actorLabel(session), action: "Publish from Vault failed",
+                          detail: String(problem.prefix(320)), level: "warning")
+                }
                 return jsonResponse(["error": problem], status: "409 Conflict")
             }
             audit(source: "Web Config", actor: actorLabel(session), action: "Expressions \(action.action) \(action.id)")

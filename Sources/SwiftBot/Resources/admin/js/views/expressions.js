@@ -1370,6 +1370,9 @@
     stopDiscovery();
     stopAudio();
     if (!root) return;
+    // A category page and a site-wide search are mutually exclusive.
+    const categoryBrowse = () => discoveryProviders(kind).some(p =>
+      p.capabilities.includes('browseCategories') && p.categories.includes(d.category));
     const run = (delay = 0) => {
       stopDiscovery();
       stopAudio();
@@ -1377,6 +1380,10 @@
       const controller = discoveryController = new AbortController();
       let opening;
       const current = () => !controller.signal.aborted && root.isConnected && d === discovery;
+      if (categoryBrowse() && d.q.trim()) {
+        d.category = '';
+        byID('exprCategory').value = '';
+      }
       const providers = discoveryProviders(kind).filter(p => (!d.provider || p.id === d.provider)
         && (!d.category || p.categories.includes(d.category)) && (!d.popular || p.capabilities.includes('popular')));
       const related = byID('exprRelated');
@@ -1395,6 +1402,7 @@
         group.className = 'expr-discovery';
         group.innerHTML = `<div class="ub-group-head"><h2>${escapeHTML(provider.name)}</h2></div>
           <div class="ub-list glass expr-discovery-list hidden"></div><div class="expr-bulk-actions ub-help"><span class="ub-help" role="status">Loading…</span></div>`;
+        if (provider.kind === 'sound') group.querySelector('.expr-discovery-list').classList.add('expr-sound-results');
         root.append(group);
         return { provider, group };
       });
@@ -1492,12 +1500,45 @@
             footer.innerHTML = '<div class="ub-empty"><div class="ub-empty-title">No matching results</div></div>';
             if (d.q || d.category || d.popular || d.duration !== 'reaction') next('Clear search and filters').onclick = () => startDiscoveryWithDefaults(d);
           }
-          if (result.more && supports('pagination')) next('Load more').onclick = () => load({ provider, group }, page + 1);
+          if (result.more && supports('pagination')) {
+            const more = next('Load more');
+            let observer;
+            const disconnect = () => observer?.disconnect();
+            more.onclick = () => {
+              disconnect();
+              controller.signal.removeEventListener('abort', disconnect);
+              if (current() && more.isConnected) load({ provider, group }, page + 1);
+            };
+            // Keep the button for keyboard navigation and browsers without observation.
+            if (!emoji && supports('separateSearch') && result.results.length && 'IntersectionObserver' in window) {
+              observer = new IntersectionObserver(entries => {
+                if (entries.some(entry => entry.isIntersecting) && !more.matches(':focus')) more.click();
+              }, { rootMargin: '0px 0px 180px' });
+              controller.signal.addEventListener('abort', disconnect, { once: true });
+              observer.observe(more);
+            }
+          }
           refreshIcons();
         } catch (error) {
           if (!current()) return;
           footer.textContent = requestErrorText(error, 'Could not load results.');
-          next('Retry').onclick = () => load({ provider, group }, page);
+          const retry = next('Retry');
+          retry.onclick = () => load({ provider, group }, page);
+          const seconds = requestErrorBody(error)?.retryAfter;
+          if (error.status === 429 && Number.isInteger(seconds) && seconds > 0 && seconds <= 86400) {
+            footer.firstChild.textContent = provider.name + ' request limit reached. ';
+            const deadline = performance.now() + seconds * 1000;
+            const tick = () => {
+              if (!current()) return;
+              const remaining = Math.ceil((deadline - performance.now()) / 1000);
+              retry.disabled = remaining > 0;
+              retry.textContent = retry.disabled ? 'Retry in ' + remaining + 's' : 'Retry';
+              if (retry.disabled) timer = SwiftBotLifecycle.setViewTimeout('expressions', tick, 1000);
+            };
+            let timer;
+            controller.signal.addEventListener('abort', () => SwiftBotLifecycle.cancelViewTimer('expressions', timer), { once: true });
+            tick();
+          }
         }
       }
       discoveryTimer = SwiftBotLifecycle.setViewTimeout('expressions', () => {
@@ -1510,7 +1551,7 @@
       renderExpressionsView();
       byID('exprDiscoverQuery')?.focus();
     }
-    field.oninput = e => { if (!e.isComposing) { d.q = field.value; run(350); } };
+    field.oninput = e => { if (!e.isComposing) { d.q = field.value; run(kind === 'sound' ? 650 : 350); } };
     const duration = byID('exprDuration');
     if (duration) duration.onchange = () => { d.duration = duration.value; run(); };
     const provider = byID('exprProvider'), category = byID('exprCategory'), popular = byID('exprPopular');
@@ -1520,7 +1561,13 @@
       renderExpressionsView();
       byID('exprProvider')?.focus();
     };
-    if (category) category.onchange = () => { d.category = category.value; run(); };
+    if (category) category.onchange = () => {
+      d.category = category.value;
+      if (categoryBrowse()) {
+        d.q = field.value = '';
+      }
+      run();
+    };
     if (popular) popular.onclick = () => {
       d.popular = !d.popular;
       popular.setAttribute('aria-pressed', String(d.popular));
@@ -1879,7 +1926,7 @@
           </div>
 
           <div id="exprKindPanel" role="tabpanel">
-          ${allTypes ? '' : `<div class="expr-summary-grid">
+          ${allTypes || (discovering && !isEmoji) ? '' : `<div class="expr-summary-grid">
             ${capacityCard}
             ${vaultCard}
             ${known ? insightsCard : ''}

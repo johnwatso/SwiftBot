@@ -47,6 +47,39 @@ final class HighlighterTests: XCTestCase {
         XCTAssertFalse(result.notify)
     }
 
+    func testWebConnectionValidationAndStaleAddressProtection() async throws {
+        let app = AppModel()
+        app.highlighter.configure(settings)
+        app.connectedServers = ["10": "Test"]
+        app.availableTextChannelsByServer = ["10": [.init(id: "20", name: "clips")]]
+        let snapshot = await app.adminWebIntegrations()
+        XCTAssertEqual(snapshot.connection.server, settings.server)
+        XCTAssertEqual(snapshot.connection.replyServer, "http://127.0.0.1:8797")
+        var request = AdminWebHighlighterRequest(action: .save, current: snapshot.highlighter,
+            settings: snapshot.highlighter, currentConnection: snapshot.connection, connection: snapshot.connection)
+        var other = settings
+        other.server = "http://192.168.1.10:8798"
+        other.replyServer = "https://highlighter.example"
+        request.currentConnection = .init(other)
+        let stale = await app.adminWebHighlighter(request)
+        XCTAssertFalse(stale.0)
+        request.currentConnection = snapshot.connection
+        request.connection = .init(other)
+        request.replyKey = "invalid"
+        let invalid = await app.adminWebHighlighter(request)
+        XCTAssertFalse(invalid.0)
+        XCTAssertFalse(invalid.1.contains("invalid"))
+        request.replyKey = nil
+        for (server, reply) in [("http://8.8.8.8:8797", "https://highlighter.example"),
+                                (settings.server, "http://highlighter.example")] {
+            let body = try JSONSerialization.data(withJSONObject: ["server": server, "replyServer": reply])
+            request.connection = try JSONDecoder().decode(AdminWebHighlighterConnection.self, from: body)
+            let refused = await app.adminWebHighlighter(request)
+            XCTAssertFalse(refused.0)
+        }
+        XCTAssertEqual(app.highlighter.settings, settings)
+    }
+
     func testWebEditsRejectStaleSettingsInvalidDestinationsAndMinerWrites() async throws {
         let app = AppModel()
         app.highlighter.configure(settings)

@@ -29,8 +29,8 @@ struct HighlighterSettings: Codable, Equatable {
     var configured: Bool { !guildID.isEmpty && !channelID.isEmpty }
     var active: Bool { configured && (notify || quotes || syncReplies == true) }
 
-    // Only the Mac operator can set this address. Highlighter's trusted-network
-    // listener accepts private IPv4 addresses. Keep all paths and credentials out.
+    // Highlighter’s trusted-network listener accepts private IPv4 addresses.
+    // Keep all paths and credentials out.
     var jobsURL: URL? {
         guard let parts = URLComponents(string: server.trimmingCharacters(in: .whitespacesAndNewlines)),
               parts.scheme == "http", let host = parts.host, parts.percentEncodedHost == host,
@@ -167,16 +167,14 @@ struct HighlighterState: Codable, Equatable {
 extension AppModel {
     @discardableResult
     func configureHighlighter(_ settings: HighlighterSettings, replyKey: String = "") -> Bool {
-        if settings.syncReplies == true {
-            if !replyKey.isEmpty {
-                guard HighlighterReplyBridge.save(replyKey, for: settings) else {
-                    highlighterReplyIssue = "Paste a valid pairing key from Highlighter. SwiftBot saves it in the Keychain."
-                    return false
-                }
-            } else if HighlighterReplyBridge.key(for: settings) == nil {
-                highlighterReplyIssue = "Pair this Highlighter address and channel before enabling reply sync."
+        if !replyKey.isEmpty {
+            guard HighlighterReplyBridge.save(replyKey, for: settings) else {
+                highlighterReplyIssue = "Paste a valid pairing key from Highlighter. SwiftBot saves it in the Keychain."
                 return false
             }
+        } else if settings.syncReplies == true && HighlighterReplyBridge.key(for: settings) == nil {
+            highlighterReplyIssue = "Pair this Highlighter address and channel before enabling reply sync."
+            return false
         }
         let previous = highlighter.settings
         if previous.guildID != settings.guildID || previous.channelID != settings.channelID ||
@@ -268,7 +266,7 @@ extension AppModel {
             }
         } catch {
             if eligible(), HighlighterReplyBridge.key(for: snapshot) == key {
-                highlighterReplyIssue = "Reply sync failed. Check status in Configure, then verify the reply address and pairing key on the Mac."
+                highlighterReplyIssue = "Reply sync failed. Check status in Configure, then verify the reply address and pairing key."
             }
         }
     }

@@ -428,9 +428,9 @@ async function handleAPI(req, res, pathname, query) {
       case '/api/announcer': return sendJSON(res, announcer);
       case '/api/announcer/live': return sendJSON(res, announcer.liveState);
       case '/api/integrations': {
-        const { paired, ...highlighter } = config.highlighter;
+        const { paired, connection, ...highlighter } = config.highlighter;
         return sendJSON(res, {
-          paired, highlighter, swiftMiner: config.swiftMiner, issues: [],
+          paired, highlighter, connection, swiftMiner: config.swiftMiner, issues: [],
           servers: patchy.servers, textChannelsByServer: patchy.textChannelsByServer,
           providers: [
             { id: 'emojigg', name: 'Emoji.gg', enabled: true, configured: true, connected: true },
@@ -1418,7 +1418,12 @@ async function handleAPI(req, res, pathname, query) {
       return sendJSON(res, { ok: true });
     }
     if (pathname === '/api/integrations/highlighter') {
-      if (body.action === 'save') Object.assign(config.highlighter, body.settings);
+      if (body.action === 'save') {
+        const h = config.highlighter;
+        h.paired = !!body.replyKey || (h.paired && h.guildID === body.settings.guildID && h.channelID === body.settings.channelID &&
+          h.connection.replyServer === body.connection.replyServer);
+        Object.assign(h, body.settings, { connection: body.connection });
+      }
       return sendJSON(res, { ok: true, message: 'Highlighter preview completed.' });
     }
     if (pathname === '/api/config') {

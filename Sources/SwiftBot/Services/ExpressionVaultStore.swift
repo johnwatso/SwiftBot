@@ -582,9 +582,11 @@ extension ExpressionVaultStore {
         return crc
     }
 
+    static let soundTooLong = "This sound exceeds Discord’s 5.2-second limit. Trim it to 5.2 seconds or less and try again."
+
     // Compatibility for clients using the original admin MP3/Ogg import endpoint.
     // Ogg Opus and Vorbis keep duration in the granule position of the last page.
-    static func originalSound(_ bytes: Data) throws -> Prepared {
+    static func originalSound(_ bytes: Data, forDiscord: Bool = false) throws -> Prepared {
         let invalid = Problem("Choose an MP3 or Ogg file up to 512 KB and 5.2 seconds.")
         guard bytes.count <= 512 * 1024, bytes.count > 4 else { throw invalid }
         if bytes.starts(with: "OggS".utf8) {
@@ -594,6 +596,7 @@ extension ExpressionVaultStore {
             var last: UInt64 = 0
             var sequence: UInt32 = 0
             var ended = false
+            var limitPage: Range<Int>?
             while offset + 27 <= bytes.count {
                 let flags = bytes[offset + 5]
                 guard !ended, bytes[offset...].starts(with: "OggS".utf8), bytes[offset + 4] == 0, flags <= 7,
@@ -624,12 +627,26 @@ extension ExpressionVaultStore {
                 if position != .max {
                     guard position >= last else { throw invalid }
                     last = position
+                    if position == 249_600 && flags == 0 { limitPage = offset..<end }
                 } else if ended { throw invalid }
                 offset = end
             }
             guard offset == bytes.count, ended, sequence >= 2, (8000...192_000).contains(rate), last > skip else { throw invalid }
             let duration = (Double(last) - Double(skip)) / Double(rate)
-            guard duration <= 5.2 else { throw invalid }
+            guard duration <= 5.2 else { throw Problem(soundTooLong) }
+            // SwiftBot writes one 20 ms Opus packet per page. At the ceiling the
+            // lookahead pushes the container past 5.2 s even though playback fits.
+            // End the upload on the last complete in-budget page, leaving the Vault intact.
+            if forDiscord, last > 249_600, skip == 312, bytes[14..<18].elementsEqual("SBOT".utf8),
+               let page = limitPage {
+                var upload = Data(bytes.prefix(page.upperBound))
+                upload[page.lowerBound + 5] |= 4
+                let checksum = oggChecksum(upload[page])
+                withUnsafeBytes(of: checksum.littleEndian) {
+                    upload.replaceSubrange((page.lowerBound + 22)..<(page.lowerBound + 26), with: $0)
+                }
+                return Prepared(bytes: upload, mime: "audio/ogg", duration: Double(249_600 - skip) / 48000)
+            }
             return Prepared(bytes: bytes, mime: "audio/ogg", duration: duration)
         }
         guard (try? ExpressionTransport.validate(bytes, kind: .sound)) != nil else { throw invalid }
@@ -637,7 +654,8 @@ extension ExpressionVaultStore {
         defer { try? FileManager.default.removeItem(at: url) }
         try bytes.write(to: url, options: .atomic)
         let metadata = extractAudioMetadata(from: url)
-        guard let duration = metadata.duration, duration <= 5.2 else { throw invalid }
+        guard let duration = metadata.duration else { throw invalid }
+        guard duration <= 5.2 else { throw Problem(soundTooLong) }
         return Prepared(bytes: bytes, mime: "audio/mpeg", duration: duration, peaks: metadata.peaks)
     }
 
@@ -712,7 +730,8 @@ extension ExpressionVaultStore {
     // Ogg uses an unreflected CRC and a granule position in 48 kHz samples.
     static func encodeSound(_ pcm: Data) throws -> Prepared {
         let count = pcm.count / 2
-        guard pcm.count.isMultiple(of: 2), (1...249_600).contains(count) else {
+        guard count <= 249_600 else { throw Problem(soundTooLong) }
+        guard pcm.count.isMultiple(of: 2), count > 0 else {
             throw Problem("Select up to 5.2 seconds of audio.")
         }
         let encoder = try OpusFrameEncoder(profile: .lowLatency)

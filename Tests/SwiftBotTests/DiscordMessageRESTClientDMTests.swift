@@ -289,6 +289,24 @@ private final class MockURLProtocol: URLProtocol {
 }
 
 extension DiscordMessageRESTClientDMTests {
+    func testSoundboardUploadRejectionShowsFieldReasonOnly() async throws {
+        MockURLProtocol.setHandler { request in
+            XCTAssertEqual(request.httpMethod, "POST")
+            let url = try XCTUnwrap(request.url)
+            XCTAssertTrue(url.path.hasSuffix("/guilds/guild/soundboard-sounds"))
+            let body = #"{"message":"Invalid Form Body","errors":{"sound":{"_errors":[{"message":"Sound is too long."}]}},"extra":"private"}"#
+            return (HTTPURLResponse(url: url, statusCode: 400, httpVersion: nil, headerFields: nil)!, Data(body.utf8))
+        }
+        do {
+            _ = try await DiscordMessageRESTClient(session: makeMockSession()).createGuildSoundboardSound(
+                guildID: "guild", name: "Clip", soundData: Data([1]), mimeType: "audio/ogg",
+                volume: 1, emojiID: nil, emojiName: nil, token: "fixture", canSend: { true })
+            XCTFail("Expected upload refusal")
+        } catch {
+            XCTAssertEqual(error.localizedDescription, "This sound exceeds Discord’s 5.2-second limit. Trim it to 5.2 seconds or less and try again.")
+        }
+    }
+
     func testSoundboardFailureIsDistinctFromAnEmptyInventory() async throws {
         for (status, body, ready) in [(403, "{}", false), (200, "{}", false), (200, #"{"items":[]}"#, true)] {
             MockURLProtocol.setHandler { request in

@@ -533,6 +533,12 @@
   min-width: 0;
   gap: var(--page-region-gap);
 }
+.expr-sound-results:not(.hidden) {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  column-gap: var(--page-region-gap);
+}
+.expr-sound-results .expr-name-text { white-space: normal; overflow-wrap: anywhere; }
 .expr-discovery-list .expr-bulk-actions { justify-content: flex-end; }
 .expr-discovery-list .expr-sub-line, .expr-sub-line a { overflow-wrap: anywhere; min-width: 0; }
 @media (max-width: 640px) {

@@ -2107,4 +2107,5 @@
   #integrationsPanels .op-status-badge { margin-inline-end: auto; }
 }
 #hlActions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
-#hlResult:not(:empty), #hlPairing:not(:empty) { margin-top: var(--space-2); overflow-wrap: anywhere; }
+#hlJobsHint, #hlReplyHint { margin-bottom: var(--space-2); }
+#hlCheck:not(:empty), #hlResult:not(:empty), #hlPairing:not(:empty) { margin-top: var(--space-2); overflow-wrap: anywhere; }

@@ -12,6 +12,7 @@ import CryptoKit
 /// separates "the CSRF gate let me through" from "the gate rejected me".
 final class AdminWebServerAuthTests: XCTestCase {
 
+    @MainActor
     func testLocalHTTPSAndTunnelUseOneOriginAndIndependentTransports() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -43,7 +44,8 @@ final class AdminWebServerAuthTests: XCTestCase {
         """.write(to: directory.appendingPathComponent("test.cnf"), atomically: true, encoding: .utf8)
         _ = try run("openssl", ["req", "-newkey", "rsa:2048", "-nodes", "-x509", "-days", "1",
                                 "-subj", "/CN=bot.example.test", "-config", "test.cnf", "-out", cert, "-keyout", key])
-        let server = AdminWebServer()
+        let app = AppModel()
+        let server = app.adminWebServer
         let companion = AdminWebServer()
         addTeardownBlock { await server.stop(); await companion.stop() }
         await server.testConfigureSignIn(publicBaseURL: "https://bot.example.test", discordClient: true)
@@ -85,9 +87,63 @@ final class AdminWebServerAuthTests: XCTestCase {
                                       "-H", "Host: wrong.example.test", "--connect-to", "bot.example.test:443:127.0.0.1:\(port)",
                                       "https://bot.example.test/health"])
         XCTAssertTrue(unknown.hasPrefix("HTTP/1.1 421"))
-        await server.stopLocalHTTPS()
+        // A second listener cannot take this port until proxy mode retires
+        // the first one. Use an ephemeral port to leave the host's 443 alone.
+        do {
+            try await companion.startLocalHTTPS(tls, route: route, port: port)
+            XCTFail("A second server bound the occupied HTTPS port")
+        } catch {
+            XCTAssertTrue(AdminWebServer.localHTTPSFailureDescription(error).contains("Reverse Proxy"))
+        }
+        app.settings.adminWebUI.localNetworkEnabled = true
+        app.settings.adminWebUI.localSwiftMinerEnabled = true
+        app.settings.adminWebUI.internetAccessEnabled = true
+        app.settings.adminWebUI.hostname = route.hostname
+        app.settings.adminWebUI.reverseProxyEnabled = true
+        app.adminWebOriginListening = true
+        app.localWebRoute = route
+        app.localWebError = "Previous bind error"
+        await app.updateAdminWebCertificateRenewalTask()
+        XCTAssertNil(app.localWebRoute)
+        XCTAssertNil(app.localWebError)
+        XCTAssertNil(app.adminWebCertificateRenewalTask)
+        XCTAssertEqual(app.adminWebCertificateRenewalConfiguration?.enabled, false)
+        XCTAssertNil(app.adminWebCertificateRenewalConfiguration?.miner)
+        XCTAssertTrue(app.adminWebIsListening)
+        try await companion.startLocalHTTPS(tls, route: route, port: port)
         let (_, response) = try await URLSession.shared.data(from: origin.appendingPathComponent("health"))
         XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+    }
+
+    @MainActor
+    func testReverseProxyPersistsAndOverridesDirectHTTPSWithoutLosingSettings() throws {
+        let app = AppModel()
+        var ui = try JSONDecoder().decode(AdminWebUISettings.self, from: Data(
+            #"{"localNetworkEnabled":true,"localSwiftMinerEnabled":true,"hostname":"bot.example.test","requireHTTPS":true}"#.utf8
+        ))
+        XCTAssertFalse(ui.reverseProxyEnabled)
+        XCTAssertTrue(ui.httpsEnabled)
+        app.settings.adminWebUI = ui
+        let original = app.createPreferencesSnapshot()
+        ui.reverseProxyEnabled = true
+        app.settings.adminWebUI = try JSONDecoder().decode(AdminWebUISettings.self, from: JSONEncoder().encode(ui))
+        XCTAssertEqual(app.settings.adminWebUI, ui)
+        XCTAssertNotEqual(original, app.createPreferencesSnapshot())
+        XCTAssertFalse(ui.httpsEnabled)
+        XCTAssertTrue(ui.requireHTTPS)
+        XCTAssertEqual(ui.bindHost, "127.0.0.1")
+        XCTAssertEqual(ui.port, 38888)
+        for tunnel in [false, true] {
+            app.settings.adminWebUI.internetAccessEnabled = tunnel
+            app.settings.adminWebUI.publicBaseURL = ""
+            XCTAssertEqual(app.adminWebLaunchURL()?.absoluteString, "https://bot.example.test")
+            XCTAssertEqual(app.adminWebDiscordRedirectURL(), "https://bot.example.test/auth/discord/callback")
+            app.settings.adminWebUI.publicBaseURL = "proxy.example.test:8443"
+            XCTAssertEqual(app.adminWebBaseURL(), "https://proxy.example.test:8443")
+            XCTAssertEqual(app.adminWebDiscordRedirectURL(), "https://proxy.example.test:8443/auth/discord/callback")
+        }
+        ui.reverseProxyEnabled = false
+        XCTAssertTrue(ui.httpsEnabled && ui.localSwiftMinerEnabled)
     }
 
     @MainActor

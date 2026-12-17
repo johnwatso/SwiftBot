@@ -88,23 +88,29 @@ struct AdminWebServerConfigurationSection: View {
 
         requireHTTPSRow
 
-        ConsoleDisclosureRow(
-            title: "Advanced Options",
-            symbol: "gearshape",
-            isExpanded: $isAdvancedExpanded
-        )
-        .onAppear {
-            isAdvancedExpanded = !app.settings.adminWebUI.publicBaseURL
-                .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if !app.settings.adminWebUI.reverseProxyEnabled {
+            ConsoleDisclosureRow(
+                title: "Advanced Options",
+                symbol: "gearshape",
+                isExpanded: $isAdvancedExpanded
+            )
+            .onAppear {
+                isAdvancedExpanded = !app.settings.adminWebUI.publicBaseURL
+                    .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            }
         }
 
-        if isAdvancedExpanded {
+        if isAdvancedExpanded || app.settings.adminWebUI.reverseProxyEnabled {
+            let ui = app.settings.adminWebUI
+            let placeholder = ui.reverseProxyEnabled ? ui.proxyHTTPSOrigin ?? "https://example.com" : "https://example.com"
             ConsoleSettingRow(
                 title: "Public Base URL",
                 symbol: "link",
-                subtitle: "For a reverse proxy, enter its HTTPS address. Forward to http://127.0.0.1:38888 with X-Forwarded-Proto set to https."
+                subtitle: ui.reverseProxyEnabled
+                    ? "Enter your proxy’s HTTPS address or leave blank to use the configured hostname."
+                    : "For a custom HTTPS proxy, turn on Reverse Proxy under Local Network."
             ) {
-                TextField("Public Base URL", text: $app.settings.adminWebUI.publicBaseURL, prompt: Text("https://example.com"))
+                TextField("Public Base URL", text: $app.settings.adminWebUI.publicBaseURL, prompt: Text(placeholder))
                     .labelsHidden()
                     .textFieldStyle(.roundedBorder)
                     .frame(maxWidth: 260)
@@ -201,6 +207,31 @@ private struct LocalNetworkConfigurationSection: View {
     }
 
     var body: some View {
+        ConsoleSettingRow(
+            title: "Reverse Proxy", symbol: "arrow.triangle.swap",
+            subtitle: "Your proxy handles certificates and port 443. Forward requests to this Mac with X-Forwarded-Proto set to https."
+        ) {
+            ConsoleRowSwitch(title: "Reverse Proxy", isOn: $app.settings.adminWebUI.reverseProxyEnabled)
+        }
+        if settings.reverseProxyEnabled {
+            ConsoleSettingRow(
+                title: "Proxy upstream", symbol: "network",
+                subtitle: settings.localSwiftMinerEnabled
+                    ? "Route SwiftMiner separately in your proxy. Direct HTTPS settings are paused."
+                    : "Direct HTTPS settings are paused until you turn off Reverse Proxy.",
+                status: settings.proxyHTTPSOrigin == nil
+                    ? ("Enter an HTTPS Public Base URL above", .warning)
+                    : (app.adminWebOriginListening ? ("Loopback listening", .healthy) : ("Waiting for loopback", .pending))
+            ) {
+                Text("http://127.0.0.1:38888").textSelection(.enabled)
+            }
+        } else {
+            directAccessRows
+        }
+    }
+
+    @ViewBuilder
+    private var directAccessRows: some View {
         ConsoleSettingRow(
             title: "Local Network Access", symbol: "network",
             subtitle: ready

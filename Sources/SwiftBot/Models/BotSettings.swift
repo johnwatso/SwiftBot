@@ -109,8 +109,13 @@ struct AdminWebUISettings: Codable, Hashable {
     var requireHTTPS: Bool = false
     var publicBaseURL: String = ""
 
+    // A proxy owns TLS for both dashboards. Preserve the direct listener
+    // preferences so an operator can switch back without reconfiguring them.
+    var reverseProxyEnabled = false
+
     var proxyHTTPSOrigin: String? {
-        let value = publicBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        var value = publicBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        if value.isEmpty && reverseProxyEnabled { value = normalizedHostname }
         guard !value.isEmpty,
               let url = URLComponents(string: value.contains("://") ? value : "https://" + value),
               url.scheme?.lowercased() == "https", let host = url.host, !host.isEmpty,
@@ -138,7 +143,7 @@ struct AdminWebUISettings: Codable, Hashable {
     // Legacy compatibility - always returns fixed values
     var bindHost: String { Self.defaultBindHost }
     var port: Int { Self.defaultPort }
-    var httpsEnabled: Bool { localNetworkEnabled }
+    var httpsEnabled: Bool { localNetworkEnabled && !reverseProxyEnabled }
     var certificateMode: AdminWebUICertificateMode { .automatic }
     var publicAccessEnabled: Bool { internetAccessEnabled }
     var publicAccessTunnelID: String = ""
@@ -182,6 +187,7 @@ struct AdminWebUISettings: Codable, Hashable {
         case requireHTTPS
         case publicBaseURL
         case internetAccessEnabled
+        case reverseProxyEnabled
         case localNetworkEnabled
         case localSwiftMinerEnabled
         case tunnelHealthCheckEnabled
@@ -242,6 +248,7 @@ struct AdminWebUISettings: Codable, Hashable {
         // Migration: internetAccessEnabled replaces publicAccessEnabled
         let decodedInternetAccessEnabled = try container.decodeIfPresent(Bool.self, forKey: .internetAccessEnabled)
         let decodedPublicAccessEnabled = try container.decodeIfPresent(Bool.self, forKey: .publicAccessEnabled)
+        reverseProxyEnabled = try container.decodeIfPresent(Bool.self, forKey: .reverseProxyEnabled) ?? false
         localNetworkEnabled = try container.decodeIfPresent(Bool.self, forKey: .localNetworkEnabled) ?? false
         localSwiftMinerEnabled = try container.decodeIfPresent(Bool.self, forKey: .localSwiftMinerEnabled) ?? false
         internetAccessEnabled = decodedInternetAccessEnabled ?? decodedPublicAccessEnabled ?? false
@@ -282,6 +289,7 @@ struct AdminWebUISettings: Codable, Hashable {
         try container.encode(selectedZoneID, forKey: .selectedZoneID)
         try container.encode(selectedZoneName, forKey: .selectedZoneName)
         try container.encode(cloudflareAPIToken, forKey: .cloudflareAPIToken)
+        try container.encode(reverseProxyEnabled, forKey: .reverseProxyEnabled)
         try container.encode(localNetworkEnabled, forKey: .localNetworkEnabled)
         try container.encode(localSwiftMinerEnabled, forKey: .localSwiftMinerEnabled)
         try container.encode(internetAccessEnabled, forKey: .internetAccessEnabled)

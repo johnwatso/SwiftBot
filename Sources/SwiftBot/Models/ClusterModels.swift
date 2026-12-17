@@ -361,6 +361,7 @@ struct AppPreferencesSnapshot: Equatable {
     var adminWebHost = ""
     var adminWebPort = 38888
     var adminWebBaseURL = ""
+    var adminWebReverseProxyEnabled = false
     var adminWebHTTPSEnabled = false
     var adminWebLocalMinerEnabled = false
     var adminWebRequireHTTPS = false

@@ -1040,6 +1040,43 @@ for (const engine of [undefined, webkit]) {
     assert.equal(attempts, 2);
   });
 
+  test('Integrations checks a draft reel server and pairs a new channel on save ' + browser, async t => {
+    const { open } = await fixture(t, { engine });
+    const p = await open(engine ? 390 : 1440);
+    await p.goto('/#integrations');
+    await p.click('#configureHighlighter');
+    const server = 'http://192.168.1.10:8798';
+    const replyServer = 'https://replies.example';
+    const key = 'hl_bot_' + 'a'.repeat(64);
+    await p.fill('#hlJobs', server);
+    await p.fill('#hlReply', replyServer);
+    assert.equal(await p.getAttribute('#hlKey', 'type'), 'password');
+    await p.locator('#hlKey').pressSequentially(key);
+    await p.check('#hl-syncReplies');
+    await p.check('#hl-nearbyReplies');
+    await p.click('[data-hl="check"]');
+    await p.waitForSelector('#saveHighlighter:enabled');
+    const check = p.writes[0].postDataJSON();
+    assert.equal(check.action, 'check');
+    assert.equal(check.connection.server, server);
+    assert.ok(!JSON.stringify(check).includes(key));
+    p.writeStatus = 400;
+    await p.click('#saveHighlighter');
+    await p.waitForSelector('#editorError');
+    assert.equal(await p.inputValue('#hlKey'), key);
+    assert.equal(await p.inputValue('#hlReply'), replyServer);
+    p.writeStatus = 0;
+    await p.click('#saveHighlighter');
+    await p.waitForSelector('#modalOverlay', { state: 'hidden' });
+    assert.equal(await p.inputValue('#hlKey'), '');
+    const saved = p.writes.at(-1).postDataJSON();
+    assert.deepEqual(saved.connection, { server, replyServer });
+    assert.equal(saved.replyKey, key);
+    assert.equal(saved.settings.syncReplies, true);
+    assert.equal(saved.settings.nearbyReplies, true);
+    assert.equal(saved.currentConnection.server, 'http://127.0.0.1:8797');
+  });
+
   test('Integrations keeps SwiftMiner read-only and binds Highlighter sync to its paired channel ' + browser, async t => {
     const { open } = await fixture(t, { engine });
     const p = await open(390);
@@ -2141,3 +2178,73 @@ for (const engine of [undefined, webkit]) {
     assert.equal(p.writes.length, 0);
   });
 }
+
+for (const engine of [undefined, webkit]) {
+  test('Soundboard browses full pages and switches between categories and search ' + (engine ? 'WebKit' : 'Chromium'), async t => {
+    const { open } = await fixture(t, { engine });
+    const p = await open(engine ? 390 : 1440);
+    await p.route('**/api/expressions{,?*}', async route => {
+      const json = await (await route.fetch()).json();
+      const provider = json.providers.find(item => item.id === 'myinstants');
+      provider.categories = ['Memes'];
+      provider.capabilities = ['search', 'browse', 'browseCategories', 'preview', 'importing', 'pagination', 'separateSearch'];
+      await route.fulfill({ json });
+    });
+    const pages = [];
+    await p.route('**/api/expressions/discover?*', route => {
+      const params = new URL(route.request().url()).searchParams;
+      const page = Number(params.get('page'));
+      pages.push([params.get('category'), params.get('q'), page]);
+      const results = Array.from({ length: 36 }, (_, i) => {
+        const id = String((page - 1) * 36 + i + 1);
+        return { id, source: { provider: 'Myinstants', itemID: id, title: 'Clip ' + id, page: 'https://www.myinstants.com/en/instant/clip-' + id + '/' } };
+      });
+      return route.fulfill({ json: { results, more: page === 1 } });
+    });
+    await p.goto('/#expressions');
+    await p.click('#expr-soundboard');
+    await p.click('#expr-discover');
+    await p.getByText('Myinstants · 36', { exact: true }).waitFor();
+    const clips = p.locator('#exprDiscoverResults [data-expr-play]');
+    assert.equal(await clips.count(), 36);
+    if (!engine) assert.ok((await clips.nth(1).boundingBox()).x > (await clips.first().boundingBox()).x);
+    await clips.last().scrollIntoViewIfNeeded();
+    await p.getByText('Myinstants · 72', { exact: true }).waitFor();
+    assert.equal(await clips.count(), 72);
+    await p.selectOption('#exprCategory', 'Memes');
+    await p.getByText('Myinstants · 36', { exact: true }).waitFor();
+    await p.focus('#exprDiscoverQuery');
+    await p.keyboard.type('oof');
+    await p.getByText('Myinstants · 36', { exact: true }).waitFor();
+    assert.equal(await p.inputValue('#exprCategory'), '');
+    assert.deepEqual(pages, [['', '', 1], ['', '', 2], ['Memes', '', 1], ['', 'oof', 1]]);
+    assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+  });
+}
+
+test('Myinstants keeps clips during a cooldown and retries only the requested page', async t => {
+  const { open } = await fixture(t);
+  const p = await open();
+  const pages = [];
+  await p.route('**/api/expressions/discover?*', route => {
+    const page = new URL(route.request().url()).searchParams.get('page');
+    pages.push(page);
+    if (page === '2' && pages.length === 2) {
+      return route.fulfill({ status: 429, json: { error: 'Request limit reached.', retryAfter: 1 } });
+    }
+    return route.fallback();
+  });
+  await p.goto('/#expressions');
+  await p.click('#expr-soundboard');
+  await p.click('#expr-discover');
+  await p.getByRole('button', { name: 'Load more', exact: true }).click();
+  const retry = p.locator('#exprDiscoverResults button', { hasText: 'Retry' });
+  await p.getByText('Retry in 1s').waitFor();
+  assert.ok(await retry.isDisabled());
+  await p.getByRole('button', { name: 'Retry', exact: true }).waitFor();
+  assert.equal(await p.locator('#exprDiscoverResults [data-expr-play]').count(), 1);
+  assert.deepEqual(pages, ['1', '2']);
+  await retry.click();
+  await p.getByText('Myinstants · 2', { exact: true }).waitFor();
+  assert.deepEqual(pages, ['1', '2', '2']);
+});

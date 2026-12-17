@@ -388,7 +388,7 @@ const config = {
     ]
   },
   swiftMiner: { enabled: false, paired: false },
-  highlighter: { paired: false, guildID: '1001', channelID: 't101', syncReplies: false, announcing: false,
+  highlighter: { connection: { server: 'http://127.0.0.1:8797', replyServer: 'http://127.0.0.1:8797' }, paired: false, guildID: '1001', channelID: 't101', syncReplies: false, announcing: false,
     quotes: false, credit: false, replyCredit: false, nearbyReplies: false }
 };
 

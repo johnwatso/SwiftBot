@@ -142,10 +142,11 @@ The Cloudflare Tunnel switch can be turned off independently. Resetting Internet
 
 ### HTTPS through a local reverse proxy
 
-1. Under **Web Interface → Advanced**, set **Public Base URL** to the external HTTPS origin, for example `https://bot.example.com`. Register `https://bot.example.com/auth/discord/callback` as the matching Discord redirect URL. Use a dedicated hostname at the site root.
-2. Terminate TLS at the proxy and redirect HTTP to HTTPS there. Forward to `http://127.0.0.1:38888` on the Mac. From OrbStack use `http://host.docker.internal:38888` if it reaches the Mac’s loopback listener. Keep SwiftBot bound to loopback.
-3. Overwrite incoming forwarding headers. Set `X-Forwarded-Proto` to the original scheme and `X-Forwarded-Host` to the public hostname including any nonstandard port. Preserve the public Host if possible. Strip client-supplied Cloudflare headers. The proxy must serve only your configured hostname.
-4. Enable **Require HTTPS**. Open the external URL and use Discord sign-in. The local operator password stays private. A 403 on the dashboard can indicate a missing HTTPS forwarding header. A 421 indicates a mismatched forwarded hostname.
+1. Under **Web Interface → Local Network**, enable **Reverse Proxy**. SwiftBot releases TCP port 443 and pauses local certificate renewal and SwiftMiner dashboard sharing. The Cloudflare tunnel stays independent. Route SwiftMiner separately through your proxy. Turning this mode off restores the previous local settings.
+2. Leave **Public Base URL** blank to reuse the configured hostname, or enter the external HTTPS origin, for example `https://bot.example.com`. Register `https://bot.example.com/auth/discord/callback` as the matching Discord redirect URL. Use a dedicated hostname at the site root.
+3. Terminate TLS at the proxy and redirect HTTP to HTTPS there. Forward to `http://127.0.0.1:38888` on the Mac. From OrbStack use `http://host.docker.internal:38888` if it reaches the Mac’s loopback listener. Keep SwiftBot bound to loopback.
+4. Overwrite incoming forwarding headers. Set `X-Forwarded-Proto` to the original scheme and `X-Forwarded-Host` to the public hostname including any nonstandard port. Preserve the public Host if possible. Strip client-supplied Cloudflare headers. The proxy must serve only your configured hostname.
+5. Enable **Require HTTPS**. Open the external URL and use Discord sign-in. The local operator password stays private. A 403 on the dashboard can indicate a missing HTTPS forwarding header. A 421 indicates a mismatched forwarded hostname.
 
 For a reverse proxy such as Zoraxy, set the upstream health check to `GET /health` and expect HTTP 200. SwiftBot also accepts `HEAD /health`. This checks whether the web server is responding without requiring sign-in or loading the dashboard. Use `GET /live` to check Discord connectivity separately.
 

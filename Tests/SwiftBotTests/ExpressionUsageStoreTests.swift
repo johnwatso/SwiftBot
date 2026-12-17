@@ -1,3 +1,4 @@
+import AVFoundation
 import XCTest
 @testable import SwiftBot
 
@@ -190,9 +191,22 @@ final class ExpressionUsageStoreTests: XCTestCase {
 }
 
 extension ExpressionUsageStoreTests {
+    func testSoundboardUploadIncludesOpusLookaheadInDurationLimit() throws {
+        for frames in [80_640, 249_288, 249_289, 249_600] {
+            let original = try ExpressionVaultStore.encodeSound(Data(repeating: 13, count: frames * 2))
+            let upload = try ExpressionVaultStore.originalSound(original.bytes, forDiscord: true)
+            let checked = try ExpressionVaultStore.originalSound(upload.bytes)
+            XCTAssertEqual(checked.duration, Double(min(frames, 249_288)) / 48_000)
+            XCTAssertEqual(upload.bytes == original.bytes, frames <= 249_288)
+            XCTAssertEqual(try ExpressionVaultStore.originalSound(original.bytes).duration, Double(frames) / 48_000)
+        }
+    }
+
     func testSoundEncodingAndSizeLimits() throws {
         XCTAssertThrowsError(try ExpressionVaultStore.encodeSound(Data()))
-        XCTAssertThrowsError(try ExpressionVaultStore.encodeSound(Data(repeating: 0, count: 499_202)))
+        XCTAssertThrowsError(try ExpressionVaultStore.encodeSound(Data(repeating: 0, count: 499_202))) { error in
+            XCTAssertEqual(error.localizedDescription, ExpressionVaultStore.soundTooLong)
+        }
         let media = try ExpressionVaultStore.encodeSound(Data(repeating: 13, count: 499_200))
         XCTAssertEqual(media.bytes.prefix(4), Data("OggS".utf8))
         XCTAssertTrue(media.bytes.contains(Data("OpusHead".utf8)))
@@ -567,6 +581,30 @@ extension ExpressionUsageStoreTests {
         XCTAssertThrowsError(try EmojiGGProvider.catalogue(Data("[null,{}]".utf8)))
     }
 
+    func testMyInstantsAACPreviewIsSeparateFromDiscordBackups() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).m4a")
+        defer { try? FileManager.default.removeItem(at: url) }
+        do {
+            let file = try AVAudioFile(forWriting: url, settings: [
+                AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 44100, AVNumberOfChannelsKey: 1
+            ])
+            let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 8192))
+            buffer.frameLength = buffer.frameCapacity
+            buffer.floatChannelData?[0].update(repeating: 0, count: Int(buffer.frameLength))
+            try file.write(from: buffer)
+        }
+        let data = try Data(contentsOf: url)
+        XCTAssertEqual(try ExpressionTransport.validate(data, kind: .sound, isM4A: true), "audio/mp4")
+        XCTAssertThrowsError(try ExpressionTransport.validate(data, kind: .sound))
+    }
+
+    func testMyInstantsCategoryBrowsing() throws {
+        let url = try MyInstantsProvider.searchURL(.init(category: "Anime & Manga", page: 2))
+        XCTAssertEqual(url.absoluteString, "https://www.myinstants.com/en/categories/anime%20%26%20manga/us/?page=2")
+        XCTAssertThrowsError(try MyInstantsProvider.searchURL(.init(category: "../search")))
+        XCTAssertThrowsError(try MyInstantsProvider.searchURL(.init(text: "oof", category: "Games")))
+    }
+
     func testMyInstantsRejectsForeignAndMismatchedClips() throws {
         let row = """
         <button onclick="play('/media/sounds/roblox_1.mp3', 'loader-123', 'roblox-oof')"></button>
@@ -576,6 +614,8 @@ extension ExpressionUsageStoreTests {
         let foreign = row.replacingOccurrences(of: "/media", with: "https://example.test/media")
         let mismatch = row.replacingOccurrences(of: "instant/roblox", with: "instant/other")
         XCTAssertThrowsError(try MyInstantsProvider.page(root + foreign + mismatch))
+        let aac = row.replacingOccurrences(of: ".mp3", with: ".m4a")
+        XCTAssertEqual(try MyInstantsProvider.page(root + aac).results.first?.media?.pathExtension, "m4a")
         let page = try MyInstantsProvider.page(root + foreign + row + row)
         XCTAssertEqual(page.results.map(\.source.title), ["Oof & friends"])
         XCTAssertEqual(page.results.first?.media?.absoluteString, "https://www.myinstants.com/media/sounds/roblox_1.mp3")

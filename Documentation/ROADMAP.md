@@ -9,6 +9,14 @@
 
 ## Recent Engineering Log
 
+### 2026-12-17 — Highlighter setup
+
+- Added reel and reply addresses, a draft connection check and write-only Keychain pairing to the WebUI Integrations editor.
+
+### 2026-12-17 — Reverse Proxy mode
+
+- Added a Mac-only Reverse Proxy switch in Web Interface. It stops the shared port 443 listener and certificate renewal while retaining the direct HTTPS settings. Loopback HTTP and the optional Cloudflare tunnel remain independent. A port conflict now suggests Reverse Proxy mode.
+
 ### 2026-12-17 — WebUI proxy and diagnostics
 
 - A local HTTPS reverse proxy can forward HTTP over loopback with Require HTTPS enabled. Discord sign-in uses the configured public address even if the proxy rewrites Host.

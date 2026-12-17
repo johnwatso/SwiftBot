@@ -14,7 +14,7 @@ struct ExpressionSource: Codable, Equatable, Sendable {
 
 struct ExpressionProviderInfo: Codable, Identifiable, Sendable {
     enum Capability: String, Codable, Sendable {
-        case search, browse, pagination, metadata, preview, importing, popular, connectionTest, duration, separateSearch
+        case search, browse, pagination, metadata, preview, importing, popular, connectionTest, duration, separateSearch, browseCategories
     }
     let id: String
     let name: String
@@ -109,7 +109,7 @@ enum ExpressionTransport {
         let raw = url.absoluteString
         guard raw.utf8.count <= 240 else { return false }
         return raw.wholeMatch(of: /https:\/\/cdn3\.emoji\.gg\/emojis\/[A-Za-z0-9_-]+\.(png|gif)/) != nil ||
-            raw.wholeMatch(of: /https:\/\/www\.myinstants\.com\/media\/sounds\/[a-zA-Z0-9_-]+\.mp3/) != nil
+            raw.wholeMatch(of: /https:\/\/www\.myinstants\.com\/media\/sounds\/[a-zA-Z0-9_-]+\.(?:mp3|m4a)/) != nil
     }
 
     static func load(_ url: URL, limit: Int) async throws -> Data {
@@ -121,8 +121,9 @@ enum ExpressionTransport {
     // Public result pages only. Never follow links or execute scripts in provider HTML.
     static func resultsHTML(_ url: URL) async throws -> String {
         let raw = url.absoluteString
-        let sound = raw.split(separator: "?").first
+        let sound = raw.prefix { $0 != "?" }
         guard sound == "https://www.myinstants.com/en/search/" || sound == "https://www.myinstants.com/en/index/us/" ||
+            MyInstantsProvider.categoryURLs.values.contains(where: { $0 == sound }) ||
             raw.wholeMatch(of: /https:\/\/emoji\.gg\/emojis\/[a-z0-9_-]{1,80}&page=[0-9]{1,3}&sort=(recent|downloads)/) != nil
         else { throw DiscoveryFailure.invalid }
         let bytes = try await download(url, limit: 512_000, resultsPage: true)
@@ -205,7 +206,7 @@ enum ExpressionTransport {
         }
     }
 
-    static func validate(_ data: Data, kind: ExpressionVaultStore.Kind) throws -> String {
+    static func validate(_ data: Data, kind: ExpressionVaultStore.Kind, isM4A: Bool = false) throws -> String {
         if kind == .emoji {
             guard data.count <= 740_000, let image = CGImageSourceCreateWithData(data as CFData, nil),
                   let type = CGImageSourceGetType(image) as String?,
@@ -220,13 +221,15 @@ enum ExpressionTransport {
             return type == UTType.gif.identifier ? "image/gif" : "image/png"
         }
         guard data.count > 4, data.count <= 1_500_000,
-              data.starts(with: "ID3".utf8) || (data.first == 255 && data[1] & 0xe0 == 0xe0) else { throw DiscoveryFailure.invalid }
-        let temp = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).mp3")
+              isM4A ? data.dropFirst(4).starts(with: "ftyp".utf8) :
+                (data.starts(with: "ID3".utf8) || (data.first == 255 && data[1] & 0xe0 == 0xe0)) else { throw DiscoveryFailure.invalid }
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            .appendingPathExtension(isM4A ? "m4a" : "mp3")
         try data.write(to: temp, options: .withoutOverwriting)
         defer { try? FileManager.default.removeItem(at: temp) }
         let audio = try AVAudioFile(forReading: temp)
         let format = audio.processingFormat
-        guard audio.fileFormat.streamDescription.pointee.mFormatID == kAudioFormatMPEGLayer3,
+        guard audio.fileFormat.streamDescription.pointee.mFormatID == (isM4A ? kAudioFormatMPEG4AAC : kAudioFormatMPEGLayer3),
               (1...2).contains(format.channelCount), (8000...48000).contains(format.sampleRate),
               audio.length > 0, Double(audio.length) <= 31 * format.sampleRate,
               let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 8192) else { throw DiscoveryFailure.invalid }
@@ -238,7 +241,7 @@ enum ExpressionTransport {
         // AVAudioFile can report eofErr on a read *after* the final short MP3 buffer.
         } while buffer.frameLength == buffer.frameCapacity && audio.framePosition < audio.length
         guard frames > 0 else { throw DiscoveryFailure.invalid }
-        return "audio/mpeg"
+        return isM4A ? "audio/mp4" : "audio/mpeg"
     }
 }
 
@@ -390,18 +393,28 @@ actor EmojiGGProvider: ExpressionProvider {
 
 /// Unofficial, on-demand search. Only a selected clip is fetched for preview or import.
 struct MyInstantsProvider: ExpressionProvider {
+    // Category links without a country redirect. Use explicit destinations, just like Browse.
+    static let categoryURLs = Dictionary(uniqueKeysWithValues: [
+        "Anime & Manga", "Games", "Memes", "Movies", "Music", "Politics", "Pranks",
+        "Reactions", "Sound Effects", "Sports", "Television", "TikTok Trends", "Viral", "WhatsApp Audios"
+    ].map { name in
+        let slug = name.lowercased().replacingOccurrences(of: " ", with: "%20")
+            .replacingOccurrences(of: "&", with: "%26")
+        return (name, "https://www.myinstants.com/en/categories/\(slug)/us/")
+    })
+
     let info = ExpressionProviderInfo(
         id: "myinstants", name: "Myinstants", kind: .sound, logo: "MyInstantsLogo",
         docs: "https://www.myinstants.com/en/index/us/", terms: "https://www.myinstants.com/en/api_terms_of_service.html",
         keyURL: nil,
         notice: "Powered by Myinstants. Unofficial integration. Searches go to Myinstants. Only import clips you have permission to use.",
-        categories: [], capabilities: [.search, .browse, .pagination, .metadata, .preview, .importing, .connectionTest, .separateSearch])
+        categories: Self.categoryURLs.keys.sorted(), capabilities: [.search, .browse, .browseCategories, .pagination, .metadata, .preview, .importing, .connectionTest, .separateSearch])
 
     static func searchURL(_ query: ExpressionQuery) throws -> URL {
-        var parts = URLComponents()
-        parts.scheme = "https"
-        parts.host = "www.myinstants.com"
-        parts.path = query.text.isEmpty ? "/en/index/us/" : "/en/search/"
+        let url = query.text.isEmpty ? "https://www.myinstants.com/en/index/us/" : "https://www.myinstants.com/en/search/"
+        let target = query.category.isEmpty ? url : categoryURLs[query.category]
+        guard query.category.isEmpty || query.text.isEmpty, let target,
+              var parts = URLComponents(string: target) else { throw DiscoveryFailure.invalid }
         var fields: [URLQueryItem] = []
         if !query.text.isEmpty { fields.append(URLQueryItem(name: "name", value: query.text)) }
         if query.page > 1 { fields.append(URLQueryItem(name: "page", value: String(query.page))) }
@@ -419,7 +432,7 @@ struct MyInstantsProvider: ExpressionProvider {
         var seen = Set<String>()
         var results: [ExpressionCandidate] = []
         for button in buttons.prefix(36) {
-            guard let record = button.prefix(1024).prefixMatch(of: /\/media\/sounds\/([A-Za-z0-9_-]{1,180}\.mp3)',\s*'loader-([0-9]{1,20})',\s*'([A-Za-z0-9_-]{1,180})'\)"/),
+            guard let record = button.prefix(1024).prefixMatch(of: /\/media\/sounds\/([A-Za-z0-9_-]{1,180}\.(?:mp3|m4a))',\s*'loader-([0-9]{1,20})',\s*'([A-Za-z0-9_-]{1,180})'\)"/),
                   let label = button.prefix(1024).firstMatch(of: /href="\/en\/instant\/([A-Za-z0-9_-]+)\/" class="instant-link[^"]*">([^<>]{1,180})<\/a>/),
                   label.1 == record.3,
                   let media = URL(string: "https://www.myinstants.com/media/sounds/" + record.1),
@@ -563,7 +576,8 @@ actor ExpressionProviderHub {
     private func failure(_ error: Error, id: String) -> DiscoveryFailure {
         let problem = error as? DiscoveryFailure ?? .unavailable
         if case let .throttle(seconds) = problem {
-            states[id]?.cooldown = Date().addingTimeInterval(Double(seconds))
+            let until = Date().addingTimeInterval(Double(seconds))
+            if until > (states[id]?.cooldown ?? .distantPast) { states[id]?.cooldown = until }
         }
         return problem
     }
@@ -606,7 +620,8 @@ actor ExpressionProviderHub {
         guard let state = states[id], state.generation == initial.generation else { throw DiscoveryFailure.expired }
         states[id]?.waiting.removeValue(forKey: session)
         states[id]?.querying = true
-        states[id]?.nextQuery = Date().addingTimeInterval(info.keyURL == nil ? 0.25 : 1.05)
+        let spacing = info.kind == .sound || info.keyURL != nil ? 1.05 : 0.25
+        states[id]?.nextQuery = Date().addingTimeInterval(spacing)
         defer { if states[id]?.generation == state.generation { states[id]?.querying = false } }
         do {
             var key: String?
@@ -622,7 +637,8 @@ actor ExpressionProviderHub {
             if state.cache.count >= 24, let oldest = state.cache.min(by: { $0.value.0 < $1.value.0 }) {
                 states[id]?.cache.removeValue(forKey: oldest.key)
             }
-            states[id]?.cache[query] = (Date().addingTimeInterval(120), page)
+            let lifetime: TimeInterval = info.kind == .sound ? 600 : 120
+            states[id]?.cache[query] = (Date().addingTimeInterval(lifetime), page)
             return page
         } catch {
             guard states[id]?.generation == state.generation else { throw DiscoveryFailure.expired }
@@ -684,7 +700,7 @@ actor ExpressionProviderHub {
             let data = try await ExpressionTransport.load(url, limit: info.kind == .emoji ? 740_000 : 1_500_000)
             guard states[id]?.generation == state.generation else { throw DiscoveryFailure.expired }
             let mime = try await Task.detached(priority: .utility) {
-                try ExpressionTransport.validate(data, kind: info.kind)
+                try ExpressionTransport.validate(data, kind: info.kind, isM4A: url.pathExtension == "m4a")
             }.value
             guard states[id]?.generation == state.generation, let live = tickets[token], live.expires > Date() else {
                 throw DiscoveryFailure.expired
