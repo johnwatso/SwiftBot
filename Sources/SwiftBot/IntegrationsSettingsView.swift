@@ -344,9 +344,9 @@ private struct HighlighterConfigurationSheet: View {
                     }
                 }
             } header: {
-                Text("Reply Sync")
+                Text("Reply Sync and Commands")
             } footer: {
-                Text("Generate a key in Highlighter → Publishing → SwiftBot replies. Use port 8797 on this Mac or Highlighter’s HTTPS address on another Mac. Choose the same channel as its webhook.")
+                Text("Choose the webhook’s channel and use a key from Highlighter → Publishing. Use port 8797 on this Mac or the HTTPS address on another Mac. Administrators can use /highlighter in this channel.")
             }
         } actions: {
             Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)

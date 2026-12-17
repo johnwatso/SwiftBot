@@ -611,6 +611,27 @@ for (const engine of [undefined, webkit]) {
     assert.equal(attempts, 2);
   });
 
+  test('Highlighter sits beside SwiftMiner and respects pairing in Settings ' + browser, async t => {
+    const { open } = await fixture(t, { engine });
+    const p = await open(390);
+    await p.goto('/#settings');
+    await p.waitForSelector('#setHighlighterReplies');
+    assert.equal(await p.isDisabled('#setHighlighterReplies'), true);
+    assert.equal(await p.locator('#setSwiftMinerEnabled').count(), 1);
+    await overrideRead(p, '/api/config', cfg => {
+      cfg.highlighter = { paired: true, syncReplies: false, announcing: true, quotes: false };
+    });
+    await p.reload();
+    await p.waitForSelector('#setHighlighterReplies:enabled');
+    assert.match(await p.locator('#settingsView').innerText(), /Reel announcements/);
+    const write = p.waitForRequest(req => req.method() === 'POST' && req.url().endsWith('/api/config'));
+    const refreshed = p.waitForResponse(res => res.request().method() === 'GET' && res.url().endsWith('/api/config'));
+    await p.locator('label:has(#setHighlighterReplies) .switch-track').click();
+    assert.deepEqual((await write).postDataJSON(), { highlighterSyncReplies: true });
+    await refreshed;
+    await p.waitForLoadState('networkidle');
+  });
+
   test('M01 sidebar, drawer, palette and history expose the destination title ' + browser, async t => {
     const { open } = await fixture(t, { engine });
     for (const width of [1440, 390]) {

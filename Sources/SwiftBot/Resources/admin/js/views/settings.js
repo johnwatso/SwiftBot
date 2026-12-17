@@ -627,6 +627,12 @@
           `)}
           ${group('Integrations', `
             ${switchRow('setSwiftMinerEnabled', 'SwiftMiner', cfg.swiftMiner.paired ? 'Paired with this Mac.' : 'Pair SwiftMiner in the macOS app first.', cfg.swiftMiner.enabled, cfg.swiftMiner.paired ? '' : 'disabled')}
+            ${switchRow('setHighlighterReplies', 'Highlighter', cfg.highlighter?.paired
+              ? 'Sync Discord replies and make /highlighter available in the paired channel.'
+              : 'Pair Highlighter in the macOS app to sync replies and use /highlighter.',
+              cfg.highlighter?.syncReplies === true, cfg.highlighter?.paired ? '' : 'disabled')}
+            ${cfg.highlighter?.announcing || cfg.highlighter?.quotes
+              ? infoRow('Highlighter features', [cfg.highlighter.announcing && 'Reel announcements', cfg.highlighter.quotes && 'Quote export'].filter(Boolean).join(' · ')) : ''}
           `)}
           ${accessGroupHTML(group)}
           ${operatorGroupHTML(group, switchRow)}
@@ -655,6 +661,7 @@
       panels.querySelector('#setAutoStart')?.addEventListener('change', e => saveConfigSwitch(e.currentTarget, { autoStart: e.target.checked }));
       panels.querySelector('#setCmdEnabled')?.addEventListener('change', e => saveConfigSwitch(e.currentTarget, { commandsEnabled: e.target.checked, slashCommandsEnabled: e.target.checked }));
       panels.querySelector('#setSwiftMinerEnabled')?.addEventListener('change', e => saveConfigSwitch(e.currentTarget, { swiftMinerEnabled: e.target.checked }));
+      panels.querySelector('#setHighlighterReplies')?.addEventListener('change', e => saveConfigSwitch(e.currentTarget, { highlighterSyncReplies: e.target.checked }));
       panels.querySelectorAll('[data-settings-link]').forEach(row => row.addEventListener('click', () => selectView(row.dataset.settingsLink)));
       const copyLink = async (button, url) => {
         try { await navigator.clipboard.writeText(url); button.textContent = 'Copied'; }

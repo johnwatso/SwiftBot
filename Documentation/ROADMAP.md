@@ -9,6 +9,10 @@
 
 ## Recent Engineering Log
 
+### 2026-12-17 — Highlighter controls
+
+- Added Highlighter to web Settings beside SwiftMiner. Discord administrators in the paired channel can check the queue, scan watched folders and build the latest completed session reel.
+
 ### 2026-12-17 — Highlighter replies
 
 - Added channel-scoped sync for replies to confirmed Highlighter posts, with optional nearby messages and author profiles. Pairing credentials are kept in Keychain.

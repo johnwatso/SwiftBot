@@ -428,6 +428,10 @@ extension AppModel {
                 return
             }
             let slashName = (event.commandName ?? "").lowercased()
+            if slashName == HighlighterReplyBridge.commandName {
+                await handleHighlighterControl(event)
+                return
+            }
             if slashName == "music" {
                 await handleInteractiveMusicSlash(event: event, context: context)
                 return

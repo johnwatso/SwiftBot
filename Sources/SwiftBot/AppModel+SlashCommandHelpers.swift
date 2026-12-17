@@ -40,7 +40,7 @@ extension AppModel {
 
     /// Names the built-in commands own; a Lookup trigger can never take one.
     func builtInSlashCommandNames() -> Set<String> {
-        Set(builtInSlashCommandDefinitions().compactMap { $0["name"] as? String })
+        Set(builtInSlashCommandDefinitions().compactMap { $0["name"] as? String }).union([HighlighterReplyBridge.commandName])
     }
 
     func builtInSlashCommandDefinitions() -> [[String: Any]] {

@@ -389,7 +389,8 @@ const config = {
       { id: '280129381292318722', name: 'Jordan', username: 'jordan_ttv' }
     ]
   },
-  swiftMiner: { enabled: false, paired: false }
+  swiftMiner: { enabled: false, paired: false },
+  highlighter: { paired: false, syncReplies: false, announcing: false, quotes: false }
 };
 
 const commandItem = (id, name, usage, description, category, surface, extra = {}) =>

@@ -96,6 +96,32 @@ final class HighlighterTests: XCTestCase {
         XCTAssertNil(HighlighterReplyBridge.key(for: config))
     }
 
+    func testControlsAreGuildScopedAndUseThePairedAddress() throws {
+        var config = settings
+        config.syncReplies = true
+        config.replyServer = "https://highlighter.example.test"
+        let command = try XCTUnwrap(config.command(for: "10", commandsEnabled: true).first { $0["name"] as? String == "highlighter" })
+        XCTAssertEqual(command["default_member_permissions"] as? String, "8")
+        XCTAssertEqual((command["options"] as? [[String: Any]])?.compactMap { $0["name"] as? String }, ["status", "scan", "reel"])
+        XCTAssertTrue(config.command(for: "11", commandsEnabled: true).isEmpty)
+        func event(guild: String, channel: String) -> GatewayInteractionCreateEvent {
+            .init(interactionID: "fixture", interactionToken: "fixture", interactionType: 2,
+                  commandName: "highlighter", data: [:], rawMap: ["guild_id": .string(guild), "channel_id": .string(channel)])
+        }
+        XCTAssertTrue(config.allowsControl(in: event(guild: "10", channel: "20")))
+        XCTAssertFalse(config.allowsControl(in: event(guild: "10", channel: "21")))
+        XCTAssertFalse(config.allowsControl(in: event(guild: "11", channel: "20")))
+        let key = "hl_bot_" + String(repeating: "a", count: 64)
+        let request = try HighlighterReplyBridge.controlRequest(.scan, settings: config, key: key)
+        XCTAssertEqual(request.url?.absoluteString, "https://highlighter.example.test/api/v1/swiftbot/control")
+        XCTAssertEqual(request.httpMethod, "POST")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer " + key)
+        let body = try JSONDecoder().decode([String: String].self, from: XCTUnwrap(request.httpBody))
+        XCTAssertEqual(body, ["action": "scan", "guildID": "10", "channelID": "20"])
+        config.replyServer = "http://192.168.1.20:8798"
+        XCTAssertThrowsError(try HighlighterReplyBridge.controlRequest(.scan, settings: config, key: key))
+    }
+
     func testReplyScanIncludesOnlyDirectRepliesToConfirmedPosts() throws {
         var config = settings
         config.replyCredit = false
