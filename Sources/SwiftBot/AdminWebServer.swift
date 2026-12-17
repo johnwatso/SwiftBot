@@ -1351,6 +1351,14 @@ struct AdminWebConfigPayload: Codable {
     let general: General
     let userTimezones: UserTimezones
     let swiftMiner: SwiftMiner
+    var highlighter: Highlighter?
+
+    struct Highlighter: Codable {
+        let paired: Bool
+        let syncReplies: Bool
+        let announcing: Bool
+        let quotes: Bool
+    }
 }
 
 struct AdminWebConfigPatch: Codable {
@@ -1379,6 +1387,7 @@ struct AdminWebConfigPatch: Codable {
     var musicLinkWatchChannelIDs: [String]?
     var userTimezones: [String: String]?
     var swiftMinerEnabled: Bool?
+    var highlighterSyncReplies: Bool?
 }
 
 struct AdminWebCommandCatalogItem: Codable {

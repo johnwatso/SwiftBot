@@ -898,11 +898,19 @@ extension AppModel {
                 mappings: settings.userTimezones,
                 members: discordMemberOptions.map { .init(id: $0.id, name: $0.displayName, username: $0.username) }
             ),
-            swiftMiner: .init(enabled: settings.swiftMiner.enabled, paired: settings.swiftMiner.isPaired)
+            swiftMiner: .init(enabled: settings.swiftMiner.enabled, paired: settings.swiftMiner.isPaired),
+            highlighter: .init(paired: highlighter.settings.configured && HighlighterReplyBridge.key(for: highlighter.settings) != nil,
+                               syncReplies: highlighter.settings.syncReplies == true, announcing: highlighter.settings.notify,
+                               quotes: highlighter.settings.quotes)
         )
     }
 
     func applyAdminWebConfigPatch(_ patch: AdminWebConfigPatch) -> Bool {
+        if let value = patch.highlighterSyncReplies {
+            var integration = highlighter.settings
+            integration.syncReplies = value
+            guard configureHighlighter(integration) else { return false }
+        }
         if let value = patch.clusterMode,
            let mode = ClusterMode(rawValue: value),
            !SwiftMeshProtectionState.allowsTransition(from: settings.clusterMode, to: mode,

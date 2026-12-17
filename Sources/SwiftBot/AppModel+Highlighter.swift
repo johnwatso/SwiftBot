@@ -46,8 +46,22 @@ struct HighlighterSettings: Codable, Equatable {
     }
 
     func command(for guild: String, commandsEnabled: Bool) -> [[String: Any]] {
-        guard configured, quotes, commandsEnabled, guild == guildID else { return [] }
-        return [["type": 3, "name": HighlighterQuote.command, "default_member_permissions": "8"]]
+        guard configured, commandsEnabled, guild == guildID else { return [] }
+        var definitions: [[String: Any]] = []
+        if quotes { definitions.append(["type": 3, "name": HighlighterQuote.command, "default_member_permissions": "8"]) }
+        if syncReplies == true {
+            definitions.append(["type": 1, "name": HighlighterReplyBridge.commandName, "default_member_permissions": "8",
+                "description": "Check or control Highlighter",
+                "options": HighlighterReplyBridge.Action.allCases.map { action in
+                    ["type": 1, "name": action.rawValue, "description": action.description] as [String: Any]
+                }])
+        }
+        return definitions
+    }
+
+    func allowsControl(in event: GatewayInteractionCreateEvent) -> Bool {
+        configured && syncReplies == true && event.rawMap["guild_id"] == .string(guildID)
+            && event.rawMap["channel_id"] == .string(channelID)
     }
 
     func allowsQuote(in event: GatewayInteractionCreateEvent) -> Bool {
@@ -170,7 +184,8 @@ extension AppModel {
         highlighterChecked = false
         highlighterIssue = nil
         highlighterReplyIssue = nil
-        if previous.quotes != settings.quotes || (settings.quotes && previous.guildID != settings.guildID) {
+        if previous.quotes != settings.quotes || previous.syncReplies != settings.syncReplies ||
+            ((settings.quotes || settings.syncReplies == true) && previous.guildID != settings.guildID) {
             lastSlashGuildRegistrationAt[previous.guildID] = nil
             lastSlashGuildRegistrationAt[settings.guildID] = nil
             if status == .running && shouldProcessPrimaryGatewayActions {
@@ -254,6 +269,43 @@ extension AppModel {
 enum HighlighterReplyBridge {
     private static let account = "highlighter-reply-key"
     private static let session = OutboundURLValidator.makeNoRedirectSession(timeoutInterval: 8)
+    private static let controlSession = OutboundURLValidator.makeNoRedirectSession(timeoutInterval: 30)
+    static let commandName = "highlighter"
+
+    enum Action: String, CaseIterable {
+        case status, scan, reel
+
+        var description: String {
+            switch self {
+            case .status: "Show the server and job queue status"
+            case .scan: "Scan Highlighter’s watched folders"
+            case .reel: "Build a reel for the latest finished session"
+            }
+        }
+    }
+
+    static func controlRequest(_ action: Action, settings: HighlighterSettings, key: String) throws -> URLRequest {
+        guard settings.configured, validKey(key), let base = settings.replyURL else { throw URLError(.badURL) }
+        var request = URLRequest(url: base.deletingLastPathComponent().appendingPathComponent("control"))
+        request.httpMethod = "POST"
+        request.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(["action": action.rawValue, "guildID": settings.guildID,
+                                                     "channelID": settings.channelID])
+        return request
+    }
+
+    static func control(_ action: Action, settings: HighlighterSettings, key: String) async throws -> String {
+        struct Reply: Decodable { let message: String?; let reason: String? }
+        let (data, response) = try await controlSession.data(for: controlRequest(action, settings: settings, key: key))
+        guard let http = response as? HTTPURLResponse, data.count <= 8192 else { throw URLError(.badServerResponse) }
+        if http.statusCode == 401 { return "Highlighter rejected the pairing. Replace the key in SwiftBot’s Highlighter integration." }
+        if http.statusCode == 404 { return "Update Highlighter to a version that supports Discord commands." }
+        let reply = try JSONDecoder().decode(Reply.self, from: data)
+        if http.statusCode == 200, let message = reply.message { return String(message.prefix(350)) }
+        if http.statusCode == 409, let reason = reply.reason { return String(reason.prefix(350)) }
+        throw URLError(.badServerResponse)
+    }
 
     struct Reply: Encodable {
         let id: String
@@ -372,10 +424,8 @@ enum HighlighterReplyBridge {
                     if !cleaned.isEmpty { name = cleaned }
                 }
                 if case let .string(value)? = user["username"] { username = value }
-                if case let .string(value)? = user["id"], case let .string(avatar)? = user["avatar"] {
-                    userID = value
-                    avatarHash = avatar
-                }
+                if case let .string(value)? = user["id"] { userID = value }
+                if case let .string(avatar)? = user["avatar"] { avatarHash = avatar }
             }
             found.append(.init(id: id, postID: post, text: quote.text, author: name, reactions: quote.reactions,
                                relation: relation, username: username, userID: userID, avatarHash: avatarHash))
@@ -501,6 +551,43 @@ struct HighlighterQuote: Encodable, Equatable {
 }
 
 extension AppModel {
+    func handleHighlighterControl(_ event: GatewayInteractionCreateEvent) async {
+        let config = highlighter.settings
+        func respond(_ response: [String: Any]) async throws {
+            let data = try JSONSerialization.data(withJSONObject: response)
+            try await service.respondToInteraction(interactionID: event.interactionID,
+                                                   interactionToken: event.interactionToken, payloadData: data)
+        }
+        do {
+            guard shouldProcessPrimaryGatewayActions, settings.commandsEnabled, settings.slashCommandsEnabled,
+                  config.allowsControl(in: event), hasAdministratorPermission(raw: event.rawMap) else {
+                try await respond(["type": 4, "data": ["flags": 64,
+                    "content": "Only administrators can control Highlighter from its paired channel."]])
+                return
+            }
+            guard let key = HighlighterReplyBridge.key(for: config) else {
+                try await respond(["type": 4, "data": ["flags": 64,
+                    "content": "Pair Highlighter in SwiftBot’s Integrations settings first."]])
+                return
+            }
+            guard case let .array(options)? = event.data["options"],
+                  case let .object(option)? = options.first,
+                  case let .string(name)? = option["name"],
+                  let action = HighlighterReplyBridge.Action(rawValue: name), let appID = botUserId else { return }
+            try await respond(["type": 5, "data": ["flags": 64]])
+            guard shouldProcessPrimaryGatewayActions, config == highlighter.settings else { return }
+            let content: String
+            do { content = try await HighlighterReplyBridge.control(action, settings: config, key: key) }
+            catch { content = "Highlighter couldn’t complete the request. Check the paired server and its Activity page." }
+            guard shouldProcessPrimaryGatewayActions else { return }
+            let payload: [String: Any] = ["content": content, "allowed_mentions": ["parse": [String]()]]
+            try await service.editOriginalInteractionResponse(applicationID: appID, interactionToken: event.interactionToken,
+                                                              payloadData: JSONSerialization.data(withJSONObject: payload))
+        } catch {
+            logs.append("Highlighter couldn’t complete the private Discord command response.")
+        }
+    }
+
     func handleHighlighterQuote(_ event: GatewayInteractionCreateEvent) async {
         let config = highlighter.settings
         func allowed() -> Bool {

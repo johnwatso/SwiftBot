@@ -1398,6 +1398,7 @@ async function handleAPI(req, res, pathname, query) {
         commandsEnabled: ['commands', 'enabled'],
         slashCommandsEnabled: ['commands', 'slashEnabled'],
         swiftMinerEnabled: ['swiftMiner', 'enabled'],
+        highlighterSyncReplies: ['highlighter', 'syncReplies'],
         userTimezones: ['userTimezones', 'mappings'],
         allowDMs: ['appleIntelligence', 'allowDMs'],
         useAIInGuildChannels: ['appleIntelligence', 'useAIInGuildChannels'],

@@ -1,6 +1,6 @@
 # Highlighter in SwiftBot
 
-Open **Integrations → Companion Apps → Highlighter** on the Mac running SwiftBot. Select one Discord server and text channel. Both features start off and can be enabled independently. **Cancel** discards edits.
+Open **Integrations → Companion Apps → Highlighter** on the Mac running SwiftBot. Select one Discord server and text channel. The features start off and can be enabled independently. **Cancel** discards edits.
 
 ## Announce finished reels
 
@@ -32,7 +32,13 @@ This is a manual export. Highlighter’s current WebUI has no quote import contr
 
 In Highlighter, open **Publishing → SwiftBot replies** and generate a pairing key. In SwiftBot’s Highlighter settings, select the same Discord channel, turn on **Sync direct replies to Highlighter posts**, and paste the key. Use `http://127.0.0.1:8797` when both apps run on this Mac, or Highlighter’s HTTPS address across Macs. SwiftBot keeps the key in this Mac’s Keychain. Discord names and avatars are a separate opt-in.
 
-The active primary reads a bounded window of the selected channel while connected. It sends short quotes and aggregate emoji counts for direct replies to confirmed Highlighter webhook posts. Enable nearby messages to suggest normal chat sent within three minutes after a post. Grant View Channel and Read Message History and enable the Message Content intent to read reply text. Highlighter lets the editor choose a play and approve a quote before rendering a new reel copy.
+The active primary reads a bounded window of the selected channel while connected. It sends short quotes and aggregate emoji counts for direct replies to confirmed Highlighter webhook posts. Enable nearby messages to suggest normal chat sent within three minutes after a post. Grant View Channel and Read Message History and enable the Message Content intent to read reply text. Current Highlighter versions match eligible replies automatically for weekly reels.
+
+## Control Highlighter from Discord
+
+SwiftBot’s web Settings lists Highlighter alongside SwiftMiner. Pair the channel in the Mac app once, then use the web settings to pause or resume reply sync and the commands.
+
+In the paired text channel, Discord administrators can run `/highlighter status`, `/highlighter scan`, or `/highlighter reel`. Responses are private. The scan and reel actions require command access in Highlighter’s Publishing settings. The reel action queues a build for the latest completed session and leaves uploading to Highlighter’s existing publishing controls.
 
 ## SwiftMesh
 
