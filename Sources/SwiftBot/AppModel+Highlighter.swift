@@ -10,9 +10,24 @@ struct HighlighterSettings: Codable, Equatable {
     var notify = false
     var quotes = false
     var credit = false
+    var syncReplies: Bool?
+    var replyServer: String?
+    var replyCredit: Bool?
+    var nearbyReplies: Bool?
+
+    var replyURL: URL? {
+        guard var url = URLComponents(string: (replyServer ?? "http://127.0.0.1:8797")
+            .trimmingCharacters(in: .whitespacesAndNewlines)),
+              let host = url.host, !host.isEmpty, url.percentEncodedHost == host, url.user == nil, url.password == nil,
+              url.query == nil, url.fragment == nil, url.path.isEmpty || url.path == "/",
+              url.port.map({ (1...65535).contains($0) }) ?? true,
+              url.scheme == "https" || (url.scheme == "http" && ["127.0.0.1", "localhost"].contains(host)) else { return nil }
+        url.path = "/api/v1/swiftbot/replies"
+        return url.url
+    }
 
     var configured: Bool { !guildID.isEmpty && !channelID.isEmpty }
-    var active: Bool { configured && (notify || quotes) }
+    var active: Bool { configured && (notify || quotes || syncReplies == true) }
 
     // Only the Mac operator can set this address. Highlighter's trusted-network
     // listener accepts private IPv4 addresses. Keep all paths and credentials out.
@@ -136,12 +151,25 @@ struct HighlighterState: Codable, Equatable {
 }
 
 extension AppModel {
-    func configureHighlighter(_ settings: HighlighterSettings) {
+    @discardableResult
+    func configureHighlighter(_ settings: HighlighterSettings, replyKey: String = "") -> Bool {
+        if settings.syncReplies == true {
+            if !replyKey.isEmpty {
+                guard HighlighterReplyBridge.save(replyKey, for: settings) else {
+                    highlighterReplyIssue = "Paste a valid pairing key from Highlighter. SwiftBot saves it in the Keychain."
+                    return false
+                }
+            } else if HighlighterReplyBridge.key(for: settings) == nil {
+                highlighterReplyIssue = "Pair this Highlighter address and channel before enabling reply sync."
+                return false
+            }
+        }
         let previous = highlighter.settings
         highlighter.configure(settings)
         highlighter.save()
         highlighterChecked = false
         highlighterIssue = nil
+        highlighterReplyIssue = nil
         if previous.quotes != settings.quotes || (settings.quotes && previous.guildID != settings.guildID) {
             lastSlashGuildRegistrationAt[previous.guildID] = nil
             lastSlashGuildRegistrationAt[settings.guildID] = nil
@@ -149,9 +177,16 @@ extension AppModel {
                 Task { await registerSlashCommandsIfNeeded() }
             }
         }
+        return true
     }
 
     func checkHighlighterReels() async {
+        async let replies: Void = checkHighlighterReplies()
+        await checkHighlighterAnnouncements()
+        await replies
+    }
+
+    private func checkHighlighterAnnouncements() async {
         let snapshot = highlighter.settings
         func canPost() -> Bool {
             !Task.isCancelled && status == .running && shouldProcessPrimaryGatewayActions
@@ -179,6 +214,182 @@ extension AppModel {
             if canPost() { highlighterIssue = "Couldn’t read jobs. Check the server address and Highlighter’s network access." }
         }
     }
+    private func checkHighlighterReplies() async {
+        let snapshot = highlighter.settings
+        func eligible() -> Bool {
+            !Task.isCancelled && status == .running && shouldProcessPrimaryGatewayActions &&
+                snapshot == highlighter.settings && snapshot.syncReplies == true && snapshot.configured &&
+                availableTextChannelsByServer[snapshot.guildID]?.contains { $0.id == snapshot.channelID } == true
+        }
+        guard eligible() else { return }
+        guard let key = HighlighterReplyBridge.key(for: snapshot) else {
+            highlighterReplyIssue = "Renew the reply pairing key in Highlighter."
+            return
+        }
+        do {
+            let postIDs = try await HighlighterReplyBridge.targets(settings: snapshot, key: key)
+            guard eligible() else { return }
+            var messages: [[String: DiscordJSON]] = []
+            if !postIDs.isEmpty {
+                messages = try await messageRESTClient.fetchRecentMessages(channelId: snapshot.channelID, limit: 100, token: settings.token)
+                guard !messages.isEmpty else {
+                    highlighterReplyIssue = "SwiftBot couldn’t read this channel. Check View Channel and Read Message History."
+                    return
+                }
+            }
+            guard eligible(), HighlighterReplyBridge.key(for: snapshot) == key else { return }
+            let scan = HighlighterReplyBridge.scan(messages, postIDs: postIDs, settings: snapshot)
+            try await HighlighterReplyBridge.send(scan, settings: snapshot, key: key)
+            if eligible() {
+                highlighterReplyIssue = scan.unreadableReplies
+                    ? "Some replies had no readable text. Check SwiftBot’s Message Content intent."
+                    : nil
+            }
+        } catch {
+            if eligible() { highlighterReplyIssue = "Reply sync failed. Check the Highlighter address, pairing key and Discord channel." }
+        }
+    }
+}
+
+enum HighlighterReplyBridge {
+    private static let account = "highlighter-reply-key"
+    private static let session = OutboundURLValidator.makeNoRedirectSession(timeoutInterval: 8)
+
+    struct Reply: Encodable {
+        let id: String
+        let postID: String
+        let text: String
+        let author: String?
+        let reactions: [HighlighterQuote.Reaction]
+        let relation: String
+        let username: String?
+        let userID: String?
+        let avatarHash: String?
+    }
+
+    struct Scan: Encodable {
+        let guildID: String
+        let channelID: String
+        let postIDs: [String]
+        let oldestSeenID: String?
+        let unreadableReplies: Bool
+        let replies: [Reply]
+    }
+
+    private struct Pairing: Codable {
+        let address: URL
+        let guildID: String
+        let channelID: String
+        let key: String
+    }
+
+    static func validKey(_ key: String) -> Bool {
+        key.range(of: #"^hl_bot_[a-f0-9]{64}$"#, options: .regularExpression) != nil
+    }
+
+    static func key(for settings: HighlighterSettings) -> String? {
+        guard let saved = KeychainHelper.load(account: account),
+              let pairing = try? JSONDecoder().decode(Pairing.self, from: Data(saved.utf8)),
+              pairing.address == settings.replyURL, pairing.guildID == settings.guildID,
+              pairing.channelID == settings.channelID, validKey(pairing.key) else { return nil }
+        return pairing.key
+    }
+
+    static func save(_ key: String, for settings: HighlighterSettings) -> Bool {
+        guard validKey(key), settings.configured, let address = settings.replyURL,
+              let bytes = try? JSONEncoder().encode(Pairing(address: address, guildID: settings.guildID,
+                                                            channelID: settings.channelID, key: key)) else { return false }
+        return KeychainHelper.update(bytes, account: account)
+    }
+
+    private static func request(settings: HighlighterSettings, key: String, method: String) throws -> URLRequest {
+        guard validKey(key), let address = settings.replyURL,
+              var url = URLComponents(url: address, resolvingAgainstBaseURL: false) else { throw URLError(.badURL) }
+        if method == "GET" {
+            url.queryItems = [.init(name: "guildID", value: settings.guildID), .init(name: "channelID", value: settings.channelID)]
+        }
+        guard let destination = url.url else { throw URLError(.badURL) }
+        var request = URLRequest(url: destination)
+        request.httpMethod = method
+        request.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")
+        return request
+    }
+
+    static func targets(settings: HighlighterSettings, key: String, using session: URLSession = session) async throws -> [String] {
+        struct Targets: Decodable { let postIDs: [String] }
+        let (data, response) = try await session.data(for: request(settings: settings, key: key, method: "GET"))
+        guard (response as? HTTPURLResponse)?.statusCode == 200, data.count <= 8_192 else { throw URLError(.badServerResponse) }
+        let ids = try JSONDecoder().decode(Targets.self, from: data).postIDs
+        guard ids.count <= 40, ids.allSatisfy({ UInt64($0) != nil }) else { throw URLError(.cannotParseResponse) }
+        return ids
+    }
+
+    static func send(_ scan: Scan, settings: HighlighterSettings, key: String, using session: URLSession = session) async throws {
+        var request = try request(settings: settings, key: key, method: "PUT")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(scan)
+        let (_, response) = try await session.data(for: request)
+        guard (response as? HTTPURLResponse)?.statusCode == 204 else { throw URLError(.badServerResponse) }
+    }
+
+    static func scan(_ messages: [[String: DiscordJSON]], postIDs: [String], settings: HighlighterSettings) -> Scan {
+        let targets = Set(postIDs)
+        var quoteSettings = settings
+        quoteSettings.credit = settings.replyCredit == true
+        var found: [Reply] = []
+        var unreadable = false
+        let orderedPosts = postIDs.compactMap(UInt64.init).sorted(by: >)
+        for message in messages {
+            guard message["channel_id"] == .string(settings.channelID),
+                  case let .string(id)? = message["id"], let idValue = UInt64(id),
+                  case let .object(user)? = message["author"], user["bot"] != .bool(true), message["webhook_id"] == nil else { continue }
+            let post: String
+            let relation: String
+            if message["type"] == .int(19),
+               case let .object(reference)? = message["message_reference"],
+               reference["type"] == nil || reference["type"] == .int(0),
+               reference["channel_id"] == .string(settings.channelID),
+               reference["guild_id"] == nil || reference["guild_id"] == .string(settings.guildID),
+               case let .string(parent)? = reference["message_id"], targets.contains(parent),
+               let parentValue = UInt64(parent), idValue > parentValue {
+                post = parent
+                relation = "direct"
+            } else if settings.nearbyReplies == true, message["type"] == .int(0),
+                      message["message_reference"] == nil,
+                      let recent = orderedPosts.first(where: { $0 < idValue && (idValue >> 22) - ($0 >> 22) <= 180_000 }) {
+                post = String(recent)
+                relation = "nearby"
+            } else { continue }
+            if message["content"] == nil || message["content"] == .string("") { unreadable = true; continue }
+            guard let quote = HighlighterQuote(message: message, id: id, settings: quoteSettings, time: 0) else { continue }
+            var name = quote.author
+            var username: String?
+            var userID: String?
+            var avatarHash: String?
+            if settings.replyCredit == true {
+                if case let .object(member)? = message["member"], case let .string(nick)? = member["nick"] {
+                    let cleaned = HighlighterQuote.clean(nick, limit: 24)
+                    if !cleaned.isEmpty { name = cleaned }
+                }
+                if case let .string(value)? = user["username"] { username = value }
+                if case let .string(value)? = user["id"], case let .string(avatar)? = user["avatar"] {
+                    userID = value
+                    avatarHash = avatar
+                }
+            }
+            found.append(.init(id: id, postID: post, text: quote.text, author: name, reactions: quote.reactions,
+                               relation: relation, username: username, userID: userID, avatarHash: avatarHash))
+        }
+        found.sort { (UInt64($0.id) ?? 0) > (UInt64($1.id) ?? 0) }
+        let replies = Array(found.prefix(40))
+        let oldest = messages.compactMap { message -> UInt64? in
+            guard case let .string(id)? = message["id"] else { return nil }
+            return UInt64(id)
+        }.min()
+        let floor = found.count > 40 ? replies.last?.id : messages.count >= 100 ? oldest.map(String.init) : nil
+        return .init(guildID: settings.guildID, channelID: settings.channelID, postIDs: postIDs, oldestSeenID: floor,
+                     unreadableReplies: unreadable, replies: replies)
+    }
 }
 
 /// Matches Highlighter's MontageComment. Time is in the original recording,
@@ -197,7 +408,7 @@ struct HighlighterQuote: Encodable, Equatable {
     let author: String?
     let reactions: [Reaction]
 
-    private static func clean(_ raw: String, limit: Int) -> String {
+    fileprivate static func clean(_ raw: String, limit: Int) -> String {
         let plain = raw.replacingOccurrences(
             of: #"(?i)<(?:[@#/]|a?:)[^>]+>|@(?:everyone|here)\b|<?(?:https?://|www\.|discord\.gg/)\S+"#,
             with: " ", options: .regularExpression

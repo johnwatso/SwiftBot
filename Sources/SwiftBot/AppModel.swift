@@ -459,6 +459,7 @@ final class AppModel: ObservableObject {
         ? HighlighterState() : HighlighterState.load()
     @Published var highlighterChecked = false
     @Published var highlighterIssue: String?
+    @Published var highlighterReplyIssue: String?
     var mediaMonitorTask: Task<Void, Never>?
     var lastSeenMediaItemIDs: Set<String> = []
     var attemptedFastStartPrewarmKeys: Set<String> = []
