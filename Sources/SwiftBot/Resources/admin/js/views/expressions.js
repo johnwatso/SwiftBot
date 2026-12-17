@@ -1319,7 +1319,7 @@
       ['cry', 'sad', 'tears'], ['party', 'celebrate', 'hype'], ['wow', 'shock', 'surprise']
     ];
     const text = query.trim().toLowerCase();
-    if (!text) return sound ? ['Applause', 'Laugh', 'Rimshot', 'Gasp'] : [];
+    if (!text) return sound ? ['Oof', 'Vine boom', 'Laugh', 'Bruh'] : [];
     const words = text.split(/[^a-z]+/);
     const group = groups.find(terms => terms.some(term => text === term || words.includes(term)));
     return (group || []).filter(term => term !== text).slice(0, 3);
@@ -1339,6 +1339,7 @@
     const active = providers.filter(p => !d.provider || p.id === d.provider);
     const categories = [...new Set(active.flatMap(p => p.categories))].sort();
     if (!categories.includes(d.category)) d.category = '';
+    if (!active.some(p => p.capabilities.includes('popular'))) d.popular = false;
     return `<div class="page-filters-stack">
       ${d.anchor ? `<div class="expr-library-head"><strong>Replacing ${escapeHTML(d.anchor.name)}</strong>
         <div class="expr-bulk-actions">
@@ -1426,7 +1427,7 @@
             const saved = (data.vault || []).filter(v => v.kind === provider.kind && v.source?.provider === item.source.provider && v.source.itemID === item.source.itemID);
             const duplicate = saved.find(v => !v.isOnServer && (!d.anchor || !emoji || !!v.animated === !!d.anchor.animated)) || saved[0];
             const sameName = [...(emoji ? data.emojis : data.sounds), ...(data.vault || []).filter(v => v.kind === provider.kind)].some(v => v.name.toLowerCase() === name.toLowerCase());
-            const detail = [emoji ? (item.animated ? 'Animated' : 'Static') : formatDuration(item.duration),
+            const detail = [emoji ? (item.animated ? 'Animated' : 'Static') : item.duration ? formatDuration(item.duration) : 'Sound clip',
               !emoji && item.duration > 5.2 ? 'Trim required' : '',
               duplicate ? (duplicate.isOnServer ? 'On server' : 'In Vault') : sameName ? 'Name in use' : ''].filter(Boolean).join(' · ');
             const row = document.createElement('div');
@@ -1574,7 +1575,9 @@
     const submissions = currentUser?.role === 'viewer' ? [] : board.submissions.filter(row => row.kind === kind);
     if (subTab === 'discover' && (readOnly || !discovery)) { stopDiscovery(); subTab = 'server'; discovery = null; }
     const discovering = subTab === 'discover';
-    if (discovering && discovery.all && new Set(data.providers?.map(p => p.kind)).size < 2) {
+    const combinedSearch = new Set(data.providers?.map(p => p.kind)).size > 1
+      && !data.providers.some(p => p.capabilities.includes('separateSearch'));
+    if (discovering && discovery.all && !combinedSearch) {
       discovery.all = false;
       // Stay with the surviving provider after a host configuration change.
       const remaining = data.providers?.[0];
@@ -1870,7 +1873,7 @@
             <div class="segmented" role="tablist" aria-label="Expression type">
               <button type="button" class="${isEmoji && !allTypes ? 'active' : ''}" data-dest="emojis" role="tab" aria-selected="${isEmoji && !allTypes}"><i class="lucide" data-lucide="smile"></i> Emojis</button>
               <button type="button" class="${!isEmoji && !allTypes ? 'active' : ''}" data-dest="soundboard" role="tab" aria-selected="${!isEmoji && !allTypes}"><i class="lucide" data-lucide="audio-waveform"></i> Soundboard</button>
-              ${discovering && !discovery.anchor && new Set(data.providers?.map(p => p.kind)).size > 1
+              ${discovering && !discovery.anchor && combinedSearch
                 ? `<button type="button" class="${allTypes ? 'active' : ''}" data-dest="all" role="tab" aria-selected="${allTypes}">All types</button>` : ''}
             </div>
           </div>

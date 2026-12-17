@@ -67,7 +67,6 @@ const announcerConfigs = [
     smartShortenWithAppleIntelligence: false,
     ignoreEmojiSpam: true,
     suppressRepeatedSpeakerNames: true,
-    preferredVoiceIdentifier: '',
     connectionMode: 'fixed',
     connectionMinutes: 20,
     emptyChannelGraceSeconds: 30,
@@ -94,7 +93,6 @@ const announcerConfigs = [
     smartShortenWithAppleIntelligence: true,
     ignoreEmojiSpam: false,
     suppressRepeatedSpeakerNames: false,
-    preferredVoiceIdentifier: 'com.apple.voice.premium.en-GB.Ryan',
     connectionMode: 'untilEmpty',
     connectionMinutes: 20,
     emptyChannelGraceSeconds: 60,
@@ -390,7 +388,8 @@ const config = {
     ]
   },
   swiftMiner: { enabled: false, paired: false },
-  highlighter: { paired: false, syncReplies: false, announcing: false, quotes: false }
+  highlighter: { paired: false, guildID: '1001', channelID: 't101', syncReplies: false, announcing: false,
+    quotes: false, credit: false, replyCredit: false, nearbyReplies: false }
 };
 
 const commandItem = (id, name, usage, description, category, surface, extra = {}) =>

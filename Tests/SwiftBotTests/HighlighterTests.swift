@@ -7,6 +7,69 @@ final class HighlighterTests: XCTestCase {
     private let settings = HighlighterSettings(guildID: "10", channelID: "20", notify: true, quotes: true)
     private let now = Date(timeIntervalSince1970: 1_800_000_000)
 
+    func testIntegrationDiagnosticsPreserveLastSuccessDuringFailure() async {
+        let app = AppModel()
+        var sync = settings
+        sync.syncReplies = true
+        app.highlighter.configure(sync)
+        app.highlighterLastReplySync = now
+        app.highlighterReplyIssue = "Check the Discord channel."
+        app.swiftMinerLastContact = now
+        app.settings.swiftMiner.apiKey = "fixture"
+        app.settings.swiftMiner.webhookSecret = "fixture"
+        let data = await app.adminWebIntegrations()
+        XCTAssertEqual(data.lastReplySync, now)
+        XCTAssertEqual(data.lastMinerContact, now)
+        XCTAssertTrue(data.issues.contains("Check the Discord channel."))
+        app.settings.swiftMiner.apiKey = ""
+        let unpaired = await app.adminWebIntegrations()
+        XCTAssertNil(unpaired.lastMinerContact)
+    }
+
+    func testWebSettingsExcludeMacAddressesAndIgnoreInjectedFields() throws {
+        var local = settings
+        local.replyServer = "https://highlighter.example"
+        let encoded = try JSONEncoder().encode(AdminWebHighlighterSettings(local))
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        XCTAssertEqual(Set(json.keys), ["guildID", "channelID", "announcing", "quotes", "credit", "syncReplies", "nearbyReplies", "replyCredit"])
+        var changed = json
+        changed["server"] = "http://192.168.1.99:8797"
+        changed["replyServer"] = "https://another.example"
+        changed["replyCredit"] = true
+        changed["nearbyReplies"] = true
+        changed["announcing"] = false
+        let edit = try JSONDecoder().decode(AdminWebHighlighterSettings.self, from: JSONSerialization.data(withJSONObject: changed))
+        let result = edit.applying(to: local)
+        XCTAssertEqual(result.server, local.server)
+        XCTAssertEqual(result.replyServer, local.replyServer)
+        XCTAssertEqual(result.replyCredit, true)
+        XCTAssertEqual(result.nearbyReplies, true)
+        XCTAssertFalse(result.notify)
+    }
+
+    func testWebEditsRejectStaleSettingsInvalidDestinationsAndMinerWrites() async throws {
+        let app = AppModel()
+        app.highlighter.configure(settings)
+        app.connectedServers = ["10": "Test"]
+        app.availableTextChannelsByServer = ["10": [.init(id: "20", name: "clips")]]
+        let snapshot = await app.adminWebIntegrations()
+        XCTAssertEqual(snapshot.highlighter, AdminWebHighlighterSettings(settings))
+        XCTAssertTrue(Set(snapshot.providers.map(\.id)).isSuperset(of: ["emojigg", "myinstants"]))
+        var invalid = settings
+        invalid.channelID = "another-channel"
+        let other = AdminWebHighlighterSettings(invalid)
+        let stale = await app.adminWebHighlighter(.init(action: .save, current: other, settings: snapshot.highlighter))
+        XCTAssertFalse(stale.0)
+        let missing = await app.adminWebHighlighter(.init(action: .save, current: snapshot.highlighter, settings: other))
+        XCTAssertFalse(missing.0)
+        XCTAssertEqual(app.highlighter.settings, settings)
+        let before = app.settings.swiftMiner.enabled
+        var patch = AdminWebConfigPatch()
+        patch.swiftMinerEnabled = !before
+        XCTAssertFalse(app.applyAdminWebConfigPatch(patch))
+        XCTAssertEqual(app.settings.swiftMiner.enabled, before)
+    }
+
     private func job(_ type: String = "highlightReel", state: String = "completed",
                      outcome: String? = "exported", removed: Bool = false, offset: Double = 0) -> HighlighterJob {
         .init(id: UUID(), type: type, state: state, completedAt: now.addingTimeInterval(offset),

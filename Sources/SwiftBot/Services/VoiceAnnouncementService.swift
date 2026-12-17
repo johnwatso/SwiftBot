@@ -134,7 +134,6 @@ actor VoiceAnnouncementService {
     /// In-flight engine warm-up render; the drain loop awaits it before the
     /// first real render so the two never run concurrently.
     private var prewarmTask: Task<Void, Never>?
-    private var prewarmedVoiceID: String??
     private var queue: [Announcement] = []
     private var draining: Bool = false
     private var paused: Bool = false
@@ -176,6 +175,7 @@ actor VoiceAnnouncementService {
 
     init(
         playback: any AnnouncementPlayback,
+        initialVoiceID: String = "",
         daveNotReadyRetryDelay: Duration = .seconds(1),
         speechRenderTimeout: Duration = .seconds(30),
         speechPlaybackTimeout: Duration = .seconds(45),
@@ -189,34 +189,42 @@ actor VoiceAnnouncementService {
         self.speechRenderTimeout = speechRenderTimeout
         self.speechPlaybackTimeout = speechPlaybackTimeout
         self.renderOverride = renderOverride
-        self.systemVoiceID = VoiceTTSSource.preferredEnglishVoice()?.identifier
+        self.preferredID = initialVoiceID
+        self.systemVoiceID = Self.systemVoice(for: initialVoiceID)
     }
 
     /// Load the speech engine and the selected voice's assets ahead of the
     /// first real announcement. The first AVSpeech render after launch can pay
     /// 1s+ of voice-asset loading; a token render at connect time moves that
-    /// cost off the first spoken message. Re-runs only when the voice changes.
+    /// cost off the first spoken message. A previous join may have released
+    /// the helper even when the selected voice has not changed.
     func prewarm() {
-        let voiceID = preferredID.isEmpty ? nil : preferredID
-        guard prewarmedVoiceID != .some(voiceID) else { return }
-        prewarmedVoiceID = .some(voiceID)
-        guard renderOverride == nil else { return }
+        guard renderOverride == nil, !draining else { return }
+        let identifier = preferredID
         prewarmTask = Task { [weak self] in
-            _ = try? await self?.renderWithTimeout(text: "ok", timeout: .seconds(10), voiceIdentifier: voiceID)
+            let kokoro = await KokoroSpeech.shared.selection(for: identifier) != nil
+            if kokoro, let pid = await KokoroSpeech.shared.helperProcessID, pid > 0 { return }
+            guard !Task.isCancelled else { return }
+            _ = try? await self?.renderWithTimeout(
+                text: "ok", timeout: .seconds(kokoro ? 25 : 10),
+                voiceIdentifier: identifier.isEmpty ? nil : identifier
+            )
         }
+    }
+
+    private static func systemVoice(for identifier: String) -> String? {
+        if !identifier.isEmpty && !identifier.hasPrefix(KokoroVoice.prefix),
+           let voice = AVSpeechSynthesisVoice(identifier: identifier) {
+            return voice.identifier
+        }
+        return VoiceTTSSource.preferredEnglishVoice()?.identifier
     }
 
     func setVoice(identifier: String) {
         guard preferredID != identifier else { return }
         preferredID = identifier
-        if !identifier.isEmpty && !identifier.hasPrefix(KokoroVoice.prefix) {
-            systemVoiceID = AVSpeechSynthesisVoice(identifier: identifier)?.identifier
-                ?? VoiceTTSSource.preferredEnglishVoice()?.identifier
-        } else {
-            systemVoiceID = VoiceTTSSource.preferredEnglishVoice()?.identifier
-        }
+        systemVoiceID = Self.systemVoice(for: identifier)
         prewarmTask?.cancel()
-        prewarmedVoiceID = nil
         // The fallback is resolved relative to the selection, so a stale cache
         // could name the newly selected voice as its own fallback.
         fallbackVoiceID = nil
@@ -393,6 +401,7 @@ actor VoiceAnnouncementService {
     private struct RenderedBatch {
         let batch: [Announcement]
         let speechText: String
+        let voiceID: String
         let audio: SendableAudioBuffer
     }
 
@@ -447,8 +456,9 @@ actor VoiceAnnouncementService {
                 // AVAudioConverter's resampler state can't be reset mid-stream,
                 // so we render-then-play rather than convert-as-we-go.)
                 do {
+                    let voiceID = preferredID
                     let rendered = try await renderSpeechAudio(text: speechText)
-                    current = RenderedBatch(batch: batch, speechText: speechText, audio: rendered)
+                    current = RenderedBatch(batch: batch, speechText: speechText, voiceID: voiceID, audio: rendered)
                 } catch {
                     guard generation == queueGeneration else { break }
                     await handleDrainFailure(error, batch: batch, stage: .rendering)
@@ -457,10 +467,13 @@ actor VoiceAnnouncementService {
             }
 
             guard generation == queueGeneration else { break }
-            if paused {
+            // An admin may have switched the voice while this batch was
+            // rendering or waiting behind the previous playback.
+            if paused || current.voiceID != preferredID {
                 requeue(current.batch)
                 await onQueueChange?(queue)
-                break
+                if paused { break }
+                continue
             }
             // Render the following batch while this one streams out, so
             // back-to-back announcements don't serialize TTS synthesis behind
@@ -473,8 +486,9 @@ actor VoiceAnnouncementService {
                     await onQueueChange?(queue)
                     prefetchTask = Task {
                         do {
+                            let voiceID = self.preferredID
                             let rendered = try await self.renderSpeechAudio(text: nextText)
-                            return .rendered(RenderedBatch(batch: nextItems, speechText: nextText, audio: rendered))
+                            return .rendered(RenderedBatch(batch: nextItems, speechText: nextText, voiceID: voiceID, audio: rendered))
                         } catch {
                             return .failed(nextItems)
                         }
@@ -496,7 +510,7 @@ actor VoiceAnnouncementService {
                 )
                 await onDebug?("Sending speech audio to Discord.")
                 guard generation == queueGeneration else { prefetchTask?.cancel(); break }
-                if paused {
+                if paused || current.voiceID != preferredID {
                     if let task = prefetchTask {
                         let nextBatch = await task.value
                         guard generation == queueGeneration else { break }
@@ -507,7 +521,8 @@ actor VoiceAnnouncementService {
                     }
                     requeue(current.batch)
                     await onQueueChange?(queue)
-                    break
+                    if paused { break }
+                    continue
                 }
                 recoveryGenerationAtPlaybackStart = recoveryGeneration
                 try await speakWithTimeout(current.audio, timeout: playbackDeadline)
@@ -751,7 +766,6 @@ actor VoiceAnnouncementService {
 
     private func renderSpeechAudio(text: String) async throws -> SendableAudioBuffer {
         let selectedVoiceID = preferredID.isEmpty ? nil : preferredID
-        let fallbackVoiceID = cachedFallbackVoiceID()
         do {
             let rendered = try await renderWithTimeout(
                 text: text,
@@ -762,7 +776,7 @@ actor VoiceAnnouncementService {
         } catch is CancellationError {
             throw CancellationError()
         } catch {
-            guard let fallbackVoiceID, fallbackVoiceID != selectedVoiceID else { throw error }
+            guard let fallbackVoiceID = cachedFallbackVoiceID(), fallbackVoiceID != selectedVoiceID else { throw error }
             await onDebug?("Selected speech voice produced unusable audio; retrying with fallback voice.")
             let rendered = try await renderWithTimeout(
                 text: text,
@@ -810,7 +824,7 @@ actor VoiceAnnouncementService {
                         return try ttsSource.renderKokoro(bytes)
                     }
                 }
-                // An unavailable channel override (e.g. after failover) never initiates a download.
+                // An unavailable voice (e.g. after failover) never initiates a download.
                 let id = selected.isEmpty || selected.hasPrefix(KokoroVoice.prefix) ? systemID : selected
                 let resolved = id.flatMap { AVSpeechSynthesisVoice(identifier: $0) }
                 let buffer = try await ttsSource.render(

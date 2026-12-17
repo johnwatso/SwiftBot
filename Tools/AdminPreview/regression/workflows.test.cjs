@@ -146,6 +146,90 @@ for (const engine of [undefined, webkit]) {
     assert.ok(await p.locator('.wiki-enabled').first().isChecked());
   });
 
+  test('Announcer follows delayed disconnect, connect and reconnect without reloading ' + browser, async t => {
+    const { open } = await fixture(t, { engine });
+    const p = await open(engine ? 390 : 1440);
+    await p.goto('/#announcer', { waitUntil: 'networkidle' });
+    const title = p.locator('#announcerLiveState .ac-state-title');
+    const initial = await p.evaluate(() => announcerData.liveState);
+    const off = { ...initial, isConnected: false, connectionLabel: 'Disconnected', listening: 'Not listening', manualHold: 'Paused for one hour' };
+    const joining = { ...off, isTransitioning: true, connectionLabel: 'Connecting', manualHold: null };
+    let reads = 0;
+    const states = [initial, { ...off, isTransitioning: true, connectionLabel: 'Disconnecting' }, off];
+    await p.route('**/api/announcer/live', r => {
+      reads++;
+      const state = states.length > 1 ? states.shift() : states[0];
+      return state ? r.fulfill({ json: state }) : r.fulfill({ status: 503, json: {} });
+    });
+    await p.click('#announcerDisconnect');
+    await p.click('#confirmCancel');
+    assert.equal(p.writes.length, 0);
+    await p.click('#announcerDisconnect');
+    await p.click('#confirmOK');
+    await title.filter({ hasText: 'Disconnecting' }).waitFor({ timeout: 2000 });
+    await p.waitForSelector('#announcerReconnect:enabled');
+    assert.equal(await title.innerText(), 'Disconnected');
+    assert.match(await p.innerText('#announcerLiveState'), /Paused for one hour/);
+    assert.equal(await p.locator('#announcerDisconnect').count(), 0);
+
+    states.splice(0, states.length, null, off, joining, initial);
+    await p.click('#announcerReconnect');
+    await p.waitForSelector('#announcerLiveStateReadNotice button');
+    await p.click('#announcerLiveStateReadNotice button');
+    await p.waitForSelector('#announcerDisconnect:enabled');
+    assert.equal(await title.innerText(), initial.connectionLabel);
+    assert.doesNotMatch(await p.innerText('#announcerLiveState'), /Paused for one hour/);
+
+    states.splice(0, states.length, { ...initial, isTransitioning: true, connectionLabel: 'Reconnecting' }, joining, initial);
+    await p.click('#announcerReconnect');
+    await p.waitForSelector('#announcerReconnect:disabled');
+    await p.locator('[data-config-edit]').first().click();
+    await p.fill('#acName', 'Keep this draft');
+    await p.waitForSelector('#announcerDisconnect:enabled');
+    assert.equal(await p.inputValue('#acName'), 'Keep this draft');
+    assert.ok(reads >= 10);
+    assert.deepEqual(p.writes.map(r => new URL(r.url()).pathname), [
+      '/api/announcer/disconnect', '/api/announcer/reconnect', '/api/announcer/reconnect'
+    ]);
+    await p.keyboard.press('Escape');
+    await p.goto('/#commands');
+    await p.waitForSelector('#commandsView h1:visible');
+    assert.equal(await p.evaluate(() => SwiftBotLifecycle.activeTimerCount('announcer')), 0);
+  });
+
+  test('Announcer tracks external changes and ignores late status after navigation ' + browser, async t => {
+    const { open } = await fixture(t, { engine });
+    const p = await open(engine ? 390 : 1440);
+    await p.goto('/#announcer');
+    await p.waitForSelector('#announcerTest');
+    const current = await p.evaluate(() => announcerData.liveState);
+    let release, started;
+    const held = new Promise(resolve => { release = resolve; });
+    const reading = new Promise(resolve => { started = resolve; });
+    let read = 0;
+    await p.route('**/api/announcer/live', async route => {
+      if (++read === 1) return route.fulfill({ json: { ...current, queueLabel: 'New queue data' } });
+      if (read === 2) return route.fulfill({ json: { ...current, isConnected: false, connectionLabel: 'Disconnected' } });
+      started();
+      await held;
+      await route.fulfill({ json: { ...current, connectionLabel: 'Obsolete' } });
+    });
+    await p.focus('#announcerTest');
+    await p.getByText('New queue data').waitFor({ timeout: 8000 });
+    assert.ok(await p.isVisible('#announcerTest:focus'));
+    await p.waitForSelector('#announcerDisconnect', { state: 'detached', timeout: 8000 });
+    assert.equal((await p.innerText('#announcerReconnect')).trim(), 'Connect');
+    await p.click('#announcerReconnect');
+    await reading;
+    await p.goto('/#commands');
+    await p.waitForSelector('#commandsView h1:visible');
+    release();
+    await p.goto('/#announcer');
+    await p.waitForSelector('#announcerTest:enabled');
+    assert.equal(await p.innerText('#announcerLiveState .ac-state-title'), current.connectionLabel);
+    assert.equal(p.writes.length, 1);
+  });
+
   test('Announcer previews the unsaved voice in this browser and releases audio ' + browser, async t => {
     const { open } = await fixture(t, { engine });
     const p = await open(engine ? 390 : 1440);
@@ -160,9 +244,9 @@ for (const engine of [undefined, webkit]) {
       if (requests.length === 4) { ready(); await held; }
       return route.fulfill({ response: await route.fetch() });
     });
-    const edit = p.locator('#announcerView .ub-item-main').first();
+    const edit = p.locator('#announcerDefaultVoice');
     await edit.click();
-    await p.fill('#acName', 'Unsaved draft');
+    await p.selectOption('#acPreferredVoice', '');
     const button = p.locator('#acPreviewVoice');
     const status = p.locator('#acPreviewStatus');
     const input = p.getByLabel('Preview text', { exact: true });
@@ -172,12 +256,12 @@ for (const engine of [undefined, webkit]) {
     assert.equal(requests.length, 1);
     assert.equal(requests[0].method(), 'POST');
     assert.equal(requests[0].headers()['x-admin-csrf'], 'preview-csrf-token');
-    assert.deepEqual(requests[0].postDataJSON(), { voiceID: '' });
+    assert.deepEqual(requests[0].postDataJSON(), { voiceID: '', scope: 'automatic' });
     await input.fill('');
     await input.pressSequentially('Welcome, Pat!');
     await input.press('Enter');
     await status.filter({ hasText: 'Playing' }).waitFor();
-    assert.deepEqual(requests[1].postDataJSON(), { voiceID: '', text: 'Welcome, Pat!' });
+    assert.deepEqual(requests[1].postDataJSON(), { voiceID: '', text: 'Welcome, Pat!', scope: 'automatic' });
     assert.equal(await button.innerText(), 'Stop');
     await p.selectOption('#acPreferredVoice', { index: 1 });
     assert.equal(await button.innerText(), 'Preview');
@@ -186,7 +270,7 @@ for (const engine of [undefined, webkit]) {
     assert.deepEqual(requests[2].postDataJSON(), { voiceID: await p.inputValue('#acPreferredVoice'), text: 'Welcome, Pat!' });
     await button.click();
     assert.equal(await status.textContent(), '');
-    assert.equal(await p.inputValue('#acName'), 'Unsaved draft');
+    assert.equal(await input.inputValue(), 'Welcome, Pat!');
     await button.click();
     await status.filter({ hasText: 'Preparing' }).waitFor();
     await started;
@@ -212,14 +296,14 @@ for (const engine of [undefined, webkit]) {
     const { open } = await fixture(t, { engine });
     const p = await open(320, 'dark');
     await p.goto('/#announcer');
-    const edit = p.locator('#announcerView .ub-item-main').first();
+    const edit = p.locator('#announcerDefaultVoice');
     await edit.click();
     const input = p.locator('#acPreviewText');
     await input.fill('a'.repeat(121));
     assert.equal((await input.inputValue()).length, 120);
     const phrase = 'Kia ora, Tūī! <b>Test</b> & "friends"';
     await input.fill(phrase);
-    await p.selectOption('#acConnectionMode', { index: 1 });
+    await p.selectOption('#acPreferredVoice', { index: 2 });
     assert.equal(await input.inputValue(), phrase);
     for (const selector of ['.ac-voice-picker', '#modalOverlay .modal-body']) {
       assert.ok(await p.locator(selector).evaluate(el => el.scrollWidth <= el.clientWidth), selector);
@@ -228,12 +312,12 @@ for (const engine of [undefined, webkit]) {
     await p.click('#acPreviewVoice');
     await p.locator('#acPreviewStatus').filter({ hasText: 'shorter phrase' }).waitFor();
     p.writeStatus = 503;
-    await p.click('#announcerEditorSave');
+    await p.click('#acSaveDefault');
     await p.waitForSelector('#editorError[role=alert]:visible');
     assert.equal(await input.inputValue(), phrase);
     p.writeStatus = 0;
-    await p.click('#announcerEditorSave');
-    await p.waitForSelector('#announcerEditorSave', { state: 'hidden' });
+    await p.click('#acSaveDefault');
+    await p.waitForSelector('#acSaveDefault', { state: 'hidden' });
     assert.equal(await input.inputValue(), '');
     assert.equal(p.writes.length, 2);
     for (const write of p.writes) assert.ok(!write.postData().includes('Kia ora'));
@@ -241,14 +325,359 @@ for (const engine of [undefined, webkit]) {
     assert.equal(await input.inputValue(), '');
   });
 
-  test('Announcer keeps per-channel Kokoro choices across unavailable nodes and refused writes ' + browser, async t => {
+  test('Announcer uses one voice for all channels and updates the active blend after confirmation ' + browser, async t => {
+    const { open } = await fixture(t, { engine });
+    const p = await open(engine ? 390 : 1440, engine ? 'dark' : 'light');
+    await p.goto('/#commands');
+    const original = 'kokoro:af_nicole+am_puck@40~110';
+    const updated = 'kokoro:af_heart+am_puck@50~115';
+    const library = { [original]: 'Night shift' };
+    await overrideRead(p, '/api/announcer', data => {
+      data.customVoices = library;
+      data.preferredVoiceIdentifier = original;
+      data.installedVoices.push({ id: 'kokoro:af_nicole', name: 'Nicole (Kokoro · US)' },
+        { id: 'kokoro:am_puck', name: 'Puck (Kokoro · US)' }, { id: 'kokoro:af_heart', name: 'Heart (Kokoro · US)' });
+      data.configs[0].preferredVoiceIdentifier = original;
+      data.configs[0].memberVoices = { '801': original, '802': original };
+      data.configs[1].preferredVoiceIdentifier = original;
+    });
+    const edits = [];
+    await p.route(new URL('/api/announcer/custom-voice', p.url()).href, async route => {
+      edits.push(route.request().postDataJSON());
+      if (edits.length === 1) return route.fulfill({ status: 409, json: { message: 'Voice changed' } });
+      delete library[original];
+      library[updated] = 'Night shift';
+      await route.fulfill({ json: { ok: true, customVoices: library } });
+    });
+    await p.goto('/#announcer');
+    for (const index of [0, 1]) {
+      await p.locator('#announcerView [data-config-edit]').nth(index).click();
+      assert.equal(await p.locator('#acVoiceMember, #acPreferredVoice, #acVoiceAdvanced, #acPreviewText').count(), 0);
+      await p.fill('#acName', 'Unsaved draft');
+      await p.selectOption('#acConnectionMode', { index: 1 });
+      assert.equal(await p.inputValue('#acName'), 'Unsaved draft');
+      await p.keyboard.press('Escape');
+    }
+    await p.click('#announcerDefaultVoice');
+    assert.match(await p.innerText('#modalOverlay'), /all channels and members/i);
+    assert.equal(await p.inputValue('#acPreferredVoice'), original);
+    await p.click('#acVoiceAdvanced summary');
+    await p.selectOption('#acBlendPrimary', 'kokoro:af_heart');
+    await p.locator('#acBlendWeight').press('ArrowRight');
+    await p.selectOption('#acVoiceSpeed', '115');
+    const update = p.getByRole('button', { name: 'Update voice', exact: true });
+    await update.click();
+    await p.click('#confirmCancel');
+    assert.equal(edits.length, 0);
+    await update.click();
+    await p.click('#confirmOK');
+    await p.locator('#acCustomFeedback').filter({ hasText: 'Voice changed' }).waitFor();
+    assert.equal(await p.inputValue('#acVoiceSpeed'), '115');
+    await update.click();
+    await p.click('#confirmOK');
+    await p.locator('#acCustomFeedback').filter({ hasText: 'Updated' }).waitFor();
+    assert.deepEqual(edits, Array(2).fill({ action: 'update', voiceID: original, previousName: 'Night shift', replacementID: updated }));
+    assert.equal(p.writes.length, 0);
+    assert.equal(await p.inputValue('#acPreferredVoice'), updated);
+    await p.keyboard.press('Escape');
+    await p.click('#announcerDefaultVoice');
+    assert.equal(await p.inputValue('#acPreferredVoice'), updated);
+    assert.equal(await p.inputValue('#acVoiceSpeed'), '115');
+    const refreshed = p.waitForResponse(r => r.url().endsWith('/api/announcer'));
+    await p.click('#acSaveDefault');
+    assert.ok((await refreshed).ok());
+    const { preferredVoiceIdentifier, voiceLinks } = p.writes.at(-1).postDataJSON();
+    assert.deepEqual(voiceLinks, library);
+    assert.equal(preferredVoiceIdentifier, updated);
+  });
+
+  test('Editing an inactive blend and saving a copy keep Auto until Use voice ' + browser, async t => {
+    const { open } = await fixture(t, { engine });
+    const p = await open(engine ? 390 : 1440, engine ? 'dark' : 'light');
+    await p.goto('/#commands');
+    const original = 'kokoro:af_nicole+am_puck@40';
+    const updated = 'kokoro:af_nicole+am_puck@50';
+    const copy = 'kokoro:af_nicole+am_puck@60';
+    const library = { [original]: 'Night shift' };
+    const edits = [];
+    await overrideRead(p, '/api/announcer', data => {
+      data.customVoices = library;
+      data.preferredVoiceIdentifier = '';
+      data.installedVoices.push({ id: 'kokoro:af_nicole', name: 'Nicole (Kokoro · US)' },
+        { id: 'kokoro:am_puck', name: 'Puck (Kokoro · US)' });
+      data.configs[0].preferredVoiceIdentifier = '';
+      data.configs[0].memberVoices = {};
+    });
+    await p.route(new URL('/api/announcer/custom-voice', p.url()).href, async route => {
+      const edit = route.request().postDataJSON();
+      edits.push(edit);
+      if (edit.action === 'update') {
+        library[edit.replacementID] = library[edit.voiceID];
+        delete library[edit.voiceID];
+      } else library[edit.voiceID] = edit.name;
+      await route.fulfill({ json: { ok: true, customVoices: library } });
+    });
+    await p.goto('/#announcer');
+    await p.click('#announcerDefaultVoice');
+    await p.selectOption('#acPreferredVoice', original);
+    await p.click('#acVoiceAdvanced summary');
+    const slider = p.locator('#acBlendWeight');
+    const feedback = p.locator('#acCustomFeedback');
+    await slider.press('ArrowRight');
+    await p.click('#acCustomUpdate');
+    await p.click('#confirmOK');
+    await feedback.filter({ hasText: 'Updated' }).waitFor();
+    assert.equal(await p.inputValue('#acPreferredVoice'), updated);
+    assert.equal(await slider.inputValue(), '50');
+    await slider.press('ArrowRight');
+    await p.fill('#acCustomName', 'Evening');
+    await p.getByRole('button', { name: 'Save copy', exact: true }).click();
+    await feedback.filter({ hasText: 'Saved' }).waitFor();
+    assert.deepEqual(edits[1], { action: 'save', voiceID: copy, name: 'Evening' });
+    assert.deepEqual(library, { [updated]: 'Night shift', [copy]: 'Evening' });
+    await p.keyboard.press('Escape');
+    await p.click('#announcerDefaultVoice');
+    assert.equal(await p.inputValue('#acPreferredVoice'), '');
+    assert.equal(p.writes.length, 0);
+    await p.selectOption('#acPreferredVoice', copy);
+    const refreshed = p.waitForResponse(r => r.url().endsWith('/api/announcer'));
+    await p.getByRole('button', { name: 'Use voice', exact: true }).click();
+    assert.ok((await refreshed).ok());
+    assert.deepEqual(p.writes.at(-1).postDataJSON(), { preferredVoiceIdentifier: copy, voiceLinks: { [copy]: 'Evening' } });
+  });
+
+  test('Custom voices save separately, survive reload and switch the single Announcer voice ' + browser, async t => {
+    const { open } = await fixture(t, { engine });
+    const p = await open(engine ? 390 : 1440, engine ? 'dark' : 'light');
+    await p.goto('/#commands');
+    const library = {};
+    const edits = [];
+    const mix = 'kokoro:af_nicole+am_puck@40~110';
+    await overrideRead(p, '/api/announcer', data => {
+      data.customVoices = library;
+      data.installedVoices.push({ id: 'kokoro:af_nicole', name: 'Nicole (Kokoro · US)' },
+        { id: 'kokoro:am_puck', name: 'Puck (Kokoro · US)' });
+    });
+    await p.route(new URL('/api/announcer/custom-voice', p.url()).href, async route => {
+      const request = route.request();
+      assert.equal(request.headers()['x-admin-csrf'], 'preview-csrf-token');
+      const edit = request.postDataJSON();
+      edits.push(edit);
+      if (edits.length === 1) return route.fulfill({ status: 409, json: { message: 'Name taken' } });
+      if (edit.action === 'save') library[edit.voiceID] = edit.name;
+      else delete library[edit.voiceID];
+      await route.fulfill({ json: { ok: true, customVoices: library } });
+    });
+    await p.goto('/#announcer');
+    await p.waitForSelector('#announcerView [data-config-edit]');
+    await p.click('#announcerDefaultVoice');
+    const primary = p.locator('#acPreferredVoice');
+    const advanced = p.locator('#acVoiceAdvanced summary');
+    const name = p.locator('#acCustomName');
+    const feedback = p.locator('#acCustomFeedback');
+    const save = p.locator('#acCustomSave');
+    await primary.selectOption('kokoro:af_nicole');
+    await advanced.click();
+    assert.ok(await name.isHidden());
+    await p.selectOption('#acBlendVoice', 'kokoro:am_puck');
+    await name.pressSequentially('Night shift');
+    await p.locator('#acBlendWeight').press('ArrowLeft');
+    await p.selectOption('#acVoiceSpeed', '110');
+    await p.fill('#acPreviewText', 'Keep this draft');
+    await save.click();
+    await feedback.filter({ hasText: 'Name taken' }).waitFor();
+    assert.equal(await name.inputValue(), 'Night shift');
+    assert.equal(await p.inputValue('#acPreviewText'), 'Keep this draft');
+    await name.fill('Night <shift>');
+    await name.press('Enter');
+    await feedback.filter({ hasText: 'Saved' }).waitFor();
+    assert.deepEqual(edits[1], { action: 'save', voiceID: mix, name: 'Night <shift>' });
+    assert.equal(await primary.inputValue(), mix);
+    assert.equal(await primary.locator('option:checked').innerText(), 'Night <shift>');
+    assert.equal(await p.locator('#acBlendVoice optgroup[label="Custom voices"]').count(), 0);
+    assert.equal(p.writes.length, 0);
+    await p.keyboard.press('Escape');
+    await p.reload();
+    await p.click('#announcerDefaultVoice');
+    await primary.selectOption({ label: 'Night <shift>' });
+    assert.match(await p.innerText('#acMixSummary'), /60% Nicole.*40% Puck.*110%/);
+    await advanced.click();
+    assert.equal(await p.inputValue('#acBlendWeight'), '40');
+    assert.equal(await p.inputValue('#acVoiceSpeed'), '110');
+    await primary.selectOption(mix);
+    await p.locator('#acBlendWeight').press('ArrowRight');
+    assert.equal(await name.inputValue(), '');
+    assert.equal(await primary.inputValue(), 'kokoro:af_nicole');
+    await primary.selectOption(mix);
+    await name.fill('Night radio');
+    await save.click();
+    await feedback.filter({ hasText: 'Saved' }).waitFor();
+    assert.deepEqual(edits[2], { action: 'save', name: 'Night radio', previousName: 'Night <shift>', voiceID: mix });
+    assert.equal(await primary.locator('option:checked').innerText(), 'Night radio');
+    await p.click('#acCustomRemove');
+    await p.click('#confirmCancel');
+    assert.equal(edits.length, 3);
+    await p.click('#acCustomRemove');
+    await p.click('#confirmOK');
+    await feedback.filter({ hasText: 'Removed' }).waitFor();
+    assert.equal(await primary.locator('optgroup[label="Custom voices"]').count(), 0);
+    assert.equal(await p.inputValue('#acVoiceSpeed'), '110');
+    const afterAssignment = p.waitForResponse(r => r.url().endsWith('/api/announcer'));
+    await p.click('#acSaveDefault');
+    assert.ok((await afterAssignment).ok());
+    await p.waitForSelector('#acSaveDefault', { state: 'hidden' });
+    assert.deepEqual(p.writes.at(-1).postDataJSON(), { preferredVoiceIdentifier: mix });
+    assert.equal(edits.length, 4);
+  });
+
+  test('Announcer edits the active blend in Advanced and previews unsaved Auto ' + browser, async t => {
+    const { open } = await fixture(t, { engine });
+    const p = await open(engine ? 390 : 1440, engine ? 'dark' : 'light');
+    await p.goto('/#commands');
+    await overrideRead(p, '/api/announcer', data => {
+      data.preferredVoiceIdentifier = 'kokoro:af_nicole+am_puck@40~110';
+      data.automaticVoiceIdentifier = 'kokoro:af_heart';
+      data.installedVoices.push({ id: 'kokoro:af_nicole', name: 'Nicole (Kokoro · US)' },
+        { id: 'kokoro:am_puck', name: 'Puck (Kokoro · US)' }, { id: 'kokoro:af_heart', name: 'Heart (Kokoro · US)' });
+    });
+    await p.goto('/#announcer');
+    await p.waitForSelector('#announcerView [data-config-edit]');
+    const edit = p.getByRole('button', { name: 'Announcer voice', exact: true });
+    await edit.click();
+    assert.equal(await p.locator('#acVoiceMember').count(), 0);
+    const advanced = p.locator('#acVoiceAdvanced summary');
+    assert.match(await advanced.innerText(), /60% Nicole.*40% Puck.*110%/);
+    assert.ok(await p.isHidden('#acVoiceSpeed'));
+    await p.selectOption('#acPreferredVoice', '');
+    await p.fill('#acPreviewText', 'Listen to this');
+    const preview = p.waitForResponse(r => r.url().endsWith('/announcer/voice-preview'));
+    await p.click('#acPreviewVoice');
+    await preview;
+    assert.deepEqual(p.writes[0].postDataJSON(), { voiceID: '', text: 'Listen to this', scope: 'automatic' });
+    await p.keyboard.press('Escape');
+    await edit.click();
+    assert.equal(await p.inputValue('#acPreviewText'), '');
+    assert.equal(await p.inputValue('#acPreferredVoice'), 'kokoro:af_nicole');
+    await advanced.click();
+    const blend = p.getByRole('slider', { name: 'Blend', exact: true });
+    assert.equal(await blend.inputValue(), '40');
+    await blend.scrollIntoViewIfNeeded();
+    const track = await blend.boundingBox();
+    const dragTo = fraction => p.mouse.move(track.x + track.width * fraction, track.y + track.height / 2, { steps: 4 });
+    await dragTo(0.375);
+    await p.mouse.down();
+    await dragTo(0.75);
+    // Both labels must update before release, with no previews or saves.
+    assert.equal(await p.innerText('#acBlendFirst'), 'Nicole 30%');
+    assert.equal(await p.innerText('#acBlendSecond'), 'Puck 70%');
+    await dragTo(0.375);
+    await p.mouse.up();
+    assert.equal(p.writes.length, 1);
+    assert.equal(await blend.inputValue(), '40');
+    await blend.press('ArrowLeft');
+    await blend.press('ArrowLeft');
+    assert.equal(await p.innerText('#acBlendFirst'), 'Nicole 80%');
+    assert.equal(await p.innerText('#acBlendSecond'), 'Puck 20%');
+    assert.equal(await blend.getAttribute('aria-valuetext'), '80% Nicole + 20% Puck');
+    await p.selectOption('#acVoiceSpeed', '95');
+    await advanced.click();
+    assert.match(await advanced.innerText(), /80% Nicole.*20% Puck.*95%/);
+    p.writeStatus = 503;
+    await p.click('#acSaveDefault');
+    await p.waitForSelector('#editorError[role=alert]:visible');
+    assert.match(await advanced.innerText(), /20% Puck/);
+    p.writeStatus = 0;
+    const refreshed = p.waitForResponse(r => r.url().endsWith('/api/announcer'));
+    await p.click('#acSaveDefault');
+    await refreshed;
+    const saves = p.writes.filter(r => r.url().endsWith('/announcer/settings'));
+    assert.equal(saves.length, 2);
+    assert.deepEqual(saves[1].postDataJSON(), { preferredVoiceIdentifier: 'kokoro:af_nicole+am_puck@20~95' });
+  });
+
+  test('Announcer previews one mix and ignores legacy channel and member choices ' + browser, async t => {
+    const { open } = await fixture(t, { engine });
+    const p = await open(engine ? 390 : 1440, engine ? 'dark' : 'light');
+    await p.goto('/#commands');
+    await overrideRead(p, '/api/announcer', data => {
+      data.preferredVoiceIdentifier = '';
+      data.automaticVoiceIdentifier = 'kokoro:af_heart';
+      data.installedVoices.push({ id: 'kokoro:af_heart', name: 'Heart (Kokoro · US)' },
+        { id: 'kokoro:am_puck', name: 'Puck (Kokoro · US)' },
+        { id: 'kokoro:bf_lily', name: 'Lily (Kokoro · UK)' },
+        { id: 'kokoro:bm_lewis', name: 'Lewis (Kokoro · UK)' });
+      data.configs[0].memberVoices = { '999': 'kokoro:bm_lewis~90' };
+    });
+    await p.goto('/#announcer');
+    await p.click('#announcerDefaultVoice');
+    assert.equal(await p.locator('#acVoiceMember').count(), 0);
+    const voice = p.locator('#acPreferredVoice');
+    assert.equal(await voice.locator('optgroup').count(), 5);
+    assert.ok(await p.isHidden('#acBlendWeight'));
+    await voice.selectOption('kokoro:bf_lily');
+    assert.match(await voice.locator('option:checked').innerText(), /Lily/);
+    await p.fill('#acPreviewText', 'Here we go!');
+    assert.ok(await p.isHidden('#acBlendVoice'));
+    await p.locator('#acVoiceAdvanced summary').press('Enter');
+    await p.waitForSelector('#acBlendVoice:visible');
+    await p.focus('#acBlendVoice');
+    await p.selectOption('#acBlendVoice', 'kokoro:am_puck');
+    assert.equal(await p.locator('#acBlendVoice:focus').count(), 1);
+    const blend = p.getByRole('slider', { name: 'Blend', exact: true });
+    assert.equal(await blend.inputValue(), '50');
+    await blend.press('Home');
+    assert.equal(await blend.inputValue(), '10');
+    await blend.press('End');
+    assert.equal(await blend.inputValue(), '90');
+    await blend.press('Home');
+    await blend.press('ArrowRight');
+    await blend.press('ArrowRight');
+    assert.equal(await p.locator('#acBlendWeight:focus').count(), 1);
+    assert.equal(await blend.getAttribute('aria-valuetext'), '70% Lily + 30% Puck');
+    assert.equal(p.writes.length, 0);
+    await p.selectOption('#acVoiceSpeed', '115');
+    const mix = 'kokoro:bf_lily+am_puck@30~115';
+    const preview = p.waitForResponse(r => r.url().endsWith('/announcer/voice-preview'));
+    await p.click('#acPreviewVoice');
+    await preview;
+    assert.deepEqual(p.writes[0].postDataJSON(), { voiceID: mix, text: 'Here we go!' });
+    await p.locator('#acVoiceAdvanced summary').click();
+    await p.locator('#acVoiceAdvanced summary').click();
+    assert.equal(await p.inputValue('#acBlendWeight'), '30');
+    assert.ok(await p.isVisible('#acBlendWeight'));
+    assert.match(await p.innerText('#acMixSummary'), /70% Lily.*30% Puck.*115%/);
+    assert.equal(await p.inputValue('#acPreviewText'), 'Here we go!');
+    // The enabled switch intentionally extends into the modal padding. Check
+    // the actual scroll container and every voice field against its own row.
+    assert.ok(await voice.evaluate(el => {
+      const modal = el.closest('.modal-body');
+      return modal.scrollWidth === modal.clientWidth &&
+        [...el.closest('.automation-editor-section').querySelectorAll('[aria-describedby=acVoiceNote]')].every(field => {
+          const row = field.closest('.automation-editor-row').getBoundingClientRect();
+          const rect = field.getBoundingClientRect();
+          return rect.width > 0 && rect.left >= row.left && rect.right <= row.right + 1;
+        });
+    }));
+    p.writeStatus = 503;
+    await p.click('#acSaveDefault');
+    await p.waitForSelector('#editorError[role=alert]:visible');
+    assert.equal(await p.inputValue('#acVoiceSpeed'), '115');
+    p.writeStatus = 0;
+    const afterRetry = p.waitForResponse(r => r.url().endsWith('/api/announcer'));
+    await p.click('#acSaveDefault');
+    assert.ok((await afterRetry).ok());
+    await p.waitForSelector('#acSaveDefault', { state: 'hidden' });
+    assert.deepEqual(p.writes.at(-1).postDataJSON(), { preferredVoiceIdentifier: mix });
+  });
+
+  test('Announcer keeps its shared Kokoro selection across unavailable nodes and refused writes ' + browser, async t => {
     const { open } = await fixture(t, { engine });
     for (const installed of [true, false]) {
       const p = await open(installed ? 641 : 390, installed ? 'light' : 'dark');
       await p.goto('/#commands');
       await overrideRead(p, '/api/announcer', data => {
-        data.preferredVoiceIdentifier = '';
-        data.configs[0].preferredVoiceIdentifier = installed ? '' : 'kokoro:bm_george';
+        data.preferredVoiceIdentifier = installed ? '' : 'kokoro:bm_george';
+        data.configs[0].preferredVoiceIdentifier = 'kokoro:am_puck';
         if (installed) {
           data.automaticVoiceIdentifier = 'kokoro:af_heart';
           data.installedVoices.push({ id: 'kokoro:af_heart', name: 'Heart (Kokoro · US)' },
@@ -256,7 +685,7 @@ for (const engine of [undefined, webkit]) {
         }
       });
       await p.goto('/#announcer');
-      await p.locator('#announcerView .ub-item-main').first().click();
+      await p.click('#announcerDefaultVoice');
       const picker = p.locator('#acPreferredVoice');
       if (installed) {
         assert.match(await picker.locator('option:checked').innerText(), /Auto.*Heart/);
@@ -267,15 +696,15 @@ for (const engine of [undefined, webkit]) {
         assert.ok(await p.isDisabled('#acPreviewVoice'));
       }
       p.writeStatus = 503;
-      await p.click('#announcerEditorSave');
+      await p.click('#acSaveDefault');
       await p.waitForSelector('#editorError[role=alert]:visible');
       assert.equal(await picker.inputValue(), 'kokoro:bm_george');
       p.writeStatus = 0;
       const refreshed = p.waitForResponse(response => new URL(response.url()).pathname === '/api/announcer');
-      await p.click('#announcerEditorSave');
+      await p.click('#acSaveDefault');
       await refreshed;
-      await p.waitForSelector('#announcerEditorSave', { state: 'hidden' });
-      assert.equal(p.writes.at(-1).postDataJSON().config.preferredVoiceIdentifier, 'kokoro:bm_george');
+      await p.waitForSelector('#acSaveDefault', { state: 'hidden' });
+      assert.equal(p.writes.at(-1).postDataJSON().preferredVoiceIdentifier, 'kokoro:bm_george');
       await p.close();
     }
   });
@@ -611,25 +1040,119 @@ for (const engine of [undefined, webkit]) {
     assert.equal(attempts, 2);
   });
 
-  test('Highlighter sits beside SwiftMiner and respects pairing in Settings ' + browser, async t => {
+  test('Integrations keeps SwiftMiner read-only and binds Highlighter sync to its paired channel ' + browser, async t => {
     const { open } = await fixture(t, { engine });
     const p = await open(390);
     await p.goto('/#settings');
-    await p.waitForSelector('#setHighlighterReplies');
-    assert.equal(await p.isDisabled('#setHighlighterReplies'), true);
-    assert.equal(await p.locator('#setSwiftMinerEnabled').count(), 1);
-    await overrideRead(p, '/api/config', cfg => {
-      cfg.highlighter = { paired: true, syncReplies: false, announcing: true, quotes: false };
+    await p.locator('[data-settings-link="integrations"]').click();
+    await p.waitForSelector('#configureHighlighter');
+    assert.equal(new URL(p.url()).hash, '#integrations');
+    assert.equal(await p.locator('#setSwiftMinerEnabled, #settingsView #setHighlighterReplies').count(), 0);
+    const panels = p.locator('#integrationsPanels');
+    for (const [theme, variant] of [['light', 'Default'], ['dark', 'Dark']]) {
+      await p.emulateMedia({ colorScheme: theme });
+      for (const [app, filename, size] of [
+        ['SwiftMiner', 'SwiftMiner-' + variant + '.png', 152], ['Highlighter', 'Highlighter-' + variant + '.png', 96],
+        ['Emoji.gg', 'EmojiGGLogo.svg'], ['MyInstants', 'MyInstantsLogo.png', 96]
+      ]) {
+        const logo = panels.locator('[data-companion="' + app + '"]');
+        const loaded = await logo.evaluate(async element => {
+          const image = new Image();
+          image.src = getComputedStyle(element).backgroundImage.slice(5, -2);
+          await image.decode();
+          return [new URL(image.src).pathname, image.naturalWidth];
+        });
+        assert.equal(loaded[0], '/assets/' + filename);
+        if (size) assert.equal(loaded[1], size);
+      }
+    }
+    for (const name of ['SwiftMiner', 'Emoji.gg', 'MyInstants']) {
+      const row = panels.locator('.ub-row').filter({ hasText: name });
+      assert.match(await row.innerText(), /Managed on Mac/);
+      assert.equal(await row.locator('button, input, select').count(), 0);
+    }
+    await p.click('#configureHighlighter');
+    assert.equal(await p.isDisabled('#hl-syncReplies'), true);
+    await p.selectOption('#hlServer', '1002');
+    const picker = p.locator('#hlChannelHost input');
+    await picker.fill('ci-alerts');
+    await picker.press('Enter');
+    assert.equal(await p.inputValue('#hlChannel'), 't201');
+    await p.click('#modalFooter [data-action="hideModal"]');
+    assert.equal(p.writes.length, 0);
+    await overrideRead(p, '/api/integrations', data => {
+      data.paired = true;
+      data.highlighter.announcing = true;
+      data.lastReplySync = '2026-12-14T07:25:00Z';
+      data.lastMinerContact = '2026-12-14T07:27:00Z';
+      data.issues = ['Reply sync failed. Check the pairing key.'];
+      data.swiftMiner = { paired: true, enabled: true };
     });
     await p.reload();
-    await p.waitForSelector('#setHighlighterReplies:enabled');
-    assert.match(await p.locator('#settingsView').innerText(), /Reel announcements/);
-    const write = p.waitForRequest(req => req.method() === 'POST' && req.url().endsWith('/api/config'));
-    const refreshed = p.waitForResponse(res => res.request().method() === 'GET' && res.url().endsWith('/api/config'));
-    await p.locator('label:has(#setHighlighterReplies) .switch-track').click();
-    assert.deepEqual((await write).postDataJSON(), { highlighterSyncReplies: true });
+    await p.waitForSelector('#configureHighlighter');
+    assert.match(await panels.innerText(), /Reel announcements/);
+    assert.match(await panels.innerText(), /Last successful reply sync · 14 Dec/);
+    assert.match(await panels.innerText(), /Last contact · 14 Dec/);
+    assert.match(await panels.innerText(), /Reply sync failed. Check the pairing key./);
+    assert.equal(await panels.locator('[data-op-status="degraded"]').count(), 1);
+    assert.match(await panels.locator('.ub-row').filter({ hasText: 'SwiftMiner' }).innerText(), /Connected/);
+    await p.click('#configureHighlighter');
+    await p.click('[data-hl="reel"]');
+    await p.click('#confirmCancel');
+    assert.equal(p.writes.length, 0);
+    await p.check('#hl-syncReplies');
+    await p.check('#hl-replyCredit');
+    await p.selectOption('#hlServer', '1002');
+    assert.equal(await p.isDisabled('#hl-syncReplies'), true);
+    await p.selectOption('#hlServer', '1001');
+    p.writeStatus = 400;
+    await p.click('#saveHighlighter');
+    await p.waitForSelector('#editorError');
+    assert.equal(await p.isChecked('#hl-replyCredit'), true);
+    p.writeStatus = 0;
+    const refreshed = p.waitForResponse(res => res.request().method() === 'GET' && res.url().endsWith('/api/integrations'));
+    await p.click('#saveHighlighter');
     await refreshed;
-    await p.waitForLoadState('networkidle');
+    assert.equal(p.writes.length, 2);
+    const write = p.writes.at(-1);
+    assert.equal(new URL(write.url()).pathname, '/api/integrations/highlighter');
+    const { action, current, settings } = write.postDataJSON();
+    assert.equal(action, 'save');
+    assert.equal(current.channelID, 't101');
+    assert.deepEqual(settings, { ...current, syncReplies: true, replyCredit: true });
+  });
+
+  test('Integrations confirms Highlighter actions and retries only reads after an accepted edit ' + browser, async t => {
+    const { open } = await fixture(t, { engine });
+    const p = await open(1440);
+    let failRead = false;
+    await p.route('**/api/integrations', async route => {
+      if (failRead) return route.fulfill({ status: 503, json: { error: 'unavailable' } });
+      const response = await route.fetch();
+      const json = await response.json();
+      json.paired = true;
+      await route.fulfill({ response, json });
+    });
+    await p.goto('/#integrations');
+    await p.click('#configureHighlighter');
+    await p.click('[data-hl="status"]');
+    await p.waitForSelector('[data-hl="scan"]:enabled');
+    await p.click('[data-hl="scan"]');
+    await p.click('#confirmOK');
+    await p.waitForSelector('#saveHighlighter:enabled');
+    assert.deepEqual(p.writes.map(req => req.postDataJSON().action), ['status', 'scan']);
+    await p.check('#hl-quotes');
+    await p.check('#hl-credit');
+    failRead = true;
+    await p.click('#saveHighlighter');
+    const retry = p.locator('#integrationsPanelsReadNotice button');
+    await retry.waitFor();
+    assert.equal(await p.isVisible('#modalOverlay'), false);
+    failRead = false;
+    await retry.click();
+    await retry.waitFor({ state: 'hidden' });
+    assert.deepEqual(p.writes.map(req => req.postDataJSON().action), ['status', 'scan', 'save']);
+    assert.equal(p.writes.at(-1).postDataJSON().settings.credit, true);
   });
 
   test('M01 sidebar, drawer, palette and history expose the destination title ' + browser, async t => {
@@ -1002,7 +1525,7 @@ for (const engine of [undefined, webkit]) {
     const p = await open(engine ? 390 : 1440);
     let fails = true;
     await p.route('**/api/expressions/discover?*', route => {
-      if (fails && route.request().url().includes('provider=freesound')) {
+      if (fails && route.request().url().includes('provider=myinstants')) {
         fails = false;
         return route.fulfill({ status: 429, json: { error: 'Rate limited' } });
       }
@@ -1015,7 +1538,7 @@ for (const engine of [undefined, webkit]) {
     await p.waitForSelector('text=happy_bell');
     await p.getByRole('button', { name: 'Retry', exact: true }).click();
     await p.waitForSelector('#exprDiscoverResults [data-expr-play]');
-    await p.selectOption('#exprProvider', 'freesound');
+    await p.selectOption('#exprProvider', 'myinstants');
     await p.selectOption('#exprCategory', 'Applause');
     await p.click('#exprPopular');
     await p.focus('#exprDiscoverQuery');
@@ -1553,6 +2076,68 @@ for (const engine of [undefined, webkit]) {
     await aborted;
     await p.waitForSelector('[data-discover-import]:enabled');
     assert.equal(await p.locator('#modalOverlay.active').count(), 0);
+    assert.equal(p.writes.length, 0);
+  });
+}
+
+for (const engine of [undefined, webkit]) {
+  const browser = engine ? 'WebKit' : 'Chromium';
+  test('Settings follows an existing update and retries only the status read ' + browser, async t => {
+    const { open } = await fixture(t, { engine });
+    const p = await open(engine ? 390 : 1440);
+    let checking = true, fail = false;
+    await p.route('**/api/updates', async route => {
+      if (fail) return route.fulfill({ status: 503, json: {} });
+      return route.fulfill({ json: { configured: true, automaticChecks: true, unattended: true,
+        isChecking: checking, version: '2.2', build: '123', lastError: checking ? null : 'Missing installer' } });
+    });
+    await p.goto('/#settings');
+    await p.waitForSelector('#updCheck:disabled');
+    checking = false;
+    await p.getByText('Update failed', { exact: true }).waitFor();
+    assert.match(await p.innerText('#settingsPanels'), /Missing installer/);
+    fail = true;
+    await p.click('#updCheck');
+    await p.waitForSelector('#updRetry');
+    fail = false;
+    await p.click('#updRetry');
+    await p.waitForSelector('#updCheck:enabled');
+    assert.deepEqual(p.writes.map(r => new URL(r.url()).pathname), ['/api/updates/check']);
+    await p.goto('/#overview');
+    await p.waitForSelector('#overviewView:not(.hidden)');
+    assert.equal(await p.evaluate(() => SwiftBotLifecycle.activeTimerCount('settings')), 0);
+  });
+
+  test('Keyless clip discovery works without duration or sorting metadata ' + browser, async t => {
+    const { open } = await fixture(t, { engine });
+    const p = await open(engine ? 390 : 1440);
+    await p.route('**/api/expressions{,?*}', async route => {
+      const response = await route.fetch();
+      const json = await response.json();
+      const sound = json.providers.find(provider => provider.kind === 'sound');
+      sound.categories = [];
+      sound.capabilities = ['browse', 'search', 'preview', 'importing', 'pagination', 'separateSearch'];
+      await route.fulfill({ response, json });
+    });
+    await p.route('**/api/expressions/discover?*', async route => {
+      const response = await route.fetch();
+      const json = await response.json();
+      delete json.results[0].duration;
+      await route.fulfill({ response, json });
+    });
+    await p.goto('/#expressions');
+    await p.click('#expr-soundboard');
+    await p.click('#expr-discover');
+    const request = p.waitForRequest(r => r.url().includes('provider=myinstants') && r.url().includes('q=oof'));
+    await p.focus('#exprDiscoverQuery');
+    await p.keyboard.type('oof');
+    assert.equal(new URL((await request).url()).searchParams.has('duration'), false);
+    await p.waitForSelector('#exprDiscoverResults .ub-help:has-text("Sound clip")');
+    assert.equal(await p.locator('#exprDuration, #exprPopular, #expr-all').count(), 0);
+    assert.equal(await p.locator('#exprDiscoverQuery:focus').count(), 1);
+    await p.click('[data-discover-import]');
+    await p.waitForSelector('#exprWave');
+    assert.equal(await p.isChecked('#exprRights'), false);
     assert.equal(p.writes.length, 0);
   });
 }

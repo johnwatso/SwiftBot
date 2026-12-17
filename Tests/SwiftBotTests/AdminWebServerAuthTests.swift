@@ -12,6 +12,279 @@ import CryptoKit
 /// separates "the CSRF gate let me through" from "the gate rejected me".
 final class AdminWebServerAuthTests: XCTestCase {
 
+    func testLocalHTTPSAndTunnelUseOneOriginAndIndependentTransports() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        // Ephemeral test names and certificate. Never read the app's keychain or call ACME.
+        func run(_ tool: String, _ arguments: [String]) throws -> String {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/" + tool)
+            process.arguments = arguments
+            process.currentDirectoryURL = directory
+            let output = Pipe()
+            process.standardOutput = output
+            try process.run()
+            let data = output.fileHandleForReading.readDataToEndOfFile()
+            process.waitUntilExit()
+            XCTAssertEqual(process.terminationStatus, 0, tool)
+            return String(decoding: data, as: UTF8.self)
+        }
+        let cert = directory.appendingPathComponent("cert.pem").path
+        let key = directory.appendingPathComponent("key.pem").path
+        try """
+        [req]
+        distinguished_name = dn
+        x509_extensions = ext
+        [dn]
+        [ext]
+        subjectAltName=DNS:bot.example.test,DNS:miner.example.test
+        """.write(to: directory.appendingPathComponent("test.cnf"), atomically: true, encoding: .utf8)
+        _ = try run("openssl", ["req", "-newkey", "rsa:2048", "-nodes", "-x509", "-days", "1",
+                                "-subj", "/CN=bot.example.test", "-config", "test.cnf", "-out", cert, "-keyout", key])
+        let server = AdminWebServer()
+        let companion = AdminWebServer()
+        addTeardownBlock { await server.stop(); await companion.stop() }
+        await server.testConfigureSignIn(publicBaseURL: "https://bot.example.test", discordClient: true)
+        let origin = try await server.testStartMediaTransport(useNIO: false)
+        let miner = try await companion.testStartMediaTransport(useNIO: false)
+        let route = AdminWebServer.LocalRoute(hostname: "bot.example.test", address: "127.0.0.1",
+                                            miner: .init(hostname: "miner.example.test", port: try XCTUnwrap(miner.port)))
+        XCTAssertTrue(route.unresolvedNames { _ in [route.address] }.isEmpty)
+        XCTAssertEqual(route.unresolvedNames { _ in [route.address, "2001:db8::1"] }, route.hostnames)
+        XCTAssertEqual(route.unresolvedNames { $0 == route.hostname ? [route.address] : [] }, ["miner.example.test"])
+        XCTAssertFalse(route.accepts(local: "192.168.1.1", peer: "192.168.1.2"))
+        XCTAssertFalse(route.accepts(local: "127.0.0.1", peer: "203.0.113.3"))
+        XCTAssertTrue(route.accepts(local: "127.0.0.1", peer: "192.168.1.2"))
+        let tls = AdminWebServer.Configuration.HTTPSConfiguration(certificatePath: cert, privateKeyPath: key,
+                                                                  hostOverride: route.hostname, reloadToken: "fixture")
+        let port = try await server.startLocalHTTPS(tls, route: route, port: 0)
+        func get(_ host: String, _ path: String) throws -> String {
+            try run("curl", ["-q", "-siS", "--max-time", "5", "--noproxy", "*", "--cacert", cert,
+                             "--connect-to", "\(host):443:127.0.0.1:\(port)", "https://\(host)" + path])
+        }
+        let local = try get(route.hostname, "/api/auth/options")
+        XCTAssertTrue(local.hasPrefix("HTTP/1.1 200"))
+        XCTAssertTrue(local.contains("Connection: keep-alive"))
+        XCTAssertTrue(local.contains("\"passkeysEnabled\":true"))
+        let tunnel = try run("curl", ["-q", "-siS", "--max-time", "5", "--noproxy", "*",
+                                      "-H", "Host: bot.example.test", "-H", "X-Forwarded-Proto: https",
+                                      origin.absoluteString + "/api/auth/options"])
+        let proxied = try run("curl", ["-q", "-siS", "--max-time", "5", "--noproxy", "*",
+                                       "-H", "X-Forwarded-Host: bot.example.test", "-H", "X-Forwarded-Proto: https",
+                                       origin.absoluteString + "/auth/discord/login"])
+        XCTAssertTrue(proxied.contains("https://discord.com/oauth2/authorize"))
+        XCTAssertTrue(proxied.contains("Secure"))
+        XCTAssertTrue(tunnel.contains("Connection: close"))
+        XCTAssertTrue(tunnel.contains("\"passkeysEnabled\":true"))
+        XCTAssertTrue(try get("miner.example.test", "/health").hasPrefix("HTTP/1.1 200"))
+        XCTAssertTrue(try get("miner.example.test", "/api/auth/options").hasPrefix("HTTP/1.1 404"))
+        XCTAssertTrue(try get("miner.example.test", "/v1/users").hasPrefix("HTTP/1.1 404"))
+        let unknown = try run("curl", ["-q", "-siS", "--max-time", "5", "--noproxy", "*", "--cacert", cert,
+                                      "-H", "Host: wrong.example.test", "--connect-to", "bot.example.test:443:127.0.0.1:\(port)",
+                                      "https://bot.example.test/health"])
+        XCTAssertTrue(unknown.hasPrefix("HTTP/1.1 421"))
+        await server.stopLocalHTTPS()
+        let (_, response) = try await URLSession.shared.data(from: origin.appendingPathComponent("health"))
+        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+    }
+
+    @MainActor
+    func testLocalDashboardSettingsAndPairedHostname() throws {
+        let legacy = try JSONDecoder().decode(AdminWebUISettings.self, from: Data(#"{"httpsEnabled":true}"#.utf8))
+        XCTAssertFalse(legacy.localNetworkEnabled)
+        let app = AppModel()
+        app.settings.adminWebUI = legacy
+        app.settings.adminWebUI.localNetworkEnabled = true
+        app.settings.adminWebUI.localSwiftMinerEnabled = true
+        app.settings.adminWebUI.hostname = "bot.example.test"
+        app.settings.adminWebUI.additionalTunnelHostnames = [
+            .init(hostname: "miner.example.test", service: "http://localhost:8080", label: "SwiftMiner")
+        ]
+        let roundTrip = try JSONDecoder().decode(AdminWebUISettings.self, from: JSONEncoder().encode(app.settings.adminWebUI))
+        XCTAssertTrue(roundTrip.localNetworkEnabled && roundTrip.localSwiftMinerEnabled)
+        for tunnel in [true, false] {
+            app.settings.adminWebUI.internetAccessEnabled = tunnel
+            XCTAssertEqual(app.adminWebLaunchURL()?.absoluteString, "https://bot.example.test")
+            XCTAssertEqual(app.adminWebDiscordRedirectURL(), "https://bot.example.test/auth/discord/callback")
+        }
+        app.settings.swiftMiner = SwiftMinerSettings()
+        XCTAssertNil(app.registeredLocalMiner)
+        app.settings.swiftMiner.enabled = true
+        app.settings.swiftMiner.apiKey = "fixture"
+        app.settings.swiftMiner.webhookSecret = "fixture"
+        XCTAssertEqual(app.registeredLocalMiner?.hostname, "miner.example.test")
+        app.localWebRoute = .init(hostname: "bot.example.test", address: "192.168.1.42", miner: app.registeredLocalMiner)
+        XCTAssertFalse(String(decoding: app.companionTunnelInfoResponse().body, as: UTF8.self).contains("192.168.1.42"))
+        XCTAssertTrue(String(decoding: app.companionTunnelInfoResponse(local: true).body, as: UTF8.self).contains("192.168.1.42"))
+        app.settings.swiftMiner.baseURL = "http://127.0.0.1:8081"
+        XCTAssertNil(app.registeredLocalMiner)
+    }
+
+    @MainActor
+    func testAnnouncerLiveStatusIsRestrictedAndDistinguishesPendingFromIdle() async {
+        let server = AdminWebServer()
+        let path = "/api/announcer/live"
+        let anonymous = await server.testProcessRequest(makeRequest(path: path))
+        XCTAssertEqual(statusCode(from: anonymous), 401)
+        let member = await server.testSeedSession(memberRole: true)
+        let forbidden = await server.testProcessRequest(makeRequest(path: path, cookie: member.id))
+        XCTAssertEqual(statusCode(from: forbidden), 403)
+        let admin = await server.testSeedSession()
+        let unavailable = await server.testProcessRequest(makeRequest(path: path, cookie: admin.id))
+        XCTAssertEqual(statusCode(from: unavailable), 503)
+
+        let app = AppModel()
+        for state in [VoiceConnectionStatus.connecting, .disconnecting, .recovering("fixture")] {
+            app.voiceConnectionStatus = state
+            XCTAssertTrue(app.adminWebAnnouncerLiveState().isTransitioning)
+        }
+        app.voiceConnectionStatus = .connected
+        app.webAnnouncerRejoining = true
+        let oldSession = app.adminWebAnnouncerLiveState()
+        XCTAssertTrue(oldSession.isConnected && oldSession.isTransitioning)
+        XCTAssertEqual(oldSession.connectionLabel, "Reconnecting")
+        app.webAnnouncerRejoining = false
+        XCTAssertFalse(app.adminWebAnnouncerLiveState().isTransitioning)
+        app.voiceConnectionStatus = .idle
+        XCTAssertFalse(app.adminWebAnnouncerLiveState().isTransitioning)
+        app.voiceConnectionStatus = .failed("fixture")
+        XCTAssertTrue(app.adminWebAnnouncerLiveState().hasFailed)
+        app.voiceConnectionStatus = .idle
+    }
+
+    func testProxyHealthProbesReturnMatchingHeadersWithoutAHeadBody() async throws {
+        let server = AdminWebServer()
+        let member = await server.testSeedSession(memberRole: true)
+        for cookie in [nil, member.id] as [String?] {
+            let get = await server.testProcessRequest(makeRequest(path: "/health", cookie: cookie))
+            XCTAssertEqual(statusCode(from: get), 200)
+            let body = bodyString(from: get)
+            let json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(body.utf8)) as? [String: Any])
+            XCTAssertEqual(json["status"] as? String, "ok")
+            XCTAssertEqual(json["paired"] as? Bool, false)
+            let head = await server.testProcessRequest(makeRequest(method: "HEAD", path: "/health", cookie: cookie))
+            XCTAssertEqual(head, get.dropLast(body.utf8.count))
+            for path in ["/", "/index.html"] {
+                let page = await server.testProcessRequest(makeRequest(method: "HEAD", path: path, cookie: cookie))
+                XCTAssertEqual(statusCode(from: page), 200)
+                XCTAssertTrue(bodyString(from: page).isEmpty)
+            }
+        }
+    }
+
+    func testProxyConnectionReuseMatchesHTTPTransport() async throws {
+        for useNIO in [false, true] {
+            let server = AdminWebServer()
+            let base = try await server.testStartMediaTransport(useNIO: useNIO)
+            let client = URLSession(configuration: .ephemeral)
+            defer { client.invalidateAndCancel() }
+            do {
+                for path in ["js/api.js", "js/lifecycle.js", "js/utils.js"] {
+                    let request = URLRequest(url: base.appendingPathComponent(path), timeoutInterval: 5)
+                    let (body, response) = try await client.data(for: request)
+                    let http = try XCTUnwrap(response as? HTTPURLResponse)
+                    XCTAssertEqual(http.statusCode, 200)
+                    XCTAssertFalse(body.isEmpty)
+                    XCTAssertEqual(http.value(forHTTPHeaderField: "Connection")?.lowercased(),
+                                   useNIO ? "keep-alive" : "close", path)
+                }
+            } catch {
+                await server.stop()
+                throw error
+            }
+            await server.stop()
+        }
+    }
+
+    func testChannelSavesRejectVoiceOverrides() async throws {
+        let server = AdminWebServer()
+        let admin = await server.testSeedSession()
+        let path = "/api/announcer/config/upsert"
+        let mix = "kokoro:af_nicole+am_puck@40~110"
+        for (channel, members, expected) in [("", [:], "upsert_failed"), (mix, [:], "invalid_payload"),
+            ("", ["123": mix], "invalid_payload"), ("", ["name": mix], "invalid_payload"),
+            ("", ["123": mix + "~120"], "invalid_payload"), ("", ["123": "kokoro:af_bella~1"], "invalid_payload")] {
+            let config = AnnouncerVoiceChannelConfig(id: "one", name: "Lounge", preferredVoiceIdentifier: channel, memberVoices: members)
+            let body = try JSONEncoder().encode(AdminWebAnnouncerConfigUpsertPatch(config: config))
+            let response = await server.testProcessRequest(makeRequest(method: "POST", path: path, cookie: admin.id, csrf: admin.csrf, body: body))
+            XCTAssertTrue(bodyString(from: response).contains(expected))
+        }
+    }
+
+    func testCustomVoiceLibraryChecksCSRFAndConcurrentAdminEdits() async throws {
+        actor Library {
+            var settings = VoiceSettings()
+            func apply(_ edit: AnnouncerCustomVoiceEdit) throws -> [String: String] {
+                try settings.editCustomVoice(edit)
+                return settings.customVoices
+            }
+        }
+        let library = Library()
+        let server = AdminWebServer()
+        await server.testSetCustomVoiceEditor { try await library.apply($0) }
+        let first = await server.testSeedSession(userID: "111")
+        let second = await server.testSeedSession(userID: "222")
+        let path = "/api/announcer/custom-voice"
+        let id = "kokoro:af_nicole+am_puck@40~110"
+        let save = AnnouncerCustomVoiceEdit(action: .save, voiceID: id, name: "Night shift")
+        let body = try JSONEncoder().encode(save)
+        let denied = await server.testProcessRequest(makeRequest(method: "POST", path: path, cookie: first.id, body: body))
+        XCTAssertEqual(statusCode(from: denied), 403)
+        let created = await server.testProcessRequest(makeRequest(method: "POST", path: path, cookie: first.id, csrf: first.csrf, body: body))
+        XCTAssertEqual(statusCode(from: created), 200)
+        XCTAssertTrue(bodyString(from: created).contains("Night shift"))
+        let stale = await server.testProcessRequest(makeRequest(method: "POST", path: path, cookie: second.id, csrf: second.csrf, body: body))
+        XCTAssertEqual(statusCode(from: stale), 409)
+        let replacement = "kokoro:af_nicole+am_puck@70"
+        let update = AnnouncerCustomVoiceEdit(action: .update, voiceID: id, previousName: "Night shift", replacementID: replacement)
+        let updateBody = try JSONEncoder().encode(update)
+        let updated = await server.testProcessRequest(makeRequest(method: "POST", path: path, cookie: first.id, csrf: first.csrf, body: updateBody))
+        XCTAssertEqual(statusCode(from: updated), 200)
+        XCTAssertTrue(bodyString(from: updated).contains(replacement))
+        let conflict = await server.testProcessRequest(makeRequest(method: "POST", path: path, cookie: second.id, csrf: second.csrf, body: updateBody))
+        XCTAssertEqual(statusCode(from: conflict), 409)
+        let removal = AnnouncerCustomVoiceEdit(action: .remove, voiceID: replacement, previousName: "Night shift")
+        let removeBody = try JSONEncoder().encode(removal)
+        let removed = await server.testProcessRequest(makeRequest(method: "POST", path: path, cookie: second.id, csrf: second.csrf, body: removeBody))
+        XCTAssertEqual(statusCode(from: removed), 200)
+        let remaining = await library.settings.customVoices
+        XCTAssertTrue(remaining.isEmpty)
+    }
+
+    func testOnlyAdminsCanPreviewOrChangeAnnouncerVoices() async throws {
+        let server = AdminWebServer()
+        let mix = "kokoro:af_nicole+am_puck@40"
+        let config = AnnouncerVoiceChannelConfig(id: "one", name: "Lounge", memberVoices: ["123": mix])
+        let requests = [
+            ("voice-preview", try JSONEncoder().encode(["voiceID": mix])),
+            ("custom-voice", try JSONEncoder().encode(AnnouncerCustomVoiceEdit(action: .save, voiceID: mix, name: "Night shift"))),
+            ("settings", try JSONEncoder().encode(["preferredVoiceIdentifier": mix])),
+            ("config/upsert", try JSONEncoder().encode(AdminWebAnnouncerConfigUpsertPatch(config: config)))
+        ]
+        let viewer = await server.testSeedSession(viewerRole: true)
+        let member = await server.testSeedSession(memberRole: true)
+        for (route, body) in requests {
+            for session in [viewer, member] {
+                let request = makeRequest(method: "POST", path: "/api/announcer/" + route, cookie: session.id, csrf: session.csrf, body: body)
+                let denied = await server.testProcessRequest(request)
+                XCTAssertEqual(statusCode(from: denied), 403, route)
+            }
+        }
+    }
+
+    func testDefaultVoicePatchValidatesMixAndAllowsAutomaticSelection() async throws {
+        let server = AdminWebServer()
+        let admin = await server.testSeedSession()
+        let path = "/api/announcer/settings"
+        for id in ["", "kokoro:am_puck+af_nicole@30~95", "kokoro:am_puck+af_nicole@200"] {
+            let body = try JSONEncoder().encode(["preferredVoiceIdentifier": id])
+            let response = await server.testProcessRequest(makeRequest(method: "POST", path: path, cookie: admin.id, csrf: admin.csrf, body: body))
+            XCTAssertTrue(bodyString(from: response).contains(id.hasSuffix("@200") ? "invalid_payload" : "update_failed"))
+        }
+    }
+
     func testVoicePreviewRequiresActiveAdminAndLimitsCustomText() async throws {
         let server = AdminWebServer()
         let admin = await server.testSeedSession()
@@ -27,6 +300,8 @@ final class AdminWebServerAuthTests: XCTestCase {
         for fields in [
             ["text": "Missing voice"],
             ["voiceID": "", "text": "Hi", "channel": "123"],
+            ["voiceID": "", "scope": "unknown"],
+            ["voiceID": "kokoro:af_bella", "scope": "automatic"],
             ["voiceID": "", "text": String(repeating: "a", count: 121)],
             ["voiceID": "", "text": String(repeating: "🎵", count: 61)],
             ["voiceID": "", "text": "One\nTwo"],
@@ -252,6 +527,30 @@ final class AdminWebServerAuthTests: XCTestCase {
         XCTAssertEqual(statusCode(from: denied), 409)
     }
 
+    func testIntegrationsRequireAdministratorAndHighlighterWritesRequireCSRF() async {
+        let server = AdminWebServer()
+        let path = "/api/integrations"
+        let action = path + "/highlighter"
+        let anonymous = await server.testProcessRequest(makeRequest(path: path))
+        XCTAssertEqual(statusCode(from: anonymous), 401)
+        let viewer = await server.testSeedSession(viewerRole: true)
+        let member = await server.testSeedSession(memberRole: true)
+        for session in [viewer, member] {
+            let read = await server.testProcessRequest(makeRequest(path: path, cookie: session.id))
+            let write = await server.testProcessRequest(makeRequest(method: "POST", path: action, cookie: session.id, csrf: session.csrf))
+            XCTAssertEqual(statusCode(from: read), 403)
+            XCTAssertEqual(statusCode(from: write), 403)
+        }
+        let admin = await server.testSeedSession()
+        let missingToken = await server.testProcessRequest(makeRequest(method: "POST", path: action, cookie: admin.id))
+        XCTAssertEqual(statusCode(from: missingToken), 403)
+        let invalid = await server.testProcessRequest(makeRequest(method: "POST", path: action, cookie: admin.id, csrf: admin.csrf))
+        XCTAssertEqual(statusCode(from: invalid), 400)
+        await server.testSetStatusProvider { Self.nodeStatus(managed: true) }
+        let standby = await server.testProcessRequest(makeRequest(method: "POST", path: action, cookie: admin.id, csrf: admin.csrf))
+        XCTAssertEqual(statusCode(from: standby), 409)
+    }
+
     func testModerationActivityRequiresAdministrator() async {
         let server = AdminWebServer()
         let path = "/api/automations?category=moderation"
@@ -391,6 +690,51 @@ final class AdminWebServerAuthTests: XCTestCase {
         XCTAssertEqual(statusCode(from: response), 302)
         XCTAssertTrue(location(from: response)?.hasPrefix("https://discord.com/oauth2/authorize") == true)
         XCTAssertTrue(String(decoding: response, as: UTF8.self).contains("swiftbot_oauth_state="))
+    }
+
+    func testLocalProxyPinsHTTPSAndKeepsPasswordLoginPrivate() async throws {
+        var settings = AdminWebUISettings()
+        for value in ["", "http://bot.example.com", "https://user@bot.example.com", "https://bot.example.com/path"] {
+            settings.publicBaseURL = value
+            XCTAssertNil(settings.proxyHTTPSOrigin)
+        }
+        settings.publicBaseURL = "bot.example.com"
+        XCTAssertEqual(settings.proxyHTTPSOrigin, "https://bot.example.com")
+        let server = AdminWebServer()
+        await server.testConfigureSignIn(publicBaseURL: try XCTUnwrap(settings.proxyHTTPSOrigin),
+                                         discordClient: true, localPassword: "fixture-pass", requireProxyHTTPS: true)
+        let upstream = "host.docker.internal:38888"
+        let headers = ["X-Forwarded-Proto: https", "X-Forwarded-Host: bot.example.com:443"]
+        func send(_ path: String, _ extra: [String], method: String = "GET", peer: String = "127.0.0.1") async -> Data {
+            await server.testProcessRequest(rawRequest(method, path, host: upstream, extraHeaders: extra,
+                                                       body: method == "POST" ? passwordBody : Data()), peerIP: peer)
+        }
+        for fields in [headers, ["X-Forwarded-Proto: https"]] {
+            let login = await send("/auth/discord/login", fields)
+            let url = try XCTUnwrap(location(from: login))
+            XCTAssertTrue(url.hasPrefix("https://discord.com/oauth2/authorize"))
+            XCTAssertEqual(URLComponents(string: url)?.queryItems?.first { $0.name == "redirect_uri" }?.value,
+                           "https://bot.example.com/auth/discord/callback")
+            XCTAssertTrue(String(decoding: login, as: UTF8.self).contains("Secure"))
+        }
+        let options = await send("/api/auth/options", headers)
+        XCTAssertTrue(bodyString(from: options).contains("\"localEnabled\":false"))
+        let password = await send("/auth/local/login", headers, method: "POST")
+        XCTAssertEqual(statusCode(from: password), 403)
+        let spoof = await send("/auth/discord/login", headers, peer: "192.168.1.42")
+        XCTAssertEqual(statusCode(from: spoof), 403)
+        let wrong = await send("/", ["X-Forwarded-Proto: https", "X-Forwarded-Host: wrong.test"])
+        XCTAssertEqual(statusCode(from: wrong), 421)
+        let duplicate = await send("/", headers + ["X-Forwarded-Proto: http"])
+        XCTAssertEqual(statusCode(from: duplicate), 400)
+        let missing = await send("/", ["X-Forwarded-Host: bot.example.com"])
+        XCTAssertEqual(statusCode(from: missing), 403)
+        let insecure = await send("/auth/local/login", ["X-Forwarded-Proto: http"], method: "POST")
+        XCTAssertEqual(statusCode(from: insecure), 403)
+        for fields in [[], ["X-Forwarded-Proto: http"]] {
+            let redirect = await send("/?a=b%20c", fields)
+            XCTAssertEqual(location(from: redirect), "https://bot.example.com/?a=b%20c")
+        }
     }
 
     private var passwordBody: Data { Data(#"{"username":"admin","password":"fixture-pass"}"#.utf8) }

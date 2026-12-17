@@ -6,7 +6,7 @@ test('H4 M11 reflow at 320 CSS pixels and sidebar width', async t => {
   const { open } = await fixture(t);
   const p = await open(320);
   const errors = [];
-  for (const view of 'overview analytics patchy wikibridge rewind recordings expressions commands activity gametracker sweep settings userprefs automations events welcome moderation announcer swiftmesh'.split(' ')) {
+  for (const view of 'overview analytics patchy wikibridge rewind recordings expressions commands activity gametracker sweep integrations settings userprefs automations events welcome moderation announcer swiftmesh'.split(' ')) {
     await p.goto('about:blank');
     await p.goto('/#' + view);
     await p.waitForSelector('#' + (view === 'userprefs' ? 'userPrefs' : view) + 'View:visible');

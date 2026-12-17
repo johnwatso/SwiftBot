@@ -1361,6 +1361,68 @@ struct AdminWebConfigPayload: Codable {
     }
 }
 
+// Only these fields can cross the web boundary. Addresses and pairing material stay on the Mac.
+struct AdminWebHighlighterSettings: Codable, Equatable, Sendable {
+    let guildID: String
+    let channelID: String
+    let announcing: Bool
+    let quotes: Bool
+    let credit: Bool
+    let syncReplies: Bool
+    let nearbyReplies: Bool
+    let replyCredit: Bool
+
+    init(_ value: HighlighterSettings) {
+        guildID = value.guildID
+        channelID = value.channelID
+        announcing = value.notify
+        quotes = value.quotes
+        credit = value.credit
+        syncReplies = value.syncReplies == true
+        nearbyReplies = value.nearbyReplies == true
+        replyCredit = value.replyCredit == true
+    }
+
+    func applying(to current: HighlighterSettings) -> HighlighterSettings {
+        var draft = current
+        draft.guildID = guildID
+        draft.channelID = channelID
+        draft.notify = announcing
+        draft.quotes = quotes
+        draft.credit = credit
+        draft.syncReplies = syncReplies
+        draft.nearbyReplies = nearbyReplies
+        draft.replyCredit = replyCredit
+        return draft
+    }
+}
+
+struct AdminWebIntegrations: Encodable, Sendable {
+    struct Provider: Encodable, Sendable {
+        let id: String
+        let name: String
+        let enabled: Bool
+        let configured: Bool
+        let connected: Bool?
+    }
+    let highlighter: AdminWebHighlighterSettings
+    let lastReplySync: Date?
+    let lastMinerContact: Date?
+    let paired: Bool
+    let issues: [String]
+    let swiftMiner: AdminWebConfigPayload.SwiftMiner
+    let providers: [Provider]
+    let servers: [AdminWebSimpleOption]
+    let textChannelsByServer: [String: [AdminWebSimpleOption]]
+}
+
+struct AdminWebHighlighterRequest: Decodable, Sendable {
+    enum Action: String, Decodable, Sendable { case save, status, scan, reel }
+    let action: Action
+    let current: AdminWebHighlighterSettings
+    let settings: AdminWebHighlighterSettings?
+}
+
 struct AdminWebConfigPatch: Codable {
     var commandsEnabled: Bool?
     var prefixCommandsEnabled: Bool?
@@ -1771,6 +1833,8 @@ struct AdminWebWikiPreviewRequest: Codable {
 /// connect, so the web surfaces them here as status rather than as settings.
 struct AdminWebAnnouncerLiveState: Codable {
     let isConnected: Bool
+    var isTransitioning = false
+    var hasFailed = false
     let connectionLabel: String
     let phaseLabel: String
     let listening: String
@@ -1782,7 +1846,7 @@ struct AdminWebAnnouncerLiveState: Codable {
 }
 
 struct AdminWebAnnouncerPayload: Codable {
-    let configs: [AnnouncerVoiceChannelConfig]
+    var configs: [AnnouncerVoiceChannelConfig]
     let servers: [AdminWebSimpleOption]
     let textChannelsByServer: [String: [AdminWebSimpleOption]]
     let voiceChannelsByServer: [String: [AdminWebSimpleOption]]
@@ -1792,10 +1856,10 @@ struct AdminWebAnnouncerPayload: Codable {
     let preferredVoiceIdentifier: String
     let textChannelSourceEnabled: Bool
     let autoConnect: Bool
-    /// System and enabled local Kokoro voices on this Mac,
-    /// offered as a dropdown in the per-rule editor.
+    /// System and enabled local Kokoro voices for the Announcer voice picker.
     let installedVoices: [AdminWebSimpleOption]
     let liveState: AdminWebAnnouncerLiveState
+    var customVoices: [String: String] = [:]
     var automaticVoiceIdentifier: String? = nil
 }
 
@@ -1813,6 +1877,7 @@ struct AdminWebAnnouncerConfigDeletePatch: Codable {
 }
 
 struct AdminWebAnnouncerSettingsPatch: Codable {
+    var voiceLinks: [String: String]?
     var guildID: String?
     var voiceChannelID: String?
     var watchedTextChannelID: String?
@@ -1989,6 +2054,7 @@ actor AdminWebServer {
         /// When true, the server refuses to start if `https` is nil. Prevents
         /// the admin panel from accidentally serving over plain HTTP.
         var requireHTTPS: Bool = false
+        var requireProxyHTTPS = false
         var discordOAuth: OAuthProviderSettings
         var localAuthEnabled: Bool
         var localAuthUsername: String
@@ -2002,6 +2068,7 @@ actor AdminWebServer {
 
     private struct HTTPRequest {
         let method: String
+        let target: String
         let path: String
         let query: [String: String]
         let headers: [String: String]
@@ -2119,6 +2186,53 @@ actor AdminWebServer {
     private static let analyticsCacheLifetime: TimeInterval = 30
     private var analyticsCache: [AnalyticsCacheKey: (payload: AdminWebAnalyticsPayload, builtAt: Date)] = [:]
     private var analyticsInFlight: [AnalyticsCacheKey: Task<AdminWebAnalyticsPayload, Never>] = [:]
+    // The tunnel and the LAN share sessions and routes, but never transport trust.
+    private enum Transport { case loopback, tls, nioTest }
+    @TaskLocal private static var transport: Transport = .loopback
+    private typealias TLSListener = (channel: Channel, group: MultiThreadedEventLoopGroup)
+    private var localListener: TLSListener?
+    private var localGeneration = UUID()
+
+    struct MinerRoute: Equatable, Sendable {
+        var hostname: String
+        var port: Int
+    }
+
+    struct LocalRoute: Equatable, Sendable {
+        let hostname: String
+        let address: String
+        let miner: MinerRoute?
+
+        func accepts(local: String?, peer: String?) -> Bool {
+            local == address && AdminWebServer.isLocalNetworkOrLoopbackPeer(peer)
+        }
+
+        var hostnames: [String] { [hostname] + (miner.map { [$0.hostname] } ?? []) }
+
+        /// Only report what the system resolver on this Mac sees. A browser
+        /// running its own DNS service can still select a different endpoint.
+        func unresolvedNames(lookup: (String) -> Set<String> = Self.resolve) -> [String] {
+            hostnames.filter { lookup($0) != [address] }
+        }
+
+        private static func resolve(_ name: String) -> Set<String> {
+            var addresses = Set<String>()
+            var results: UnsafeMutablePointer<addrinfo>?
+            guard getaddrinfo(name, nil, nil, &results) == 0, let results else { return [] }
+            defer { freeaddrinfo(results) }
+            var cursor: UnsafeMutablePointer<addrinfo>? = results
+            while let entry = cursor {
+                defer { cursor = entry.pointee.ai_next }
+                var buffer = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+                if getnameinfo(entry.pointee.ai_addr, entry.pointee.ai_addrlen, &buffer,
+                               socklen_t(buffer.count), nil, 0, NI_NUMERICHOST) == 0 {
+                    addresses.insert(String(decoding: buffer.prefix(while: { $0 != 0 }).map { UInt8(bitPattern: $0) }, as: UTF8.self))
+                }
+            }
+            return addresses
+        }
+    }
+
     private var listener: NWListener?
     private var nioChannel: Channel?
     private var nioGroup: MultiThreadedEventLoopGroup?
@@ -2132,6 +2246,8 @@ actor AdminWebServer {
     private var currentPrefixProvider: (@Sendable () async -> String)?
     private var updatePrefix: (@Sendable (String) async -> Bool)?
     private var configProvider: (@Sendable () async -> AdminWebConfigPayload)?
+    private var integrationsProvider: (@Sendable () async -> AdminWebIntegrations?)?
+    private var highlighterHandler: (@Sendable (AdminWebHighlighterRequest) async -> (Bool, String))?
     private var updateConfig: (@Sendable (AdminWebConfigPatch) async -> Bool)?
     private var commandCatalogProvider: (@Sendable () async -> AdminWebCommandCatalogPayload)?
     private var updateCommandEnabled: (@Sendable (String, String, Bool) async -> Bool)?
@@ -2144,11 +2260,14 @@ actor AdminWebServer {
     private var updateWelcomeFlow: (@Sendable (WelcomeFlowSettings) async -> Bool)?
     private var voicePreviewActive = false
     private var nextVoicePreview = ContinuousClock.now
+    private var announcerLiveProvider: (@Sendable () async -> AdminWebAnnouncerLiveState?)?
     private var announcerProvider: (@Sendable () async -> AdminWebAnnouncerPayload)?
+    typealias CustomVoiceEditor = @Sendable (AnnouncerCustomVoiceEdit) async throws -> [String: String]
+    private var editCustomVoice: CustomVoiceEditor?
     private var upsertAnnouncerConfig: (@Sendable (AnnouncerVoiceChannelConfig) async -> Bool)?
     private var deleteAnnouncerConfig: (@Sendable (String) async -> Bool)?
     private var toggleAnnouncerConfig: (@Sendable (String, Bool) async -> Bool)?
-    private var updateAnnouncerSettings: (@Sendable (AdminWebAnnouncerSettingsPatch) async -> Bool)?
+    private var updateAnnouncerSettings: (@Sendable (AdminWebAnnouncerSettingsPatch) async throws -> Bool)?
     private var disconnectAnnouncer: (@Sendable () async -> Bool)?
     private var patchyProvider: (@Sendable () async -> AdminWebPatchyPayload)?
     private var updatePatchyState: (@Sendable (AdminWebPatchyStatePatch) async -> Bool)?
@@ -2253,13 +2372,14 @@ actor AdminWebServer {
     private var swiftMinerTunnelHostnameHandler: (@Sendable ([String: String], Data) async -> (status: String, body: Data))?
     /// Read-only tunnel info (domain, readiness) for companion apps. No auth:
     /// it reveals only the public domain, which the tunnel URL itself exposes.
-    private var swiftMinerTunnelInfoProvider: (@Sendable () async -> (status: String, body: Data))?
+    private var swiftMinerTunnelInfoProvider: (@Sendable (Bool) async -> (status: String, body: Data))?
     /// Companion SSO config: the hostnames registered on the tunnel (allowed
     /// `return_to` targets) and the shared pairing secret used to sign identity
     /// assertions. Empty secret disables the flow (fail-closed).
     private var companionSSOConfigProvider: (@Sendable () async -> (hostnames: [String], secret: String))?
     private var discordUsersProvider: (@Sendable () async -> [AdminWebDiscordUser])?
     private var swiftMinerTestDMSender: (@Sendable (SwiftMinerDMRequest, String) async -> Bool)?
+    private var swiftMinerContact: (@Sendable () async -> Void)?
     private var swiftMinerPairedProvider: (@Sendable () async -> Bool)?
     private var logger: (@Sendable (String) async -> Void)?
     /// Emits a structured audit event. (source, actor, action, detail, level).
@@ -2303,6 +2423,8 @@ actor AdminWebServer {
         currentPrefixProvider: @escaping @Sendable () async -> String,
         updatePrefix: @escaping @Sendable (String) async -> Bool,
         configProvider: @escaping @Sendable () async -> AdminWebConfigPayload,
+        integrationsProvider: @escaping @Sendable () async -> AdminWebIntegrations?,
+        highlighterHandler: @escaping @Sendable (AdminWebHighlighterRequest) async -> (Bool, String),
         updateConfig: @escaping @Sendable (AdminWebConfigPatch) async -> Bool,
         commandCatalogProvider: @escaping @Sendable () async -> AdminWebCommandCatalogPayload,
         updateCommandEnabled: @escaping @Sendable (String, String, Bool) async -> Bool,
@@ -2313,11 +2435,13 @@ actor AdminWebServer {
         draftAutomation: @escaping @Sendable (String, Automations.Category) async -> AdminWebAutomationDraftPayload,
         welcomeFlowProvider: @escaping @Sendable () async -> AdminWebWelcomeFlowPayload,
         updateWelcomeFlow: @escaping @Sendable (WelcomeFlowSettings) async -> Bool,
+        announcerLiveProvider: @escaping @Sendable () async -> AdminWebAnnouncerLiveState?,
         announcerProvider: @escaping @Sendable () async -> AdminWebAnnouncerPayload,
+        editCustomVoice: @escaping CustomVoiceEditor,
         upsertAnnouncerConfig: @escaping @Sendable (AnnouncerVoiceChannelConfig) async -> Bool,
         deleteAnnouncerConfig: @escaping @Sendable (String) async -> Bool,
         toggleAnnouncerConfig: @escaping @Sendable (String, Bool) async -> Bool,
-        updateAnnouncerSettings: @escaping @Sendable (AdminWebAnnouncerSettingsPatch) async -> Bool,
+        updateAnnouncerSettings: @escaping @Sendable (AdminWebAnnouncerSettingsPatch) async throws -> Bool,
         disconnectAnnouncer: @escaping @Sendable () async -> Bool,
         patchyProvider: @escaping @Sendable () async -> AdminWebPatchyPayload,
         updatePatchyState: @escaping @Sendable (AdminWebPatchyStatePatch) async -> Bool,
@@ -2400,10 +2524,11 @@ actor AdminWebServer {
         expressionAnalyzeNamesProvider: (@Sendable (AdminWebExpressionsAnalyzeRequest) async -> AdminWebExpressionsAnalyzeResponse?)? = nil,
         swiftMinerWebhookHandler: @escaping @Sendable ([String: String], Data) async -> (status: String, body: Data),
         swiftMinerTunnelHostnameHandler: (@Sendable ([String: String], Data) async -> (status: String, body: Data))? = nil,
-        swiftMinerTunnelInfoProvider: (@Sendable () async -> (status: String, body: Data))? = nil,
+        swiftMinerTunnelInfoProvider: (@Sendable (Bool) async -> (status: String, body: Data))? = nil,
         companionSSOConfigProvider: (@Sendable () async -> (hostnames: [String], secret: String))? = nil,
         discordUsersProvider: @escaping @Sendable () async -> [AdminWebDiscordUser],
         swiftMinerTestDMSender: @escaping @Sendable (SwiftMinerDMRequest, String) async -> Bool,
+        swiftMinerContact: @escaping @Sendable () async -> Void,
         swiftMinerPairedProvider: @escaping @Sendable () async -> Bool,
         log: @escaping @Sendable (String) async -> Void
     ) async -> RuntimeState {
@@ -2415,6 +2540,8 @@ actor AdminWebServer {
         self.currentPrefixProvider = currentPrefixProvider
         self.updatePrefix = updatePrefix
         self.configProvider = configProvider
+        self.integrationsProvider = integrationsProvider
+        self.highlighterHandler = highlighterHandler
         self.updateConfig = updateConfig
         self.commandCatalogProvider = commandCatalogProvider
         self.updateCommandEnabled = updateCommandEnabled
@@ -2425,7 +2552,9 @@ actor AdminWebServer {
         self.draftAutomation = draftAutomation
         self.welcomeFlowProvider = welcomeFlowProvider
         self.updateWelcomeFlow = updateWelcomeFlow
+        self.announcerLiveProvider = announcerLiveProvider
         self.announcerProvider = announcerProvider
+        self.editCustomVoice = editCustomVoice
         self.upsertAnnouncerConfig = upsertAnnouncerConfig
         self.deleteAnnouncerConfig = deleteAnnouncerConfig
         self.toggleAnnouncerConfig = toggleAnnouncerConfig
@@ -2516,6 +2645,7 @@ actor AdminWebServer {
         self.companionSSOConfigProvider = companionSSOConfigProvider
         self.discordUsersProvider = discordUsersProvider
         self.swiftMinerTestDMSender = swiftMinerTestDMSender
+        self.swiftMinerContact = swiftMinerContact
         self.swiftMinerPairedProvider = swiftMinerPairedProvider
         self.logger = log
 
@@ -2540,11 +2670,12 @@ actor AdminWebServer {
             return runtimeState()
         }
 
-        let hasActiveListener = listener != nil || nioChannel != nil
-        let needsRestart = !hasActiveListener
+        let originRequired = config.https != nil || !config.requireHTTPS
+        let needsRestart = (originRequired && listener == nil && nioChannel == nil)
             || previous.bindHost != config.bindHost
             || previous.port != config.port
             || previous.https != config.https
+            || previous.requireHTTPS != config.requireHTTPS
 
         if needsRestart {
             await restart()
@@ -2558,10 +2689,11 @@ actor AdminWebServer {
         // Only log if something was actually running. Otherwise reconfigure /
         // settings-save flows that call `stop()` defensively spam the log with
         // "Admin Web UI stopped" lines even when the server was never up.
-        let wasRunning = (listener != nil) || (nioChannel != nil)
+        let wasRunning = listener != nil || nioChannel != nil || localListener != nil
         listener?.cancel()
         listener = nil
         await stopNIOServer()
+        await stopLocalHTTPS()
         activeTransportUsesTLS = false
         activePublicBaseURL = resolvedPublicBaseURL(usingTLS: false)
         pendingStates.removeAll()
@@ -2586,7 +2718,11 @@ actor AdminWebServer {
 
         if let httpsConfiguration = config.https {
             do {
-                try await startTLSServer(httpsConfiguration)
+                let tls = try await startTLSServer(httpsConfiguration, host: config.bindHost, port: config.port)
+                nioChannel = tls.channel
+                nioGroup = tls.group
+                markListenerReady(usingTLS: true)
+                await logger?("Admin Web UI listening on https://\(config.bindHost):\(config.port)")
                 return
             } catch {
                 // HTTPS was explicitly configured but the cert/key couldn't be loaded.
@@ -2667,7 +2803,33 @@ actor AdminWebServer {
         }
     }
 
-    private func startTLSServer(_ httpsConfiguration: Configuration.HTTPSConfiguration) async throws {
+    func stopLocalHTTPS() async {
+        localGeneration = UUID()
+        guard let old = localListener else { return }
+        localListener = nil
+        try? await old.channel.close().get()
+        try? await shutdownEventLoopGroup(old.group)
+    }
+
+    /// macOS permits an unprivileged bind on 443 with INADDR_ANY. Reject
+    /// sockets on every other destination and non-private peers before TLS.
+    @discardableResult
+    func startLocalHTTPS(_ certificate: Configuration.HTTPSConfiguration, route: LocalRoute, port: Int = 443) async throws -> Int {
+        await stopLocalHTTPS()
+        try Task.checkCancellation()
+        let generation = localGeneration
+        let tls = try await startTLSServer(certificate, host: "0.0.0.0", port: port, route: route, generation: generation)
+        guard generation == localGeneration, !Task.isCancelled else {
+            try? await tls.channel.close().get()
+            try? await shutdownEventLoopGroup(tls.group)
+            throw CancellationError()
+        }
+        localListener = tls
+        return tls.channel.localAddress?.port ?? port
+    }
+
+    private func startTLSServer(_ httpsConfiguration: Configuration.HTTPSConfiguration, host: String, port: Int,
+                                route: LocalRoute? = nil, generation: UUID? = nil) async throws -> TLSListener {
         let certificateChain = try NIOSSLCertificate
             .fromPEMFile(httpsConfiguration.certificatePath)
             .map { NIOSSLCertificateSource.certificate($0) }
@@ -2690,6 +2852,9 @@ actor AdminWebServer {
                 .childChannelInitializer { channel in
                     do {
                         let peerIP = channel.remoteAddress?.ipAddress
+                        if let route, !route.accepts(local: channel.localAddress?.ipAddress, peer: peerIP) {
+                            return channel.close()
+                        }
                         let tlsHandler = NIOSSLServerHandler(context: sslContext)
                         let idleHandler = IdleStateHandler(readTimeout: .seconds(Int64(self.requestReadTimeout)))
                         let httpHandler = AdminWebNIOHTTPHandler(
@@ -2697,7 +2862,10 @@ actor AdminWebServer {
                             requestReadTimeout: self.requestReadTimeout,
                             maxConcurrentConnections: self.maxConcurrentConnections,
                             processor: { requestData, streamSender in
-                                return await self.process(requestData, peerIP: peerIP, streamSender: streamSender)
+                                await Self.$transport.withValue(.tls) {
+                                    await self.process(requestData, peerIP: peerIP, localRoute: route,
+                                                       generation: generation, streamSender: streamSender)
+                                }
                             }
                         )
                         try channel.pipeline.syncOperations.addHandlers(tlsHandler, idleHandler, httpHandler)
@@ -2707,11 +2875,8 @@ actor AdminWebServer {
                     }
                 }
 
-            let channel = try await bootstrap.bind(host: config.bindHost, port: config.port).get()
-            self.nioGroup = group
-            self.nioChannel = channel
-            markListenerReady(usingTLS: true)
-            await logger?("Admin Web UI listening on https://\(config.bindHost):\(config.port)")
+            let channel = try await bootstrap.bind(host: host, port: port).get()
+            return (channel, group)
         } catch {
             try? await shutdownEventLoopGroup(group)
             throw error
@@ -2750,8 +2915,8 @@ actor AdminWebServer {
     private func runtimeState() -> RuntimeState {
         RuntimeState(
             isEnabled: config.enabled,
-            isListening: listener != nil || nioChannel != nil,
-            usesTLS: activeTransportUsesTLS && (listener != nil || nioChannel != nil),
+            isListening: listener != nil || nioChannel != nil || localListener != nil,
+            usesTLS: nioChannel != nil || localListener != nil,
             publicBaseURL: activePublicBaseURL.isEmpty
                 ? resolvedPublicBaseURL(usingTLS: config.https != nil)
                 : activePublicBaseURL
@@ -3002,6 +3167,7 @@ actor AdminWebServer {
     }
 
     private static func isMemberRoute(method: String, path: String) -> Bool {
+        if method == "HEAD", ["/", "/index.html", "/health"].contains(path) { return true }
         if path == "/api/media/comments", ["GET", "POST"].contains(method) { return true }
         if path.hasPrefix("/api/member/") { return true }
         if path.hasPrefix("/auth/") { return true }
@@ -3031,11 +3197,22 @@ actor AdminWebServer {
     }
 
     private func process(_ requestData: Data, peerIP: String? = nil,
+                         localRoute: LocalRoute? = nil, generation: UUID? = nil,
                          streamSender: (@Sendable (Data) async throws -> Void)? = nil) async -> Data {
         guard var request = parseRequest(requestData) else {
             return httpResponse(status: "400 Bad Request", body: Data("Invalid request".utf8))
         }
         request.peerIP = peerIP
+        if let route = localRoute {
+            guard generation == localGeneration else { return Data() }
+            let authority = request.headers["host"]?.lowercased() ?? ""
+            if let miner = route.miner, authority == miner.hostname || authority == miner.hostname + ":443" {
+                return await forwardMinerDashboard(request, to: miner)
+            }
+            guard authority == route.hostname || authority == route.hostname + ":443" else {
+                return httpResponse(status: "421 Misdirected Request", body: Data())
+            }
+        }
         if request.path.hasPrefix("/v1/media/") {
             // Explicit read-only allowlist: exports must never inherit the
             // independent recording-serving permission.
@@ -3053,6 +3230,7 @@ actor AdminWebServer {
             return await handler(requestData, peerIP)
         }
 
+        if let refusal = proxyTransportResponse(request) { return refusal }
         pruneExpiredState()
         pruneExpiredSessions()
 
@@ -3106,6 +3284,12 @@ actor AdminWebServer {
             return headersOnly(await serveBrowserIndex())
         case ("GET", "/favicon.ico"), ("GET", "/favicon.png"):
             return serveAsset(named: "favicon", ext: "png")
+        case ("GET", "/assets/EmojiGGLogo.svg"):
+            return serveAsset(named: "EmojiGGLogo", ext: "svg", subdirectories: ["admin/assets"], headers: ["Cache-Control": "no-cache"])
+        case ("GET", "/assets/MyInstantsLogo.png"), ("GET", "/assets/Highlighter-Default.png"), ("GET", "/assets/Highlighter-Dark.png"),
+             ("GET", "/assets/SwiftMiner-Default.png"), ("GET", "/assets/SwiftMiner-Dark.png"):
+            let name = URL(fileURLWithPath: request.path).deletingPathExtension().lastPathComponent
+            return serveAsset(named: name, ext: "png", subdirectories: ["admin/assets"], headers: ["Cache-Control": "no-cache"])
         case ("GET", "/assets/AppIcon.png"):
             return serveAsset(named: "AppIcon", ext: "png")
         case ("GET", "/assets/SwiftBird.png"):
@@ -3158,9 +3342,10 @@ actor AdminWebServer {
             }
             let stem = String(filename.dropLast(4))
             return serveAsset(named: stem, ext: "png", subdirectories: ["admin/games", "Resources/admin/games"])
-        case ("GET", "/health"):
+        case ("GET", "/health"), ("HEAD", "/health"):
             let paired = await swiftMinerPairedProvider?() ?? false
-            return jsonResponse(["status": "ok", "paired": paired])
+            let response = jsonResponse(["status": "ok", "paired": paired])
+            return request.method == "HEAD" ? headersOnly(response) : response
         case ("GET", "/live"):
             // Public liveness probe — no auth. Reveals only whether the bot
             // is currently connected to Discord, which any user could infer
@@ -3283,7 +3468,11 @@ actor AdminWebServer {
             guard let provider = swiftMinerTunnelInfoProvider else {
                 return jsonResponse(["error": "unavailable"], status: "503 Service Unavailable")
             }
-            let result = await provider()
+            let host = request.headers["host"].flatMap { URLComponents(string: "http://" + $0)?.host }
+            let local = Self.isLoopbackPeer(peerIP) && !isPublicTunnelRequest(request)
+                && (host == "localhost" || Self.isLoopbackPeer(host))
+                && request.headers["x-forwarded-for"] == nil && Self.transport == .loopback
+            let result = await provider(local)
             return httpResponse(status: result.status, body: result.body, contentType: "application/json; charset=utf-8")
         case ("POST", "/v1/tunnel/hostnames"):
             // Companion-app (SwiftMiner) hostname registration. Reject requests
@@ -3470,6 +3659,27 @@ actor AdminWebServer {
             }
             let prefix = await currentPrefixProvider?() ?? "/"
             return jsonResponse(["prefix": prefix])
+        case ("GET", "/api/integrations"):
+            guard let session = authenticatedSession(for: request) else { return unauthorizedResponse() }
+            guard requireRole(.admin, session: session) else { return forbiddenResponse() }
+            guard let data = await integrationsProvider?() else {
+                return jsonResponse(["error": "unavailable"], status: "503 Service Unavailable")
+            }
+            return codableResponse(data)
+        case ("POST", "/api/integrations/highlighter"):
+            guard let session = authenticatedSession(for: request) else { return unauthorizedResponse() }
+            guard requireRole(.admin, session: session) else { return forbiddenResponse() }
+            guard validateCSRF(session: session, request: request) else {
+                return jsonResponse(["error": "csrf_mismatch"], status: "403 Forbidden")
+            }
+            guard let input = try? decoder.decode(AdminWebHighlighterRequest.self, from: request.body),
+                  let highlighterHandler else {
+                return jsonResponse(["error": "invalid_payload"], status: "400 Bad Request")
+            }
+            let (ok, message) = await highlighterHandler(input)
+            audit(source: "Web Config", actor: actorLabel(session), action: "Highlighter " + input.action.rawValue,
+                  detail: ok ? "Completed" : "Failed")
+            return jsonResponse(["ok": ok, "message": message], status: ok ? "200 OK" : "400 Bad Request")
         case ("GET", "/api/config"):
             guard authenticatedSession(for: request) != nil else {
                 return unauthorizedResponse()
@@ -3779,14 +3989,32 @@ actor AdminWebServer {
                 ?? AdminWebAutomationDraftPayload(rule: nil, error: "Automations drafting is unavailable.", unavailableReason: nil)
             return codableResponse(payload)
 
+        case ("GET", "/api/announcer/live"):
+            guard authenticatedSession(for: request) != nil else { return unauthorizedResponse() }
+            // A status tick should never enumerate installed voices or rebuild channel lists.
+            guard let state = await announcerLiveProvider?() else {
+                return jsonResponse(["error": "announcer_unavailable"], status: "503 Service Unavailable")
+            }
+            return codableResponse(state)
+
         case ("GET", "/api/announcer"):
-            guard authenticatedSession(for: request) != nil else {
+            guard let session = authenticatedSession(for: request) else {
                 return unauthorizedResponse()
             }
-            if let payload = await announcerProvider?() {
+            if var payload = await announcerProvider?() {
+                if !requireRole(.admin, session: session) {
+                    payload.customVoices = [:]
+                }
+                for i in payload.configs.indices {
+                    payload.configs[i].preferredVoiceIdentifier = ""
+                    payload.configs[i].memberVoices = [:]
+                }
                 return codableResponse(payload)
             }
             return jsonResponse(["error": "announcer_unavailable"], status: "503 Service Unavailable")
+
+        case ("POST", "/api/announcer/custom-voice"):
+            return await handleCustomVoice(request)
 
         case ("POST", "/api/announcer/voice-preview"):
             return await handleAnnouncerPreview(request)
@@ -3801,8 +4029,9 @@ actor AdminWebServer {
             guard validateCSRF(session: session, request: request) else {
                 return jsonResponse(["error": "csrf_mismatch"], status: "403 Forbidden")
             }
-            guard let patch = try? decoder.decode(AdminWebAnnouncerConfigUpsertPatch.self, from: request.body) else {
-                return jsonResponse(["error": "invalid_payload"], status: "400 Bad Request")
+            guard let patch = try? decoder.decode(AdminWebAnnouncerConfigUpsertPatch.self, from: request.body),
+                  patch.config.preferredVoiceIdentifier.isEmpty, patch.config.memberVoices.isEmpty else {
+                return jsonResponse(["error": "invalid_payload", "message": "Set the voice in Announcer voice, then reload the channel editor."], status: "400 Bad Request")
             }
             guard await upsertAnnouncerConfig?(patch.config) == true else {
                 return jsonResponse(["error": "upsert_failed"], status: "400 Bad Request")
@@ -3858,12 +4087,15 @@ actor AdminWebServer {
             guard validateCSRF(session: session, request: request) else {
                 return jsonResponse(["error": "csrf_mismatch"], status: "403 Forbidden")
             }
-            guard let patch = try? decoder.decode(AdminWebAnnouncerSettingsPatch.self, from: request.body) else {
+            guard let patch = try? decoder.decode(AdminWebAnnouncerSettingsPatch.self, from: request.body),
+                  Self.validAnnouncerVoice(patch.preferredVoiceIdentifier ?? "") else {
                 return jsonResponse(["error": "invalid_payload"], status: "400 Bad Request")
             }
-            guard await updateAnnouncerSettings?(patch) == true else {
-                return jsonResponse(["error": "update_failed"], status: "400 Bad Request")
-            }
+            do {
+                guard try await updateAnnouncerSettings?(patch) == true else {
+                    return jsonResponse(["error": "update_failed"], status: "400 Bad Request")
+                }
+            } catch { return staleVoiceResponse() }
             audit(source: "webui", actor: actorLabel(session), action: "announcer.settings.update", detail: "Updated global announcer settings")
             return jsonResponse(["ok": true])
 
@@ -5134,7 +5366,7 @@ actor AdminWebServer {
         case ("POST", "/auth/logout"):
             return handleLogout(request: request)
         case ("GET", "/api/auth/options"):
-            return await handleAuthOptions()
+            return await handleAuthOptions(request)
         case ("GET", "/api/server/info"):
             return await handleServerInfo(request: request)
         default:
@@ -5209,10 +5441,58 @@ actor AdminWebServer {
             guard let separator = line.firstIndex(of: ":") else { continue }
             let key = line[..<separator].trimmingCharacters(in: .whitespaces).lowercased()
             let value = line[line.index(after: separator)...].trimmingCharacters(in: .whitespaces)
+            if ["host", "x-forwarded-host", "x-forwarded-proto"].contains(key), headers[key] != nil { return nil }
             headers[key] = value
         }
 
-        return HTTPRequest(method: String(parts[0]), path: path, query: query, headers: headers, body: body)
+        return HTTPRequest(method: String(parts[0]), target: rawTarget, path: path, query: query, headers: headers, body: body)
+    }
+
+    // Only a previously paired, registered SwiftMiner dashboard can share 443.
+    // Never send Bot credentials, follow OAuth redirects, or share a cookie jar.
+    private static let minerSession: URLSession = {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.httpShouldSetCookies = false
+        configuration.httpCookieStorage = nil
+        configuration.urlCredentialStorage = nil
+        configuration.urlCache = nil
+        configuration.connectionProxyDictionary = [:]
+        configuration.timeoutIntervalForResource = 30
+        return URLSession(configuration: configuration, delegate: NoRedirectURLSessionDelegate.shared, delegateQueue: nil)
+    }()
+
+    private func forwardMinerDashboard(_ request: HTTPRequest, to miner: MinerRoute) async -> Data {
+        let allowed = ["/", "/invite", "/favicon.ico", "/health"].contains(request.path)
+            || ["/app", "/me", "/login", "/logout", "/oauth"].contains { request.path == $0 || request.path.hasPrefix($0 + "/") }
+        guard allowed, ["GET", "HEAD", "POST", "PUT", "DELETE", "PATCH"].contains(request.method),
+              request.target.hasPrefix("/"), !request.target.hasPrefix("//"),
+              !request.path.contains("\\"), !request.path.split(separator: "/").contains(".."),
+              let url = URL(string: "http://127.0.0.1:\(miner.port)" + request.target),
+              url.host == "127.0.0.1", url.port == miner.port else {
+            return httpResponse(status: "404 Not Found", body: Data())
+        }
+        var outbound = URLRequest(url: url)
+        outbound.httpMethod = request.method
+        if !request.body.isEmpty { outbound.httpBody = request.body }
+        for key in ["accept", "content-type", "cookie", "origin", "referer", "user-agent", "x-sm-csrf", "sec-fetch-site"] {
+            outbound.setValue(request.headers[key], forHTTPHeaderField: key)
+        }
+        outbound.setValue(miner.hostname, forHTTPHeaderField: "Host")
+        outbound.setValue("https", forHTTPHeaderField: "X-Forwarded-Proto")
+        outbound.setValue(request.peerIP, forHTTPHeaderField: "X-Forwarded-For")
+        do {
+            let (body, raw) = try await Self.minerSession.data(for: outbound)
+            guard let response = raw as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+            var headers: [String: String] = [:]
+            for key in ["Content-Type", "Cache-Control", "Location", "Set-Cookie", "Content-Security-Policy", "Referrer-Policy", "Retry-After"] {
+                headers[key] = response.value(forHTTPHeaderField: key)
+            }
+            if request.method == "HEAD" { headers["Content-Length"] = response.value(forHTTPHeaderField: "Content-Length") }
+            let code = response.statusCode
+            return httpResponse(status: "\(code) \(HTTPURLResponse.localizedString(forStatusCode: code))", body: body, headers: headers)
+        } catch {
+            return httpResponse(status: "502 Bad Gateway", body: Data("SwiftMiner dashboard unavailable".utf8))
+        }
     }
 
     private func serveBrowserIndex() async -> Data {
@@ -5316,6 +5596,7 @@ actor AdminWebServer {
         let contentType: String = {
             switch ext.lowercased() {
             case "png": return "image/png"
+            case "svg": return "image/svg+xml"
             case "jpg", "jpeg": return "image/jpeg"
             case "gif": return "image/gif"
             case "js": return "application/javascript; charset=utf-8"
@@ -5361,7 +5642,11 @@ actor AdminWebServer {
         // over on the callback's own host first.
         if let callbackOrigin = Self.origin(of: uri),
            let requestHost = request.headers["host"]?.lowercased(),
-           callbackOrigin.host != requestHost {
+           callbackOrigin.host != requestHost,
+           !(callbackOrigin.url.hasPrefix("https://") && (
+                requestHost == callbackOrigin.host + ":443" ||
+                (Self.transport == .loopback && isHTTPSRequest(request))
+           )) {
             return redirectResponse(to: callbackOrigin.url + "/auth/discord/login")
         }
 
@@ -5813,12 +6098,12 @@ actor AdminWebServer {
         jsonResponse(["error": "forbidden", "message": "You do not have permission to perform this action."], status: "403 Forbidden")
     }
 
-    private func handleAuthOptions() async -> Data {
+    private func handleAuthOptions(_ request: HTTPRequest) async -> Data {
         let discordConfigured =
             !config.discordOAuth.clientID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
             !config.discordOAuth.clientSecret.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let localEnabled =
-            config.localAuthEnabled &&
+            !isPublicTunnelRequest(request) && config.localAuthEnabled &&
             !config.localAuthUsername.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
             !config.localAuthPassword.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let devFeaturesEnabled = config.devFeaturesEnabled
@@ -6205,6 +6490,7 @@ actor AdminWebServer {
             return false
         }
         if Self.hasValidSwiftMinerSignature(headers: request.headers, body: request.body, secret: secret) {
+            await swiftMinerContact?()
             return true
         }
         audit(
@@ -6287,11 +6573,38 @@ actor AdminWebServer {
             && zip(Data(signature.utf8), Data(expected.utf8)).reduce(0) { $0 | ($1.0 ^ $1.1) } == 0
     }
 
+    // Only the loopback transport can vouch for a TLS terminator. Never
+    // construct a redirect or a Discord callback from forwarding headers.
+    private func proxyTransportResponse(_ request: HTTPRequest) -> Data? {
+        guard Self.transport == .loopback,
+              !request.path.hasPrefix("/v1/"),
+              !["/health", "/live", "/webhooks/swiftminer/events"].contains(request.path),
+              let origin = Self.origin(of: config.publicBaseURL), origin.url.hasPrefix("https://")
+        else { return nil }
+        let local = Self.isLoopbackPeer(request.peerIP)
+        if local, let host = request.headers["x-forwarded-host"]?.lowercased(),
+           host != origin.host && host != origin.host + ":443" {
+            return httpResponse(status: "421 Misdirected Request", body: Data())
+        }
+        if isHTTPSRequest(request) { return nil }
+        let proto = request.headers["x-forwarded-proto"]?.lowercased()
+        let upgrade = local && proto == "http"
+        guard config.requireProxyHTTPS || upgrade else { return nil }
+        if (upgrade || (local && !isPublicTunnelRequest(request))),
+           ["GET", "HEAD"].contains(request.method),
+           request.target.hasPrefix("/"), !request.target.hasPrefix("//"),
+           !request.target.contains("\\"), request.target.rangeOfCharacter(from: .controlCharacters) == nil {
+            return redirectResponse(to: origin.url + request.target)
+        }
+        return httpResponse(status: "403 Forbidden", body: Data("HTTPS required. Check the proxy's X-Forwarded-Proto header.".utf8))
+    }
+
     private func isPublicTunnelRequest(_ request: HTTPRequest) -> Bool {
-        if request.headers["cf-connecting-ip"] != nil || request.headers["cf-ray"] != nil { return true }
+        if ["cf-connecting-ip", "cf-ray", "forwarded", "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto"]
+            .contains(where: { request.headers[$0] != nil }) { return true }
         guard let publicHost = passkeyOrigin().flatMap({ Self.origin(of: $0)?.host }),
               let requestHost = request.headers["host"]?.lowercased() else { return false }
-        return requestHost == publicHost
+        return requestHost == publicHost || requestHost == publicHost + ":443"
     }
 
     private func percentEncode(_ value: String) -> String {
@@ -6340,6 +6653,50 @@ actor AdminWebServer {
         "/api/cache/clear", "/api/activity/clear", "/api/bot/permissions/force-rejoin"
     ]
 
+    private func staleVoiceResponse() -> Data {
+        jsonResponse(["error": "stale_voice", "message": "Another admin changed this voice. Reload Announcer to see the latest blend."], status: "409 Conflict")
+    }
+
+    private func handleCustomVoice(_ request: HTTPRequest) async -> Data {
+        guard let session = authenticatedSession(for: request) else { return unauthorizedResponse() }
+        guard requireRole(.admin, session: session) else { return forbiddenResponse() }
+        guard validateCSRF(session: session, request: request) else {
+            return jsonResponse(["error": "csrf_mismatch"], status: "403 Forbidden")
+        }
+        guard request.body.count <= 2048,
+              let edit = try? decoder.decode(AnnouncerCustomVoiceEdit.self, from: request.body) else {
+            return jsonResponse(["error": "invalid_payload"], status: "400 Bad Request")
+        }
+        guard let editCustomVoice else {
+            return jsonResponse(["error": "announcer_unavailable"], status: "503 Service Unavailable")
+        }
+        do {
+            let voices = try await editCustomVoice(edit)
+            audit(source: "webui", actor: actorLabel(session), action: "announcer.voice." + edit.action.rawValue,
+                  detail: edit.action == .update ? "Updated a custom voice" :
+                    (edit.action == .remove ? "Removed a custom voice" : "Saved a custom voice"))
+            return jsonResponse(["ok": true, "customVoices": voices])
+        } catch AnnouncerCustomVoiceEdit.Failure.stale {
+            return staleVoiceResponse()
+        } catch AnnouncerCustomVoiceEdit.Failure.duplicateBlend {
+            return jsonResponse(["error": "duplicate_blend", "message": "Another custom voice already uses this blend and speed."], status: "409 Conflict")
+        } catch AnnouncerCustomVoiceEdit.Failure.duplicateName {
+            return jsonResponse(["error": "duplicate_name", "message": "That name is already in use. Choose another name."], status: "409 Conflict")
+        } catch AnnouncerCustomVoiceEdit.Failure.invalidName {
+            return jsonResponse(["error": "invalid_name", "message": "Enter a name of up to 48 characters on one line."], status: "400 Bad Request")
+        } catch AnnouncerCustomVoiceEdit.Failure.invalidBlend {
+            return jsonResponse(["error": "invalid_blend", "message": "Choose two different Kokoro voices."], status: "400 Bad Request")
+        } catch {
+            return jsonResponse(["error": "announcer_unavailable"], status: "503 Service Unavailable")
+        }
+    }
+
+    private static func validAnnouncerVoice(_ id: String) -> Bool {
+        guard id.utf8.count <= 512 else { return false }
+        guard id.hasPrefix(KokoroVoice.prefix) else { return true }
+        return KokoroVoice(String(id.dropFirst(KokoroVoice.prefix.count))) != nil
+    }
+
     private func handleAnnouncerPreview(_ request: HTTPRequest) async -> Data {
         guard let session = authenticatedSession(for: request) else { return unauthorizedResponse() }
         guard requireRole(.admin, session: session) else { return forbiddenResponse() }
@@ -6349,8 +6706,9 @@ actor AdminWebServer {
         // Match the single-line browser input and its UTF-16 maxlength.
         guard request.body.count <= 2048,
               let fields = try? decoder.decode([String: String].self, from: request.body),
-              fields.keys.allSatisfy({ $0 == "voiceID" || $0 == "text" }),
-              let selected = fields["voiceID"], selected.utf8.count <= 512 else {
+              fields.keys.allSatisfy({ $0 == "voiceID" || $0 == "text" || $0 == "scope" }),
+              let selected = fields["voiceID"], selected.utf8.count <= 512,
+              fields["scope"] == nil || (fields["scope"] == "automatic" && selected.isEmpty) else {
             return jsonResponse(["error": "invalid_payload"], status: "400 Bad Request")
         }
         let text = fields["text"] ?? ""
@@ -6366,7 +6724,9 @@ actor AdminWebServer {
         defer { voicePreviewActive = false }
         do {
             var identifier = selected
-            if selected.isEmpty {
+            // Preview Auto independently of the current voice. Older clients
+            // may still request the current voice with an empty selection.
+            if selected.isEmpty, fields["scope"] != "automatic" {
                 identifier = await announcerProvider?().preferredVoiceIdentifier ?? ""
             }
             guard let wav = try await VoiceTTSSource.browserPreview(identifier: identifier, text: text) else {
@@ -6479,7 +6839,7 @@ actor AdminWebServer {
     /// connection (or a loopback peer) and a sign-in within the last 15
     /// minutes. Returns the refusal, or nil when the request may proceed.
     private func sensitiveSecretRefusal(session: Session, request: HTTPRequest, purpose: String) -> Data? {
-        guard activeTransportUsesTLS || Self.isLoopbackPeer(request.peerIP) else {
+        guard Self.transport == .tls || Self.isLoopbackPeer(request.peerIP) else {
             return jsonResponse([
                 "error": "insecure_transport",
                 "message": "Open the WebUI over https to \(purpose). Over plain http the secret could be read by anyone on the network."
@@ -6794,7 +7154,7 @@ actor AdminWebServer {
     /// is trusted to set X-Forwarded-Proto. Plain-HTTP LAN visits get cookies
     /// without Secure, which browsers would otherwise refuse to store.
     private func isHTTPSRequest(_ request: HTTPRequest) -> Bool {
-        if activeTransportUsesTLS { return true }
+        if Self.transport == .tls { return true }
         guard Self.isLoopbackPeer(request.peerIP) else { return false }
         return request.headers["x-forwarded-proto"]?.lowercased() == "https"
     }
@@ -7337,7 +7697,7 @@ actor AdminWebServer {
         // Behind a TLS-terminating tunnel (cloudflared) this server speaks
         // plain HTTP, but the public address is HTTPS. Browsers ignore HSTS
         // received over plain HTTP, so LAN access is unaffected.
-        let servedOverHTTPS = activeTransportUsesTLS || activePublicBaseURL.lowercased().hasPrefix("https://")
+        let servedOverHTTPS = Self.transport == .tls || activePublicBaseURL.lowercased().hasPrefix("https://")
         if servedOverHTTPS, normalizedHeaders["strict-transport-security"] == nil {
             response += "Strict-Transport-Security: max-age=31536000; includeSubDomains\r\n"
         }
@@ -7351,7 +7711,9 @@ actor AdminWebServer {
             response += "\(key): \(value)\r\n"
         }
         if normalizedHeaders["connection"] == nil {
-            response += "Connection: keep-alive\r\n"
+            // Only NIO reads a second request. The loopback NWConnection is
+            // cancelled after one response, so proxies must not pool it.
+            response += Self.transport == .loopback ? "Connection: close\r\n" : "Connection: keep-alive\r\n"
         }
         response += "\r\n"
 
@@ -7626,6 +7988,10 @@ private final class AdminWebNIOHTTPHandler: ChannelInboundHandler, @unchecked Se
 // tests drive real HTTP bytes through the real router and assert on real
 // responses, so they keep holding after a refactor of anything behind them.
 extension AdminWebServer {
+    func testSetCustomVoiceEditor(_ editor: @escaping CustomVoiceEditor) {
+        editCustomVoice = editor
+    }
+
     func testSetCommunityProvider(_ provider: @escaping @Sendable (ExpressionViewer, AdminWebExpressionsAction) async throws -> ExpressionCommunity) {
         communityProvider = provider
     }
@@ -7710,7 +8076,9 @@ extension AdminWebServer {
             do {
                 let channel = try await ServerBootstrap(group: group).childChannelInitializer { channel in
                     channel.pipeline.addHandler(AdminWebNIOHTTPHandler(maxHTTPRequestSize: self.maxHTTPRequestSize, processor: { data, sender in
-                        await self.process(data, peerIP: "127.0.0.1", streamSender: sender)
+                        await Self.$transport.withValue(.nioTest) {
+                            await self.process(data, peerIP: "127.0.0.1", streamSender: sender)
+                        }
                     }))
                 }.bind(host: "127.0.0.1", port: 0).get()
                 nioGroup = group
@@ -7895,7 +8263,7 @@ extension AdminWebServer {
         if let status = await statusProvider?(), status.isFailoverManagedNode {
             return jsonResponse(["error": "passkeys_unavailable", "message": "Use the Primary node to manage and use passkeys."], status: "409 Conflict")
         }
-        guard request.method == "GET" || (request.headers["origin"] == origin && (activeTransportUsesTLS || Self.isLoopbackPeer(request.peerIP))) else {
+        guard request.method == "GET" || (request.headers["origin"] == origin && (Self.transport == .tls || Self.isLoopbackPeer(request.peerIP))) else {
             return forbiddenResponse()
         }
         let session = authenticatedSession(for: request)
@@ -8089,8 +8457,10 @@ extension AdminWebServer {
         publicBaseURL: String = "",
         discordClient: Bool = false,
         localPassword: String? = nil,
-        devFeatures: Bool = false
+        devFeatures: Bool = false,
+        requireProxyHTTPS: Bool = false
     ) {
+        config.requireProxyHTTPS = requireProxyHTTPS
         persistAuthenticationState = false
         config.publicBaseURL = publicBaseURL
         if discordClient {

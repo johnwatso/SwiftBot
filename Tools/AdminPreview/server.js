@@ -426,6 +426,18 @@ async function handleAPI(req, res, pathname, query) {
           topChannel: '#game-chat' });
       }
       case '/api/announcer': return sendJSON(res, announcer);
+      case '/api/announcer/live': return sendJSON(res, announcer.liveState);
+      case '/api/integrations': {
+        const { paired, ...highlighter } = config.highlighter;
+        return sendJSON(res, {
+          paired, highlighter, swiftMiner: config.swiftMiner, issues: [],
+          servers: patchy.servers, textChannelsByServer: patchy.textChannelsByServer,
+          providers: [
+            { id: 'emojigg', name: 'Emoji.gg', enabled: true, configured: true, connected: true },
+            { id: 'myinstants', name: 'Myinstants', enabled: true, configured: true }
+          ]
+        });
+      }
       case '/api/config': return sendJSON(res, config);
       case '/api/settings': return sendJSON(res, { prefix: fixtures.config.commands.prefix });
       case '/api/commands': return sendJSON(res, fixtures.commands);
@@ -493,9 +505,9 @@ async function handleAPI(req, res, pathname, query) {
           guildID: '123456789012345678', allowed: true, dailyLimit: 3,
           submissions: [{ id: 'preview-bell', kind: 'emoji', author: 'Alex', name: 'bell', status: 'pending', votes: 2, mine: false }] });
       case '/api/expressions/discover': {
-        const sound = query.get('provider') === 'freesound';
-        const source = { provider: sound ? 'Freesound' : 'Emoji.gg', itemID: '1', author: 'Fixture artist',
-          page: sound ? 'https://freesound.org/s/1/' : 'https://emoji.gg/emoji/fixture', license: sound ? 'CC0 1.0' : 'Check item licence',
+        const sound = query.get('provider') === 'myinstants';
+        const source = { provider: sound ? 'Myinstants' : 'Emoji.gg', itemID: '1', author: 'Fixture artist',
+          page: sound ? 'https://www.myinstants.com/en/instant/example/' : 'https://emoji.gg/emoji/fixture', license: sound ? 'Check usage rights' : 'Check item licence',
           title: sound ? 'applause.wav' : 'happy_bell' };
         const duration = query.get('duration') === 'quick' ? 2 : query.get('duration') === 'all' ? 6 : 5.2;
         const id = sound ? duration === 2 ? 'short' : duration === 6 ? 'long' : 'sound' : 'bell';
@@ -597,7 +609,7 @@ async function handleAPI(req, res, pathname, query) {
           selectedGuildID: guildID,
           providers: [
             { id: 'emojigg', name: 'Emoji.gg', kind: 'emoji', categories: ['Gaming', 'Meme'] },
-            { id: 'freesound', name: 'Freesound', kind: 'sound', categories: ['Applause', 'Voice'] }
+            { id: 'myinstants', name: 'Myinstants', kind: 'sound', categories: ['Applause', 'Voice'] }
           ].map(p => ({ ...p, capabilities: ['browse', 'search', 'preview', 'importing', 'popular', 'pagination', ...(p.kind === 'sound' ? ['duration'] : [])] })),
           community: { guildID, policy: { enabled: true, roles: [], dailyLimit: 3, publish: false },
             roles: [{ id: 'r1', name: 'Members' }],
@@ -705,6 +717,7 @@ async function handleAPI(req, res, pathname, query) {
     }
     if (['/api/announcer/test', '/api/announcer/reconnect', '/api/welcome-flow/test', '/api/welcome-flow/invites/refresh', '/api/sweep/draft/test-mvp'].includes(pathname)) {
       console.log(`[host action] ${pathname}`);
+      if (pathname === '/api/announcer/reconnect') announcer.liveState = { ...fixtures.announcer.liveState };
       if (pathname === '/api/welcome-flow/invites/refresh') {
         welcomeFlow.invites = [{ code: 'hewetts', channelName: 'general', uses: 12 }, { code: 'aB3xYz', channelName: 'welcome', uses: 3 }];
       }
@@ -712,6 +725,25 @@ async function handleAPI(req, res, pathname, query) {
       return sendJSON(res, { ok: true });
     }
 
+    if (pathname === '/api/announcer/settings') {
+      if (Object.entries(body.voiceLinks || {}).some(([id, name]) => announcer.customVoices?.[id] !== name)) {
+        return sendJSON(res, { error: 'stale_voice', message: 'Another admin changed this voice. Reload Announcer to see the latest blend.' }, 409);
+      }
+      delete body.voiceLinks;
+    }
+    if (pathname === '/api/announcer/custom-voice') {
+      const voices = announcer.customVoices ||= {};
+      if (voices[body.voiceID] !== body.previousName) return sendJSON(res, { error: 'stale_voice' }, 409);
+      if (body.action === 'update') {
+        const { voiceID, replacementID } = body;
+        if (!voices[voiceID] || !replacementID || voices[replacementID]) return sendJSON(res, { error: 'duplicate_blend' }, 409);
+        if (announcer.preferredVoiceIdentifier === voiceID) announcer.preferredVoiceIdentifier = replacementID;
+        voices[replacementID] = voices[voiceID];
+        delete voices[voiceID];
+      } else if (body.action === 'remove') delete voices[body.voiceID];
+      else voices[body.voiceID] = body.name;
+      return sendJSON(res, { ok: true, customVoices: voices });
+    }
     if (pathname === '/api/announcer/voice-preview') return previewWave(res, 2);
     if (pathname === '/api/announcer/config/upsert') {
       const config = body.config;
@@ -1385,6 +1417,10 @@ async function handleAPI(req, res, pathname, query) {
       memory.totalMessages = memory.conversations.reduce((t, c) => t + c.messageCount, 0);
       return sendJSON(res, { ok: true });
     }
+    if (pathname === '/api/integrations/highlighter') {
+      if (body.action === 'save') Object.assign(config.highlighter, body.settings);
+      return sendJSON(res, { ok: true, message: 'Highlighter preview completed.' });
+    }
     if (pathname === '/api/config') {
       // The Commands page reads these from the command catalog.
       const cmds = fixtures.commands;
@@ -1397,7 +1433,6 @@ async function handleAPI(req, res, pathname, query) {
         autoStart: ['general', 'autoStart'],
         commandsEnabled: ['commands', 'enabled'],
         slashCommandsEnabled: ['commands', 'slashEnabled'],
-        swiftMinerEnabled: ['swiftMiner', 'enabled'],
         highlighterSyncReplies: ['highlighter', 'syncReplies'],
         userTimezones: ['userTimezones', 'mappings'],
         allowDMs: ['appleIntelligence', 'allowDMs'],

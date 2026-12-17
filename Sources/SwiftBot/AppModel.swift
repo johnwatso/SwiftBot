@@ -165,6 +165,9 @@ final class AppModel: ObservableObject {
     @Published var adminWebResolvedBaseURL: String = ""
     /// Whether the admin web server's listener is up, as of its last configure/restart.
     @Published var adminWebIsListening = false
+    @Published var localWebRoute: AdminWebServer.LocalRoute?
+    @Published var localWebError: String?
+    var adminWebOriginListening = false
     /// A sidebar page another part of the app wants the main window to show
     /// (e.g. Integrations after a SwiftMiner pairing link). RootView consumes it.
     @Published var requestedSidebarItem: SidebarItem?
@@ -414,7 +417,15 @@ final class AppModel: ObservableObject {
     /// autoConnect fires once per gateway READY; cleared when used or when
     /// the user manually disconnects, so cache syncs can't re-trigger it.
     var voiceAutoConnectArmed: Bool = false
-    @Published var voiceConnectionStatus: VoiceConnectionStatus = .idle
+    // A web reconnect is accepted before Discord acknowledges the old session leaving.
+    var webAnnouncerRejoining = false
+    @Published var voiceConnectionStatus: VoiceConnectionStatus = .idle {
+        didSet {
+            if oldValue.canQueueAnnouncements != voiceConnectionStatus.canQueueAnnouncements {
+                KokoroSpeech.shared.setVoiceSessionActive(voiceConnectionStatus.canQueueAnnouncements)
+            }
+        }
+    }
     /// Retained AVSpeechSynthesizer for in-app preview playback (used while
     /// the Discord voice path is blocked by DAVE).
     let localSpeechPreviewSynthesizer = AVSpeechSynthesizer()
@@ -460,6 +471,9 @@ final class AppModel: ObservableObject {
     @Published var highlighterChecked = false
     @Published var highlighterIssue: String?
     @Published var highlighterReplyIssue: String?
+    // Local runtime observations only. Never replicate a peer's contact times.
+    @Published var highlighterLastReplySync: Date?
+    @Published var swiftMinerLastContact: Date?
     var mediaMonitorTask: Task<Void, Never>?
     var lastSeenMediaItemIDs: Set<String> = []
     var attemptedFastStartPrewarmKeys: Set<String> = []

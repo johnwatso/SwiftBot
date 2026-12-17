@@ -206,15 +206,23 @@
     // ---- Settings › Software updates ----
     let updatesData = null;
 
-    async function loadUpdates() {
-      const response = await SwiftBotAPI.request('/api/updates');
-      updatesData = response.ok ? await response.json() : { unavailable: true };
-    }
+    let updateTimer = null;
+    let updateRead = 0;
+    SwiftBotLifecycle.registerView('settings', {
+      deactivate() {
+        updateRead++;
+        updateTimer = null;
+        updatesData = null;
+      }
+    });
 
     function updatesGroupHTML(group, switchRow) {
-      if (!updatesData) return group('Software updates', '<div class="ub-row"><div class="ub-row-text"><div class="ub-row-desc">Loading…</div></div></div>');
+      if (!updatesData || updatesData.loading) return group('Software updates', '<div class="ub-row"><div class="ub-row-text"><div class="ub-row-desc">Loading…</div></div></div>');
       const u = updatesData;
-      if (u.unavailable || !u.configured) {
+      if (u.readFailed) {
+        return group('Software updates', '<div class="ub-row"><div class="ub-row-text">Couldn’t refresh update status.</div><button id="updRetry" class="secondary-action" type="button">Retry</button></div>');
+      }
+      if (!u.configured) {
         return group('Software updates', '<div class="ub-row"><div class="ub-row-text"><div class="ub-row-desc">Updates aren’t available from the Web UI on this Mac yet. Open SwiftBot on the Mac once.</div></div></div>');
       }
       let title, desc, action;
@@ -224,10 +232,12 @@
         action = '<button id="updInstall" class="primary-action" type="button"><i class="lucide" data-lucide="download"></i> Install and restart</button>';
       } else if (u.availableVersion) {
         title = `Version ${u.availableVersion} is available`;
-        desc = u.unattended ? 'Downloading in the background. Install appears here when it’s ready.' : 'Turn on unattended updates to install it from here, or install it on the Mac.';
+        desc = u.unattended && u.automaticChecks && u.isChecking
+          ? 'Downloading. SwiftBot will restart automatically to install the update.'
+          : 'Open SwiftBot on the Mac to review the update.';
         action = '';
       } else {
-        title = u.isChecking ? 'Checking for updates…' : 'SwiftBot is up to date';
+        title = u.isChecking ? 'Checking for updates…' : u.lastError ? 'Update failed' : u.lastCheckedAt ? 'SwiftBot is up to date' : 'Check for updates';
         desc = u.lastCheckedAt ? `Checked ${relativeTime(u.lastCheckedAt)}` : 'Not checked since SwiftBot started.';
         action = `<button id="updCheck" class="secondary-action" type="button" ${u.isChecking ? 'disabled' : ''}><i class="lucide" data-lucide="refresh-cw"></i> Check now</button>`;
       }
@@ -241,40 +251,64 @@
           ${action}
         </div>
         ${switchRow('updAuto', 'Check automatically', 'Look for new versions in the background.', u.automaticChecks)}
-        ${switchRow('updUnattended', 'Unattended updates', 'Download new versions in the background so they can be installed from here.', u.unattended, u.automaticChecks ? '' : 'disabled')}
+        ${switchRow('updUnattended', 'Unattended updates', 'Download updates and restart SwiftBot automatically. The bot goes offline briefly.', u.unattended, u.automaticChecks ? '' : 'disabled')}
         <div class="ub-row">
           <div class="ub-row-text"><div class="ub-row-title">Installed</div></div>
           <span class="ub-row-value">${escapeHTML(`${u.version}${u.build ? ` (${u.build})` : ''}${u.channel === 'beta' ? ' · Beta' : ''}`)}</span>
         </div>`);
     }
 
-    // A check runs in the background on the Mac; follow it until it's done.
-    async function followUpdateCheck() {
-      for (let i = 0; i < 20; i++) {
-        await new Promise(resolve => setTimeout(resolve, 1500));
-        await loadUpdates().catch(() => {});
-        if (currentView === 'settings') renderSettingsView();
-        if (!updatesData?.isChecking) break;
+    // Keep following a long download, even if it began before Settings opened.
+    // A failed status read must never replay a check or an installation.
+    async function refreshUpdateStatus() {
+      if (currentView !== 'settings') return;
+      const read = ++updateRead;
+      try {
+        const data = await SwiftBotAPI.getJSON('/api/updates', { timeoutMs: 6000 });
+        if (read !== updateRead) return;
+        updatesData = data;
+      } catch {
+        if (read !== updateRead) return;
+        if (updatesData?.availableVersion && updatesData.unattended && updatesData.automaticChecks && updatesData.isChecking) {
+          waitForRelaunch(updatesData.build);
+          return;
+        }
+        updatesData = { readFailed: true };
       }
+      renderSettingsView();
     }
 
-    // After an install SwiftBot relaunches; reload once it answers again.
-    async function waitForRelaunch() {
-      await new Promise(resolve => setTimeout(resolve, 8000));
-      for (let i = 0; i < 60; i++) {
+    function waitForRelaunch(build, attempts = 60) {
+      SwiftBotLifecycle.setViewTimeout('settings', async () => {
         try {
-          const response = await SwiftBotAPI.request('/api/server/info', { cache: 'no-store' });
-          if (response.ok) { window.location.reload(); return; }
+          const data = await SwiftBotAPI.getJSON('/api/updates', { timeoutMs: 4000 });
+          if (currentView !== 'settings') return;
+          if (data.build && data.build !== build) { window.location.reload(); return; }
+          if (data.lastError) { updatesData = data; renderSettingsView(); return; }
         } catch { /* still restarting */ }
-        await new Promise(resolve => setTimeout(resolve, 3000));
-      }
-      setMessage('SwiftBot hasn’t come back yet. Check the Mac.', 'error');
+        if (currentView !== 'settings') return;
+        if (attempts > 1) waitForRelaunch(build, attempts - 1);
+        else {
+          updatesData = { readFailed: true };
+          renderSettingsView();
+          setMessage('SwiftBot hasn’t restarted with the new version yet. Check the Mac.', 'error');
+        }
+      }, 3000);
     }
 
     function bindUpdatesGroup(panels) {
+      if (currentView !== 'settings') return;
       if (!updatesData) {
-        loadUpdates().then(() => { if (currentView === 'settings') renderSettingsView(); }).catch(() => {});
+        updatesData = { loading: true };
+        refreshUpdateStatus();
         return;
+      }
+      panels.querySelector('#updRetry')?.addEventListener('click', refreshUpdateStatus);
+      if (updatesData.isChecking && !updatesData.readyToInstall && !updateTimer) {
+        updateTimer = SwiftBotLifecycle.setViewTimeout('settings', () => {
+          updateTimer = null;
+          refreshUpdateStatus();
+        }, 2500);
       }
       const post = async (path, body, fallback) => {
         try {
@@ -285,28 +319,31 @@
           return false;
         }
       };
-      panels.querySelector('#updCheck')?.addEventListener('click', async () => {
+      panels.querySelector('#updCheck')?.addEventListener('click', async e => {
+        const button = e.currentTarget;
+        button.disabled = true;
         if (await post('/api/updates/check', {}, 'Couldn’t check for updates.')) {
-          updatesData.isChecking = true;
-          renderSettingsView();
-          followUpdateCheck();
-        }
+          if (currentView === 'settings') await refreshUpdateStatus();
+        } else button.disabled = false;
       });
-      panels.querySelector('#updInstall')?.addEventListener('click', async () => {
+      panels.querySelector('#updInstall')?.addEventListener('click', async e => {
+        const button = e.currentTarget;
+        const build = updatesData.build;
         if (!(await confirmDialog({
           title: `Install version ${updatesData.availableVersion || ''} now?`,
           message: 'SwiftBot quits, updates and reopens. The bot is offline for about a minute, and this page reloads when it’s back.',
           confirmLabel: 'Install'
         }))) return;
+        button.disabled = true;
         if (await post('/api/updates/install', {}, 'Couldn’t start the install.')) {
+          if (currentView !== 'settings') return;
           setMessage('Installing the update. This page reloads when SwiftBot is back.', 'success');
-          waitForRelaunch();
-        }
+          waitForRelaunch(build);
+        } else button.disabled = false;
       });
       const toggle = (id, key) => panels.querySelector(id)?.addEventListener('change', async (e) => {
-        await post('/api/updates/settings', { [key]: e.target.checked }, 'Couldn’t change that setting.');
-        await loadUpdates().catch(() => {});
-        renderSettingsView();
+        const input = e.currentTarget;
+        await saveSwitch(input, () => postJSON('/api/updates/settings', { [key]: input.checked }), refreshUpdateStatus);
       });
       toggle('#updAuto', 'automaticChecks');
       toggle('#updUnattended', 'unattended');
@@ -621,18 +658,10 @@
           `)}
           ${aiSettingsGroupHTML(group, switchRow, cfg)}
           ${group('Features', `
+            ${linkRow('integrations', 'plug', 'Integrations', 'Companion apps and expression providers')}
             ${linkRow('swiftmesh', 'network', 'SwiftMesh · High Availability', (meshSummary || 'Standalone').replace(/\bLeader\b/g, 'Primary').replace(/\bFail Over\b/g, 'Standby'))}
             ${linkRow('wikibridge', 'scan-search', 'Lookup', cfg.wikiBridge.enabled ? `On · ${cfg.wikiBridge.enabledSources} of ${cfg.wikiBridge.totalSources} sources` : 'Off')}
             ${linkRow('patchy', 'wrench', 'Patchy', cfg.patchy.monitoringEnabled ? `On · ${cfg.patchy.enabledTargets} of ${cfg.patchy.totalTargets} targets` : 'Off')}
-          `)}
-          ${group('Integrations', `
-            ${switchRow('setSwiftMinerEnabled', 'SwiftMiner', cfg.swiftMiner.paired ? 'Paired with this Mac.' : 'Pair SwiftMiner in the macOS app first.', cfg.swiftMiner.enabled, cfg.swiftMiner.paired ? '' : 'disabled')}
-            ${switchRow('setHighlighterReplies', 'Highlighter', cfg.highlighter?.paired
-              ? 'Sync Discord replies and make /highlighter available in the paired channel.'
-              : 'Pair Highlighter in the macOS app to sync replies and use /highlighter.',
-              cfg.highlighter?.syncReplies === true, cfg.highlighter?.paired ? '' : 'disabled')}
-            ${cfg.highlighter?.announcing || cfg.highlighter?.quotes
-              ? infoRow('Highlighter features', [cfg.highlighter.announcing && 'Reel announcements', cfg.highlighter.quotes && 'Quote export'].filter(Boolean).join(' · ')) : ''}
           `)}
           ${accessGroupHTML(group)}
           ${operatorGroupHTML(group, switchRow)}
@@ -660,8 +689,6 @@
 
       panels.querySelector('#setAutoStart')?.addEventListener('change', e => saveConfigSwitch(e.currentTarget, { autoStart: e.target.checked }));
       panels.querySelector('#setCmdEnabled')?.addEventListener('change', e => saveConfigSwitch(e.currentTarget, { commandsEnabled: e.target.checked, slashCommandsEnabled: e.target.checked }));
-      panels.querySelector('#setSwiftMinerEnabled')?.addEventListener('change', e => saveConfigSwitch(e.currentTarget, { swiftMinerEnabled: e.target.checked }));
-      panels.querySelector('#setHighlighterReplies')?.addEventListener('change', e => saveConfigSwitch(e.currentTarget, { highlighterSyncReplies: e.target.checked }));
       panels.querySelectorAll('[data-settings-link]').forEach(row => row.addEventListener('click', () => selectView(row.dataset.settingsLink)));
       const copyLink = async (button, url) => {
         try { await navigator.clipboard.writeText(url); button.textContent = 'Copied'; }
@@ -962,3 +989,181 @@
       });
       render();
     }
+
+// Integrations has its own read lifecycle. Keep it in the existing settings
+// script so a cold Overview needs neither another script nor a provider read.
+const enterIntegrations = (() => {
+  const panels = document.getElementById('integrationsPanels');
+  const refresh = document.getElementById('refreshIntegrations');
+  let readController;
+
+  SwiftBotLifecycle.registerView('integrations', {
+    deactivate() {
+      readController?.abort();
+      panels.replaceChildren();
+    }
+  });
+
+  function load() {
+    if (currentView !== 'integrations') return;
+    return readWithNotice('integrationsPanels', 'integrations', async () => {
+      readController?.abort();
+      const controller = readController = new AbortController();
+      refresh.disabled = true;
+      try {
+        const data = await SwiftBotAPI.getJSON('/api/integrations', { signal: controller.signal, timeoutMs: 12000 });
+        if (!controller.signal.aborted) render(data);
+      } catch (error) {
+        if (controller.signal.aborted) error.stale = true;
+        throw error;
+      } finally {
+        if (controller === readController) refresh.disabled = false;
+      }
+    }, { hasData: () => !!panels.childElementCount }).catch(() => false);
+  }
+
+  function render(data) {
+    const { highlighter: h, paired, swiftMiner, providers, issues, servers, textChannelsByServer } = data;
+    const group = (title, rows) => `<section class="ub-group">
+      <div class="ub-group-head"><h2>${title} · ${rows.length}</h2></div>
+      <div class="ub-group-card glass">${rows.join('')}</div></section>`;
+    const observed = (label, date) => date ? label + ' · ' + formatShortDateTime(date) : label + ' · None this session';
+    const row = (icon, title, description, badge, action = '', details = []) => `<div class="ub-row">
+      ${icon ? `<span class="ub-row-icon"><i class="lucide" data-lucide="${icon}"></i></span>`
+        : `<span class="ub-row-icon" data-companion="${escapeHTML(title)}" aria-hidden="true"></span>`}
+      <div class="ub-row-text"><div class="ub-row-title">${escapeHTML(title)}</div>
+        <div class="ub-row-desc">${escapeHTML(description)}</div>
+        ${details.map(line => `<div class="ub-row-desc">${escapeHTML(line)}</div>`).join('')}</div>
+      ${badge}${action}</div>`;
+    const status = (configured, enabled, connected) => {
+      if (!configured) return operationalStatusBadge('not_configured');
+      if (!enabled) return operationalStatusBadge('disabled');
+      if (connected == null) return operationalStatusBadge('unknown', 'Enabled');
+      return connected ? operationalStatusBadge('healthy', 'Connected') : operationalStatusBadge('failed');
+    };
+    const server = servers.find(s => s.id === h.guildID);
+    const channel = textChannelsByServer[h.guildID]?.find(c => c.id === h.channelID);
+    const destination = server && channel ? `${server.name} · #${channel.name}` : '';
+    const features = [h.announcing && 'Reel announcements', h.quotes && 'Quote export', h.syncReplies && 'Reply sync and commands'].filter(Boolean);
+    const summary = [paired && 'Paired', destination, features.join(' · ') || 'Announce reels and collect Discord quotes.'].filter(Boolean);
+    const diagnostics = h.syncReplies || data.lastReplySync
+      ? [observed('Last successful reply sync', data.lastReplySync), ...issues] : issues;
+    const highlighter = row(null, 'Highlighter', summary.join(' · '),
+      issues.length ? operationalStatusBadge('degraded') : status(h.guildID && h.channelID, features.length),
+      '<button id="configureHighlighter" class="secondary-action" type="button">Configure</button>', diagnostics);
+    const miner = row(null, 'SwiftMiner', 'Mining and account notifications by direct message. Managed on Mac.',
+      status(swiftMiner.paired, swiftMiner.enabled, true), '',
+      swiftMiner.paired ? [observed('Last contact', data.lastMinerContact)] : []);
+    const sources = providers.map(p => {
+      const sound = p.id === 'myinstants';
+      const icon = sound || p.id === 'emojigg' ? null : 'plug';
+      return row(icon, sound ? 'MyInstants' : p.name,
+        (sound ? 'Soundboard clips' : 'Custom emoji') + ' in Expressions. Managed on Mac.',
+        status(p.configured, p.enabled, p.connected));
+    });
+    const focused = document.activeElement?.id === 'configureHighlighter';
+    panels.innerHTML = group('Companion Apps', [highlighter, miner]) + group('Expression Providers', sources);
+    const configure = panels.querySelector('#configureHighlighter');
+    configure.onclick = () => edit(data);
+    if (focused) configure.focus({ preventScroll: true });
+    refreshIcons();
+  }
+
+  function edit({ highlighter: current, paired, servers, textChannelsByServer }) {
+    const options = (items, value, prompt, prefix = '') => {
+      const missing = value && !items.some(item => item.id === value);
+      const empty = missing ? 'Unavailable' : prompt;
+      return `<option value="${escapeHTML(missing ? value : '')}">${empty}</option>` +
+        items.map(item => `<option value="${escapeHTML(item.id)}" ${item.id === value ? 'selected' : ''}>${prefix}${escapeHTML(item.name)}</option>`).join('');
+    };
+    const channels = guild => textChannelsByServer[guild] || [];
+    const channelSelect = (guild, value) => `<select id="hlChannel" class="field-select" data-channel-picker aria-label="Text channel"
+      ${channels(guild).length ? '' : 'disabled'}>${options(channels(guild), value, 'Choose a channel', '#')}</select>`;
+    const toggle = (key, label, detail = '', indented = false) => editorToggle('hl-' + key, current[key], label, detail, { indented });
+    const controls = paired ? editorSection('activity', 'Paired Highlighter', `
+      <div id="hlActions">
+        <button type="button" class="secondary-action" data-hl="status">Check status</button>
+        <button type="button" class="secondary-action" data-hl="scan">Scan folders</button>
+        <button type="button" class="secondary-action" data-hl="reel">Build reel</button>
+      </div><div id="hlResult" class="ub-row-desc" role="status"></div>`) : '';
+    showModal('Configure Highlighter', [
+      editorSection('hash', 'Discord destination',
+        editorRow('Server', `<select id="hlServer" class="field-select">${options(servers, current.guildID, 'Choose a server')}</select>`, 'hlServer') +
+        editorRow('Text channel', `<div id="hlChannelHost">${channelSelect(current.guildID, current.channelID)}</div>`, 'hlChannel')),
+      editorSection('clapperboard', 'Reels and quotes',
+        toggle('announcing', 'Announce new reels and montages') +
+        toggle('quotes', 'Allow administrators to export quotes') +
+        toggle('credit', 'Include author display names in exports', '', true)),
+      editorSection('messages-square', 'Reply sync and commands',
+        toggle('syncReplies', 'Sync direct replies', 'Makes /highlighter available to Discord administrators in the paired channel.') +
+        toggle('nearbyReplies', 'Suggest nearby messages', 'Include chat from the three minutes after a post.', true) +
+        toggle('replyCredit', 'Include Discord names and avatars', '', true) +
+        '<div class="ub-row-desc" id="hlPairing" role="status"></div>'),
+      controls
+    ].join(''), `<button type="button" class="secondary-action" data-action="hideModal">Cancel</button>
+      <button type="button" class="primary-action" id="saveHighlighter">Save</button>`,
+    { wide: true, subtitle: 'Manage server addresses and pairing keys on the Mac.' });
+    const field = id => document.getElementById(id);
+    const server = field('hlServer');
+    const host = field('hlChannelHost');
+    const save = field('saveHighlighter');
+    const buttons = [...document.querySelectorAll('#modalBody [data-hl]')];
+    const sync = field('hl-syncReplies');
+    let wantsSync = paired && current.syncReplies;
+    sync.addEventListener('change', () => { wantsSync = sync.checked; });
+    const endpoint = '/api/integrations/highlighter';
+    let pending = false;
+    function update() {
+      const channel = field('hlChannel').value;
+      const changed = server.value !== current.guildID || channel !== current.channelID;
+      sync.disabled = !paired || changed;
+      sync.checked = !sync.disabled && wantsSync;
+      field('hlPairing').textContent = !paired && current.syncReplies ? 'The pairing key is missing. Saving pauses sync until you pair again on the Mac.'
+        : !paired ? 'Pair the selected channel in Integrations on the Mac to enable reply sync.'
+        : changed ? 'Changing the destination turns off reply sync. Pair the new channel on the Mac to resume.' : '';
+      field('hl-credit').disabled = !field('hl-quotes').checked;
+      field('hl-nearbyReplies').disabled = field('hl-replyCredit').disabled = sync.disabled || !sync.checked;
+      buttons.forEach(button => button.disabled = changed || pending);
+      const active = field('hl-announcing').checked || field('hl-quotes').checked || (!sync.disabled && sync.checked);
+      save.disabled = pending || ((active || changed) && !channels(server.value).some(c => c.id === channel));
+    }
+    server.onchange = () => {
+      host.innerHTML = channelSelect(server.value, server.value === current.guildID ? current.channelID : '');
+      update();
+    };
+    host.onchange = sync.onchange = field('hl-quotes').onchange = field('hl-announcing').onchange = update;
+    save.onclick = () => {
+      const settings = { guildID: server.value, channelID: field('hlChannel').value };
+      for (const key of ['announcing', 'quotes', 'credit', 'syncReplies', 'nearbyReplies', 'replyCredit']) {
+        settings[key] = field('hl-' + key).checked;
+      }
+      if (sync.disabled) settings.syncReplies = false;
+      commitEditor(save, () => postJSON(endpoint, { action: 'save', current, settings }), load);
+    };
+    for (const button of buttons) button.onclick = async () => {
+      const action = button.dataset.hl;
+      if (action !== 'status' && !await confirmDialog(action === 'scan'
+        ? { title: 'Scan Highlighter folders?', message: 'Highlighter will scan its watched folders now.', confirmLabel: 'Scan folders' }
+        : { title: 'Build a reel?', message: 'Queue a reel for the latest completed session. This does not upload it.', confirmLabel: 'Build reel' })) return;
+      if (!button.isConnected || button.disabled) return;
+      const result = field('hlResult');
+      pending = true;
+      update();
+      result.textContent = 'Waiting for Highlighter…';
+      try {
+        const response = await postJSON(endpoint, { action, current });
+        result.textContent = response.message;
+      } catch (error) {
+        result.textContent = requestErrorText(error, 'Check Highlighter’s Activity page before trying again.');
+      } finally {
+        pending = false;
+        if (button.isConnected) update();
+      }
+    };
+    update();
+    refreshIcons();
+  }
+
+  refresh.onclick = load;
+  return load;
+})();

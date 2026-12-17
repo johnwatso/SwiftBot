@@ -122,11 +122,16 @@ final class AppUpdater: NSObject, ObservableObject {
 #endif
     }
 
-    func checkForUpdatesInBackground() {
+    @discardableResult
+    func checkForUpdatesInBackground() -> Bool {
 #if canImport(Sparkle)
-        guard let updater = updaterController?.updater, !updater.sessionInProgress else { return }
+        guard let updater = updaterController?.updater, !updater.sessionInProgress else { return false }
+        lastErrorMessage = nil
         isChecking = true
         updater.checkForUpdatesInBackground()
+        return true
+#else
+        return false
 #endif
     }
 
@@ -135,6 +140,8 @@ final class AppUpdater: NSObject, ObservableObject {
     @discardableResult
     func installPendingUpdate() -> Bool {
         guard let handler = pendingInstallHandler else { return false }
+        pendingInstallHandler = nil
+        isReadyToInstall = false
         handler()
         return true
     }
@@ -172,12 +179,10 @@ final class AppUpdater: NSObject, ObservableObject {
     private func startAutoCheckLoop() {
         autoCheckTask?.cancel()
         autoCheckTask = Task { [weak self] in
-            guard let self else { return }
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 300_000_000_000) // 5 minutes
-                await MainActor.run {
-                    self.checkForUpdatesInBackground()
-                }
+                do { try await Task.sleep(for: .seconds(300)) } catch { return }
+                guard let self, !Task.isCancelled, automaticallyChecksForUpdates else { return }
+                checkForUpdatesInBackground()
             }
         }
     }
@@ -246,7 +251,17 @@ extension AppUpdater: SPUUpdaterDelegate {
         Self.resolvedFeedURL(stableFeedURL: stableFeedURL, channel: selectedChannel)
     }
 
+    // Sparkle can also initiate a scheduled check independently of the app.
+    func updater(_ updater: SPUUpdater, mayPerform updateCheck: SPUUpdateCheck) throws {
+        isChecking = updateCheck == .updatesInBackground
+        lastErrorMessage = nil
+    }
+
     func updater(_ updater: SPUUpdater, didFindValidUpdate item: SUAppcastItem) {
+        if !automaticallyDownloadsUpdates {
+            isChecking = false
+            lastCheckedAt = Date()
+        }
         availableVersion = item.displayVersionString
         availableBuild = item.versionString
         availableReleaseNotesURL = item.fullReleaseNotesURL ?? item.releaseNotesURL
@@ -255,9 +270,8 @@ extension AppUpdater: SPUUpdaterDelegate {
     }
 
     func updaterDidNotFindUpdate(_ updater: SPUUpdater, error: any Error) {
-        availableVersion = nil
-        availableBuild = nil
-        availableReleaseNotesURL = nil
+        clearAvailableUpdate()
+        lastErrorMessage = nil
     }
 
     func updater(_ updater: SPUUpdater, didFinishUpdateCycleFor updateCheck: SPUUpdateCheck, error: (any Error)?) {
@@ -265,16 +279,35 @@ extension AppUpdater: SPUUpdaterDelegate {
         lastCheckedAt = Date()
     }
 
-    /// Only called for an unattended download. Taking it over keeps the
-    /// install handler so the Web UI (or Settings) can install now instead of
-    /// waiting for a quit that a long-running bot may never do. Sparkle still
-    /// installs on quit if nobody does.
+    /// Returning true suspends Sparkle's scheduler until the handler runs.
+    /// A bot may never quit on its own, so honour unattended installation
+    /// on the next main-actor turn, after Sparkle finishes staging the update.
     func updater(_ updater: SPUUpdater, willInstallUpdateOnQuit item: SUAppcastItem, immediateInstallationBlock immediateInstallHandler: @escaping () -> Void) -> Bool {
-        availableVersion = item.displayVersionString
-        availableBuild = item.versionString
-        pendingInstallHandler = immediateInstallHandler
-        isReadyToInstall = true
+        stageUpdate(version: item.displayVersionString, build: item.versionString, install: immediateInstallHandler)
         return true
+    }
+
+    func stageUpdate(version: String, build: String, install: @escaping () -> Void) {
+        availableVersion = version
+        availableBuild = build
+        pendingInstallHandler = install
+        isReadyToInstall = true
+        isChecking = false
+        lastCheckedAt = Date()
+        lastErrorMessage = nil
+        Task { [weak self] in
+            guard let self, automaticallyChecksForUpdates, automaticallyDownloadsUpdates,
+                  availableBuild == build else { return }
+            installPendingUpdate()
+        }
+    }
+
+    private func clearAvailableUpdate() {
+        availableVersion = nil
+        availableBuild = nil
+        availableReleaseNotesURL = nil
+        pendingInstallHandler = nil
+        isReadyToInstall = false
     }
 
     func updater(_ updater: SPUUpdater, shouldPostponeRelaunchForUpdate item: SUAppcastItem, untilInvokingBlock installHandler: @escaping () -> Void) -> Bool {
@@ -283,17 +316,19 @@ extension AppUpdater: SPUUpdaterDelegate {
     }
 
     func updater(_ updater: SPUUpdater, didAbortWithError error: Error) {
-        let nsError = error as NSError
-        // Skip expected non-failure errors:
-        // SUNoUpdateError = 4001 or 2401
-        // SUInstallationCanceledError = 4003 or 2403
-        if nsError.domain == "SUSparkleErrorDomain" {
-            let code = nsError.code
-            if code == 4001 || code == 4003 || code == 2401 || code == 2403 {
-                return
-            }
-        }
+        recordAbort(error)
+    }
 
+    func recordAbort(_ error: Error) {
+        isChecking = false
+        clearAvailableUpdate()
+        let nsError = error as NSError
+        if nsError.domain == SUSparkleErrorDomain,
+           let code = SUError(rawValue: Int32(clamping: nsError.code)),
+           code == .noUpdateError || code == .installationCanceledError {
+            lastErrorMessage = nil
+            return
+        }
         lastErrorMessage = error.localizedDescription
 
         onError?(error)

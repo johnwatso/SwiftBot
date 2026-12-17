@@ -179,6 +179,10 @@ extension AppModel {
             }
         }
         let previous = highlighter.settings
+        if previous.guildID != settings.guildID || previous.channelID != settings.channelID ||
+            previous.replyURL != settings.replyURL || !replyKey.isEmpty {
+            highlighterLastReplySync = nil
+        }
         highlighter.configure(settings)
         highlighter.save()
         highlighterChecked = false
@@ -247,6 +251,7 @@ extension AppModel {
             var messages: [[String: DiscordJSON]] = []
             if !postIDs.isEmpty {
                 messages = try await messageRESTClient.fetchRecentMessages(channelId: snapshot.channelID, limit: 100, token: settings.token)
+                guard eligible() else { return }
                 guard !messages.isEmpty else {
                     highlighterReplyIssue = "SwiftBot couldn’t read this channel. Check View Channel and Read Message History."
                     return
@@ -255,13 +260,16 @@ extension AppModel {
             guard eligible(), HighlighterReplyBridge.key(for: snapshot) == key else { return }
             let scan = HighlighterReplyBridge.scan(messages, postIDs: postIDs, settings: snapshot)
             try await HighlighterReplyBridge.send(scan, settings: snapshot, key: key)
-            if eligible() {
+            if eligible(), HighlighterReplyBridge.key(for: snapshot) == key {
+                highlighterLastReplySync = Date()
                 highlighterReplyIssue = scan.unreadableReplies
                     ? "Some replies had no readable text. Check SwiftBot’s Message Content intent."
                     : nil
             }
         } catch {
-            if eligible() { highlighterReplyIssue = "Reply sync failed. Check the Highlighter address, pairing key and Discord channel." }
+            if eligible(), HighlighterReplyBridge.key(for: snapshot) == key {
+                highlighterReplyIssue = "Reply sync failed. Check status in Configure, then verify the reply address and pairing key on the Mac."
+            }
         }
     }
 }
@@ -295,15 +303,15 @@ enum HighlighterReplyBridge {
         return request
     }
 
-    static func control(_ action: Action, settings: HighlighterSettings, key: String) async throws -> String {
+    static func control(_ action: Action, settings: HighlighterSettings, key: String) async throws -> (accepted: Bool, message: String) {
         struct Reply: Decodable { let message: String?; let reason: String? }
         let (data, response) = try await controlSession.data(for: controlRequest(action, settings: settings, key: key))
         guard let http = response as? HTTPURLResponse, data.count <= 8192 else { throw URLError(.badServerResponse) }
-        if http.statusCode == 401 { return "Highlighter rejected the pairing. Replace the key in SwiftBot’s Highlighter integration." }
-        if http.statusCode == 404 { return "Update Highlighter to a version that supports Discord commands." }
+        if http.statusCode == 401 { return (false, "Highlighter rejected the pairing. Replace the key in SwiftBot’s Highlighter integration.") }
+        if http.statusCode == 404 { return (false, "Update Highlighter to a version that supports Discord commands.") }
         let reply = try JSONDecoder().decode(Reply.self, from: data)
-        if http.statusCode == 200, let message = reply.message { return String(message.prefix(350)) }
-        if http.statusCode == 409, let reason = reply.reason { return String(reason.prefix(350)) }
+        if http.statusCode == 200, let message = reply.message { return (true, String(message.prefix(350))) }
+        if http.statusCode == 409, let reason = reply.reason { return (false, String(reason.prefix(350))) }
         throw URLError(.badServerResponse)
     }
 
@@ -577,7 +585,7 @@ extension AppModel {
             try await respond(["type": 5, "data": ["flags": 64]])
             guard shouldProcessPrimaryGatewayActions, config == highlighter.settings else { return }
             let content: String
-            do { content = try await HighlighterReplyBridge.control(action, settings: config, key: key) }
+            do { content = try await HighlighterReplyBridge.control(action, settings: config, key: key).message }
             catch { content = "Highlighter couldn’t complete the request. Check the paired server and its Activity page." }
             guard shouldProcessPrimaryGatewayActions else { return }
             let payload: [String: Any] = ["content": content, "allowed_mentions": ["parse": [String]()]]

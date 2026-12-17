@@ -1803,7 +1803,7 @@
     /* ---- Rows: label column + control ---- */
     .automation-editor-row > .auto-ai-prompt-field { position: relative; }
     .automation-editor-row > .ch-picker { flex: 1; }
-    :is(#modalOverlay, #confirmOverlay) .automation-editor-row { display: flex; align-items: flex-start; gap: 16px; margin: 0 0 14px; }
+    :is(#modalOverlay, #confirmOverlay) .automation-editor-row:where(:not(.hidden)) { display: flex; align-items: flex-start; gap: 16px; margin: 0 0 14px; }
     :is(#modalOverlay, #confirmOverlay) .automation-editor-row:last-child { margin-bottom: 0; }
     :is(#modalOverlay, #confirmOverlay) .automation-editor-row > label {
       width: 140px;
@@ -1816,10 +1816,17 @@
     }
     :is(#modalOverlay, #confirmOverlay) .ac-field-label { display: block; margin-bottom: 8px; font-size: 13.5px; font-weight: 500; color: var(--dlg-text-2); }
     /* A note standing in for the picker sits directly under its label. */
-    .ac-voice-picker { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; }
+    .ac-blend-labels { display: flex; justify-content: space-between; gap: 8px; }
+    .ac-blend-labels + .expr-volume { min-height: 24px; margin: 0; }
+    #acVoiceAdvanced { margin-bottom: 14px; }
+    #acVoiceAdvanced > summary { min-height: 24px; }
+    #acVoiceAdvanced > summary svg { flex: none; }
+    #acVoiceAdvanced[open] > summary svg { transform: rotate(90deg); }
+    #acVoiceAdvanced[open] #acMixSummary { display: none; }
+    .ac-voice-picker, .ac-custom-voice { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; }
     #acPreviewStatus:empty { display: none; }
     @media (max-width: 370px) {
-      .ac-voice-picker { grid-template-columns: minmax(0, 1fr); }
+      .ac-voice-picker, .ac-custom-voice { grid-template-columns: minmax(0, 1fr); }
     }
     :is(#modalOverlay, #confirmOverlay) #acChannelPicker > .ac-note { margin-top: 0; }
     :is(#modalOverlay, #confirmOverlay) :is(.ub-help, .ac-toggle-desc) { font-size: 12.5px; line-height: 1.45; color: var(--dlg-text-3); }
@@ -2074,3 +2081,30 @@
     .auto-ai-help-row [data-lucide="message-square"] { color: var(--feature-message-square); }
     .auto-ai-help-row [data-lucide="sparkles"] { color: var(--feature-sparkles); }
     .auto-ai-help-row [data-lucide="braces"] { color: var(--feature-braces); }
+
+/* Companion artwork follows the native image sets, including explicit theme overrides. */
+#integrationsPanels [data-companion="Highlighter"] {
+  --logo-light: url("/assets/Highlighter-Default.png");
+  --logo-dark: url("/assets/Highlighter-Dark.png");
+}
+#integrationsPanels [data-companion="SwiftMiner"] {
+  --logo-light: url("/assets/SwiftMiner-Default.png");
+  --logo-dark: url("/assets/SwiftMiner-Dark.png");
+}
+#integrationsPanels [data-companion="Emoji.gg"] { --logo-light: url("/assets/EmojiGGLogo.svg"); }
+#integrationsPanels [data-companion="MyInstants"] { --logo-light: url("/assets/MyInstantsLogo.png"); }
+#integrationsPanels [data-companion] { background: var(--logo-light) center / contain no-repeat; }
+:root[data-theme="dark"] #integrationsPanels [data-companion] { background-image: var(--logo-dark, var(--logo-light)); }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) #integrationsPanels [data-companion] { background-image: var(--logo-dark, var(--logo-light)); }
+}
+
+/* Keep the status and action below the integration name on narrow screens. */
+#integrationsPanels .ub-row { flex-wrap: wrap; }
+#integrationsPanels .ub-row-text { flex: 1 1 220px; overflow-wrap: anywhere; }
+@media (max-width: 640px) {
+  #integrationsPanels .ub-row-text { flex-basis: calc(100% - 44px); }
+  #integrationsPanels .op-status-badge { margin-inline-end: auto; }
+}
+#hlActions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+#hlResult:not(:empty), #hlPairing:not(:empty) { margin-top: var(--space-2); overflow-wrap: anywhere; }

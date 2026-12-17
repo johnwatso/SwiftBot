@@ -116,10 +116,14 @@ Every service, rule, target, and cluster surface **must** use the six canonical 
 ### Sidebar Structure
 - **MONITOR:** Overview, Activity, Analytics
 - **DISCORD:** Commands, Automations, Announcer, Expressions
-- **SERVICES:** Game Tracker, Patchy, Sweep, Lookup
+- **SERVICES:** Game Tracker, Patchy, Sweep, Lookup, Integrations
 - **MEDIA:** Recordings, Rewind
 - **SYSTEM:** SwiftMesh *(shown permanently when multi-node or Ruru is configured; discoverable via Settings when Standalone)*, Settings
 - **FOOTER:** Preferences
+
+### Integrations
+
+Use Settings as the layout peer for **Services → Integrations**. The route owns an on-demand admin read and a Highlighter editor in `js/views/settings.js`. Keep the pairing key and server addresses on the Mac. SwiftMiner, Emoji.gg and MyInstants show status only. A provider that has been enabled without a connection check shows Enabled. SwiftMiner uses the same paired and enabled state as the Mac. The Settings link opens this route through `selectView`. Use the bundled logos for all four integrations. Show the last successful Highlighter reply sync and authenticated SwiftMiner contact for the running session. Refresh reads these values without contacting either app. Keep the previous success time visible alongside a sync failure and recovery guidance.
 
 ### Sidebar & Mobile Behaviour
 - Navigation rows use compact, consistent height (`36–38px`), subtle uppercase section labels (`11px`), and aligned `16px` icons.

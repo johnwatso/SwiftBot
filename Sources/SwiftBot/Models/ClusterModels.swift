@@ -362,6 +362,8 @@ struct AppPreferencesSnapshot: Equatable {
     var adminWebPort = 38888
     var adminWebBaseURL = ""
     var adminWebHTTPSEnabled = false
+    var adminWebLocalMinerEnabled = false
+    var adminWebRequireHTTPS = false
     var adminWebCertificateMode: AdminWebUICertificateMode = .automatic
     var adminWebHostname = ""
     var adminWebCloudflareToken = ""

@@ -14,7 +14,7 @@ struct ExpressionSource: Codable, Equatable, Sendable {
 
 struct ExpressionProviderInfo: Codable, Identifiable, Sendable {
     enum Capability: String, Codable, Sendable {
-        case search, browse, pagination, metadata, preview, importing, popular, connectionTest, duration
+        case search, browse, pagination, metadata, preview, importing, popular, connectionTest, duration, separateSearch
     }
     let id: String
     let name: String
@@ -78,7 +78,7 @@ enum DiscoveryFailure: Error {
         switch self {
         case .unavailable: "Provider unavailable. Check this Mac’s integration settings."
         case .invalid: "The provider returned an unsupported or damaged file or response."
-        case .denied: "The provider refused access. Check this Mac’s API credentials."
+        case .denied: "The provider refused access. Check this Mac’s integration settings."
         case .throttle(let seconds): "Request limit reached. Try again in \(seconds) seconds."
         case .expired: "This preview expired. Search again to refresh it."
         }
@@ -109,14 +109,35 @@ enum ExpressionTransport {
         let raw = url.absoluteString
         guard raw.utf8.count <= 240 else { return false }
         return raw.wholeMatch(of: /https:\/\/cdn3\.emoji\.gg\/emojis\/[A-Za-z0-9_-]+\.(png|gif)/) != nil ||
-            raw.wholeMatch(of: /https:\/\/(cdn\.freesound\.org\/previews|freesound\.org\/data\/previews)\/[0-9]+\/[0-9]+_[A-Za-z0-9_-]+-hq\.mp3/) != nil
+            raw.wholeMatch(of: /https:\/\/www\.myinstants\.com\/media\/sounds\/[a-zA-Z0-9_-]+\.mp3/) != nil
     }
 
-    static func load(_ url: URL, key: String? = nil, limit: Int) async throws -> Data {
-        let search = url.absoluteString.split(separator: "?").first == "https://freesound.org/apiv2/search/"
-        let catalog = url.absoluteString == "https://emoji.gg/api"
-        guard search || catalog || allowedMedia(url), key == nil || search else { throw DiscoveryFailure.invalid }
-        return try await download(url, key: key, limit: limit)
+    static func load(_ url: URL, limit: Int) async throws -> Data {
+        let raw = url.absoluteString
+        guard raw == "https://emoji.gg/api" || allowedMedia(url) else { throw DiscoveryFailure.invalid }
+        return try await download(url, limit: limit)
+    }
+
+    // Public result pages only. Never follow links or execute scripts in provider HTML.
+    static func resultsHTML(_ url: URL) async throws -> String {
+        let raw = url.absoluteString
+        let sound = raw.split(separator: "?").first
+        guard sound == "https://www.myinstants.com/en/search/" || sound == "https://www.myinstants.com/en/index/us/" ||
+            raw.wholeMatch(of: /https:\/\/emoji\.gg\/emojis\/[a-z0-9_-]{1,80}&page=[0-9]{1,3}&sort=(recent|downloads)/) != nil
+        else { throw DiscoveryFailure.invalid }
+        let bytes = try await download(url, limit: 512_000, resultsPage: true)
+        guard let html = String(data: bytes, encoding: .utf8) else { throw DiscoveryFailure.invalid }
+        return html
+    }
+
+    static func plainText(_ value: Substring) -> String {
+        String(value).replacingOccurrences(of: "&#x27;", with: "'")
+            .replacingOccurrences(of: "&#039;", with: "'")
+            .replacingOccurrences(of: "&quot;", with: "\"")
+            .replacingOccurrences(of: "&lt;", with: "<")
+            .replacingOccurrences(of: "&gt;", with: ">")
+            .replacingOccurrences(of: "&amp;", with: "&")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     // Backups share the stream limits and redirect policy, never provider authorisation.
@@ -130,7 +151,7 @@ enum ExpressionTransport {
     static func discordAsset(_ raw: String, maxBytes: Int, session: URLSession? = nil) async throws -> (data: Data, mimeType: String) {
         guard let kind = discordKind(raw), let url = URL(string: raw) else { throw DiscoveryFailure.invalid }
         let limit = min(maxBytes, (kind == .emoji ? 256 : 512) * 1024)
-        let bytes = try await download(url, key: nil, limit: limit, using: session)
+        let bytes = try await download(url, limit: limit, using: session)
         try Task.checkCancellation()
         if kind == .sound {
             return (bytes, try ExpressionVaultStore.originalSound(bytes).mime)
@@ -140,15 +161,15 @@ enum ExpressionTransport {
         return (bytes, mime)
     }
 
-    private static func download(_ url: URL, key: String?, limit: Int, using client: URLSession? = nil) async throws -> Data {
+    private static func download(_ url: URL, limit: Int, resultsPage: Bool = false, using client: URLSession? = nil) async throws -> Data {
         var request = URLRequest(url: url)
         request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
-        if let key { request.setValue("Token " + key, forHTTPHeaderField: "Authorization") }
         let (stream, response) = try await (client ?? session).bytes(for: request, delegate: RejectRedirect())
         defer { stream.task.cancel() }
         guard let http = response as? HTTPURLResponse else { throw DiscoveryFailure.invalid }
         switch http.statusCode {
         case 200: break
+        case 404 where resultsPage: return Data()
         case 401, 403: throw DiscoveryFailure.denied
         case 429:
             let seconds = Int(http.value(forHTTPHeaderField: "Retry-After") ?? "") ?? 60
@@ -247,7 +268,7 @@ actor EmojiGGProvider: ExpressionProvider {
     let info = ExpressionProviderInfo(
         id: "emojigg", name: "Emoji.gg", kind: .emoji, logo: "EmojiGGLogo",
         docs: "https://emoji.gg/developer", terms: "https://emoji.gg/licenses", keyURL: nil,
-        notice: "Check each emoji’s licence and credit requirements. Basic licences require free access.",
+        notice: "Tag searches go to Emoji.gg. Check each emoji’s licence and credit requirements. Basic licences require free access.",
         categories: categories.values.sorted(),
         capabilities: [.search, .browse, .pagination, .metadata, .preview, .importing, .popular, .connectionTest])
     struct Entry: Decodable {
@@ -280,7 +301,55 @@ actor EmojiGGProvider: ExpressionProvider {
             entries = try Self.catalogue(bytes)
             expiry = Date().addingTimeInterval(1800)
         }
-        return Self.page(entries, query: query)
+        let local = Self.page(entries, query: query)
+        // The documented feed stops at a legacy snapshot. Supplement tag
+        // searches with current public results. Categories remain local
+        // because the site does not report category IDs in its search cards.
+        guard let url = Self.searchURL(query) else { return local }
+        do {
+            let html = try await ExpressionTransport.resultsHTML(url)
+            let live = Self.searchPage(html, animated: query.animated)
+            let slugs = Set(entries.map(\.slug))
+            let fresh = live.results.filter { !slugs.contains($0.source.itemID) }
+            return ExpressionPage(results: local.results + fresh, more: local.more || live.more)
+        } catch DiscoveryFailure.throttle(let seconds) {
+            throw DiscoveryFailure.throttle(seconds)
+        } catch {
+            try Task.checkCancellation()
+            return local
+        }
+    }
+
+    static func searchURL(_ query: ExpressionQuery) -> URL? {
+        // Site tags join words ("sad cat" → "sadcat"). Keep the original
+        // words for catalogue matching and reject all URL syntax here.
+        guard query.category.isEmpty, query.text.wholeMatch(of: /[a-z0-9 _-]{1,80}/) != nil else { return nil }
+        let tag = query.text.filter { $0.isLetter || $0.isNumber }
+        guard !tag.isEmpty else { return nil }
+        let sort = query.popular ? "downloads" : "recent"
+        return URL(string: "https://emoji.gg/emojis/\(tag)&page=\(query.page - 1)&sort=\(sort)")
+    }
+
+    static func searchPage(_ html: String, animated: Bool?) -> ExpressionPage {
+        var results: [ExpressionCandidate] = []
+        var seen = Set<String>()
+        for card in html.components(separatedBy: "class=\"card asset-card eg-card\"").dropFirst().prefix(25) {
+            guard let match = card.firstMatch(of: /data-src="https:\/\/cdn3\.emoji\.gg\/emojis\/([A-Za-z0-9_-]{1,160})\.(png|gif)" alt="([^"<>]{1,180}) Emoji"/),
+                  let credit = card.firstMatch(of: /eg-card-creator">([^<>]{1,160})<\/span>/) else { continue }
+            let slug = String(match.1)
+            let gif = match.2 == "gif"
+            let title = ExpressionTransport.plainText(match.3)
+            let author = ExpressionTransport.plainText(credit.1)
+            guard animated == nil || animated == gif, seen.insert(slug).inserted,
+                  !title.isEmpty, title.utf8.count <= 180, author.utf8.count <= 160,
+                  card.contains("href=\"https://emoji.gg/emoji/\(slug)\""),
+                  let media = URL(string: "https://cdn3.emoji.gg/emojis/\(slug).\(match.2)"),
+                  ExpressionTransport.allowedMedia(media) else { continue }
+            let source = ExpressionSource(provider: "Emoji.gg", itemID: slug, title: title, author: author,
+                                          page: "https://emoji.gg/emoji/" + slug, license: "Check item licence")
+            results.append(ExpressionCandidate(source: source, media: media, animated: gif))
+        }
+        return ExpressionPage(results: results, more: html.contains("class=\"next-page "))
     }
 
     static func catalogue(_ data: Data) throws -> [Entry] {
@@ -296,7 +365,10 @@ actor EmojiGGProvider: ExpressionProvider {
         var matched = entries.filter { row in
             (query.animated == nil || query.animated == row.image.hasSuffix(".gif")) &&
                 (query.category.isEmpty || query.category == Self.categories[row.category]) &&
-                words.allSatisfy { row.title.lowercased().contains($0) }
+                words.allSatisfy { word in
+                    row.title.lowercased().contains(word) || row.slug.lowercased().contains(word) ||
+                        Self.categories[row.category]?.lowercased() == String(word)
+                }
         }
         if query.popular {
             matched.sort { $0.faves == $1.faves ? $0.id > $1.id : $0.faves > $1.faves }
@@ -316,100 +388,64 @@ actor EmojiGGProvider: ExpressionProvider {
     }
 }
 
-struct FreesoundProvider: ExpressionProvider {
+/// Unofficial, on-demand search. Only a selected clip is fetched for preview or import.
+struct MyInstantsProvider: ExpressionProvider {
     let info = ExpressionProviderInfo(
-        id: "freesound", name: "Freesound", kind: .sound, logo: "FreesoundLogo",
-        docs: "https://freesound.org/docs/api/overview.html", terms: "https://freesound.org/help/tos_api/",
-        keyURL: "https://freesound.org/apiv2/apply",
-        notice: "CC0 MP3 previews only. Commercial API use requires a separate agreement with Freesound.",
-        categories: ["Animals", "Applause", "Cartoon", "Impact", "Nature", "Notification", "Voice"],
-        capabilities: [.search, .browse, .pagination, .metadata, .preview, .importing, .popular, .connectionTest, .duration])
-    struct Response: Decodable {
-        let count: Int
-        let results: [Sound]
+        id: "myinstants", name: "Myinstants", kind: .sound, logo: "MyInstantsLogo",
+        docs: "https://www.myinstants.com/en/index/us/", terms: "https://www.myinstants.com/en/api_terms_of_service.html",
+        keyURL: nil,
+        notice: "Powered by Myinstants. Unofficial integration. Searches go to Myinstants. Only import clips you have permission to use.",
+        categories: [], capabilities: [.search, .browse, .pagination, .metadata, .preview, .importing, .connectionTest, .separateSearch])
 
-        private enum Keys: CodingKey { case count, results }
-        init(count: Int, results: [Sound]) {
-            self.count = count
-            self.results = results
-        }
-
-        init(from decoder: Decoder) throws {
-            let container = try decoder.container(keyedBy: Keys.self)
-            count = try container.decode(Int.self, forKey: .count)
-            results = try container.decode(ProviderRows<Sound>.self, forKey: .results).valid
-            guard count >= results.count, results.count <= ExpressionQuery.size else { throw DiscoveryFailure.invalid }
-        }
-    }
-    struct Sound: Decodable {
-        let id: Int
-        let name, username, license: String
-        let duration: Double
-        let previews: [String: String]
-        var candidate: ExpressionCandidate? {
-            guard id > 0, (0.1...30).contains(duration), !name.isEmpty, name.utf8.count <= 240,
-                  username.utf8.count <= 160,
-                  ["https://creativecommons.org/publicdomain/zero/1.0/", "http://creativecommons.org/publicdomain/zero/1.0/",
-                   "Creative Commons 0"].contains(license),
-                  let raw = previews["preview-hq-mp3"], let url = URL(string: raw),
-                  ExpressionTransport.allowedMedia(url), url.pathExtension == "mp3",
-                  url.lastPathComponent.hasPrefix("\(id)_") else { return nil }
-            let source = ExpressionSource(
-                provider: "Freesound", itemID: String(id), title: name, author: username,
-                page: "https://freesound.org/s/\(id)/", license: "CC0 1.0")
-            return ExpressionCandidate(source: source, media: url, duration: duration)
-        }
-    }
     static func searchURL(_ query: ExpressionQuery) throws -> URL {
-        var url = URLComponents(string: "https://freesound.org/apiv2/search/")!
-        var filter = #"license:"Creative Commons 0" duration:[0.1 TO \#(query.duration.seconds)]"#
-        if !query.category.isEmpty {
-            filter += " tag:" + query.category.lowercased()
-        } else if query.text.isEmpty && !query.popular {
-            filter += " tag:(applause OR cheer OR laughter OR boo OR gasp OR wow OR fail OR rimshot OR cartoon)"
+        var parts = URLComponents()
+        parts.scheme = "https"
+        parts.host = "www.myinstants.com"
+        parts.path = query.text.isEmpty ? "/en/index/us/" : "/en/search/"
+        var fields: [URLQueryItem] = []
+        if !query.text.isEmpty { fields.append(URLQueryItem(name: "name", value: query.text)) }
+        if query.page > 1 { fields.append(URLQueryItem(name: "page", value: String(query.page))) }
+        if !fields.isEmpty {
+            parts.queryItems = fields
+            parts.percentEncodedQuery = parts.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
         }
-        url.queryItems = [
-            .init(name: "query", value: query.text), .init(name: "filter", value: filter),
-            .init(name: "fields", value: "id,name,username,license,duration,previews"),
-            .init(name: "sort", value: query.popular || query.text.isEmpty ? "downloads_desc" : "score"),
-            .init(name: "page", value: String(query.page)), .init(name: "page_size", value: String(ExpressionQuery.size))
-        ]
-        guard let endpoint = url.url else { throw DiscoveryFailure.invalid }
-        return endpoint
+        guard let url = parts.url else { throw DiscoveryFailure.invalid }
+        return url
     }
 
-    static func ranked(_ page: Response, query: ExpressionQuery, key: String) -> ExpressionPage {
-        var seen = Set<Int>()
-        let sounds = page.results.prefix(ExpressionQuery.size).filter { sound in
-            sound.duration <= query.duration.seconds && sound.candidate != nil &&
-                !sound.name.contains(key) && !sound.username.contains(key) &&
-                sound.previews["preview-hq-mp3"]?.contains(key) == false && seen.insert(sound.id).inserted
+    static func page(_ html: String) throws -> ExpressionPage {
+        guard html.contains("id=\"instants_container\"") else { throw DiscoveryFailure.invalid }
+        let buttons = html.components(separatedBy: "onclick=\"play('").dropFirst()
+        var seen = Set<String>()
+        var results: [ExpressionCandidate] = []
+        for button in buttons.prefix(36) {
+            guard let record = button.prefix(1024).prefixMatch(of: /\/media\/sounds\/([A-Za-z0-9_-]{1,180}\.mp3)',\s*'loader-([0-9]{1,20})',\s*'([A-Za-z0-9_-]{1,180})'\)"/),
+                  let label = button.prefix(1024).firstMatch(of: /href="\/en\/instant\/([A-Za-z0-9_-]+)\/" class="instant-link[^"]*">([^<>]{1,180})<\/a>/),
+                  label.1 == record.3,
+                  let media = URL(string: "https://www.myinstants.com/media/sounds/" + record.1),
+                  ExpressionTransport.allowedMedia(media) else { continue }
+            let title = ExpressionTransport.plainText(label.2)
+            let id = String(record.2)
+            guard !title.isEmpty, title.utf8.count <= 180, seen.insert(id).inserted else { continue }
+            let source = ExpressionSource(provider: "Myinstants", itemID: id, title: title, author: "",
+                                          page: "https://www.myinstants.com/en/instant/\(record.3)/", license: "Check usage rights")
+            results.append(ExpressionCandidate(source: source, media: media))
         }
-        // Preserve upstream relevance for ties and download order for explicit Popular.
-        func score(_ sound: Sound) -> Int {
-            let title = sound.name.lowercased()
-            let words = Set(title.split { !$0.isLetter && !$0.isNumber }.map(String.init))
-            var points = sound.duration <= 5.2 ? 2 : 0
-            if !query.text.isEmpty && title.hasPrefix(query.text) { points += 3 }
-            if !words.isDisjoint(with: ["laugh", "laughter", "cheer", "applause", "gasp", "wow", "fail", "boo", "rimshot", "reaction"]) { points += 2 }
-            if !words.isDisjoint(with: ["loop", "ambience", "ambient", "drone", "stem", "bpm", "pack"]) { points -= 3 }
-            return points
-        }
-        let ordered = query.popular ? sounds : sounds.sorted { score($0) > score($1) }
-        return ExpressionPage(results: ordered.compactMap(\.candidate), more: page.count > query.page * ExpressionQuery.size)
+        guard !results.isEmpty else { throw DiscoveryFailure.invalid }
+        return ExpressionPage(results: results, more: buttons.count >= 36)
     }
 
     func results(_ query: ExpressionQuery, key: String?, refresh: Bool) async throws -> ExpressionPage {
-        guard let key else { throw DiscoveryFailure.denied }
-        let bytes = try await ExpressionTransport.load(Self.searchURL(query), key: key, limit: 256_000)
-        let page = try JSONDecoder().decode(Response.self, from: bytes)
-        return Self.ranked(page, query: query, key: key)
+        let html = try await ExpressionTransport.resultsHTML(Self.searchURL(query))
+        // The site uses 404 for no hits and for the page after a full last page.
+        if html.isEmpty, !query.text.isEmpty || query.page > 1 { return ExpressionPage(results: [], more: false) }
+        return try Self.page(html)
     }
 }
 
 /// One host, one registry. No token or enable flag belongs to BotSettings, exports or SwiftMesh.
 actor ExpressionProviderHub {
-    static let shared = ExpressionProviderHub(providers: [EmojiGGProvider(), FreesoundProvider()])
+    static let shared = ExpressionProviderHub(providers: [EmojiGGProvider(), MyInstantsProvider()])
     struct Status: Identifiable, Sendable {
         let info: ExpressionProviderInfo
         let enabled: Bool
@@ -614,10 +650,12 @@ actor ExpressionProviderHub {
         guard enabled(id), generation == states[id]?.generation else { throw DiscoveryFailure.expired }
         let now = Date()
         tickets = tickets.filter { $0.value.expires > now }
-        while tickets.count > 512 - ExpressionQuery.size, let oldest = tickets.min(by: { $0.value.expires < $1.value.expires }) {
+        // A combined emoji page has 12 catalogue rows plus up to 25 live cards.
+        let candidates = page.results.prefix(ExpressionQuery.size + 25)
+        while tickets.count > 512 - candidates.count, let oldest = tickets.min(by: { $0.value.expires < $1.value.expires }) {
             tickets.removeValue(forKey: oldest.key)
         }
-        let results = page.results.prefix(ExpressionQuery.size).map { item in
+        let results = candidates.map { item in
             let token = UUID().uuidString
             tickets[token] = Ticket(session: session, provider: id, item: item, expires: now.addingTimeInterval(ticketLifetime))
             return Result(id: token, source: item.source, duration: item.duration, animated: item.animated)

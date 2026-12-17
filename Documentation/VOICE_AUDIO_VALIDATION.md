@@ -57,24 +57,44 @@ Before production, verify the hosted independent rebuild, listen on a second Dis
 
 In **SwiftBot → Settings → Speech**, choose **Download & Enable** on each Mac where you want to use Kokoro. The download is 103,394,124 bytes and the extracted pack takes about 111 MB. Allow space for both during installation. The pack is off by default. Downloading is a local operator action, never a result of a Discord message, browser request or SwiftMesh promotion.
 
-Use **Preview on This Mac** to hear the selected voice on the Mac’s audio output without connecting to Discord. The WebUI’s **Announcer → Voice Channel → Reading Voice** picker can override the voice for each channel. Auto respects an explicit global voice, then uses this Mac’s enabled Kokoro default or the original English voice order. Saved `kokoro:` identifiers survive failover and removal. Unavailable selections use the existing speech path. Changes affect subsequent renders, not already buffered speech.
+In the WebUI, open **Announcer → Announcer voice** as an administrator. Choose a **Reading voice**, try **Preview**, then choose **Use voice**. SwiftBot uses this one selection for announcements, messages from all authors, channel chat and read-aloud threads. Channel settings still control which messages are read. Older channel and member voice choices are ignored. When you switch voices, a message already playing finishes normally. The next message uses the new voice, even if SwiftBot had already rendered it.
+
+The existing Kokoro pack includes 28 English voices grouped by US and UK accent and gender. Choose one and expand **Advanced voice settings**. Pick a second voice under **Blend with** and adjust the **Blend** slider. The percentages update as you drag. Arrow keys change the mix by 10 percentage points, from 10% to 90%. **Speaking speed** ranges from 75% to 150% in steps of 5. A blend combines the two voices’ style vectors before synthesis.
+
+Enter a **Custom voice** name and choose **Save voice** to keep the mix and speed in the shared admin library. Each combination has one name of up to 48 characters. Names are unique regardless of case. Saving a blend leaves the active selection alone. To switch, choose a name under **Reading voice → Custom voices** and select **Use voice**.
+
+To edit a saved blend, select it and expand **Advanced voice settings**. Change either voice, ratio or speed, then choose **Update voice** and confirm. Updating the active blend changes playback immediately for subsequent messages. An inactive blend stays inactive. Type a different name to **Save copy** instead. Rename or remove a saved voice before changing the mix. Removing a name preserves the current sound. Cancelling the editor discards the draft selection and keeps completed library edits.
+
+**Auto** uses the active Mac’s enabled Kokoro default or the usual English system voice. SwiftMesh shares the library. Each Mac keeps its own Announcer voice selection and voice pack. When the active voice is unavailable, SwiftBot uses a system voice and preserves the selection.
 
 Switch off **Use Kokoro on this Mac** to keep the files, or confirm **Remove Voice Pack** to delete only `~/Library/Application Support/SwiftBot/Speech/Kokoro`. Other voices and channel configuration are preserved. Reopen Announcer in the WebUI to refresh the active Mac's available voices.
 
 ### Packaging and verification
 
-The app embeds a SwiftBotSpeech XPC service linked to the [KokoroCoreML library](https://github.com/Jud/kokoro-coreml/tree/v0.11.2) and Swift BART G2P. This provides native English pronunciation and Core ML inference without an external daemon. The separate [model archive](https://github.com/Jud/kokoro-coreml/releases/tag/models-2026-03-23) is pinned by SHA-256 in KokoroPack. A staged installation checks the archive and required files before moving it into place. The service receives text over local XPC, produces 24 kHz mono samples, then SwiftBot converts them to its normal 48 kHz stereo format and applies the existing audio checks. A failed request can use the existing fallback voice. After a helper error or deadline, subsequent reads use system speech for one minute. The host releases the connection after two idle minutes.
+The app embeds a SwiftBotSpeech XPC service linked to the [KokoroCoreML library](https://github.com/Jud/kokoro-coreml/tree/v0.11.2) and Swift BART G2P. This provides native English pronunciation and Core ML inference without an external daemon. The separate [model archive](https://github.com/Jud/kokoro-coreml/releases/tag/models-2026-03-23) is pinned by SHA-256 in KokoroPack. A staged installation checks the archive and required files before moving it into place. The service receives text over local XPC, produces 24 kHz mono samples, then SwiftBot converts them to its normal 48 kHz stereo format and applies the existing audio checks. A failed request can use the existing fallback voice. After a helper error or deadline, subsequent reads use system speech for one minute. The host keeps Kokoro loaded throughout a voice session, including quiet periods and recovery. After leaving voice, or when using previews alone, it releases the helper after two idle minutes.
 
 The optional tests use temporary folders and isolated preferences. Supply the archive for real XPC synthesis or separately opt in to test the download over HTTPS. Neither test uses Discord.
 
 ```sh
 export TEST_RUNNER_SWIFTBOT_KOKORO_ARCHIVE="/absolute/path/to/kokoro-models.tar.gz"
 export TEST_RUNNER_SWIFTBOT_KOKORO_DOWNLOAD=1
+# Optional, save local preview WAVs and Speech settings screenshots to an existing folder.
+export TEST_RUNNER_SWIFTBOT_SPEECH_CAPTURE="/absolute/path/to/output"
+# Optional, verify the same helper survives a quiet voice session.
+export TEST_RUNNER_SWIFTBOT_KOKORO_IDLE_CHECK=1
 xcodebuild -project SwiftBot.xcodeproj -scheme SwiftBot -configuration Debug \
   -destination 'platform=macOS,arch=arm64' test -only-testing:SwiftBotTests/KokoroSpeechTests
 ```
 
-Before distributing, test a signed, notarized archive on a clean Mac. Check first load, local preview, a real Discord channel override and failover to a Mac without the pack. Check that disabling the pack leaves configured voices intact and removing it never causes an automatic download.
+Before distributing, test a signed, notarized archive on a clean Mac. Check first load, browser preview, a voice switch across real Discord channels and failover to a Mac without the pack. Check that disabling the pack leaves configured voices intact and removing it never causes an automatic download.
+
+### Custom voice checks on 2026-12-17
+
+The AdminPreview workflows cover old channel and member settings, switching the single voice, updating the active blend, editing an inactive blend, saving a copy, refused saves, private previews and missing assets. Native tests exercise different authors, bot announcements, changing the voice during prefetch, persistence, permissions and synthesis. Live Discord playback and physical failover still need release checks.
+
+### Kokoro idle check on 2026-12-17
+
+The 2.2 logs showed four reads taking 6–7 seconds from render start to send after long gaps. In a separate local XPC test, keeping only the host connection open still allowed macOS to exit the helper. Rendering “Hello.” with `bm_george` after 125 seconds of silence took 11.30 seconds and started another process. With a transaction scoped to the exported service, the same process handled the next render in 0.27 seconds. These are single measurements on the development Mac and exclude Discord delivery. The test also checks release after leaving and cancellation of that release on rejoin.
 
 ### Kokoro results on 2026-12-16
 
@@ -84,11 +104,11 @@ The separate simulated Announcer run delivered 5,000 encoded and 10,000 silence 
 
 ## Voice previews in the WebUI
 
-In **Announcer**, open a channel editor and select a **Reading Voice**. Type a short phrase in **Preview text** and press Enter or **Preview**. Leave the field blank to hear the sample from the Mac’s Speech settings. Playback stops when you edit the phrase or change the voice. The phrase stays in the open editor so you can compare voices. Closing the editor discards it.
+In **Announcer**, open **Announcer voice** and select a **Reading voice**. Type a short phrase in **Preview text** and press Enter or **Preview**. Leave the field blank to hear the standard sample sentence. Playback stops when you edit the phrase or change the voice. The phrase stays in the open editor so you can compare voices. Closing the editor discards it.
 
-The browser sends the phrase to the active Mac for synthesis. SwiftBot plays the result in that browser only. It does not save the phrase in the channel configuration, log its contents, or send it into Discord. No Discord connection is needed. **Test** remains the separate action that speaks into a connected Discord channel.
+The browser sends the phrase to the active Mac for synthesis. SwiftBot plays the result in that browser only. It does not save the phrase in settings, log its contents, or send it into Discord. No Discord connection is needed. **Test** remains the separate action that speaks into a connected Discord channel.
 
-The admin-only POST at `/api/announcer/voice-preview` requires a valid CSRF token. The body accepts `voiceID` and optional single-line `text` (120 UTF-16 code units, matching HTML maxlength). An empty selection resolves the global preference, then the active Mac’s automatic selection. Unavailable voices cannot silently substitute another voice. The response is an uncached, in-memory 48 kHz stereo PCM16 WAV with a 15-second limit. A single preview can render at a time. Stopping cancels browser playback and ignores late responses. A Mac already synthesizing a sample may finish that bounded request before accepting another.
+The admin-only POST at `/api/announcer/voice-preview` requires a valid CSRF token. The body accepts `voiceID` and optional single-line `text` (120 UTF-16 code units, matching HTML maxlength). An empty selection from an older client resolves the active voice. When previewing Auto, the browser sends an empty `voiceID` and `scope` set to `automatic` to hear the automatic selection before saving. Unavailable voices cannot silently substitute another voice. The response is an uncached, in-memory 48 kHz stereo PCM16 WAV with a 15-second limit. A single preview can render at a time. Stopping cancels browser playback and ignores late responses. A Mac already synthesizing a sample may finish that bounded request before accepting another.
 
 Use the AdminPreview fixture for browser controls and draft retention. It returns a synthetic tone. Native tests exercise the real system speech HTTP response and the Kokoro renderer with the optional model archive. No real Discord audio or user-provided text is needed.
 

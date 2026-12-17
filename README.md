@@ -128,6 +128,27 @@ All server configuration lives in the WebUI, organized into five sidebar groups:
 
 One Mac is enough for everyday use. If you want automatic failover between two Macs, see the [SwiftMesh reliability guide](Documentation/SWIFTMESH_RELIABILITY.md) to pair a standby Mac with an independent Ruru ownership witness.
 
+### One dashboard address at home and away
+
+Use **Web Interface → Internet Access** to set up a Cloudflare hostname and tunnel. Leave **Public Base URL** empty or set it to the same HTTPS origin. In **Local Network**, turn on **Local Network Access**. The Mac obtains a Let’s Encrypt certificate with the saved Cloudflare token, using temporary DNS challenge records. The tunnel continues to use its private loopback origin.
+
+For SwiftMiner on the same Mac, pair it and register its dashboard hostname on SwiftBot’s tunnel. Enable **SwiftMiner Dashboard** in SwiftBot’s **Local Network** section. Both hostnames now share TCP port 443. Keep SwiftMiner’s local dashboard running on its paired loopback port. The shared hostname uses the dashboard’s existing public sign-in methods. Operator password sign-in stays on local-only addresses.
+
+1. Wait for **Listening** and reserve the displayed private IPv4 address on your router. Free TCP port 443 on this Mac if another service owns it.
+2. In your **home DNS only**, set each dashboard’s A record to that address. Keep public IPv6 (AAAA) and HTTPS (type 65) answers out of these local overrides. Leave the public Cloudflare records in place. No router port forwarding is needed.
+3. Use **Check DNS** in SwiftBot, then open the same URL from home Wi-Fi and from a mobile connection. A browser with its own DNS resolver may bypass the home override. Check that its remote address matches the Mac at home.
+
+The Cloudflare Tunnel switch can be turned off independently. Resetting Internet Access removes the shared configuration and turns local HTTPS off. Before disabling local access, remove the home DNS overrides so browsers can use the tunnel again.
+
+### HTTPS through a local reverse proxy
+
+1. Under **Web Interface → Advanced**, set **Public Base URL** to the external HTTPS origin, for example `https://bot.example.com`. Register `https://bot.example.com/auth/discord/callback` as the matching Discord redirect URL. Use a dedicated hostname at the site root.
+2. Terminate TLS at the proxy and redirect HTTP to HTTPS there. Forward to `http://127.0.0.1:38888` on the Mac. From OrbStack use `http://host.docker.internal:38888` if it reaches the Mac’s loopback listener. Keep SwiftBot bound to loopback.
+3. Overwrite incoming forwarding headers. Set `X-Forwarded-Proto` to the original scheme and `X-Forwarded-Host` to the public hostname including any nonstandard port. Preserve the public Host if possible. Strip client-supplied Cloudflare headers. The proxy must serve only your configured hostname.
+4. Enable **Require HTTPS**. Open the external URL and use Discord sign-in. The local operator password stays private. A 403 on the dashboard can indicate a missing HTTPS forwarding header. A 421 indicates a mismatched forwarded hostname.
+
+For a reverse proxy such as Zoraxy, set the upstream health check to `GET /health` and expect HTTP 200. SwiftBot also accepts `HEAD /health`. This checks whether the web server is responding without requiring sign-in or loading the dashboard. Use `GET /live` to check Discord connectivity separately.
+
 ---
 
 ## Privacy & data
@@ -140,7 +161,7 @@ One Mac is enough for everyday use. If you want automatic failover between two M
 
 ## Updates, support & license
 
-- **Auto-updates:** Sparkle delivers updates via the [stable](https://johnwatso.github.io/SwiftBot/appcast.xml) and [beta](https://johnwatso.github.io/SwiftBot/beta/appcast.xml) appcast feeds.
+- **Auto-updates:** Sparkle delivers updates via the [stable](https://swiftbot.dev/appcast.xml) and [beta](https://swiftbot.dev/beta/appcast.xml) appcast feeds.
 - **Building from source:** See the [development guide](Documentation/DEVELOPMENT.md) for prerequisites, build commands, repository layout, and architecture docs.
 - **Issues:** [Open an issue on GitHub](https://github.com/johnwatso/SwiftBot/issues/new) with your SwiftBot and macOS versions, steps to reproduce, and relevant log excerpts. Please scrub bot tokens, credentials, and private server details before posting.
 - **License:** SwiftBot is released under the [MIT License](LICENSE). Bundled dependencies are documented in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) (regenerate after dependency changes with `python3 scripts/generate_third_party_notices.py`).

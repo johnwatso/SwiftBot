@@ -232,7 +232,7 @@ The macOS asset catalog selects the appearance for each row and sheet.
 Export Default and Dark at 48pt, 1x and 2x in Icon Composer using the
 companion's own source. The current artwork comes from
 [Highlighter.icon](https://github.com/maxhewett/Highlighter/tree/4e957b4b9f96fe1cff8acac40d834024e9416a04/Highlighter.icon)
-and [SwiftMiner.icon](https://github.com/johnwatso/SwiftMiner/tree/dbde7993018c74e389fdca0b36de49b1e5e1ff78/SwiftMiner.icon).
+and [SwiftMiner.icon](https://github.com/johnwatso/SwiftMiner/tree/3b30d5b993cd8e653b245c7ddab4270be71b7397/SwiftMiner.icon).
 Game provider descriptors can supply a logo asset, such as the
 [finals.id mark](https://finals.id/favicon.svg), and fall back to their SF Symbol.
 Expression providers use their existing catalog logos.

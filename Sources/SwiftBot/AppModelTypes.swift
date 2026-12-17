@@ -97,6 +97,8 @@ struct AdminWebCertificateRenewalConfiguration: Equatable {
     let enabled: Bool
     let domain: String
     let cloudflareToken: String
+    let miner: AdminWebServer.MinerRoute?
+    let publicBaseURL: String
 }
 
 // MARK: - Admin Web Setup Events & Errors

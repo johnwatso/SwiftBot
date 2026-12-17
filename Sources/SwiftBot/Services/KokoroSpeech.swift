@@ -69,10 +69,14 @@ final class KokoroSpeech: ObservableObject {
     private var installation: Task<Void, Never>?
     private var connection: NSXPCConnection?
     private var idle: Task<Void, Never>?
+    private var voiceSessionActive = false
+    private let idleDelay: Duration
+    var helperProcessID: pid_t? { connection?.processIdentifier }
     private var retryAfter: ContinuousClock.Instant?
     private var pending: [UUID: CheckedContinuation<Data, Error>] = [:]
 
-    init(pack: KokoroPack, defaults: UserDefaults = .standard) {
+    init(pack: KokoroPack, defaults: UserDefaults = .standard, idleDelay: Duration = .seconds(120)) {
+        self.idleDelay = idleDelay
         self.pack = pack
         self.defaults = defaults
         let ready = pack.ready
@@ -80,7 +84,7 @@ final class KokoroSpeech: ObservableObject {
         needsRemoval = !ready && pack.exists
         enabled = ready && defaults.bool(forKey: Self.enabledKey)
         let saved = defaults.string(forKey: Self.voiceKey) ?? ""
-        defaultVoice = KokoroVoice.voices.contains(saved) ? saved : "af_heart"
+        defaultVoice = KokoroVoice(saved) != nil ? saved : "af_heart"
     }
 
     var options: [(identifier: String, label: String)] {
@@ -89,7 +93,7 @@ final class KokoroSpeech: ObservableObject {
     }
 
     func choose(_ voice: String) {
-        guard KokoroVoice.voices.contains(voice) else { return }
+        guard KokoroVoice(voice) != nil else { return }
         defaultVoice = voice
         defaults.set(voice, forKey: Self.voiceKey)
     }
@@ -152,7 +156,7 @@ final class KokoroSpeech: ObservableObject {
         if identifier.isEmpty { return defaultVoice }
         guard identifier.hasPrefix(KokoroVoice.prefix) else { return nil }
         let name = String(identifier.dropFirst(KokoroVoice.prefix.count))
-        return KokoroVoice.voices.contains(name) ? name : nil
+        return KokoroVoice(name) != nil ? name : nil
     }
 
     func announcementVoice(for identifier: String) -> String? {
@@ -162,11 +166,11 @@ final class KokoroSpeech: ObservableObject {
 
     private func recordFailure() {
         retryAfter = .now.advanced(by: .seconds(60))
-        message = "Kokoro couldn’t generate speech. Announcer will use a system voice for a minute. Preview a voice to retry now."
+        message = "Kokoro couldn’t generate speech. Announcer will use a system voice for a minute. Preview a voice in the Announcer WebUI to retry now."
     }
 
     func samples(text: String, voice: String) async throws -> Data {
-        guard enabled, KokoroVoice.voices.contains(voice), pending.count < 2 else {
+        guard enabled, KokoroVoice(voice) != nil, pending.count < 2 else {
             throw VoicePipelineError.audioRenderInvalid("Kokoro unavailable")
         }
         try Task.checkCancellation()
@@ -222,11 +226,24 @@ final class KokoroSpeech: ObservableObject {
         retryAfter = nil
         message = nil
         request.resume(returning: data)
-        if pending.isEmpty {
-            idle = Task { [weak self] in
-                do { try await Task.sleep(for: .seconds(120)) } catch { return }
-                self?.close()
-            }
+        scheduleIdleRelease()
+    }
+
+    // Keep the existing helper (and its Core ML engine) across silence and
+    // reconnects. Leaving voice restores normal idle cleanup for previews.
+    func setVoiceSessionActive(_ active: Bool) {
+        voiceSessionActive = active
+        scheduleIdleRelease()
+    }
+
+    private func scheduleIdleRelease() {
+        idle?.cancel()
+        idle = nil
+        guard !voiceSessionActive, pending.isEmpty, connection != nil else { return }
+        idle = Task { [weak self, idleDelay] in
+            do { try await Task.sleep(for: idleDelay) } catch { return }
+            guard let self, !Task.isCancelled, !voiceSessionActive, pending.isEmpty else { return }
+            close()
         }
     }
 

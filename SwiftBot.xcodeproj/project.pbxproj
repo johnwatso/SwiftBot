@@ -51,6 +51,7 @@
 		19C4D928D452849117339B4C /* ActivityLogView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD5B099ADAC282CCF6D8CCBB /* ActivityLogView.swift */; };
 		19E22CD52F7E2C332448F73F /* GameMetricsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 359EFAA303C29535F4F50CA2 /* GameMetricsTests.swift */; };
 		1AE7FDE0DAF53CD78C6B3931 /* GameAnnouncementRendererTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52D31CA4ABA315FA4F545911 /* GameAnnouncementRendererTests.swift */; };
+		1B1398FD7DEC3228D2E820E4 /* AppUpdaterTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7F3604CC246B536F67C3EEF /* AppUpdaterTests.swift */; };
 		1D0A2B21135BBBB021D4739A /* UpdateSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = D69E6017EA1D016338C47909 /* UpdateSource.swift */; };
 		1D30EB61BE0A3E76319F3871 /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C5788F384AF1C5CEC1A7137 /* main.swift */; };
 		1E6E189D2D5EBF1A3AEF2A30 /* SwiftMinerSecretStorageTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CAD3C459E32B90A782F8B8BF /* SwiftMinerSecretStorageTests.swift */; };
@@ -656,6 +657,7 @@
 		B12C60C9598DFFD24EC20790 /* CacheKeyBuilder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CacheKeyBuilder.swift; sourceTree = "<group>"; };
 		B2922384BFA43EAB861DA445 /* SweepSuggestionEngineTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SweepSuggestionEngineTests.swift; sourceTree = "<group>"; };
 		B6EA0FA1B56EED3848973E14 /* MeshPreferencesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeshPreferencesView.swift; sourceTree = "<group>"; };
+		B7F3604CC246B536F67C3EEF /* AppUpdaterTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppUpdaterTests.swift; sourceTree = "<group>"; };
 		B8078830E79166FBBCE07A4F /* MeshWitnessClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeshWitnessClient.swift; sourceTree = "<group>"; };
 		BD2E8D55BA4B70AA933E03B2 /* SwiftMinerDMStyle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SwiftMinerDMStyle.swift; sourceTree = "<group>"; };
 		BD5B099ADAC282CCF6D8CCBB /* ActivityLogView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActivityLogView.swift; sourceTree = "<group>"; };
@@ -839,6 +841,7 @@
 				62A07E12548C74B87208F10D /* AMDServiceTests.swift */,
 				49621D2D238D7DF11D2356CE /* AnnouncerReadAloudThreadTests.swift */,
 				6E2884042287AF3A3D8D33B6 /* AppOutputGuardTests.swift */,
+				B7F3604CC246B536F67C3EEF /* AppUpdaterTests.swift */,
 				0532EE77F8EED50E6594AF49 /* AutomationAITransformTests.swift */,
 				094185A391BE3C8D76755D2F /* AutomationModerationPrecedenceTests.swift */,
 				DBB01A5CCD8F886A09CA8D05 /* AutomationRecoveryTests.swift */,
@@ -1705,6 +1708,7 @@
 				0E374177BA9A4507E9C2A07C /* AdminWebServerAuthTests.swift in Sources */,
 				01AB843FBD3CB6F9C08E05FA /* AnnouncerReadAloudThreadTests.swift in Sources */,
 				E0E054077447FB570AB8C3E7 /* AppOutputGuardTests.swift in Sources */,
+				1B1398FD7DEC3228D2E820E4 /* AppUpdaterTests.swift in Sources */,
 				9D0628EF8EB7D0F6972B5A84 /* AutomationAITransformTests.swift in Sources */,
 				408F2E17E2FF0510DEFCF083 /* AutomationModerationPrecedenceTests.swift in Sources */,
 				2C60AB904846978240B3F35E /* AutomationRecoveryTests.swift in Sources */,
@@ -1852,7 +1856,7 @@
 				AUTOMATION_APPLE_EVENTS = NO;
 				CODE_SIGN_STYLE = Manual;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 2026121712;
+				CURRENT_PROJECT_VERSION = 2026121721;
 				DEAD_CODE_STRIPPING = YES;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_HARDENED_RUNTIME = NO;
@@ -1870,16 +1874,16 @@
 				INFOPLIST_KEY_LSApplicationCategoryType = "";
 				INFOPLIST_KEY_LSMinimumSystemVersion = 26.0;
 				INFOPLIST_KEY_NSHighResolutionCapable = YES;
-				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "SwiftBot needs local network access to reach other leader/worker SwiftBots";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "SwiftBot uses the local network for direct dashboard access and communication between SwiftMesh nodes.";
 				INFOPLIST_KEY_SUEnableAutomaticChecks = YES;
-				INFOPLIST_KEY_SUFeedURL = "https://johnwatso.github.io/SwiftBot/appcast.xml";
+				INFOPLIST_KEY_SUFeedURL = "https://swiftbot.dev/appcast.xml";
 				INFOPLIST_KEY_SUPublicEDKey = "rxaJsfCpTKtpqRubSfkJwKnztT5S8RHsdAueuT+jKck=";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 2.2;
+				MARKETING_VERSION = 2.2.1;
 				PRODUCT_BUNDLE_IDENTIFIER = com.example.swiftbot;
 				PRODUCT_NAME = SwiftBot;
 				PROVISIONING_PROFILE_SPECIFIER = "";
@@ -2110,7 +2114,7 @@
 				AUTOMATION_APPLE_EVENTS = NO;
 				CODE_SIGN_STYLE = Manual;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 2026121712;
+				CURRENT_PROJECT_VERSION = 2026121721;
 				DEAD_CODE_STRIPPING = YES;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -2128,16 +2132,16 @@
 				INFOPLIST_KEY_LSApplicationCategoryType = "";
 				INFOPLIST_KEY_LSMinimumSystemVersion = 26.0;
 				INFOPLIST_KEY_NSHighResolutionCapable = YES;
-				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "SwiftBot needs local network access to reach other leader/worker SwiftBots";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "SwiftBot uses the local network for direct dashboard access and communication between SwiftMesh nodes.";
 				INFOPLIST_KEY_SUEnableAutomaticChecks = YES;
-				INFOPLIST_KEY_SUFeedURL = "https://johnwatso.github.io/SwiftBot/appcast.xml";
+				INFOPLIST_KEY_SUFeedURL = "https://swiftbot.dev/appcast.xml";
 				INFOPLIST_KEY_SUPublicEDKey = "rxaJsfCpTKtpqRubSfkJwKnztT5S8RHsdAueuT+jKck=";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 2.2;
+				MARKETING_VERSION = 2.2.1;
 				PRODUCT_BUNDLE_IDENTIFIER = com.example.swiftbot;
 				PRODUCT_NAME = SwiftBot;
 				PROVISIONING_PROFILE_SPECIFIER = "";

@@ -197,6 +197,7 @@ struct DashboardSidebar: View {
         .scrollEdgeEffectStyle(.soft, for: .all)
         // Hand-drawn rows lose List's arrow-key navigation; restore it.
         .focusable()
+        .focusEffectDisabled() // The selected row already highlights keyboard navigation.
         .focused($isFocused)
         .onKeyPress(.upArrow) { moveSelection(by: -1) }
         .onKeyPress(.downArrow) { moveSelection(by: 1) }

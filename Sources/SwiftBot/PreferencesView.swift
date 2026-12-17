@@ -1,5 +1,4 @@
 import SwiftUI
-import AVFoundation
 
 struct PreferencesView: View {
     @EnvironmentObject var app: AppModel
@@ -83,7 +82,6 @@ extension View {
 struct SpeechPreferencesView: View {
     @ObservedObject var speech: KokoroSpeech
     @State private var confirmRemoval = false
-    @State private var preview = SpeechPreview()
 
     var body: some View {
         SettingsForm {
@@ -92,27 +90,10 @@ struct SpeechPreferencesView: View {
                     Toggle("Use Kokoro on this Mac", isOn: Binding(
                         get: { speech.enabled }, set: { speech.setEnabled($0) }
                     ))
-                    if speech.enabled {
-                        Picker("Default voice", selection: Binding(
-                            get: { speech.defaultVoice }, set: { speech.choose($0) }
-                        )) {
-                            ForEach(KokoroVoice.voices, id: \.self) { name in
-                                Text(KokoroVoice.label(name)).tag(name)
-                            }
-                        }
-                        .pickerStyle(.menu)
-                        Button {
-                            if preview.active { preview.stop() } else { preview.start(speech) }
-                        } label: {
-                            Label(preview.active ? "Stop Preview" : "Preview on This Mac",
-                                  systemImage: preview.active ? "stop.fill" : "play.fill")
-                        }
-                        .settingsActionButton()
-                        if let failure = preview.failure { SettingsSecondaryText(failure, tint: .red) }
-                        SettingsSecondaryText("Auto uses this voice unless a specific voice is set. Choose a different voice for each channel in the WebUI under Announcer.")
-                    } else {
-                        SettingsSecondaryText("The pack stays on this Mac. Announcer uses your existing voices while Kokoro is off.")
-                    }
+                    LabeledContent("Installed", value: "\(KokoroVoice.voices.count) English voices · 110 MB")
+                    SettingsSecondaryText(speech.enabled
+                        ? "Choose voices, adjust blends and preview speech in the WebUI under Announcer."
+                        : "The pack stays on this Mac. Announcer uses a system voice while Kokoro is off.")
                 } else if speech.installing {
                     HStack {
                         ProgressView().controlSize(.small)
@@ -123,7 +104,7 @@ struct SpeechPreferencesView: View {
                 } else if speech.needsRemoval {
                     SettingsSecondaryText("The voice pack is incomplete. Remove it before installing again.")
                 } else {
-                    SettingsSecondaryText("Add seven English voices for Announcer. Speech is generated on this Mac without sending messages to a speech provider.")
+                    SettingsSecondaryText("Add \(KokoroVoice.voices.count) English voices for Announcer. Speech is generated on this Mac without sending messages to a speech provider.")
                     Button {
                         speech.install()
                     } label: {
@@ -142,7 +123,6 @@ struct SpeechPreferencesView: View {
                         .settingsActionButton()
                         .confirmationDialog("Remove Kokoro from this Mac?", isPresented: $confirmRemoval, titleVisibility: .visible) {
                             Button("Remove Voice Pack", role: .destructive) {
-                                preview.stop()
                                 speech.remove()
                             }
                             Button("Cancel", role: .cancel) {}
@@ -152,56 +132,5 @@ struct SpeechPreferencesView: View {
                 }
             }
         }
-        .onChange(of: speech.enabled) { preview.stop() }
-        .onChange(of: speech.defaultVoice) { preview.stop() }
-        .onDisappear { preview.stop() }
-    }
-}
-
-@MainActor @Observable
-private final class SpeechPreview {
-    private var engine: AVAudioEngine?
-    private var task: Task<Void, Never>?
-    private var generation = UUID()
-    private(set) var failure: String?
-    var active: Bool { task != nil }
-
-    func start(_ speech: KokoroSpeech) {
-        stop()
-        let id = generation
-        let voice = speech.defaultVoice
-        task = Task { [weak self] in
-            guard let self else { return }
-            do {
-                let data = try await speech.samples(text: VoiceTTSSource.previewSentence, voice: voice)
-                try Task.checkCancellation()
-                let pcm = try VoiceTTSSource.kokoroPCM(data)
-                let output = AVAudioEngine()
-                let player = AVAudioPlayerNode()
-                output.attach(player)
-                output.connect(player, to: output.mainMixerNode, format: pcm.format)
-                try output.start()
-                engine = output
-                player.scheduleBuffer(pcm, completionCallbackType: .dataPlayedBack) { @Sendable [weak self] _ in
-                    Task { @MainActor in
-                        if self?.generation == id { self?.stop() }
-                    }
-                }
-                player.play()
-            } catch {
-                guard id == generation else { return }
-                stop()
-                failure = "Couldn’t preview this voice. Check the audio output and try again."
-            }
-        }
-    }
-
-    func stop() {
-        generation = UUID()
-        task?.cancel()
-        task = nil
-        engine?.stop()
-        engine = nil
-        failure = nil
     }
 }

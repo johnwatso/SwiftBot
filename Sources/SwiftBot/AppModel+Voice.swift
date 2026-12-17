@@ -40,11 +40,10 @@ extension AppModel {
         }
         do {
             let stats = communityStatsStore
-            let announcer = try VoiceAnnouncementService(playback: voicePlaybackService, onDidSpeak: { count in
+            let announcer = try VoiceAnnouncementService(playback: voicePlaybackService, initialVoiceID: settings.voice.preferredVoiceIdentifier, onDidSpeak: { count in
                 await stats.recordFeatureUse("announcer", count: count)
             })
             voiceAnnouncementServiceStorage = announcer
-            applyPreferredVoiceFromSettings(to: announcer)
             Task { [weak self] in
                 await announcer.setOnDebug { [weak self] message in
                     await MainActor.run {
@@ -447,7 +446,7 @@ extension AppModel {
         }
         persistSettingsIfPossible()
         if let announcer = voiceAnnouncementService {
-            applyPreferredVoiceFromSettings(to: announcer)
+            await announcer.setVoice(identifier: identifier)
         }
     }
 
@@ -1316,15 +1315,7 @@ extension AppModel {
 
     func refreshAnnouncerVoice() {
         guard let announcer = voiceAnnouncementServiceStorage else { return }
-        applyPreferredVoiceFromSettings(to: announcer)
-    }
-
-    private func applyPreferredVoiceFromSettings(to announcer: VoiceAnnouncementService) {
-        let current = settings.voice
-        let override = current.announcerConfigs.first {
-            !$0.voiceChannelID.isEmpty && $0.voiceChannelID == current.voiceChannelID && $0.enabled
-        }?.preferredVoiceIdentifier ?? ""
-        let identifier = override.isEmpty ? current.preferredVoiceIdentifier : override
+        let identifier = settings.voice.preferredVoiceIdentifier
         Task { await announcer.setVoice(identifier: identifier) }
     }
 
@@ -1569,13 +1560,8 @@ extension AppModel {
             await watcher.setWatchedChannels(allWatchedIDs)
         }
 
-        // Apply this rule's preferred voice (empty falls back to the global
-        // setting, then the best English voice).
         if let announcer = voiceAnnouncementService {
-            let identifier = config.preferredVoiceIdentifier.isEmpty
-                ? settings.voice.preferredVoiceIdentifier
-                : config.preferredVoiceIdentifier
-            await announcer.setVoice(identifier: identifier)
+            await announcer.setVoice(identifier: settings.voice.preferredVoiceIdentifier)
         }
 
         let readableNames = channelIDs.map { id in

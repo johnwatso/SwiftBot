@@ -129,6 +129,7 @@ final class SwiftMinerE2EIntegrationTests: XCTestCase {
 
         let result = await model.handleSwiftMinerWebhook(headers: headers, body: jsonPayload)
         XCTAssertEqual(result.status, "200 OK")
+        XCTAssertNotNil(model.swiftMinerLastContact)
 
         await fulfillment(of: [projectionExpectation, dmChannelExpectation, dmSendExpectation], timeout: 2.0)
 
@@ -179,6 +180,7 @@ final class SwiftMinerE2EIntegrationTests: XCTestCase {
 
         let result = await model.handleSwiftMinerWebhook(headers: headers, body: jsonPayload)
         XCTAssertEqual(result.status, "401 Unauthorized")
+        XCTAssertNil(model.swiftMinerLastContact)
     }
 
     func testSwiftMinerUserListHydratesRegisteredDiscordAvatarAfterStartup() async throws {
@@ -224,6 +226,7 @@ final class SwiftMinerE2EIntegrationTests: XCTestCase {
         }
 
         let users = await model.swiftMinerDiscordUsers()
+        XCTAssertNotNil(model.swiftMinerLastContact)
 
         await fulfillment(
             of: [registeredUsersExpectation, discordIdentityExpectation],

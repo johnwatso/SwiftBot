@@ -455,7 +455,7 @@ struct WebInterfacePage: View {
                         status: web,
                         facts: [
                             addressFact,
-                            ("Local Transport", app.settings.adminWebUI.httpsEnabled ? "HTTPS" : "HTTP"),
+                            ("Local Transport", app.localWebRoute != nil ? "HTTPS" : (app.adminWebOriginListening ? "Loopback HTTP" : "Unavailable")),
                             ("Public Access", publicAccessSummary(tunnel)),
                             ("HTTPS Policy", app.settings.adminWebUI.requireHTTPS ? "Required" : "Optional")
                         ],

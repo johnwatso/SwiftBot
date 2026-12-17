@@ -181,19 +181,21 @@ actor ACMEClient {
 
     func issueCertificate(
         for domain: String,
+        additionalDomains: [String] = [],
         certificatePrivateKey: P256.Signing.PrivateKey,
         dnsProvider: CloudflareDNSProvider,
         progress: @escaping @MainActor @Sendable (AdminWebAutomaticHTTPSSetupEvent) -> Void,
         log: @escaping @MainActor @Sendable (String) -> Void
     ) async throws -> IssuedCertificate {
         let normalizedDomain = domain.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let domains = [normalizedDomain] + additionalDomains
         try ensureStorageDirectory()
         try await ensureAccount()
 
         await log("🔐 Requesting Let's Encrypt order for \(normalizedDomain)")
         let orderResult = try await signedJSONRequest(
             to: try await directory().newOrder,
-            payload: NewOrderPayload(identifiers: [.init(type: "dns", value: normalizedDomain)])
+            payload: NewOrderPayload(identifiers: domains.map { .init(type: "dns", value: $0) })
         )
         guard let orderURL = locationURL(from: orderResult.response) else {
             throw Error.invalidResponse
@@ -229,7 +231,7 @@ actor ACMEClient {
         }
 
         order = try await pollOrderReady(orderURL: orderURL)
-        let csrDER = try buildCSRDER(for: normalizedDomain, privateKey: certificatePrivateKey)
+        let csrDER = try buildCSRDER(for: domains, privateKey: certificatePrivateKey)
 
         await progress(.requestingTLSCertificate(domain: normalizedDomain))
         await log("📜 Finalizing Let's Encrypt certificate for \(normalizedDomain)")
@@ -424,12 +426,12 @@ actor ACMEClient {
         throw Error.challengeFailed("Timed out waiting for the ACME challenge to validate.")
     }
 
-    private func buildCSRDER(for domain: String, privateKey: P256.Signing.PrivateKey) throws -> Data {
+    private func buildCSRDER(for domains: [String], privateKey: P256.Signing.PrivateKey) throws -> Data {
         let subject = try DistinguishedName {
-            CommonName(domain)
+            CommonName(domains[0])
         }
         let extensions = try Certificate.Extensions {
-            SubjectAlternativeNames([.dnsName(domain)])
+            SubjectAlternativeNames(domains.map { .dnsName($0) })
         }
         let extensionRequest = ExtensionRequest(extensions: extensions)
         let attributes = try CertificateSigningRequest.Attributes([.init(extensionRequest)])

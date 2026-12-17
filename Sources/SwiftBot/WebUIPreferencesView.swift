@@ -26,6 +26,12 @@ struct WebUIPreferencesView: View {
             }
 
             Section {
+                LocalNetworkConfigurationSection()
+            } header: {
+                ConsoleSectionHeader(title: "Local Network")
+            }
+
+            Section {
                 InternetAccessConfigurationSection()
             } header: {
                 ConsoleSectionHeader(title: "Internet Access")
@@ -62,10 +68,9 @@ struct AdminWebServerConfigurationSection: View {
             || localReady
     }
 
-    /// HTTPS comes from Internet Access (Cloudflare) or an HTTPS listener
-    /// with its own certificate.
     private var isHTTPSConfigured: Bool {
         app.settings.adminWebUI.internetAccessEnabled || app.settings.adminWebUI.httpsEnabled
+            || app.settings.adminWebUI.proxyHTTPSOrigin != nil
     }
 
     // Rows, not a stack: each becomes its own row in the section card.
@@ -73,7 +78,7 @@ struct AdminWebServerConfigurationSection: View {
         ConsoleSettingRow(
             title: "Admin Web UI",
             symbol: "globe",
-            subtitle: "The bot dashboard is available on this Mac and your local network.",
+            subtitle: "Manage this Mac’s dashboard, sign-in and network access.",
             status: ("Always on", .healthy)
         ) {
             EmptyView()
@@ -97,7 +102,7 @@ struct AdminWebServerConfigurationSection: View {
             ConsoleSettingRow(
                 title: "Public Base URL",
                 symbol: "link",
-                subtitle: "Only needed behind a custom proxy. SwiftBot detects the address otherwise."
+                subtitle: "For a reverse proxy, enter its HTTPS address. Forward to http://127.0.0.1:38888 with X-Forwarded-Proto set to https."
             ) {
                 TextField("Public Base URL", text: $app.settings.adminWebUI.publicBaseURL, prompt: Text("https://example.com"))
                     .labelsHidden()
@@ -136,12 +141,12 @@ struct AdminWebServerConfigurationSection: View {
         let subtitle: String
         var status: (text: String, health: ServiceHealth)?
         if isUnavailable {
-            subtitle = "Available after Internet Access is configured."
+            subtitle = "Set up HTTPS access or enter an HTTPS Public Base URL first."
         } else if requireHTTPS && !isHTTPSConfigured {
-            subtitle = "Set up Internet Access below or turn this off."
+            subtitle = "Set up HTTPS access, enter an HTTPS Public Base URL, or turn this off."
             status = ("HTTPS isn't set up, so the Web UI won't start", .warning)
         } else {
-            subtitle = "Never serve the Web UI over plain HTTP."
+            subtitle = "Require HTTPS for network access. Proxies can forward HTTP over loopback on this Mac."
         }
 
         return ConsoleSettingRow(
@@ -181,6 +186,73 @@ struct AdminWebServerConfigurationSection: View {
 }
 
 /// "Configure ›": the title first, the glyph after it.
+private struct LocalNetworkConfigurationSection: View {
+    @EnvironmentObject private var app: AppModel
+    @State private var dnsStatus: (text: String, health: ServiceHealth)?
+    @State private var dnsRefresh = 0
+
+    private var settings: AdminWebUISettings { app.settings.adminWebUI }
+    private var ready: Bool { !settings.normalizedHostname.isEmpty && !settings.cloudflareAPIToken.isEmpty }
+    private var status: (text: String, health: ServiceHealth) {
+        guard settings.localNetworkEnabled else { return ("Off", .disabled) }
+        if let error = app.localWebError { return (error, .error) }
+        if let route = app.localWebRoute { return ("Listening on \(route.address):443", .healthy) }
+        return ("Preparing HTTPS…", .pending)
+    }
+
+    var body: some View {
+        ConsoleSettingRow(
+            title: "Local Network Access", symbol: "network",
+            subtitle: ready
+                ? "Use https://\(settings.normalizedHostname) at home. SwiftBot manages a Let’s Encrypt certificate using Cloudflare DNS."
+                : "Add a Cloudflare token and choose a hostname under Internet Access. The tunnel can stay off.",
+            status: status
+        ) {
+            ConsoleRowSwitch(title: "Local Network Access", isOn: $app.settings.adminWebUI.localNetworkEnabled)
+                .disabled(!ready && !settings.localNetworkEnabled)
+        }
+        if settings.localNetworkEnabled {
+            if let miner = app.registeredLocalMiner {
+                ConsoleSettingRow(
+                    title: "SwiftMiner Dashboard", symbol: "desktopcomputer",
+                    subtitle: "Include https://\(miner.hostname) on this Mac’s HTTPS listener."
+                ) {
+                    ConsoleRowSwitch(title: "SwiftMiner Dashboard", isOn: $app.settings.adminWebUI.localSwiftMinerEnabled)
+                }
+            } else if app.settings.swiftMiner.isPaired {
+                ConsoleSettingRow(title: "SwiftMiner Dashboard", symbol: "desktopcomputer",
+                                  subtitle: "Register SwiftMiner’s dashboard on this Mac’s SwiftBot tunnel to include it here.") {
+                    EmptyView()
+                }
+            }
+            if let route = app.localWebRoute {
+                let names = route.hostnames.joined(separator: " and ")
+                ConsoleSettingRow(
+                    title: "Home DNS", symbol: "house",
+                    subtitle: "Point \(names) to \(route.address) in your home DNS. Reserve this address on your router. Keep public DNS on Cloudflare.",
+                    status: dnsStatus
+                ) {
+                    HStack {
+                        Button("Check DNS") { dnsRefresh += 1 }
+                        Button("Copy IP") {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(route.address, forType: .string)
+                        }
+                    }
+                }
+                .task(id: "\(names)-\(route.address)-\(dnsRefresh)") {
+                    dnsStatus = ("Checking DNS on this Mac…", .pending)
+                    let missing = await Task.detached(priority: .utility) { route.unresolvedNames() }.value
+                    guard !Task.isCancelled else { return }
+                    dnsStatus = missing.isEmpty
+                        ? ("This Mac resolves the dashboard locally", .healthy)
+                        : ("Check home DNS for " + missing.joined(separator: ", "), .warning)
+                }
+            }
+        }
+    }
+}
+
 struct TrailingIconLabelStyle: LabelStyle {
     func makeBody(configuration: Configuration) -> some View {
         HStack(spacing: 6) {
@@ -337,7 +409,7 @@ struct InternetAccessConfigurationSection: View {
                     reset()
                 }
             } message: {
-                Text("You can attempt to repair the existing configuration, or remove the configuration and start setup again.")
+                Text("You can attempt to repair the existing configuration, or remove the configuration and start setup again. Resetting also turns off local HTTPS.")
             }
             .sheet(isPresented: $showingSetupStatusWindow) {
                 InternetAccessSetupStatusWindow(

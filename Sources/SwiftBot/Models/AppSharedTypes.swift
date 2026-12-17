@@ -241,7 +241,7 @@ enum SidebarItem: String, CaseIterable, Identifiable {
 
     /// Host settings for this Mac that only the native app shows. The WebUI
     /// has no page for them by design (see the web secrets policy).
-    static let nativeOnlyItems: Set<SidebarItem> = [.discord, .webInterface, .integrations]
+    static let nativeOnlyItems: Set<SidebarItem> = [.discord, .webInterface]
 
     /// The order and grouping the dashboard sidebar renders.
     ///

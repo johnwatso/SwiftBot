@@ -573,6 +573,7 @@ actor CertificateManager {
 
     func ensureCertificate(
         for domain: String,
+        additionalDomains: [String] = [],
         cloudflareAPIToken: String,
         log: @escaping @MainActor @Sendable (String) -> Void
     ) async throws -> StoredCertificate {
@@ -583,7 +584,12 @@ actor CertificateManager {
 
         try ensureCertificatesDirectory()
 
-        let existing = try loadStoredCertificate(for: normalizedDomain)
+        let existing: StoredCertificate?
+        do {
+            existing = try loadStoredCertificate(for: normalizedDomain, additionalDomains: additionalDomains)
+        } catch Error.certificateExpired {
+            existing = nil
+        }
         if let existing, !shouldRenew(existing.expiresAt) {
             return existing
         }
@@ -603,6 +609,7 @@ actor CertificateManager {
         do {
             let issued = try await provisionCertificate(
                 for: normalizedDomain,
+                additionalDomains: additionalDomains,
                 cloudflareAPIToken: trimmedToken,
                 log: log
             )
@@ -692,12 +699,14 @@ actor CertificateManager {
 
     private func provisionCertificate(
         for domain: String,
+        additionalDomains: [String],
         cloudflareAPIToken: String,
         log: @escaping @MainActor @Sendable (String) -> Void
     ) async throws -> StoredCertificate {
         let dnsProvider = CloudflareDNSProvider(apiToken: cloudflareAPIToken)
         return try await provisionCertificate(
             for: domain,
+            additionalDomains: additionalDomains,
             dnsProvider: dnsProvider,
             progress: { _ in },
             log: log
@@ -706,6 +715,7 @@ actor CertificateManager {
 
     private func provisionCertificate(
         for domain: String,
+        additionalDomains: [String] = [],
         dnsProvider: CloudflareDNSProvider,
         progress: @escaping @MainActor @Sendable (AdminWebAutomaticHTTPSSetupEvent) -> Void,
         log: @escaping @MainActor @Sendable (String) -> Void
@@ -726,6 +736,7 @@ actor CertificateManager {
         await log("🔏 Provisioning Let's Encrypt certificate for \(domain)")
         let issued = try await acmeClient.issueCertificate(
             for: domain,
+            additionalDomains: additionalDomains,
             certificatePrivateKey: privateKey,
             dnsProvider: dnsProvider,
             progress: progress,
@@ -733,6 +744,11 @@ actor CertificateManager {
         )
 
         let expiresAt = try leafCertificateExpirationDate(from: issued.certificatePEM)
+        try Task.checkCancellation()
+        let leaf = try leafCertificate(from: issued.certificatePEM)
+        guard ([domain] + additionalDomains).allSatisfy({ certificateMatches(leaf, domain: $0) }) else {
+            throw Error.invalidStoredCertificate("Certificate does not cover all dashboard names.")
+        }
         await progress(.storingCertificate)
         try saveCertificateArtifacts(
             certificatePEM: issued.certificatePEM,
@@ -751,7 +767,7 @@ actor CertificateManager {
         )
     }
 
-    private func loadStoredCertificate(for domain: String) throws -> StoredCertificate? {
+    private func loadStoredCertificate(for domain: String, additionalDomains: [String] = []) throws -> StoredCertificate? {
         guard fileManager.fileExists(atPath: certificateURL.path),
               fileManager.fileExists(atPath: privateKeyURL.path) else {
             return nil
@@ -765,7 +781,7 @@ actor CertificateManager {
             throw Error.certificateExpired(domain)
         }
 
-        guard certificateMatches(certificate, domain: domain) else {
+        guard ([domain] + additionalDomains).allSatisfy({ certificateMatches(certificate, domain: $0) }) else {
             return nil
         }
 
@@ -824,9 +840,7 @@ actor CertificateManager {
             }
         }
 
-        return certificate.subject.description
-            .lowercased()
-            .contains("cn=\(domain.lowercased())")
+        return false
     }
 
     private func ensureCertificatesDirectory() throws {

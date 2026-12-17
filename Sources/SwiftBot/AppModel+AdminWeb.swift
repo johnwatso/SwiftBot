@@ -84,6 +84,8 @@ extension AppModel {
             adminWebPort: settings.adminWebUI.port,
             adminWebBaseURL: settings.adminWebUI.publicBaseURL,
             adminWebHTTPSEnabled: settings.adminWebUI.httpsEnabled,
+            adminWebLocalMinerEnabled: settings.adminWebUI.localSwiftMinerEnabled,
+            adminWebRequireHTTPS: settings.adminWebUI.requireHTTPS,
             adminWebCertificateMode: settings.adminWebUI.certificateMode,
             adminWebHostname: settings.adminWebUI.hostname,
             adminWebCloudflareToken: settings.adminWebUI.cloudflareAPIToken,
@@ -805,16 +807,10 @@ extension AppModel {
             return explicit
         }
 
-        let automaticHTTPSHost = settings.adminWebUI.normalizedHostname
-        let importedHTTPS = settings.adminWebUI.certificateMode == .importCertificate
-        let usesHTTPS = preferHTTPS && (importedHTTPS || !automaticHTTPSHost.isEmpty)
-        let host = usesHTTPS && !automaticHTTPSHost.isEmpty ? automaticHTTPSHost : settings.adminWebUI.bindHost
-        let scheme = usesHTTPS ? "https" : "http"
-        let isDefaultPort = (usesHTTPS && settings.adminWebUI.port == 443) || (!usesHTTPS && settings.adminWebUI.port == 80)
-        if isDefaultPort {
-            return "\(scheme)://\(host)"
+        if preferHTTPS, !settings.adminWebUI.normalizedHostname.isEmpty {
+            return "https://" + settings.adminWebUI.normalizedHostname
         }
-        return "\(scheme)://\(host):\(settings.adminWebUI.port)"
+        return "http://\(settings.adminWebUI.bindHost):\(settings.adminWebUI.port)"
     }
 
     func adminWebLaunchURL() -> URL? {
@@ -825,7 +821,7 @@ extension AppModel {
 
         let explicit = settings.adminWebUI.publicBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
         if !explicit.isEmpty {
-            return URL(string: explicit)
+            return URL(string: adminWebOAuthBaseURL())
         }
 
         return URL(string: desiredAdminWebBaseURL(preferHTTPS: settings.adminWebUI.httpsEnabled))
@@ -839,6 +835,70 @@ extension AppModel {
         }
         NSWorkspace.shared.open(url)
         return true
+    }
+
+    func adminWebIntegrations() async -> AdminWebIntegrations {
+        let providers = await ExpressionProviderHub.shared.statuses()
+        let value = highlighter.settings
+        let paired = value.configured && HighlighterReplyBridge.key(for: value) != nil
+        var issues: [String] = []
+        if value.active {
+            if value.syncReplies == true && !paired { issues.append("Renew the pairing key on the Mac.") }
+            if !shouldProcessPrimaryGatewayActions || status != .running { issues.append("Waiting for the active bot to connect.") }
+            if availableTextChannelsByServer[value.guildID]?.contains(where: { $0.id == value.channelID }) != true {
+                issues.append("The selected Discord channel is unavailable.")
+            }
+            if (value.quotes || value.syncReplies == true) && !(settings.commandsEnabled && settings.slashCommandsEnabled) {
+                issues.append("Enable commands and slash commands to use Discord actions.")
+            }
+            if value.notify, let highlighterIssue { issues.append(highlighterIssue) }
+            if value.syncReplies == true, let highlighterReplyIssue { issues.append(highlighterReplyIssue) }
+        }
+        let servers = connectedServers.map { AdminWebSimpleOption(id: $0.key, name: $0.value) }
+            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        return AdminWebIntegrations(
+            highlighter: .init(value), lastReplySync: highlighterLastReplySync,
+            lastMinerContact: settings.swiftMiner.isPaired ? swiftMinerLastContact : nil, paired: paired,
+            issues: issues, swiftMiner: .init(enabled: settings.swiftMiner.enabled, paired: settings.swiftMiner.isPaired),
+            providers: providers.map { .init(id: $0.id, name: $0.info.name, enabled: $0.enabled,
+                                             configured: $0.configured, connected: $0.connected) },
+            servers: servers,
+            textChannelsByServer: availableTextChannelsByServer.mapValues { $0.map { AdminWebSimpleOption(id: $0.id, name: $0.name) } }
+        )
+    }
+
+    func adminWebHighlighter(_ request: AdminWebHighlighterRequest) async -> (Bool, String) {
+        let current = highlighter.settings
+        guard request.current == AdminWebHighlighterSettings(current) else {
+            return (false, "Highlighter settings changed. Close the editor and refresh Integrations.")
+        }
+        if request.action == .save {
+            guard let edit = request.settings else { return (false, "Missing Highlighter settings.") }
+            let draft = edit.applying(to: current)
+            let changed = draft.guildID != current.guildID || draft.channelID != current.channelID
+            if changed || draft.notify || draft.quotes || draft.syncReplies == true {
+                guard connectedServers[draft.guildID] != nil,
+                      availableTextChannelsByServer[draft.guildID]?.contains(where: { $0.id == draft.channelID }) == true else {
+                    return (false, "Choose an available Discord server and text channel.")
+                }
+            }
+            guard !draft.notify || draft.jobsURL != nil else { return (false, "Set the reel server address on the Mac first.") }
+            if draft.syncReplies == true && HighlighterReplyBridge.key(for: draft) == nil {
+                return (false, "Pair this channel on the Mac before enabling reply sync.")
+            }
+            guard configureHighlighter(draft) else { return (false, "Check the pairing key on the Mac.") }
+            return (true, "Highlighter settings saved.")
+        }
+        guard shouldProcessPrimaryGatewayActions, status == .running, current.configured,
+              let action = HighlighterReplyBridge.Action(rawValue: request.action.rawValue),
+              let key = HighlighterReplyBridge.key(for: current) else {
+            return (false, "Connect SwiftBot and pair Highlighter on the active Mac first.")
+        }
+        do {
+            return try await HighlighterReplyBridge.control(action, settings: current, key: key)
+        } catch {
+            return (false, "Could not confirm the request. Check Highlighter’s Activity page before trying again.")
+        }
     }
 
     func adminWebConfigSnapshot() -> AdminWebConfigPayload {
@@ -906,6 +966,8 @@ extension AppModel {
     }
 
     func applyAdminWebConfigPatch(_ patch: AdminWebConfigPatch) -> Bool {
+        // Reject stale dashboard switches before applying any part of the patch.
+        guard patch.swiftMinerEnabled == nil else { return false }
         if let value = patch.highlighterSyncReplies {
             var integration = highlighter.settings
             integration.syncReplies = value
@@ -952,9 +1014,6 @@ extension AppModel {
                       TimeZone(identifier: trimmedTimezone) != nil else { return nil }
                 return (trimmedID, trimmedTimezone)
             })
-        }
-        if let value = patch.swiftMinerEnabled, settings.swiftMiner.isPaired {
-            settings.swiftMiner.enabled = value
         }
         let includesMusicLinkWatchEdit = patch.musicLinkWatchEnabled != nil || patch.musicLinkWatchChannelIDs != nil
         if let value = patch.musicLinkWatchEnabled { settings.musicLinkWatch.isEnabled = value }
@@ -1738,7 +1797,7 @@ extension AppModel {
     ///
     /// Priority:
     /// 1. Explicit `publicBaseURL` override (user-configured) — always wins.
-    /// 2. Internet Access enabled + hostname configured → `https://<hostname>` (Cloudflare tunnel path).
+    /// 2. Internet or LAN access enabled + hostname configured → `https://<hostname>` (Cloudflare tunnel path).
     /// 3. Dev mode (Internet Access off) → `http://localhost:<port>` — uses `localhost` rather
     ///    than the bind address (127.0.0.1) so redirect URIs match Discord developer portal
     ///    registrations, which typically list localhost not the loopback IP.
@@ -1749,7 +1808,7 @@ extension AppModel {
         }
 
         let hostname = settings.adminWebUI.normalizedHostname
-        if settings.adminWebUI.internetAccessEnabled, !hostname.isEmpty {
+        if settings.adminWebUI.internetAccessEnabled || settings.adminWebUI.localNetworkEnabled, !hostname.isEmpty {
             return "https://\(hostname)"
         }
 
@@ -1793,20 +1852,18 @@ extension AppModel {
             return
         }
 
-        let httpsConfiguration = await resolveAdminWebHTTPSConfiguration()
-        // Cloudflare Internet Access terminates TLS at the edge and forwards to
-        // SwiftBot's loopback-only HTTP origin. In that mode, HTTPS is still
-        // required for public traffic, but the local listener must be allowed
-        // to start without its own certificate.
+        // A custom TLS terminator still needs the private HTTP listener.
+        let proxy = settings.adminWebUI.proxyHTTPSOrigin != nil && !settings.adminWebUI.internetAccessEnabled
         let requireLocalHTTPS = settings.adminWebUI.requireHTTPS
-            && !settings.adminWebUI.internetAccessEnabled
+            && !settings.adminWebUI.internetAccessEnabled && !proxy
         let config = AdminWebServer.Configuration(
             enabled: settings.adminWebUI.enabled,
             bindHost: settings.adminWebUI.bindHost,
             port: settings.adminWebUI.port,
             publicBaseURL: adminWebOAuthBaseURL(),
-            https: httpsConfiguration,
+            https: nil,
             requireHTTPS: requireLocalHTTPS,
+            requireProxyHTTPS: proxy && settings.adminWebUI.requireHTTPS,
             discordOAuth: settings.adminWebUI.discordOAuth,
             localAuthEnabled: settings.adminWebUI.localAuthEnabled,
             localAuthUsername: settings.adminWebUI.localAuthUsername,
@@ -1898,6 +1955,11 @@ extension AppModel {
                     )
                 }
                 return await MainActor.run { model.adminWebConfigSnapshot() }
+            },
+            integrationsProvider: { [weak self] in await self?.adminWebIntegrations() },
+            highlighterHandler: { [weak self] request in
+                guard let self else { return (false, "SwiftBot is unavailable.") }
+                return await self.adminWebHighlighter(request)
             },
             updateConfig: { [weak self] patch in
                 guard let model = self else { return false }
@@ -2003,6 +2065,7 @@ extension AppModel {
                 guard let model = self else { return false }
                 return await MainActor.run { model.updateAdminWebWelcomeFlow(flow) }
             },
+            announcerLiveProvider: { [weak self] in await self?.adminWebAnnouncerLiveState() },
             announcerProvider: { [weak self] in
                 guard let model = self else {
                     return AdminWebAnnouncerPayload(
@@ -2064,22 +2127,36 @@ extension AppModel {
                         autoConnect: model.settings.voice.autoConnect,
                         installedVoices: installedVoices,
                         liveState: model.adminWebAnnouncerLiveState(),
+                        customVoices: model.settings.voice.customVoices,
                         automaticVoiceIdentifier: KokoroSpeech.shared.selection(for: "").map { KokoroVoice.prefix + $0 }
                     )
                 }
             },
-            upsertAnnouncerConfig: { [weak self] config in
+            editCustomVoice: { [weak self] edit in
+                guard let model = self else { throw CancellationError() }
+                return try await MainActor.run {
+                    try model.settings.voice.editCustomVoice(edit)
+                    if edit.action == .update { model.refreshAnnouncerVoice() }
+                    // Library and assignment saves can happen within the same second.
+                    model.saveSettings(force: true)
+                    return model.settings.voice.customVoices
+                }
+            },
+            upsertAnnouncerConfig: { [weak self] incoming in
                 guard let model = self else { return false }
                 return await MainActor.run {
                     var current = model.settings.voice.announcerConfigs
+                    var config = incoming
                     if let index = current.firstIndex(where: { $0.id == config.id }) {
+                        // Preserve dormant preferences without accepting new overrides.
+                        config.preferredVoiceIdentifier = current[index].preferredVoiceIdentifier
+                        config.memberVoices = current[index].memberVoices
                         current[index] = config
                     } else {
                         current.append(config)
                     }
                     model.settings.voice.announcerConfigs = current
-                    model.refreshAnnouncerVoice()
-                    model.saveSettings()
+                    model.saveSettings(force: true)
                     return true
                 }
             },
@@ -2089,8 +2166,7 @@ extension AppModel {
                     var current = model.settings.voice.announcerConfigs
                     current.removeAll { $0.id == id }
                     model.settings.voice.announcerConfigs = current
-                    model.refreshAnnouncerVoice()
-                    model.saveSettings()
+                    model.saveSettings(force: true)
                     return true
                 }
             },
@@ -2101,8 +2177,7 @@ extension AppModel {
                     if let index = current.firstIndex(where: { $0.id == id }) {
                         current[index].enabled = enabled
                         model.settings.voice.announcerConfigs = current
-                        model.refreshAnnouncerVoice()
-                        model.saveSettings()
+                        model.saveSettings(force: true)
                         return true
                     }
                     return false
@@ -2110,7 +2185,8 @@ extension AppModel {
             },
             updateAnnouncerSettings: { [weak self] patch in
                 guard let model = self else { return false }
-                await MainActor.run {
+                try await MainActor.run {
+                    try model.settings.voice.checkVoiceLinks(patch.voiceLinks)
                     if let guildID = patch.guildID {
                         model.settings.voice.guildID = guildID
                     }
@@ -2130,7 +2206,7 @@ extension AppModel {
                     if let autoConnect = patch.autoConnect {
                         model.settings.voice.autoConnect = autoConnect
                     }
-                    model.saveSettings()
+                    model.saveSettings(force: true)
                 }
 
                 if patch.watchedTextChannelID != nil || patch.voiceChannelID != nil {
@@ -2195,9 +2271,9 @@ extension AppModel {
             },
             searchSwiftMinerGames: { [weak self] query in
                 guard let model = self else { return .success([]) }
-                let (settings, session) = await MainActor.run { (model.settings.swiftMiner, model.discordRESTSession) }
+                let client = await model.makeSwiftMinerClient()
                 do {
-                    return .success(try await SwiftMinerClient(settings: settings, session: session).searchGames(query: query))
+                    return .success(try await client.searchGames(query: query))
                 } catch {
                     return .failure(error)
                 }
@@ -2596,11 +2672,11 @@ extension AppModel {
                 }
                 return await model.handleCompanionTunnelHostnameRequest(headers: headers, body: body)
             },
-            swiftMinerTunnelInfoProvider: { [weak self] in
+            swiftMinerTunnelInfoProvider: { [weak self] local in
                 guard let model = self else {
                     return ("503 Service Unavailable", Data("{\"error\":\"app_unavailable\"}".utf8))
                 }
-                return await MainActor.run { model.companionTunnelInfoResponse() }
+                return await MainActor.run { model.companionTunnelInfoResponse(local: local) }
             },
             companionSSOConfigProvider: { [weak self] in
                 guard let model = self else { return (hostnames: [], secret: "") }
@@ -2618,6 +2694,9 @@ extension AppModel {
             swiftMinerTestDMSender: { [weak self] request, discordUserId in
                 guard let model = self else { return false }
                 return await model.sendSwiftMinerDM(request: request, discordUserId: discordUserId)
+            },
+            swiftMinerContact: { [weak self] in
+                await MainActor.run { self?.swiftMinerLastContact = Date() }
             },
             swiftMinerPairedProvider: { [weak self] in
                 guard let model = self else { return false }
@@ -2702,58 +2781,10 @@ extension AppModel {
         }
         adminWebResolvedBaseURL = runtimeState.publicBaseURL
         await configureRecordingCoordination()
-        adminWebIsListening = runtimeState.isListening
-        updateAdminWebCertificateRenewalTask()
+        adminWebOriginListening = !requireLocalHTTPS && runtimeState.isListening
+        adminWebIsListening = adminWebOriginListening || localWebRoute != nil
+        await updateAdminWebCertificateRenewalTask()
         await updateAdminWebPublicAccessRuntime()
-    }
-
-    private func resolveAdminWebHTTPSConfiguration() async -> AdminWebServer.Configuration.HTTPSConfiguration? {
-        guard settings.adminWebUI.enabled, settings.adminWebUI.httpsEnabled else {
-            return nil
-        }
-
-        do {
-            switch settings.adminWebUI.certificateMode {
-            case .automatic:
-                let domain = settings.adminWebUI.normalizedHostname
-                guard !domain.isEmpty else {
-                    logs.append("⚠️ Admin Web UI HTTPS is enabled, but no hostname is configured. Falling back to HTTP.")
-                    return nil
-                }
-
-                let logStore = logs
-                let certificate = try await certificateManager.ensureCertificate(
-                    for: domain,
-                    cloudflareAPIToken: settings.adminWebUI.cloudflareAPIToken
-                ) { message in
-                    logStore.append(message)
-                }
-
-                return AdminWebServer.Configuration.HTTPSConfiguration(
-                    certificatePath: certificate.certificateURL.path,
-                    privateKeyPath: certificate.privateKeyURL.path,
-                    hostOverride: domain,
-                    reloadToken: domain
-                )
-            case .importCertificate:
-                let imported = try await certificateManager.prepareImportedCertificate(
-                    certificateFilePath: settings.adminWebUI.importedCertificateFile,
-                    privateKeyFilePath: settings.adminWebUI.importedPrivateKeyFile,
-                    certificateChainFilePath: settings.adminWebUI.importedCertificateChainFile
-                )
-
-                logs.append("📥 Using imported TLS certificate for the Admin Web UI.")
-                return AdminWebServer.Configuration.HTTPSConfiguration(
-                    certificatePath: imported.certificateURL.path,
-                    privateKeyPath: imported.privateKeyURL.path,
-                    hostOverride: nil,
-                    reloadToken: imported.reloadToken
-                )
-            }
-        } catch {
-            logs.append("⚠️ Admin Web UI HTTPS unavailable: \(error.localizedDescription). Falling back to HTTP.")
-            return nil
-        }
     }
 
     func validateAdminWebAutomaticHTTPSConfiguration() async -> CertificateManager.AutomaticHTTPSValidation {
@@ -3267,7 +3298,7 @@ extension AppModel {
     /// HTTP entry point for `GET /v1/tunnel/info`. Read-only, unauthenticated
     /// (like /health): exposes only the public domain — which the tunnel URL
     /// itself already reveals — and whether the tunnel is ready for companions.
-    func companionTunnelInfoResponse() -> (status: String, body: Data) {
+    func companionTunnelInfoResponse(local: Bool = false) -> (status: String, body: Data) {
         let ui = settings.adminWebUI
         let hostname = effectiveAdminWebHostname().lowercased()
 
@@ -3282,11 +3313,15 @@ extension AppModel {
         let apiToken = CloudflareDNSProvider.normalizedAPIToken(from: ui.cloudflareAPIToken)
         let ready = ui.internetAccessEnabled && !ui.publicAccessTunnelID.isEmpty && !apiToken.isEmpty
 
-        let object: [String: Any] = [
+        var object: [String: Any] = [
             "internetAccessEnabled": ready,
             "domain": domain,
             "swiftBotHostname": hostname
         ]
+        if local, let route = localWebRoute, let miner = route.miner {
+            object["localDashboardHostname"] = miner.hostname
+            object["localDashboardAddress"] = route.address
+        }
         let data = (try? JSONSerialization.data(withJSONObject: object)) ?? Data()
         return ("200 OK", data)
     }
@@ -3304,6 +3339,7 @@ extension AppModel {
         guard !secret.isEmpty, validateSwiftMinerSignature(headers: headers, body: body) else {
             return json(["error": "unauthorized", "message": "Missing or invalid SwiftMiner signature."], "401 Unauthorized")
         }
+        swiftMinerLastContact = Date()
 
         struct Payload: Decodable {
             let hostname: String
@@ -3348,6 +3384,9 @@ extension AppModel {
         let accountID = settings.adminWebUI.publicAccessTunnelAccountID
         let apiToken = settings.adminWebUI.cloudflareAPIToken.trimmingCharacters(in: .whitespacesAndNewlines)
 
+        // A full reset also removes the hostname and DNS renewal credentials.
+        settings.adminWebUI.localNetworkEnabled = false
+        settings.adminWebUI.localSwiftMinerEnabled = false
         // Stop the tunnel first
         settings.adminWebUI.internetAccessEnabled = false
         settings.adminWebUI.publicAccessTunnelID = ""
@@ -3716,67 +3755,121 @@ extension AppModel {
         return "http://\(originHost):\(settings.adminWebUI.port)"
     }
 
-    private func updateAdminWebCertificateRenewalTask() {
-        let configuration = AdminWebCertificateRenewalConfiguration(
-            enabled: settings.adminWebUI.enabled
-                && settings.adminWebUI.httpsEnabled
-                && settings.adminWebUI.certificateMode == .automatic,
-            domain: settings.adminWebUI.normalizedHostname,
-            cloudflareToken: settings.adminWebUI.cloudflareAPIToken
-        )
-
-        if adminWebCertificateRenewalConfiguration == configuration, adminWebCertificateRenewalTask != nil {
-            return
+    /// Select a private address on an active Ethernet or Wi-Fi interface.
+    /// Never advertise loopback, a VPN, a VM bridge or a public address.
+    nonisolated static func localDashboardAddress() -> String? {
+        var first: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&first) == 0, let first else { return nil }
+        defer { freeifaddrs(first) }
+        var cursor: UnsafeMutablePointer<ifaddrs>? = first
+        while let entry = cursor {
+            defer { cursor = entry.pointee.ifa_next }
+            let flags = Int32(entry.pointee.ifa_flags)
+            guard flags & (IFF_UP | IFF_RUNNING) == (IFF_UP | IFF_RUNNING),
+                  String(cString: entry.pointee.ifa_name).hasPrefix("en"),
+                  let address = entry.pointee.ifa_addr, address.pointee.sa_family == UInt8(AF_INET) else { continue }
+            var buffer = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
+            guard getnameinfo(address, socklen_t(address.pointee.sa_len), &buffer, socklen_t(buffer.count),
+                              nil, 0, NI_NUMERICHOST) == 0 else { continue }
+            let ip = String(decoding: buffer.prefix(while: { $0 != 0 }).map { UInt8(bitPattern: $0) }, as: UTF8.self)
+            if AdminWebServer.isLocalNetworkOrLoopbackPeer(ip), !AdminWebServer.isLoopbackPeer(ip),
+               !ip.hasPrefix("169.254.") { return ip }
         }
+        return nil
+    }
 
+    var registeredLocalMiner: AdminWebServer.MinerRoute? {
+        let miner = settings.swiftMiner
+        guard miner.enabled, miner.isPaired, let origin = URL(string: miner.baseURL),
+              ["127.0.0.1", "localhost"].contains(origin.host?.lowercased() ?? ""),
+              let port = origin.port else { return nil }
+        for entry in settings.adminWebUI.additionalTunnelHostnames.reversed() {
+            guard entry.label.lowercased() == "swiftminer",
+                  let target = try? validateCompanionTunnelRegistration(hostname: entry.hostname, service: entry.service),
+                  URL(string: target.service)?.port == port else { continue }
+            return .init(hostname: target.hostname, port: port)
+        }
+        return nil
+    }
+
+    private func updateAdminWebCertificateRenewalTask() async {
+        let ui = settings.adminWebUI
+        let configuration = AdminWebCertificateRenewalConfiguration(
+            enabled: ui.enabled && ui.localNetworkEnabled,
+            domain: ui.normalizedHostname,
+            cloudflareToken: ui.cloudflareAPIToken,
+            miner: ui.localSwiftMinerEnabled ? registeredLocalMiner : nil,
+            publicBaseURL: adminWebOAuthBaseURL()
+        )
+        guard adminWebCertificateRenewalConfiguration != configuration else { return }
         adminWebCertificateRenewalTask?.cancel()
         adminWebCertificateRenewalTask = nil
         adminWebCertificateRenewalConfiguration = configuration
-
-        guard configuration.enabled, !configuration.domain.isEmpty else {
+        localWebRoute = nil
+        localWebError = nil
+        adminWebIsListening = adminWebOriginListening
+        await adminWebServer.stopLocalHTTPS()
+        guard configuration == adminWebCertificateRenewalConfiguration, configuration.enabled else { return }
+        guard !configuration.domain.isEmpty,
+              AdminWebServer.origin(of: configuration.publicBaseURL)?.url == "https://" + configuration.domain,
+              let base = URLComponents(string: configuration.publicBaseURL),
+              base.user == nil, base.password == nil, base.query == nil, base.fragment == nil,
+              base.path.isEmpty || base.path == "/" else {
+            localWebError = "Choose a Cloudflare hostname and clear any conflicting Public Base URL."
             return
         }
-
         adminWebCertificateRenewalTask = Task { [weak self] in
-            guard let self else { return }
-            await self.runAdminWebCertificateRenewalLoop(configuration)
+            await self?.runAdminWebCertificateRenewalLoop(configuration)
         }
     }
 
     private func runAdminWebCertificateRenewalLoop(_ configuration: AdminWebCertificateRenewalConfiguration) async {
+        var nextCheck = Date.distantPast
+        var lastAddress: String?
         while !Task.isCancelled {
-            do {
-                let logStore = logs
-                let certificate = try await certificateManager.ensureCertificate(
-                    for: configuration.domain,
-                    cloudflareAPIToken: configuration.cloudflareToken
-                ) { message in
-                    logStore.append(message)
-                }
-
-                if certificate.wasRenewed {
-                    let runtimeState = await adminWebServer.restartListener()
-                    await MainActor.run {
-                        self.adminWebResolvedBaseURL = runtimeState.publicBaseURL
-                        self.adminWebIsListening = runtimeState.isListening
-                        self.logs.append("♻️ Reloaded Admin Web UI TLS listener with the renewed certificate.")
+            let address = Self.localDashboardAddress()
+            if lastAddress != address || Date() >= nextCheck {
+                lastAddress = address
+                do {
+                    guard let address else { throw URLError(.notConnectedToInternet) }
+                    let logStore = logs
+                    let certificate = try await certificateManager.ensureCertificate(
+                        for: configuration.domain,
+                        additionalDomains: configuration.miner.map { [$0.hostname] } ?? [],
+                        cloudflareAPIToken: configuration.cloudflareToken
+                    ) { message in logStore.append(message) }
+                    try Task.checkCancellation()
+                    let route = AdminWebServer.LocalRoute(hostname: configuration.domain, address: address, miner: configuration.miner)
+                    if localWebRoute != route || certificate.wasRenewed {
+                        let tls = AdminWebServer.Configuration.HTTPSConfiguration(
+                            certificatePath: certificate.certificateURL.path, privateKeyPath: certificate.privateKeyURL.path,
+                            hostOverride: configuration.domain, reloadToken: configuration.domain)
+                        try await adminWebServer.startLocalHTTPS(tls, route: route)
+                        try Task.checkCancellation()
+                        logs.append("Local HTTPS ready on \(address):443 for \(configuration.domain)")
                     }
+                    localWebRoute = route
+                    localWebError = nil
+                    adminWebIsListening = true
+                    nextCheck = min(certificate.expiresAt, Date().addingTimeInterval(12 * 3600))
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    await adminWebServer.stopLocalHTTPS()
+                    guard !Task.isCancelled else { return }
+                    localWebRoute = nil
+                    adminWebIsListening = adminWebOriginListening
+                    let detail = address == nil ? "Waiting for a private Wi-Fi or Ethernet address." :
+                        "Check the certificate and availability of port 443. \(error.localizedDescription)"
+                    if localWebError != detail { logs.append("Local HTTPS unavailable. \(detail)") }
+                    localWebError = detail
+                    nextCheck = Date().addingTimeInterval(15 * 60)
                 }
-            } catch {
-                await MainActor.run {
-                    self.logs.append("⚠️ Admin Web UI certificate renewal check failed: \(error.localizedDescription)")
-                }
             }
+            do { try await Task.sleep(for: .seconds(30)) } catch { return }
+        }
+    }
 
-            do {
-                try await Task.sleep(nanoseconds: 12 * 60 * 60 * 1_000_000_000)
-            } catch {
-                break
-            }
-            }
-            }
-
-            // MARK: - Sweep
+    // MARK: - Sweep
 
             @MainActor
             private func adminWebSweepSnapshot() -> AdminWebSweepPayload {
@@ -3893,7 +3986,9 @@ extension AppModel {
 
         return AdminWebAnnouncerLiveState(
             isConnected: isConnected,
-            connectionLabel: voiceConnectionStatus.displayLabel,
+            isTransitioning: webAnnouncerRejoining || voiceConnectionStatus.isWaitingForConnectionData || voiceConnectionStatus == .disconnecting,
+            hasFailed: !webAnnouncerRejoining && voiceConnectionStatus.failureReason != nil,
+            connectionLabel: webAnnouncerRejoining ? "Reconnecting" : voiceConnectionStatus.displayLabel,
             phaseLabel: announcerHealth.phase.displayLabel,
             listening: listening,
             monitoredFeeds: monitoredFeeds,
@@ -4435,7 +4530,12 @@ extension AppModel {
                 return "Turn on a voice channel first."
             }
             // Leaving and rejoining waits on Discord, so don't hold the request.
-            Task { await self.reconnectAnnouncerVoiceFromUI() }
+            guard !webAnnouncerRejoining else { return "The announcer is already reconnecting." }
+            webAnnouncerRejoining = true
+            Task {
+                defer { self.webAnnouncerRejoining = false }
+                await self.reconnectAnnouncerVoiceFromUI()
+            }
             return nil
         case .welcomeTest:
             guard settings.welcomeFlow.hasPublicWelcome else { return "Turn on the public greeting and choose its channel first." }
@@ -4494,7 +4594,9 @@ extension AppModel {
         }
         switch operation {
         case .checkForUpdates:
-            updater.checkForUpdatesInBackground()
+            guard updater.checkForUpdatesInBackground() else {
+                return "An update is already in progress. Check SwiftBot on the Mac."
+            }
         case .installUpdate:
             guard updater.isReadyToInstall else { return "No update is downloaded yet." }
             // Give the response a moment to reach the browser before the relaunch.

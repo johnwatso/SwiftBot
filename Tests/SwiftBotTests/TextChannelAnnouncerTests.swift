@@ -358,6 +358,49 @@ final class TextChannelAnnouncerTests: XCTestCase {
     }
 
     @MainActor
+    func testAllAuthorsAndAnnouncementsUseOneVoiceDespiteLegacyOverrides() async throws {
+        let app = AppModel()
+        let mix = "kokoro:af_nicole+am_puck@40~110"
+        actor Renders {
+            var ids = [String]()
+            func append(_ id: String?) { ids.append(id ?? "") }
+        }
+        let renders = Renders()
+        app.settings.voice.preferredVoiceIdentifier = mix
+        app.settings.voice.voiceChannelID = "lounge"
+        app.settings.voice.textChannelSourceEnabled = true
+        app.settings.voice.announcerConfigs = [
+            AnnouncerVoiceChannelConfig(id: "one", name: "Games", voiceChannelID: "games", memberVoices: ["123": "kokoro:am_puck"]),
+            AnnouncerVoiceChannelConfig(id: "two", name: "Lounge", voiceChannelID: "lounge",
+                                        preferredVoiceIdentifier: "kokoro:af_heart", memberVoices: ["123": "kokoro:bm_george"])
+        ]
+        app.voiceConnectionStatus = .connected
+        let announcer = try VoiceAnnouncementService(playback: FakeAnnouncementPlayback(), initialVoiceID: mix, renderOverride: { _, id in
+            await renders.append(id)
+            return makeRenderedBuffer()
+        })
+        app.voiceAnnouncementServiceStorage = announcer
+        app.refreshAnnouncerVoice()
+        await announcer.setPaused(true)
+        for id in ["123", "456"] {
+            let event = GatewayMessageCreateEvent(
+                rawMap: [:], content: "Hello", author: [:], username: "Sam", displayName: "Sam",
+                channelID: "lounge", userID: id, guildID: "1", messageID: id, isBot: false, avatarHash: nil
+            )
+            await app.forwardMessageToVoiceAnnouncer(event)
+        }
+        await app.speakAnnouncement("Bot announcement")
+        await announcer.setPaused(false)
+        let finished = await announcer.waitUntilIdle(timeout: .seconds(5))
+        let spoken = await announcer.recentHistory
+        XCTAssertTrue(finished)
+        XCTAssertEqual(spoken.count, 3)
+        let choices = await renders.ids
+        XCTAssertFalse(choices.isEmpty)
+        XCTAssertEqual(Set(choices), [mix])
+    }
+
+    @MainActor
     func testAppModelForwardsActiveVoiceChannelMessages() async throws {
         let app = AppModel()
         

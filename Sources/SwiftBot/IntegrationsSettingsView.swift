@@ -339,6 +339,10 @@ private struct HighlighterConfigurationSheet: View {
                         get: { draft.nearbyReplies == true }, set: { draft.nearbyReplies = $0 }))
                     Toggle("Include Discord names and avatars", isOn: Binding(
                         get: { draft.replyCredit == true }, set: { draft.replyCredit = $0 }))
+                    if let sync = app.highlighterLastReplySync, draft.channelID == app.highlighter.settings.channelID,
+                       draft.guildID == app.highlighter.settings.guildID, draft.replyURL == app.highlighter.settings.replyURL {
+                        LabeledContent("Last successful sync", value: sync.formatted(date: .abbreviated, time: .shortened))
+                    }
                     if let issue = app.highlighterReplyIssue {
                         Text(issue).font(.caption).foregroundStyle(.secondary)
                     }
@@ -481,7 +485,7 @@ private struct ExpressionProviderSheet: View {
 
             Section {
                 HStack {
-                    if let url = URL(string: info.docs) { Link("API Documentation", destination: url) }
+                    if let url = URL(string: info.docs) { Link("Provider Website", destination: url) }
                     Spacer()
                     if let url = URL(string: info.terms) { Link("Usage Terms", destination: url) }
                 }

@@ -149,6 +149,10 @@
                 <span class="nav-icon"><i class="lucide" data-lucide="scan-search"></i></span>
                 <span class="nav-text">Lookup</span>
               </button>
+              <button class="nav-link" data-view="integrations" type="button">
+                <span class="nav-icon"><i class="lucide" data-lucide="plug"></i></span>
+                <span class="nav-text">Integrations</span>
+              </button>
             </div>
 
             <div class="nav-section">
@@ -368,6 +372,18 @@
           </div>
         </section>
 
+        <section id="integrationsView" class="view hidden">
+          <div class="section-sticky">
+            <div class="section-sticky-row">
+              <h1 class="section-mini-title" tabindex="-1"><i class="lucide" data-lucide="plug"></i> Integrations <span class="scope-pill">This Mac</span></h1>
+              <div class="section-actions">
+                <button type="button" class="secondary-action" id="refreshIntegrations"><i class="lucide" data-lucide="refresh-cw"></i> Refresh</button>
+              </div>
+            </div>
+          </div>
+          <div id="integrationsPanels" class="ub-settings"></div>
+        </section>
+
         <section id="settingsView" class="view hidden">
           <div class="section-sticky">
             <div class="section-sticky-row">
@@ -555,6 +571,7 @@
             <div class="section-sticky-row">
               <h1 class="section-mini-title" tabindex="-1"><i class="lucide" data-lucide="volume-2"></i> Announcer</h1>
               <div class="section-actions">
+                <button id="announcerDefaultVoice" class="secondary-action" type="button"><i class="lucide" data-lucide="sliders-horizontal"></i> Announcer voice</button>
                 <button id="announcerNewConfig" class="primary-action" type="button"><i class="lucide" data-lucide="plus"></i> Add Voice Channel</button>
               </div>
             </div>
@@ -1170,6 +1187,7 @@
         if (!initial || !announcerData) loadAnnouncer().catch(() => {});
       } },
       wikibridge: { title: 'Lookup', render: renderWikiBridgeView },
+      integrations: { title: 'Integrations', enter: enterIntegrations },
       settings: { title: 'Settings', render: renderSettingsView },
       recordings: { title: 'Recordings', render: renderRecordingsView },
       activity: { title: 'Activity', render: renderActivityView },
@@ -1327,6 +1345,7 @@
       patchy: 'Game patch alerts',
       sweep: 'Channel cleanup',
       wikibridge: 'Wiki lookups',
+      integrations: 'Companion apps and expression providers',
       aibots: 'AI replies',
       recordings: 'Clips and streams',
       rewind: 'Year in review',

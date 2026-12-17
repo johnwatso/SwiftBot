@@ -89,9 +89,10 @@ struct AnnouncerVoiceChannelConfig: Identifiable, Codable, Hashable {
     /// Avoid repeating one person's name for every read in a solo stretch.
     /// The name returns after another person speaks or two minutes of quiet.
     var suppressRepeatedSpeakerNames: Bool  = true
-    /// Per-channel system voice ID or kokoro:<voice>. Empty falls back
-    /// to the global preferred voice, then the best available English voice.
-    var preferredVoiceIdentifier: String    = ""
+    /// Legacy preferences retained for older settings files. Playback uses
+    /// only VoiceSettings.preferredVoiceIdentifier.
+    var preferredVoiceIdentifier: String = ""
+    var memberVoices: [String: String] = [:]
     var connectionMode: AnnouncerConnectionMode = .fixed
     var connectionMinutes: Int              = 20
     /// When using Until last person leaves, wait briefly for a member to come
@@ -121,6 +122,7 @@ struct AnnouncerVoiceChannelConfig: Identifiable, Codable, Hashable {
         ignoreEmojiSpam: Bool = false,
         suppressRepeatedSpeakerNames: Bool = true,
         preferredVoiceIdentifier: String = "",
+        memberVoices: [String: String] = [:],
         connectionMode: AnnouncerConnectionMode = .fixed,
         connectionMinutes: Int = 20,
         emptyChannelGraceSeconds: Int = 30,
@@ -147,6 +149,7 @@ struct AnnouncerVoiceChannelConfig: Identifiable, Codable, Hashable {
         self.ignoreEmojiSpam = ignoreEmojiSpam
         self.suppressRepeatedSpeakerNames = suppressRepeatedSpeakerNames
         self.preferredVoiceIdentifier = preferredVoiceIdentifier
+        self.memberVoices = memberVoices
         self.connectionMode = connectionMode
         self.connectionMinutes = connectionMinutes
         self.emptyChannelGraceSeconds = emptyChannelGraceSeconds
@@ -175,6 +178,7 @@ struct AnnouncerVoiceChannelConfig: Identifiable, Codable, Hashable {
         case ignoreEmojiSpam
         case suppressRepeatedSpeakerNames
         case preferredVoiceIdentifier
+        case memberVoices
         case connectionMode
         case connectionMinutes
         case emptyChannelGraceSeconds
@@ -203,6 +207,7 @@ struct AnnouncerVoiceChannelConfig: Identifiable, Codable, Hashable {
         smartShortenWithAppleIntelligence = try container.decodeIfPresent(Bool.self, forKey: .smartShortenWithAppleIntelligence) ?? false
         ignoreEmojiSpam = try container.decodeIfPresent(Bool.self, forKey: .ignoreEmojiSpam) ?? false
         suppressRepeatedSpeakerNames = try container.decodeIfPresent(Bool.self, forKey: .suppressRepeatedSpeakerNames) ?? true
+        memberVoices = try container.decodeIfPresent([String: String].self, forKey: .memberVoices) ?? [:]
         preferredVoiceIdentifier = try container.decodeIfPresent(String.self, forKey: .preferredVoiceIdentifier) ?? ""
         connectionMode = try container.decodeIfPresent(AnnouncerConnectionMode.self, forKey: .connectionMode) ?? .fixed
         connectionMinutes = try container.decodeIfPresent(Int.self, forKey: .connectionMinutes) ?? 20
@@ -213,6 +218,21 @@ struct AnnouncerVoiceChannelConfig: Identifiable, Codable, Hashable {
 }
 
 // MARK: - VoiceSettings
+
+/// The complete Kokoro recipe identifies a saved blend. Only an explicit
+/// update changes its uses. Renaming or removing a label preserves the audio.
+struct AnnouncerCustomVoiceEdit: Codable, Sendable {
+    enum Action: String, Codable, Sendable { case save, update, remove }
+    let action: Action
+    let voiceID: String
+    var name: String?
+    var previousName: String?
+    var replacementID: String?
+
+    enum Failure: Error {
+        case invalidBlend, invalidName, duplicateName, duplicateBlend, stale
+    }
+}
 
 /// Persisted configuration for the Voice / Announcer tab.
 /// Stored as the `voice` substruct on `BotSettings`.
@@ -241,7 +261,7 @@ struct VoiceSettings: Codable, Hashable {
         return ids
     }
 
-    /// `AVSpeechSynthesisVoice.identifier` of the preferred system voice.
+    /// The single system voice or Kokoro mix for all speech on this Mac.
     /// Empty uses the enabled local Kokoro default, otherwise the usual automatic English voice.
     var preferredVoiceIdentifier: String = ""
 
@@ -254,6 +274,54 @@ struct VoiceSettings: Codable, Hashable {
 
     /// Per-voice-channel announcer configurations created in the Announcer tab.
     var announcerConfigs: [AnnouncerVoiceChannelConfig] = []
+
+    /// Shared with other Macs through the voice settings in SwiftMesh.
+    private(set) var customVoices: [String: String] = [:]
+
+    /// Compare the observed name on the same actor as the edit. Two admins can
+    /// add unrelated voices without either replacing the other's library.
+    mutating func editCustomVoice(_ edit: AnnouncerCustomVoiceEdit) throws {
+        let id = edit.voiceID
+        func validBlend(_ value: String) -> Bool {
+            value.hasPrefix(KokoroVoice.prefix) &&
+                KokoroVoice(String(value.dropFirst(KokoroVoice.prefix.count)))?.secondary != nil
+        }
+        guard validBlend(id) else {
+            throw AnnouncerCustomVoiceEdit.Failure.invalidBlend
+        }
+        guard customVoices[id] == edit.previousName else { throw AnnouncerCustomVoiceEdit.Failure.stale }
+        switch edit.action {
+        case .save:
+            let name = (edit.name ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !name.isEmpty, name.utf16.count <= 48,
+                  name.rangeOfCharacter(from: .controlCharacters.union(.newlines)) == nil else {
+                throw AnnouncerCustomVoiceEdit.Failure.invalidName
+            }
+            guard !customVoices.contains(where: { $0.key != id && $0.value.caseInsensitiveCompare(name) == .orderedSame }) else {
+                throw AnnouncerCustomVoiceEdit.Failure.duplicateName
+            }
+            customVoices[id] = name
+        case .update:
+            guard let name = edit.previousName else { throw AnnouncerCustomVoiceEdit.Failure.stale }
+            guard let replacement = edit.replacementID, replacement != id, validBlend(replacement) else {
+                throw AnnouncerCustomVoiceEdit.Failure.invalidBlend
+            }
+            guard customVoices[replacement] == nil else { throw AnnouncerCustomVoiceEdit.Failure.duplicateBlend }
+            customVoices.removeValue(forKey: id)
+            customVoices[replacement] = name
+            if preferredVoiceIdentifier == id { preferredVoiceIdentifier = replacement }
+        case .remove:
+            guard edit.previousName != nil else { throw AnnouncerCustomVoiceEdit.Failure.stale }
+            customVoices.removeValue(forKey: id)
+        }
+    }
+
+    /// Reject a stale selection after another administrator edits a blend.
+    func checkVoiceLinks(_ links: [String: String]?) throws {
+        if let links, !links.allSatisfy({ customVoices[$0.key] == $0.value }) {
+            throw AnnouncerCustomVoiceEdit.Failure.stale
+        }
+    }
 
     /// Suppresses automatic joins and recovery for one explicitly disconnected
     /// Announcer until the time expires or a user manually joins/rejoins it.
@@ -269,6 +337,7 @@ struct VoiceSettings: Codable, Hashable {
         case textChannelSourceEnabled
         case autoConnect
         case announcerConfigs
+        case customVoices
         case manualAnnouncerHold
     }
 
@@ -280,6 +349,7 @@ struct VoiceSettings: Codable, Hashable {
         preferredVoiceIdentifier = try container.decodeIfPresent(String.self, forKey: .preferredVoiceIdentifier) ?? ""
         textChannelSourceEnabled = try container.decodeIfPresent(Bool.self, forKey: .textChannelSourceEnabled) ?? false
         autoConnect = try container.decodeIfPresent(Bool.self, forKey: .autoConnect) ?? false
+        customVoices = try container.decodeIfPresent([String: String].self, forKey: .customVoices) ?? [:]
         announcerConfigs = try container.decodeIfPresent([AnnouncerVoiceChannelConfig].self, forKey: .announcerConfigs) ?? []
         manualAnnouncerHold = try container.decodeIfPresent(AnnouncerManualHold.self, forKey: .manualAnnouncerHold)
     }

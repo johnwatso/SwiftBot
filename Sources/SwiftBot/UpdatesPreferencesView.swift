@@ -31,7 +31,7 @@ struct UpdatesPreferencesView: View {
 
                 Toggle("Install updates unattended", isOn: automaticUpdatesBinding)
                     .disabled(!updater.canCheckForUpdates || !updater.automaticallyChecksForUpdates)
-                SettingsSecondaryText("Downloads and installs in the background without asking, whenever macOS does not require authorization.")
+                SettingsSecondaryText("Downloads updates and restarts SwiftBot automatically. The bot goes offline briefly. macOS may ask for authorization.")
 
                 if updater.isReadyToInstall {
                     Button {
@@ -51,6 +51,9 @@ struct UpdatesPreferencesView: View {
                     .disabled(!updater.canCheckForUpdates)
                 }
 
+                if let problem = updater.lastErrorMessage {
+                    SettingsWarningText(problem)
+                }
                 if updater.isDisabledForDebugBuild {
                     SettingsWarningText("Updates are off in Debug builds, so Sparkle can't install a release over the app Xcode built.")
                 } else if !updater.isConfigured {

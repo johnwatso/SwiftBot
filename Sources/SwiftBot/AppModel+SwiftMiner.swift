@@ -4,10 +4,21 @@ import Foundation
 import OSLog
 
 extension AppModel {
+    func makeSwiftMinerClient() -> SwiftMinerClient {
+        let revision = settings.swiftMiner.credentialsUpdatedAt
+        let endpoint = settings.swiftMiner.normalizedBaseURL
+        return SwiftMinerClient(settings: settings.swiftMiner, session: discordRESTSession) { [weak self] in
+            guard let self, settings.swiftMiner.credentialsUpdatedAt == revision,
+                  settings.swiftMiner.normalizedBaseURL == endpoint else { return }
+            swiftMinerLastContact = Date()
+        }
+    }
+
     func applySwiftMinerPairingToken(_ rawToken: String) -> (ok: Bool, message: String) {
         do {
             let bundle = try decodeSwiftMinerPairingToken(rawToken)
             settings.swiftMiner.apply(pairingBundle: bundle)
+            swiftMinerLastContact = nil
             settings.adminWebUI.enabled = true
             cacheSwiftMinerArtwork(from: bundle)
             saveSettings()
@@ -22,6 +33,7 @@ extension AppModel {
     /// bookkeeping is preserved so re-pairing does not re-send welcome DMs or
     /// replay events that were already delivered.
     func disconnectSwiftMiner() {
+        swiftMinerLastContact = nil
         settings.swiftMiner.enabled = false
         settings.swiftMiner.apiKey = ""
         settings.swiftMiner.webhookSecret = ""
@@ -124,7 +136,7 @@ extension AppModel {
             return false
         }
 
-        let client = SwiftMinerClient(settings: settings.swiftMiner, session: discordRESTSession)
+        let client = makeSwiftMinerClient()
         do {
             let ignored = try await client.ignoreLinkWarning(discordUserId: discordUserId, gameName: game)
             if ignored {
@@ -159,7 +171,7 @@ extension AppModel {
         }
 
         let userId = authorId(from: context.rawLikeMessage) ?? "unknown-user"
-        let client = SwiftMinerClient(settings: settings.swiftMiner, session: discordRESTSession)
+        let client = makeSwiftMinerClient()
         do {
             let ignored = try await client.ignoreLinkWarning(discordUserId: userId, gameName: game)
             let message = ignored
@@ -190,7 +202,7 @@ extension AppModel {
         }
 
         let userId = authorId(from: context.rawLikeMessage) ?? "unknown-user"
-        let client = SwiftMinerClient(settings: settings.swiftMiner, session: discordRESTSession)
+        let client = makeSwiftMinerClient()
         do {
             let accountId: String
             if let id = accountIdFromPriorityCustomID(customID) {
@@ -232,7 +244,7 @@ extension AppModel {
             return
         }
         let userId = authorId(from: context.rawLikeMessage) ?? "unknown-user"
-        let client = SwiftMinerClient(settings: settings.swiftMiner, session: discordRESTSession)
+        let client = makeSwiftMinerClient()
         do {
             try await client.ignoreCampaign(discordUserId: userId, campaignId: String(campaignId), scope: "campaign")
             await respondToSwiftMinerButton(event: event, message: "Done - I won't remind you about that campaign again.")
@@ -246,7 +258,7 @@ extension AppModel {
 
     func handleSwiftMinerStatusRefreshButton(event: GatewayInteractionCreateEvent, context: SlashContext) async {
         let userId = authorId(from: context.rawLikeMessage) ?? "unknown-user"
-        let client = SwiftMinerClient(settings: settings.swiftMiner, session: discordRESTSession)
+        let client = makeSwiftMinerClient()
         do {
             let projection = try await client.projection(discordUserId: userId)
             await respondToSwiftMinerButton(event: event, message: renderSwiftMinerProjection(projection))
@@ -275,7 +287,7 @@ extension AppModel {
         }
 
         let message: String
-        let client = SwiftMinerClient(settings: settings.swiftMiner, session: discordRESTSession)
+        let client = makeSwiftMinerClient()
         if let account = (try? await client.projection(discordUserId: userId))?.account {
             message = "You're already set up - SwiftMiner is mining as **@\(account.username)**. Use `/miner action:status` to check progress."
         } else {
@@ -299,7 +311,7 @@ extension AppModel {
 
     func handleSwiftMinerPrioritiesButton(event: GatewayInteractionCreateEvent, context: SlashContext) async {
         let userId = authorId(from: context.rawLikeMessage) ?? "unknown-user"
-        let client = SwiftMinerClient(settings: settings.swiftMiner, session: discordRESTSession)
+        let client = makeSwiftMinerClient()
         do {
             let projection = try await client.projection(discordUserId: userId)
             var message = renderSwiftMinerPriorities(projection)
@@ -319,7 +331,7 @@ extension AppModel {
     /// Triggered by the Edit games button (component) and the `/miner action:games` slash.
     func handleSwiftMinerEditGamesButton(event: GatewayInteractionCreateEvent, context: SlashContext) async {
         let userId = authorId(from: context.rawLikeMessage) ?? "unknown-user"
-        let client = SwiftMinerClient(settings: settings.swiftMiner, session: discordRESTSession)
+        let client = makeSwiftMinerClient()
         let currentGames = (try? await client.projection(discordUserId: userId))?.personalPriorityGames ?? []
         do {
             try await service.respondToInteraction(
@@ -338,7 +350,7 @@ extension AppModel {
         let userId = authorId(from: context.rawLikeMessage) ?? "unknown-user"
         let rawInput = modalTextInputValue(in: event.data, customID: SwiftMinerDMEmbedBuilders.editGamesInputID) ?? ""
         let games = SwiftMinerDMEmbedBuilders.parseEditGamesInput(rawInput)
-        let client = SwiftMinerClient(settings: settings.swiftMiner, session: discordRESTSession)
+        let client = makeSwiftMinerClient()
         do {
             let projection = try await client.projection(discordUserId: userId)
             guard let accountId = projection.account?.twitchAccountId, !accountId.isEmpty else {
@@ -385,7 +397,7 @@ extension AppModel {
         let userId = authorId(from: context.rawLikeMessage) ?? "unknown-user"
         let messageGame = componentMessageEmbedTitle(from: event.rawMap)
             .flatMap(SwiftMinerLinkWarningDismiss.game(fromNeedsLinkingTitle:))
-        let client = SwiftMinerClient(settings: settings.swiftMiner, session: discordRESTSession)
+        let client = makeSwiftMinerClient()
         do {
             let projection = try await client.projection(discordUserId: userId)
             await respondToSwiftMinerButton(
@@ -428,7 +440,7 @@ extension AppModel {
         }
 
         let userId = authorId(from: context.rawLikeMessage) ?? "unknown-user"
-        let client = SwiftMinerClient(settings: settings.swiftMiner, session: discordRESTSession)
+        let client = makeSwiftMinerClient()
         do {
             let paused = try await client.pauseLinkWarning(discordUserId: userId, gameName: game, days: 7)
             let message = paused
@@ -482,7 +494,7 @@ extension AppModel {
     }
 
     func swiftMinerCommand(action: String, userId: String, channelId: String) async -> (ok: Bool, message: String) {
-        let client = SwiftMinerClient(settings: settings.swiftMiner, session: discordRESTSession)
+        let client = makeSwiftMinerClient()
         let normalizedAction = action.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
 
         do {
@@ -545,7 +557,7 @@ extension AppModel {
             return (false, "Usage: `/miner action:prioritise game:Marvel Rivals`.", nil)
         }
 
-        let client = SwiftMinerClient(settings: settings.swiftMiner, session: discordRESTSession)
+        let client = makeSwiftMinerClient()
         do {
             let projection = try await client.projection(discordUserId: userId)
             guard let account = projection.account else {
@@ -610,7 +622,7 @@ extension AppModel {
     }
 
     func fetchSwiftMinerRegisteredUsers() async -> [String: String] {
-        let client = SwiftMinerClient(settings: settings.swiftMiner, session: discordRESTSession)
+        let client = makeSwiftMinerClient()
         let cacheNames = await discordCache.allUserNames()
         guard let ids = try? await client.registeredUserIds() else {
             return cacheNames
@@ -652,7 +664,7 @@ extension AppModel {
         let token = settings.token.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !token.isEmpty else { return [] }
 
-        let swiftMinerClient = SwiftMinerClient(settings: settings.swiftMiner, session: discordRESTSession)
+        let swiftMinerClient = makeSwiftMinerClient()
         guard let registeredIDs = try? await swiftMinerClient.registeredUserIds() else { return [] }
         let linkedUserIDs = Set(registeredIDs)
 
@@ -829,6 +841,7 @@ extension AppModel {
         guard validateSwiftMinerSignature(headers: headers, body: body) else {
             return swiftMinerWebhookResponse(status: "401 Unauthorized", payload: ["error": "invalid_signature"])
         }
+        swiftMinerLastContact = Date()
         guard let event = try? JSONDecoder().decode(SwiftMinerWebhookEvent.self, from: body) else {
             return swiftMinerWebhookResponse(status: "400 Bad Request", payload: ["error": "invalid_payload"])
         }
@@ -839,7 +852,7 @@ extension AppModel {
             return swiftMinerWebhookResponse(status: "400 Bad Request", payload: ["error": "missing_subject"])
         }
 
-        let client = SwiftMinerClient(settings: settings.swiftMiner, session: discordRESTSession)
+        let client = makeSwiftMinerClient()
         let projection: SwiftMinerUserProjection?
         do {
             projection = try await client.projection(discordUserId: discordUserId)

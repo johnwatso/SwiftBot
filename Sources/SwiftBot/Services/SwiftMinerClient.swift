@@ -117,6 +117,7 @@ enum SwiftMinerClientError: LocalizedError {
 struct SwiftMinerClient {
     private let settings: SwiftMinerSettings
     private let session: URLSession
+    private let onContact: (@MainActor @Sendable () -> Void)?
     private let decoder: JSONDecoder = {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
@@ -128,7 +129,8 @@ struct SwiftMinerClient {
         return encoder
     }()
 
-    init(settings: SwiftMinerSettings, session: URLSession) {
+    init(settings: SwiftMinerSettings, session: URLSession, onContact: (@MainActor @Sendable () -> Void)? = nil) {
+        self.onContact = onContact
         self.settings = settings
         self.session = session
     }
@@ -302,6 +304,7 @@ struct SwiftMinerClient {
                 message: envelope?.message
             )
         }
+        if requiresAuth { await onContact?() }
         return data
     }
 }

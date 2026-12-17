@@ -19,6 +19,7 @@
       patchy: 'updates drivers nvidia amd github steam apple',
       sweep: 'cleanup purge delete messages',
       wikibridge: 'wiki lookup search knowledge',
+      integrations: 'highlighter swiftminer emoji.gg myinstants soundboard companion apps',
       recordings: 'clips video media streams',
       rewind: 'replay year in review wrapped',
       swiftmesh: 'cluster failover standby primary ruru high availability',

@@ -147,7 +147,7 @@ struct SwiftBotApp: App {
                         applyPresenceMode(appModel.settings.presenceMode)
                         updateStatusItem()
                         appModel.appUpdater = updater
-                        updater.checkForUpdatesInBackground()
+                        if updater.automaticallyChecksForUpdates { updater.checkForUpdatesInBackground() }
                     }
                     .onOpenURL { url in
                         handleDeepLink(url)

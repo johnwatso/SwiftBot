@@ -108,7 +108,22 @@ struct AdminWebUISettings: Codable, Hashable {
     /// the macOS desktop GUI can change it.
     var requireHTTPS: Bool = false
     var publicBaseURL: String = ""
+
+    var proxyHTTPSOrigin: String? {
+        let value = publicBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.isEmpty,
+              let url = URLComponents(string: value.contains("://") ? value : "https://" + value),
+              url.scheme?.lowercased() == "https", let host = url.host, !host.isEmpty,
+              url.user == nil, url.password == nil, url.query == nil, url.fragment == nil,
+              url.path.isEmpty || url.path == "/", (1...65535).contains(url.port ?? 443)
+        else { return nil }
+        return url.string
+    }
+
     var internetAccessEnabled: Bool = false
+    /// Native opt-in. Legacy httpsEnabled never opted this Mac into a LAN service.
+    var localNetworkEnabled = false
+    var localSwiftMinerEnabled = false
     /// When `true`, SwiftBot periodically GETs `{publicURL}/live` and restarts
     /// the Cloudflare tunnel after several consecutive failures. Catches the
     /// "process alive but edge stopped routing" case that the existing
@@ -123,7 +138,7 @@ struct AdminWebUISettings: Codable, Hashable {
     // Legacy compatibility - always returns fixed values
     var bindHost: String { Self.defaultBindHost }
     var port: Int { Self.defaultPort }
-    var httpsEnabled: Bool { false }
+    var httpsEnabled: Bool { localNetworkEnabled }
     var certificateMode: AdminWebUICertificateMode { .automatic }
     var publicAccessEnabled: Bool { internetAccessEnabled }
     var publicAccessTunnelID: String = ""
@@ -167,6 +182,8 @@ struct AdminWebUISettings: Codable, Hashable {
         case requireHTTPS
         case publicBaseURL
         case internetAccessEnabled
+        case localNetworkEnabled
+        case localSwiftMinerEnabled
         case tunnelHealthCheckEnabled
         case hostname
         case subdomain
@@ -225,6 +242,8 @@ struct AdminWebUISettings: Codable, Hashable {
         // Migration: internetAccessEnabled replaces publicAccessEnabled
         let decodedInternetAccessEnabled = try container.decodeIfPresent(Bool.self, forKey: .internetAccessEnabled)
         let decodedPublicAccessEnabled = try container.decodeIfPresent(Bool.self, forKey: .publicAccessEnabled)
+        localNetworkEnabled = try container.decodeIfPresent(Bool.self, forKey: .localNetworkEnabled) ?? false
+        localSwiftMinerEnabled = try container.decodeIfPresent(Bool.self, forKey: .localSwiftMinerEnabled) ?? false
         internetAccessEnabled = decodedInternetAccessEnabled ?? decodedPublicAccessEnabled ?? false
         tunnelHealthCheckEnabled = try container.decodeIfPresent(Bool.self, forKey: .tunnelHealthCheckEnabled) ?? true
 
@@ -263,6 +282,8 @@ struct AdminWebUISettings: Codable, Hashable {
         try container.encode(selectedZoneID, forKey: .selectedZoneID)
         try container.encode(selectedZoneName, forKey: .selectedZoneName)
         try container.encode(cloudflareAPIToken, forKey: .cloudflareAPIToken)
+        try container.encode(localNetworkEnabled, forKey: .localNetworkEnabled)
+        try container.encode(localSwiftMinerEnabled, forKey: .localSwiftMinerEnabled)
         try container.encode(internetAccessEnabled, forKey: .internetAccessEnabled)
         try container.encode(tunnelHealthCheckEnabled, forKey: .tunnelHealthCheckEnabled)
         try container.encode(publicAccessTunnelID, forKey: .publicAccessTunnelID)

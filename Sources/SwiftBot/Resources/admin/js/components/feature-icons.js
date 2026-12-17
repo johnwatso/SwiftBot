@@ -12,6 +12,7 @@ const homeAppGradients = {
   patchy: ['#b69cff', '#6a3de8'],
   sweep: ['#64d2ff', '#0a84ff'],
   wikibridge: ['#63e6be', '#0c8f73'],
+  integrations: ['#54c9ed', '#3763c5'],
   recordings: ['#ff9f7a', '#e0452b'],
   aibots: ['#d59bff', '#8e44ff'],
   analytics: ['#6ee7ff', '#2563eb'],

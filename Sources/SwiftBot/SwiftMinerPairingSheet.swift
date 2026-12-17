@@ -22,6 +22,9 @@ struct SwiftMinerPairingSheet: View {
                     Text(isPaired ? "Paired" : "Not Paired")
                 }
                 if isPaired {
+                    if let contact = app.swiftMinerLastContact {
+                        LabeledContent("Last contact", value: contact.formatted(date: .abbreviated, time: .shortened))
+                    }
                     Toggle("Relay SwiftMiner events to Discord", isOn: $app.settings.swiftMiner.enabled)
                 }
             } footer: {

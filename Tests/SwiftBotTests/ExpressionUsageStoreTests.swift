@@ -286,13 +286,16 @@ extension ExpressionUsageStoreTests {
 }
 
 private actor FixtureExpressionProvider: ExpressionProvider {
-    let info = FreesoundProvider().info
+    let info = ExpressionProviderInfo(
+        id: "fixture", name: "Fixture", kind: .sound, logo: "", docs: "", terms: "",
+        keyURL: "https://example.test/key", notice: "", categories: [],
+        capabilities: [.search, .browse, .importing, .connectionTest])
     var requests = 0
     func results(_ query: ExpressionQuery, key: String?, refresh: Bool) async throws -> ExpressionPage {
         guard key == "FixtureTokenOnly" else { throw DiscoveryFailure.denied }
         requests += 1
         let source = ExpressionSource(provider: "Fixture", itemID: "4", title: "Chime", author: "Artist",
-                                      page: "https://freesound.org/s/4/", license: "CC0 1.0")
+                                      page: "https://example.test/4/", license: "CC0 1.0")
         return ExpressionPage(results: [ExpressionCandidate(source: source, media: nil)], more: false)
     }
 }
@@ -343,16 +346,11 @@ extension ExpressionUsageStoreTests {
                     "https://freesound.org/apiv2/search/", "https://[::1]/previews/2/2_1-hq.mp3"] {
             XCTAssertFalse(ExpressionTransport.allowedMedia(try XCTUnwrap(URL(string: raw))))
         }
-        let mp3 = "https://cdn.freesound.org/previews/0/2_100-hq.mp3"
-        func candidate(_ license: String, _ media: String, seconds: Double = 10) -> ExpressionCandidate? {
-            FreesoundProvider.Sound(id: 2, name: "bell", username: "user", license: license, duration: seconds,
-                                    previews: ["preview-hq-mp3": media]).candidate
+        let base = "https://www.myinstants.com/media/sounds/"
+        XCTAssertTrue(ExpressionTransport.allowedMedia(try XCTUnwrap(URL(string: base + "bell_1-2.mp3"))))
+        for path in ["../bell.mp3", "%2Fbell.mp3", "bell.mp3?q=1", "bell.gif", "other/bell.mp3"] {
+            XCTAssertFalse(ExpressionTransport.allowedMedia(try XCTUnwrap(URL(string: base + path))))
         }
-        let cc = "https://creativecommons.org/publicdomain/zero/1.0/"
-        XCTAssertNotNil(candidate(cc, mp3))
-        XCTAssertNil(candidate("Attribution", mp3))
-        XCTAssertNil(candidate(cc, mp3, seconds: 31))
-        XCTAssertNil(candidate(cc, "https://untrusted.test/2_100-hq.mp3"))
         let emoji = EmojiGGProvider.Entry(id: 10, title: "bell", slug: "12_bell", image: "https://cdn3.emoji.gg/emojis/12_bell.png",
                                           license: "0", submitted_by: "user", category: 1, faves: 2)
         XCTAssertNotNil(emoji.candidate)
@@ -396,28 +394,15 @@ private actor UnavailableExpressionProvider: ExpressionProvider {
 }
 
 extension ExpressionUsageStoreTests {
-    func testReactionDurationRankingAndExplicitPopularity() throws {
-        func sound(_ id: Int, _ name: String, _ duration: Double) -> FreesoundProvider.Sound {
-            .init(
-                id: id, name: name, username: "Artist", license: "Creative Commons 0", duration: duration,
-                previews: ["preview-hq-mp3": "https://cdn.freesound.org/previews/0/\(id)_3-hq.mp3"]
-            )
-        }
-        let response = FreesoundProvider.Response(count: 4, results: [
-            sound(1, "ambient loop", 5), sound(2, "crowd", 24), sound(3, "cheer", 1.8),
-            sound(4, "FixtureTokenOnly", 2)
-        ])
-        func names(_ query: ExpressionQuery) -> [String] {
-            FreesoundProvider.ranked(response, query: query, key: "FixtureTokenOnly").results.map(\.source.title)
-        }
-        XCTAssertEqual(names(.init()), ["cheer", "ambient loop"])
-        XCTAssertEqual(names(.init(duration: .quick)), ["cheer"])
-        XCTAssertEqual(names(.init(popular: true, duration: .all)), ["ambient loop", "crowd", "cheer"])
-        let url = try FreesoundProvider.searchURL(.init(text: "wow & cheer", duration: .quick))
-        let fields = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems)
-        XCTAssertEqual(fields.first { $0.name == "query" }?.value, "wow & cheer")
-        XCTAssertTrue(fields.first { $0.name == "filter" }?.value?.contains("duration:[0.1 TO 2.0]") == true)
-        XCTAssertFalse(fields.contains { $0.name == "token" })
+    func testSoundSearchIsKeylessAndEncodesQuery() throws {
+        XCTAssertNil(MyInstantsProvider().info.keyURL)
+        let url = try MyInstantsProvider.searchURL(.init(text: "wow & cheer+!", page: 3))
+        let parts = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false))
+        XCTAssertEqual(parts.host, "www.myinstants.com")
+        XCTAssertEqual(parts.path, "/en/search/")
+        XCTAssertEqual(parts.queryItems, [.init(name: "name", value: "wow & cheer+!"), .init(name: "page", value: "3")])
+        XCTAssertTrue(url.absoluteString.contains("%2B"))
+        XCTAssertEqual(try MyInstantsProvider.searchURL(.init()).path, "/en/index/us")
     }
 
     func testProviderErrorsExpiryAndMeshSetupIsolation() async throws {
@@ -469,7 +454,7 @@ extension ExpressionUsageStoreTests {
             activeVoiceMembers: 0, collectedAt: now, discordGatewayLatencyMs: nil,
             configuredExpressionProviders: remote
         )
-        XCTAssertEqual(report.missingExpressionProviders(local), ["Emoji.gg", "Freesound"])
+        XCTAssertEqual(report.missingExpressionProviders(local), ["Emoji.gg", "Fixture"])
         XCTAssertNil(report.missingExpressionProviders(local, now: now.addingTimeInterval(90)))
         for _ in 0..<50 {
             if let ids = await hub.meshSetup() { report.configuredExpressionProviders = ids; break }
@@ -522,7 +507,7 @@ extension ExpressionUsageStoreTests {
     @MainActor
     func testExpressionSecretsStayOutOfSettingsAndDiagnosticReports() async throws {
         let app = AppModel()
-        let account = "expression.provider.freesound"
+        let account = "expression.provider.fixture"
         let secret = "ExampleKeyForTestsOnly"
         let previous = KeychainHelper.load(account: account)
         defer {
@@ -582,15 +567,56 @@ extension ExpressionUsageStoreTests {
         XCTAssertThrowsError(try EmojiGGProvider.catalogue(Data("[null,{}]".utf8)))
     }
 
-    func testFreesoundSkipsIndividualInvalidRows() throws {
-        let bytes = Data(#"""
-        {"count":3,"results":[null,{"id":1},{"id":2,"name":"gasp","username":"Artist","duration":1,
-         "license":"Creative Commons 0","previews":{"preview-hq-mp3":"https://cdn.freesound.org/previews/0/2_3-hq.mp3"}}]}
-        """#.utf8)
-        let page = try JSONDecoder().decode(FreesoundProvider.Response.self, from: bytes)
-        let results = FreesoundProvider.ranked(page, query: .init(), key: "FixtureTokenOnly")
-        XCTAssertEqual(results.results.map(\.source.title), ["gasp"])
-        let invalid = Data(#"{"count":1,"results":[null]}"#.utf8)
-        XCTAssertThrowsError(try JSONDecoder().decode(FreesoundProvider.Response.self, from: invalid))
+    func testMyInstantsRejectsForeignAndMismatchedClips() throws {
+        let row = """
+        <button onclick="play('/media/sounds/roblox_1.mp3', 'loader-123', 'roblox-oof')"></button>
+        <a href="/en/instant/roblox-oof/" class="instant-link link-secondary">Oof &amp; friends</a>
+        """
+        let root = "<div id=\"instants_container\">"
+        let foreign = row.replacingOccurrences(of: "/media", with: "https://example.test/media")
+        let mismatch = row.replacingOccurrences(of: "instant/roblox", with: "instant/other")
+        XCTAssertThrowsError(try MyInstantsProvider.page(root + foreign + mismatch))
+        let page = try MyInstantsProvider.page(root + foreign + row + row)
+        XCTAssertEqual(page.results.map(\.source.title), ["Oof & friends"])
+        XCTAssertEqual(page.results.first?.media?.absoluteString, "https://www.myinstants.com/media/sounds/roblox_1.mp3")
+        XCTAssertFalse(page.more)
+        XCTAssertTrue(try MyInstantsProvider.page(root + String(repeating: row, count: 36)).more)
+    }
+
+    func testLiveEmojiSearchValidatesOriginAndFiltersAnimation() throws {
+        let card = """
+        <div class="card asset-card eg-card"><a href="https://emoji.gg/emoji/123-cat"></a>
+        <img data-src="https://cdn3.emoji.gg/emojis/123-cat.gif" alt="Cat Emoji">
+        <span class="tw-text-xs eg-card-creator">Artist</span></div>
+        """
+        let foreign = card.replacingOccurrences(of: "cdn3.emoji.gg", with: "example.test")
+        let result = EmojiGGProvider.searchPage(foreign + card + card + "<a class=\"next-page btn\">", animated: true)
+        XCTAssertEqual(result.results.map(\.source.author), ["Artist"])
+        XCTAssertTrue(result.more)
+        XCTAssertTrue(EmojiGGProvider.searchPage(card, animated: false).results.isEmpty)
+        XCTAssertTrue(EmojiGGProvider.searchPage(foreign, animated: nil).results.isEmpty)
+        XCTAssertNil(EmojiGGProvider.searchURL(.init(text: "../cat")))
+        XCTAssertEqual(EmojiGGProvider.searchURL(.init(text: "sad cat")), EmojiGGProvider.searchURL(.init(text: "sadcat")))
+        XCTAssertNil(EmojiGGProvider.searchURL(.init(text: "cat", category: "Cute")))
+        XCTAssertEqual(EmojiGGProvider.searchURL(.init(text: "cat", popular: true, page: 2))?.absoluteString,
+                       "https://emoji.gg/emojis/cat&page=1&sort=downloads")
+    }
+
+    func testLiveDiscoveryWhenRequested() async throws {
+        guard ProcessInfo.processInfo.environment["SWIFTBOT_CHECK_DISCOVERY"] == "1" else {
+            throw XCTSkip("Opt in to public provider requests with TEST_RUNNER_SWIFTBOT_CHECK_DISCOVERY=1")
+        }
+        let sound = MyInstantsProvider()
+        let popular = try await sound.results(.init(), key: nil, refresh: true)
+        XCTAssertFalse(popular.results.isEmpty)
+        let page = try await sound.results(.init(text: "oof"), key: nil, refresh: false)
+        let clip = try XCTUnwrap(page.results.first { $0.source.title.lowercased().contains("oof") }?.media)
+        let data = try await ExpressionTransport.load(clip, limit: 1_500_000)
+        XCTAssertEqual(try ExpressionTransport.validate(data, kind: .sound), "audio/mpeg")
+        let emoji = try await EmojiGGProvider().results(.init(text: "pepe"), key: nil, refresh: false)
+        let image = try XCTUnwrap(emoji.results.first { Int($0.source.itemID) == nil }?.media)
+        let bytes = try await ExpressionTransport.load(image, limit: 740_000)
+        XCTAssertTrue(try ExpressionTransport.validate(bytes, kind: .emoji).hasPrefix("image/"))
+        print("Discovery: \(page.results.count) oof results, \(emoji.results.count) pepe results")
     }
 }

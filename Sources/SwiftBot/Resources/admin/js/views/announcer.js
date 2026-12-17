@@ -5,11 +5,112 @@
       announcerPreview?.stop();
     }
 
-    SwiftBotLifecycle.registerView('announcer', { deactivate: stopAnnouncerPreview });
+    // Keep a single status read in flight. Changing pages or starting a write
+    // invalidates the old read, even if it has already received its headers.
+    let announcerWatch = null;
+
+    SwiftBotLifecycle.registerView('announcer', {
+      activate() {
+        announcerWatch = { pending: null, read: null, timer: null };
+        scheduleAnnouncerStatus(5000);
+      },
+      deactivate() {
+        stopAnnouncerPreview();
+        announcerWatch?.read?.abort();
+        announcerWatch = null;
+        document.getElementById('announcerLiveStateReadNotice')?.remove();
+      }
+    });
+
+    function scheduleAnnouncerStatus(delay) {
+      const watch = announcerWatch;
+      if (!watch) return;
+      SwiftBotLifecycle.cancelViewTimer('announcer', watch.timer);
+      watch.timer = SwiftBotLifecycle.setViewTimeout('announcer', refreshAnnouncerStatus, delay);
+    }
+
+    async function refreshAnnouncerStatus() {
+      const watch = announcerWatch;
+      if (!watch || watch.read || watch.pending?.writing) return;
+      if (!announcerData || document.hidden) return scheduleAnnouncerStatus(5000);
+      const read = watch.read = new AbortController();
+      const host = document.getElementById('announcerLiveState');
+      try {
+        const state = await SwiftBotAPI.getJSON('/api/announcer/live', { signal: read.signal, timeoutMs: 5000 });
+        if (read.signal.aborted || watch !== announcerWatch) return;
+        if (typeof state?.isConnected !== 'boolean') throw new Error('Missing announcer status');
+        readNotice(host);
+        const previous = announcerData.liveState;
+        const pending = watch.pending;
+        if (pending) {
+          const settled = !state.isTransitioning && !state.hasFailed && state.isConnected === pending.connect;
+          if (settled || state.hasFailed) {
+            watch.pending = null;
+            if (settled) setMessage(pending.connect ? 'Announcer connected.' : 'Announcer disconnected. Automatic joins paused for one hour.', 'success');
+            else setMessage('The voice connection failed. Check Activity for details.', 'error');
+          }
+        }
+        announcerData.liveState = state;
+        // Swift encodes keys in no particular order. Leave focused controls
+        // in place when the only changes are queue or channel details.
+        const changed = !previous || Object.keys({ ...previous, ...state }).some(key => previous[key] !== state[key]);
+        if (pending !== watch.pending || changed) {
+          renderAnnouncerLiveState();
+          updateSidebarAlerts();
+        }
+      } catch (error) {
+        if (read.signal.aborted || watch !== announcerWatch) return;
+        if (!document.getElementById('announcerLiveStateReadNotice')) {
+          readNotice(host, 'announcer status', { stale: true, retry: () => {
+            readNotice(host);
+            refreshAnnouncerStatus();
+          } });
+        }
+      } finally {
+        if (watch === announcerWatch && watch.read === read) {
+          watch.read = null;
+          if (watch.pending && performance.now() - watch.pending.started >= 30000) {
+            watch.pending = null;
+            renderAnnouncerLiveState();
+            setMessage('Still waiting for Discord. Announcer status will keep updating.', 'error');
+          }
+          scheduleAnnouncerStatus(watch.pending ? 750 : 5000);
+        }
+      }
+    }
+
+    async function changeAnnouncerConnection(button, connect) {
+      const watch = announcerWatch;
+      if (!watch || watch.pending) return;
+      if (!connect && !(await confirmDialog({ title: 'Disconnect the announcer?', message: 'Automatic joins and recovery pause for one hour.', confirmLabel: 'Disconnect', destructive: true }))) return;
+      if (watch !== announcerWatch || !button.isConnected || watch.pending) return;
+      watch.read?.abort();
+      watch.read = null;
+      SwiftBotLifecycle.cancelViewTimer('announcer', watch.timer);
+      const label = connect ? (announcerData.liveState.isConnected ? 'Reconnecting…' : 'Connecting…') : 'Disconnecting…';
+      watch.pending = { connect, writing: true, label };
+      renderAnnouncerLiveState();
+      try {
+        const path = connect ? '/api/announcer/reconnect' : '/api/announcer/disconnect';
+        await SwiftBotAPI.postJSON(path, {}, { csrfToken, signal: AbortSignal.timeout(15000) });
+      } catch (error) {
+        if (watch !== announcerWatch) return;
+        watch.pending = null;
+        renderAnnouncerLiveState();
+        const fallback = connect ? 'Couldn’t connect the announcer.' : 'Couldn’t disconnect the announcer.';
+        setMessage(error.name === 'TimeoutError' ? 'No reply from SwiftBot. Checking announcer status…' : hostErrorMessage(error, fallback), 'error');
+        scheduleAnnouncerStatus(1000);
+        return;
+      }
+      if (watch !== announcerWatch) return;
+      watch.pending.writing = false;
+      watch.pending.started = performance.now();
+      scheduleAnnouncerStatus(150);
+    }
 
     // Start Web Audio from the click so mobile browsers can unlock playback
     // immediately, even when the Mac needs a few seconds to render the voice.
-    async function previewAnnouncerVoice(button, picker, input, status) {
+    async function previewAnnouncerVoice(button, voiceID, input, status, scope) {
       if (announcerPreview) { stopAnnouncerPreview(); return; }
       const text = input.value.trim();
       const abort = new AbortController();
@@ -36,7 +137,7 @@
           SwiftBotAPI.request('/api/announcer/voice-preview', {
             method: 'POST', signal: abort.signal, cache: 'no-store',
             headers: { 'Content-Type': 'application/json', 'X-Admin-CSRF': csrfToken || '', Accept: 'audio/wav' },
-            body: JSON.stringify({ voiceID: picker.value, text: text || undefined })
+            body: JSON.stringify({ voiceID, text: text || undefined, scope })
           }),
           context.resume()
         ]);
@@ -128,18 +229,11 @@
         });
       }
 
+      document.getElementById('announcerDefaultVoice').onclick = openAnnouncerVoice;
       newBtn.onclick = () => openAnnouncerConfigEditor(null);
       refreshIcons();
     }
 
-    // Read-only mirror of the native Announcer tab's "Current State" panel.
-    //
-    // This replaces the old "Default Announcer" editor. Server / voice channel /
-    // text channel / read-text-source are live session state that the app
-    // rewrites on every announcer connect (see activateAnnouncerConfig), so
-    // presenting them as editable settings was misleading — they are shown here
-    // as status instead. Auto-connect, the one durable preference, stays a
-    // toggle on the stats card above.
     function renderAnnouncerLiveState() {
       const node = document.getElementById('announcerLiveState');
       if (!node || !announcerData) return;
@@ -150,6 +244,8 @@
         return;
       }
 
+      const pending = announcerWatch?.pending;
+      const title = pending && (pending.writing || !state.isTransitioning) ? pending.label : state.connectionLabel;
       const statusIcon = state.isConnected ? 'circle-check' : 'circle-pause';
 
       const row = (icon, label, value) => `
@@ -168,13 +264,23 @@
       if (state.manualHold) rows.push(row('pause-circle', 'Manual hold', state.manualHold));
       if (state.recovery) rows.push(row('shield', 'Recovery', state.recovery));
 
+      const titleNode = node.querySelector('.ac-state-title');
+      if (titleNode && node.dataset.connected === String(state.isConnected) && node.dataset.pending === String(!!pending)) {
+        if (titleNode.textContent !== title) titleNode.textContent = title;
+        node.querySelector('.ac-state-phase').textContent = state.phaseLabel;
+        node.querySelector('.ac-state-rows').innerHTML = rows.join('');
+        refreshIcons();
+        return;
+      }
+      node.dataset.connected = String(state.isConnected);
+      node.dataset.pending = String(!!pending);
       node.innerHTML = `
         <div class="ac-state-head">
           <div class="ac-state-icon${state.isConnected ? ' is-online' : ''}">
             <i class="lucide" data-lucide="${statusIcon}"></i>
           </div>
           <div class="ub-shrink">
-            <div class="ac-state-title">${escapeHTML(state.connectionLabel)}</div>
+            <div class="ac-state-title" role="status">${escapeHTML(title)}</div>
             <div class="ac-state-phase">${escapeHTML(state.phaseLabel)}</div>
           </div>
           <span class="ub-flex-fill"></span>
@@ -187,9 +293,7 @@
         <div class="ac-state-rows">${rows.join('')}</div>
       `;
 
-      // Mirrors `/announce disconnect`: leaves the channel and arms the same
-      // one-hour hold, so auto-join and recovery don't pull the bot straight
-      // back in.
+      if (pending) node.querySelectorAll('button').forEach(button => { button.disabled = true; });
       document.getElementById('announcerTest')?.addEventListener('click', async (e) => {
         const button = e.currentTarget;
         button.disabled = true;
@@ -203,33 +307,8 @@
           button.disabled = false;
         }
       });
-      // Same as the native Reconnect: clears a manual hold and rejoins the
-      // first enabled voice channel.
-      document.getElementById('announcerReconnect')?.addEventListener('click', async (e) => {
-        const button = e.currentTarget;
-        button.disabled = true;
-        try {
-          await postJSON('/api/announcer/reconnect', {});
-          if (!button.isConnected || currentView !== 'announcer') return;
-          setMessage('Reconnecting the announcer…', 'success');
-          SwiftBotLifecycle.setViewTimeout('announcer', () => {
-            loadAnnouncer().catch(() => { button.disabled = false; });
-          }, 4000);
-        } catch (error) {
-          button.disabled = false;
-          if (button.isConnected && currentView === 'announcer') setMessage(hostErrorMessage(error, 'Couldn’t reconnect the announcer.'), 'error');
-        }
-      });
-      document.getElementById('announcerDisconnect')?.addEventListener('click', async () => {
-        if (!(await confirmDialog({ title: 'Disconnect the announcer?', message: 'Automatic joins and recovery pause for one hour.', confirmLabel: 'Disconnect', destructive: true }))) return;
-        try {
-          await postJSON('/api/announcer/disconnect', {});
-          setMessage('Announcer disconnected. Automatic joins paused for one hour.', 'success');
-          await loadAnnouncer();
-        } catch (error) {
-          setMessage(error.message || 'Could not disconnect the announcer.', 'error');
-        }
-      });
+      document.getElementById('announcerReconnect')?.addEventListener('click', e => changeAnnouncerConnection(e.currentTarget, true));
+      document.getElementById('announcerDisconnect')?.addEventListener('click', e => changeAnnouncerConnection(e.currentTarget, false));
 
       refreshIcons();
     }
@@ -293,7 +372,6 @@
         smartShortenWithAppleIntelligence: false,
         ignoreEmojiSpam: false,
         suppressRepeatedSpeakerNames: true,
-        preferredVoiceIdentifier: '',
         connectionMode: 'fixed',
         connectionMinutes: 20,
         emptyChannelGraceSeconds: 30,
@@ -308,21 +386,12 @@
         <button id="announcerEditorSave" class="primary-action" type="button">Save</button>
       `, { wide: true });
 
-      // The shared modal hides its contents on close. Clear this editor's field
-      // on dismissal and accepted writes, even if a subsequent refresh fails.
-      const editor = document.getElementById('announcerEditorBody');
-      const clearPreviewText = () => {
-        const field = editor.querySelector('#acPreviewText');
-        if (field) field.value = '';
-      };
-      modalDismissHandler = () => {
-        stopAnnouncerPreview();
-        clearPreviewText();
-      };
-      document.getElementById('announcerEditorDelete')?.addEventListener('click', stopAnnouncerPreview);
+      // Older responses can contain per-channel or per-author choices.
+      // Channel edits never change the Announcer voice.
+      delete config.preferredVoiceIdentifier;
+      delete config.memberVoices;
       bindEditorDelete('announcerEditorDelete', { title: `Delete “${config.name || 'this voice channel'}”?`, message: 'This can’t be undone.' },
         () => postJSON('/api/announcer/config/delete', { id: config.id }), () => {
-          clearPreviewText();
           announcerData.configs = announcerData.configs.filter(item => item.id !== config.id);
           if (currentView === 'announcer') renderAnnouncerView();
           return loadAnnouncer();
@@ -331,13 +400,9 @@
       renderAnnouncerEditor(config);
 
       document.getElementById('announcerEditorSave').onclick = e => {
-        stopAnnouncerPreview();
         readAnnouncerEditorInto(config);
         if (!config.name) config.name = 'Voice Channel';
-        commitEditor(e.currentTarget, () => postJSON('/api/announcer/config/upsert', { config }), () => {
-          clearPreviewText();
-          return loadAnnouncer();
-        });
+        commitEditor(e.currentTarget, () => postJSON('/api/announcer/config/upsert', { config }), loadAnnouncer);
       };
     }
 
@@ -364,8 +429,6 @@
       if (symbolEl) config.symbol = symbolEl.value;
       const tintEl = value('acTint');
       if (tintEl) config.tint = tintEl.value;
-      const voiceEl = value('acPreferredVoice');
-      if (voiceEl) config.preferredVoiceIdentifier = voiceEl.value;
 
       checkbox('acEnabled', 'enabled');
       checkbox('acAutoJoin', 'autoJoin');
@@ -420,13 +483,331 @@
 
     // Channel and role type-ahead (enhanceDiscordSelect) is provided by /js/components/discord-picker.js.
 
+    // Same compact IDs as KokoroVoice. Keep unknown IDs intact on Macs without the pack.
+    function announcerVoiceParts(id) {
+      const match = /^kokoro:([ab][fm]_[a-z]+)(?:\+([ab][fm]_[a-z]+)@(\d+))?(?:~(\d+))?$/.exec(id);
+      if (!match) return { primary: id, secondary: '', weight: 50, speed: 100 };
+      return { primary: 'kokoro:' + match[1], secondary: match[2] ? 'kokoro:' + match[2] : '',
+        weight: Number(match[3] || 50), speed: Number(match[4] || 100) };
+    }
+
+    function openAnnouncerVoice() {
+      const draft = { preferredVoiceIdentifier: announcerData.preferredVoiceIdentifier || '' };
+      showModal('Announcer voice', editorSection('volume-2', 'Speech', announcerVoiceFields()), `
+        <button class="secondary-action" type="button" data-action="hideModal">Cancel</button>
+        <button id="acSaveDefault" class="primary-action" type="button">Use voice</button>
+      `, { subtitle: 'One voice for announcements and messages from all channels and members.' });
+      const body = document.getElementById('modalBody');
+      const input = body.querySelector('#acPreviewText');
+      bindAnnouncerVoices(body, draft);
+      refreshIcons();
+      modalDismissHandler = () => {
+        stopAnnouncerPreview();
+        input.value = '';
+      };
+      document.getElementById('acSaveDefault').onclick = event => {
+        stopAnnouncerPreview();
+        const preferredVoiceIdentifier = draft.preferredVoiceIdentifier;
+        const name = announcerData.customVoices?.[preferredVoiceIdentifier];
+        const voiceLinks = name ? { [preferredVoiceIdentifier]: name } : undefined;
+        commitEditor(event.currentTarget, () => postJSON('/api/announcer/settings', { preferredVoiceIdentifier, voiceLinks }), () => {
+          input.value = '';
+          announcerData.preferredVoiceIdentifier = preferredVoiceIdentifier;
+          return loadAnnouncer();
+        });
+      };
+    }
+
+    function announcerVoiceFields() {
+      const voiceRow = (label, id, description = 'acVoiceNote') => editorRow(label, `<select class="field-select" id="${id}" aria-describedby="${description}"></select>`, id);
+      return voiceRow('Reading voice', 'acPreferredVoice') +
+        `<details id="acVoiceAdvanced" class="wiki-advanced">
+          <summary><i class="lucide" data-lucide="chevron-right"></i><span>Advanced voice settings<span id="acMixSummary"></span></span></summary>
+          ${voiceRow('First voice', 'acBlendPrimary', 'acCustomHelp')}
+          ${voiceRow('Blend with', 'acBlendVoice')}
+          ${editorRow('Blend', `
+            <div class="ac-blend-labels ub-help" aria-hidden="true"><span id="acBlendFirst"></span><span id="acBlendSecond"></span></div>
+            <input class="expr-volume" type="range" id="acBlendWeight" min="10" max="90" step="10" value="50" aria-describedby="acVoiceNote">`, 'acBlendWeight')}
+          ${voiceRow('Speaking speed', 'acVoiceSpeed')}
+          ${editorRow('Custom voice', `
+            <div class="ac-custom-voice">
+              <input id="acCustomName" class="field-input" placeholder="Name this blend" maxlength="48" autocomplete="off" aria-describedby="acCustomHelp acCustomFeedback">
+              <div class="section-actions">
+                <button type="button" class="secondary-action hidden" id="acCustomUpdate">Update voice</button>
+                <button type="button" class="secondary-action" id="acCustomSave">Save voice</button>
+                <button type="button" class="icon-btn is-destructive hidden" id="acCustomRemove" aria-label="Remove custom voice" data-tooltip="Remove custom voice"><i class="lucide" data-lucide="trash-2"></i></button>
+              </div>
+            </div>
+            <div class="ub-help" id="acCustomHelp"></div>
+            <div class="ub-help" id="acCustomFeedback" role="status"></div>`, 'acCustomName')}
+        </details>` +
+        editorRow('Preview text', '<div class="ac-voice-picker">' +
+          '<input class="field-input" id="acPreviewText" maxlength="120" autocomplete="off" spellcheck="false" placeholder="Leave blank for a sample" aria-describedby="acPreviewHelp acPreviewStatus">' +
+          '<button type="button" class="secondary-action" id="acPreviewVoice" title="Preview this voice in your browser only">Preview</button></div>' +
+          '<div id="acPreviewHelp" class="ub-help">Up to 120 characters or 15 seconds. This text isn’t saved.</div>' +
+          '<div id="acPreviewStatus" class="ub-help" role="status"></div>', 'acPreviewText') +
+        '<div class="ac-note" id="acVoiceNote" aria-live="polite"></div>';
+    }
+
+    function bindAnnouncerVoices(root, config) {
+      const field = id => root.querySelector('#' + id);
+      const primary = field('acPreferredVoice');
+      const firstVoice = field('acBlendPrimary');
+      const secondary = field('acBlendVoice');
+      const weight = field('acBlendWeight');
+      const speed = field('acVoiceSpeed');
+      const preview = field('acPreviewVoice');
+      const input = field('acPreviewText');
+      const status = field('acPreviewStatus');
+      const note = field('acVoiceNote');
+      const voices = new Map((announcerData.installedVoices || []).map(v => [v.id, v.name]));
+      const show = (control, visible) => control.closest('.automation-editor-row').classList.toggle('hidden', !visible);
+      let sourceID;
+      const name = field('acCustomName');
+      const save = field('acCustomSave');
+      const remove = field('acCustomRemove');
+      const update = field('acCustomUpdate');
+      const feedback = field('acCustomFeedback');
+      const customVoices = () => announcerData.customVoices || {};
+      const auto = announcerData.automaticVoiceIdentifier || '';
+      const selected = () => config.preferredVoiceIdentifier;
+      const currentID = () => selected() || auto;
+
+      function updateLibraryControls() {
+        const id = currentID();
+        const saved = customVoices()[id];
+        const blend = !!announcerVoiceParts(id).secondary;
+        show(name, blend);
+        const original = customVoices()[sourceID];
+        const changed = blend && !!original && id !== sourceID;
+        show(firstVoice, blend && !!(original || saved));
+        if (name.dataset.voice !== id) {
+          // Keep a proposed name while fine-tuning a blend.
+          if (!blend || saved || customVoices()[name.dataset.voice]) {
+            name.value = saved || '';
+          }
+          name.dataset.voice = id;
+          // Unsaved mixes use the first speaker's option. Keep the shared
+          // voice visible even when Advanced voice settings is collapsed.
+          primary.querySelector('option[label]')?.removeAttribute('label');
+          if (changed && !saved && primary.selectedOptions[0]) {
+            primary.selectedOptions[0].label = original + ' (edited) · ' + shortName(primary.value);
+          }
+          const help = field('acCustomHelp');
+          if (changed && saved) help.textContent = '“' + saved + '” already uses this mix. Adjust it to update “' + original + '”.';
+          else if (changed) help.textContent = 'Update “' + original + '” or enter a new name to save a copy.';
+          else if (saved) help.textContent = 'Adjust the mix or speed to edit this saved voice.';
+          else help.textContent = 'Save this mix and speed for later. Choose Use voice to start using it.';
+          feedback.textContent = '';
+        }
+        const proposed = name.value.trim();
+        const offerUpdate = changed && !saved && (!proposed || proposed === original);
+        name.placeholder = changed ? original : 'Name this blend';
+        update.classList.toggle('hidden', !offerUpdate);
+        save.classList.toggle('hidden', offerUpdate);
+        remove.classList.toggle('hidden', !saved || changed);
+        save.textContent = saved ? 'Rename' : changed ? 'Save copy' : 'Save voice';
+        save.disabled = !proposed || proposed === saved || !!(changed && saved);
+      }
+
+      async function editLibrary(event) {
+        const button = event.currentTarget;
+        const updating = button === update;
+        const replacementID = currentID();
+        const voiceID = updating ? sourceID : replacementID;
+        const isActive = announcerData.preferredVoiceIdentifier === voiceID;
+        const previousName = customVoices()[voiceID];
+        const deleting = button === remove;
+        const body = button.closest('.modal-body');
+        if (body.inert || button.disabled) return;
+        if (deleting && !await confirmDialog({
+          title: 'Remove “' + previousName + '” from Custom voices?',
+          message: 'Removing the name keeps the current Announcer voice unchanged.',
+          confirmLabel: 'Remove', destructive: true
+        })) return;
+        if (updating && (!previousName || !await confirmDialog({
+          title: 'Update “' + previousName + '”?',
+          message: isActive
+            ? 'This is the active voice. All channels will use the new mix and speed.'
+            : 'This saves the new mix and speed. Choose Use voice to switch to it.',
+          confirmLabel: 'Update voice'
+        }))) return;
+        const active = () => button.isConnected && button.closest('#modalOverlay.active');
+        if (!active() || body.inert || replacementID !== currentID()) return;
+        stopAnnouncerPreview();
+        const edit = { action: updating ? 'update' : deleting ? 'remove' : 'save', voiceID, previousName };
+        if (updating) edit.replacementID = replacementID;
+        else if (!deleting) edit.name = name.value.trim();
+        const data = announcerData;
+        body.inert = true;
+        feedback.textContent = deleting ? 'Removing…' : 'Saving…';
+        try {
+          const result = await SwiftBotAPI.postJSON('/api/announcer/custom-voice', edit,
+            { csrfToken, signal: AbortSignal.timeout(15000) });
+          if (updating && isActive) data.preferredVoiceIdentifier = replacementID;
+          data.customVoices = result.customVoices;
+          if (!active()) return;
+          sourceID = undefined;
+          delete name.dataset.voice;
+          refreshVoice();
+          feedback.textContent = updating ? 'Updated “' + previousName + '”.'
+            : deleting ? 'Removed from Custom voices.' : 'Saved to Custom voices.';
+        } catch (error) {
+          if (active()) feedback.textContent = requestErrorText(error, 'Couldn’t update Custom voices. Check your connection.');
+        } finally {
+          if (active()) {
+            body.inert = false;
+            name.focus({ preventScroll: true });
+          }
+        }
+      }
+      update.addEventListener('click', editLibrary);
+      save.addEventListener('click', editLibrary);
+      remove.addEventListener('click', editLibrary);
+      name.addEventListener('input', () => {
+        feedback.textContent = '';
+        updateLibraryControls();
+      });
+      name.addEventListener('keydown', event => {
+        if (event.key !== 'Enter' || event.isComposing) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (!event.repeat) (update.classList.contains('hidden') ? save : update).click();
+      });
+
+      const groups = { af: 'US · Female', am: 'US · Male', bf: 'UK · Female', bm: 'UK · Male' };
+      const shortName = id => voices.get(id)?.split(' (Kokoro')[0];
+      function addVoices(picker, first, exclude = '') {
+        picker.replaceChildren();
+        if (first) picker.add(new Option(first, ''));
+        if (picker === primary) {
+          const custom = document.createElement('optgroup');
+          custom.label = 'Custom voices';
+          for (const [id, label] of Object.entries(customVoices()).sort((a, b) => a[1].localeCompare(b[1]))) {
+            const mix = announcerVoiceParts(id);
+            const missing = !voices.has(mix.primary) || !voices.has(mix.secondary);
+            const option = new Option(missing ? label + ' (unavailable)' : label, id);
+            option.disabled = missing;
+            custom.append(option);
+          }
+          if (custom.children.length) picker.append(custom);
+        }
+        for (const [code, label] of Object.entries(groups)) {
+          const group = document.createElement('optgroup');
+          group.label = 'Kokoro · ' + label;
+          for (const [id, name] of voices) {
+            if (id !== exclude && id.startsWith('kokoro:' + code + '_')) group.append(new Option(name, id));
+          }
+          if (group.children.length) picker.append(group);
+        }
+        if (picker === primary) {
+          const system = document.createElement('optgroup');
+          system.label = 'System voices';
+          for (const [id, name] of voices) if (!id.startsWith('kokoro:')) system.append(new Option(name, id));
+          if (system.children.length) picker.append(system);
+        }
+      }
+      for (let n = 75; n <= 150; n += 5) speed.add(new Option(n === 100 ? '100% (Normal)' : n + '%', n));
+
+      const hasKokoro = [...voices.keys()].some(id => id.startsWith('kokoro:'));
+      function resetPreview() {
+        stopAnnouncerPreview();
+        status.textContent = '';
+      }
+      function updateBlend(choice) {
+        const summary = [];
+        if (choice.secondary && voices.has(choice.primary) && voices.has(choice.secondary)) {
+          const first = shortName(choice.primary);
+          const second = shortName(choice.secondary);
+          field('acBlendFirst').textContent = first + ' ' + (100 - choice.weight) + '%';
+          field('acBlendSecond').textContent = second + ' ' + choice.weight + '%';
+          const ratio = `${100 - choice.weight}% ${first} + ${choice.weight}% ${second}`;
+          weight.setAttribute('aria-valuetext', ratio);
+          summary.push(ratio);
+        }
+        if (choice.speed !== 100) summary.push(`${choice.speed}% speed`);
+        field('acMixSummary').textContent = summary.length ? ' · ' + summary.join(' · ') : '';
+      }
+      function refreshVoice() {
+        resetPreview();
+        const label = shortName(auto);
+        addVoices(primary, label ? 'Auto · ' + label : 'Auto');
+        const choice = announcerVoiceParts(currentID());
+        const missing = (choice.primary && !voices.has(choice.primary)) || (choice.secondary && !voices.has(choice.secondary));
+        if (missing && selected() && !customVoices()[selected()]) primary.add(new Option(selected() + ' (unavailable)', selected()));
+        primary.value = selected() ? (missing || customVoices()[selected()] ? selected() : choice.primary) : '';
+        const editable = !missing && choice.primary.startsWith('kokoro:');
+        field('acVoiceAdvanced').classList.toggle('hidden', !editable);
+        updateBlend(choice);
+        updateLibraryControls();
+        show(weight, editable && !!choice.secondary);
+        if (editable) {
+          addVoices(firstVoice, null, choice.secondary);
+          firstVoice.value = choice.primary;
+          addVoices(secondary, 'None', choice.primary);
+          secondary.value = choice.secondary;
+          speed.value = String(choice.speed);
+          weight.value = String(choice.weight);
+        }
+        preview.disabled = !!missing;
+        note.textContent = missing
+          ? 'This voice is unavailable on the active Mac. Announcer will use a system voice and keep your selection.'
+          : editable
+            ? 'Preview plays only in this browser. Kokoro runs locally on the active Mac.'
+            : hasKokoro
+              ? 'Preview plays only in this browser. Choose a Kokoro voice to blend voices or adjust speed.'
+              : 'Preview plays only in this browser. Add Kokoro in SwiftBot settings under Speech on the active Mac.';
+      }
+      function changeVoice(event) {
+        const choice = announcerVoiceParts(currentID());
+        let id = primary.value;
+        // Keep the saved name while adjusting the mix. Previewing and
+        // switching selections never write to the saved library.
+        if (event.target === primary) sourceID = undefined;
+        else if (!sourceID && customVoices()[currentID()]) sourceID = currentID();
+        if (event.target !== primary || (id.startsWith('kokoro:') && !customVoices()[id])) {
+          if (event.target === primary) {
+            choice.primary = id;
+            if (customVoices()[currentID()] || !voices.has(choice.secondary)) choice.secondary = '';
+          } else if (event.target === firstVoice) {
+            choice.primary = firstVoice.value;
+          } else if (event.target === secondary) {
+            choice.secondary = secondary.value;
+            choice.weight = 50;
+          } else if (event.target === weight) choice.weight = Number(weight.value);
+          else if (event.target === speed) choice.speed = Number(speed.value);
+          id = choice.primary;
+          if (choice.secondary && choice.secondary !== id) id += '+' + choice.secondary.slice('kokoro:'.length) + '@' + choice.weight;
+          if (choice.speed !== 100) id += '~' + choice.speed;
+        }
+        if (!choice.secondary || id === sourceID) sourceID = undefined;
+        config.preferredVoiceIdentifier = id;
+        if (event.target === weight) {
+          // Keep the slider and its surrounding controls stable throughout a drag.
+          resetPreview();
+          primary.value = !id || customVoices()[id] ? id : choice.primary;
+          updateBlend(choice);
+          updateLibraryControls();
+        } else refreshVoice();
+      }
+      weight.addEventListener('input', changeVoice);
+      for (const picker of [primary, firstVoice, secondary, speed]) picker.addEventListener('change', changeVoice);
+      input.addEventListener('input', resetPreview);
+      input.addEventListener('keydown', event => {
+        if (event.key !== 'Enter' || event.isComposing) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (!event.repeat) preview.click();
+      });
+      preview.onclick = () => {
+        previewAnnouncerVoice(preview, selected(), input, status, !selected() ? 'automatic' : undefined);
+      };
+      refreshVoice();
+    }
+
     function renderAnnouncerEditor(config) {
-      stopAnnouncerPreview();
       const root = document.getElementById('announcerEditorBody');
       if (!root) return;
-      // Preserve the phrase across conditional row changes without adding it to the saved config.
-      const previewDraft = root.querySelector('#acPreviewText')?.value ?? '';
-
       const allVoiceChannels = [];
       Object.entries(announcerData.voiceChannelsByServer).forEach(([serverId, channels]) => {
         const serverName = announcerData.servers.find(s => s.id === serverId)?.name || 'Server';
@@ -445,7 +826,7 @@
         editorToggle(id, config[key], title, description, { indented });
 
       const select = (id, options, selected) => `
-        <select id="${id}" class="field-select" aria-label="${({ acPreferredVoice: 'Reading voice', acConnectionMinutes: 'Duration', acConnectionMode: 'Connection mode', acEmptyGrace: 'Empty-channel grace' })[id]}">
+        <select id="${id}" class="field-select" aria-label="${({ acConnectionMinutes: 'Duration', acConnectionMode: 'Connection mode', acEmptyGrace: 'Empty-channel grace' })[id]}">
           ${options.map(o => `<option value="${escapeHTML(String(o.value))}" ${String(o.value) === String(selected) ? 'selected' : ''}>${escapeHTML(o.label)}</option>`).join('')}
         </select>
       `;
@@ -476,34 +857,14 @@
 
       // MARK: Voice Channel
 
-      const readingVoiceOptions = (announcerData.installedVoices || []).map(v => ({ value: v.id, label: v.name }));
-      const defaultID = announcerData.preferredVoiceIdentifier || announcerData.automaticVoiceIdentifier;
-      const defaultName = readingVoiceOptions.find(o => o.value === defaultID)?.label;
-      const hasKokoro = readingVoiceOptions.some(o => o.value.startsWith('kokoro:'));
-      const missingVoice = config.preferredVoiceIdentifier && !readingVoiceOptions.some(o => o.value === config.preferredVoiceIdentifier);
-      if (missingVoice) {
-        readingVoiceOptions.push({ value: config.preferredVoiceIdentifier, label: `${config.preferredVoiceIdentifier} (unavailable)` });
-      }
-
-      const voiceChannelBody = (allVoiceChannels.length === 0
+      const voiceChannelBody = allVoiceChannels.length === 0
         ? '<div class="ac-note">No voice channels found. Connect the bot to Discord first.</div>'
         : editorRow('Voice Channel', `
             <select id="acVoiceChannel" class="field-select" data-channel-picker>
               <option value="">— Pick a voice channel —</option>
               ${allVoiceChannels.map(vc => `<option value="${escapeHTML(vc.id)}" data-channel-name="${escapeHTML(vc.name)}" ${vc.id === config.voiceChannelID ? 'selected' : ''}>${escapeHTML(vc.label)}</option>`).join('')}
             </select>
-          `)) +
-          editorRow('Reading Voice', select(
-            'acPreferredVoice',
-            [{ value: '', label: defaultName ? `Auto · ${defaultName}` : 'Auto (best English voice)' }].concat(readingVoiceOptions),
-            config.preferredVoiceIdentifier
-          ), 'acPreferredVoice') +
-          editorRow('Preview text', '<div class="ac-voice-picker">' +
-            '<input class="field-input" id="acPreviewText" maxlength="120" autocomplete="off" spellcheck="false" placeholder="Leave blank for a sample" aria-describedby="acPreviewHelp acPreviewStatus">' +
-            '<button type="button" class="secondary-action" id="acPreviewVoice" title="Preview this voice in your browser only">Preview</button></div>' +
-            '<div id="acPreviewHelp" class="ub-help">Up to 120 characters or 15 seconds. This text isn’t saved.</div>' +
-            '<div id="acPreviewStatus" class="ub-help" role="status"></div>', 'acPreviewText') +
-          '<div class="ac-note" id="acVoiceNote" aria-live="polite"></div>';
+          `);
 
       const voiceChannelSection = editorSection('volume-2', 'Voice Channel', voiceChannelBody);
 
@@ -571,42 +932,6 @@
       const enabledRow = editorToggle('acEnabled', config.enabled, 'Announcer is on',
         'Turn off to keep these settings without SwiftBot joining or reading.', { layoutClass: 'ac-enabled-row' });
       root.innerHTML = identitySection + voiceChannelSection + connectionSection + readsFromSection + behaviourSection + enabledRow;
-
-      const readingVoice = root.querySelector('#acPreferredVoice');
-      if (readingVoice) {
-        const note = root.querySelector('#acVoiceNote');
-        const preview = root.querySelector('#acPreviewVoice');
-        const status = root.querySelector('#acPreviewStatus');
-        const input = root.querySelector('#acPreviewText');
-        input.value = previewDraft;
-        input.addEventListener('input', () => {
-          stopAnnouncerPreview();
-          status.textContent = '';
-        });
-        input.addEventListener('keydown', event => {
-          if (event.key !== 'Enter' || event.isComposing) return;
-          event.preventDefault();
-          event.stopPropagation();
-          if (!event.repeat) preview.click();
-        });
-        preview.onclick = () => previewAnnouncerVoice(preview, readingVoice, input, status);
-        const updateNote = () => {
-          stopAnnouncerPreview();
-          status.textContent = '';
-          const selected = readingVoice.value || defaultID || '';
-          const unavailable = (missingVoice && readingVoice.value === config.preferredVoiceIdentifier)
-            || (selected.startsWith('kokoro:') && !announcerData.installedVoices?.some(v => v.id === selected));
-          preview.disabled = !!unavailable;
-          note.textContent = unavailable
-            ? 'This voice is unavailable on the active Mac. Announcer will use a system voice and keep your selection.'
-            : hasKokoro
-              ? 'Preview plays only in this browser. Kokoro runs locally on the active Mac.'
-              : 'Preview plays only in this browser. Add Kokoro in SwiftBot settings under Speech on the active Mac.';
-        };
-        readingVoice.setAttribute('aria-describedby', 'acVoiceNote');
-        readingVoice.addEventListener('change', updateNote);
-        updateNote();
-      }
 
       bindAnnouncerEditor(root, config);
     }

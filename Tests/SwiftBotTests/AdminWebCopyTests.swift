@@ -28,6 +28,7 @@ final class AdminWebCopyTests: XCTestCase {
         let webViewsBySidebarItem: [SidebarItem: String] = [
             .overview: "overview",
             .activity: "activity",
+            .integrations: "integrations",
             .recordings: "recordings",
             .swiftMesh: "swiftmesh"
         ]
@@ -41,7 +42,7 @@ final class AdminWebCopyTests: XCTestCase {
             XCTAssertTrue(hasRoute(webView), "\(webView) is missing a WebUI route")
         }
 
-        // Native-only host pages (this Mac's Discord, Web Interface and Integrations
+        // Native-only host pages (this Mac's Discord and Web Interface
         // settings) have no WebUI page by design.
         for item in SidebarItem.allCases where !SidebarItem.nativeOnlyItems.contains(item) {
             let webView = try XCTUnwrap(webViewsBySidebarItem[item], "Missing WebUI mapping for \(item.rawValue)")
@@ -115,9 +116,19 @@ final class AdminWebCopyTests: XCTestCase {
 
         XCTAssertTrue(html.contains("acPreviewText"))
         XCTAssertTrue(html.contains("acPreviewVoice"))
-        // Every persisted field on AnnouncerVoiceChannelConfig must be reachable.
+        XCTAssertTrue(html.contains("announcerDefaultVoice"))
+        XCTAssertTrue(html.contains("Announcer voice"))
+        XCTAssertTrue(html.contains("Update voice"))
+        XCTAssertTrue(html.contains("Use voice"))
+        XCTAssertFalse(html.contains("acVoiceMember"))
+        XCTAssertTrue(html.contains("/api/announcer/settings"))
+        XCTAssertTrue(html.contains("Advanced voice settings"))
+        XCTAssertTrue(html.contains("/api/announcer/custom-voice"))
+        XCTAssertTrue(html.contains("Custom voices"))
+        // The channel editor and the single Announcer voice editor share this script.
         for field in [
             "acEnabled", "acName", "acVoiceChannel", "acSymbol", "acTint", "acPreferredVoice",
+            "acVoiceAdvanced", "acBlendVoice", "acBlendWeight", "acVoiceSpeed",
             "acAutoJoin", "acIntroduceOnManualJoin", "acAutoJoinOnStream", "acIntroduceOnStreamJoin",
             "acReadVoiceChat", "acIgnoreWebhooks", "acSkipBots", "acIgnoreLinks",
             "acSummariseLong", "acKeepShort", "acSmartShorten", "acIgnoreEmojiSpam",
@@ -382,6 +393,12 @@ final class AdminWebCopyTests: XCTestCase {
         let server = AdminWebServer()
 
         let allowedPaths: [(String, String)] = [
+            ("/assets/Highlighter-Default.png", "image/png"),
+            ("/assets/Highlighter-Dark.png", "image/png"),
+            ("/assets/SwiftMiner-Default.png", "image/png"),
+            ("/assets/SwiftMiner-Dark.png", "image/png"),
+            ("/assets/EmojiGGLogo.svg", "image/svg+xml"),
+            ("/assets/MyInstantsLogo.png", "image/png"),
             ("/css/base.css", "text/css; charset=utf-8"),
             ("/css/design-system.css", "text/css; charset=utf-8"),
             ("/css/components.css", "text/css; charset=utf-8"),

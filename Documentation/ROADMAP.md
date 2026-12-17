@@ -9,6 +9,27 @@
 
 ## Recent Engineering Log
 
+### 2026-12-17 — WebUI proxy and diagnostics
+
+- A local HTTPS reverse proxy can forward HTTP over loopback with Require HTTPS enabled. Discord sign-in uses the configured public address even if the proxy rewrites Host.
+- Integrations shows all four logos, the last confirmed Highlighter reply sync, sync recovery guidance and the last authenticated SwiftMiner contact. Times reset on app restart or re-pairing.
+
+### 2026-12-17 — WebUI Integrations
+
+- Extended Highlighter controls from `c7eee7ec` with an admin editor under Services. SwiftMiner and expression providers show read-only status. Pairing keys and addresses stay on the Mac.
+
+### 2026-12-17 — SwiftBot 2.2.1 fixes
+
+- **Announcer voice** sets one voice for all announcements and messages across channels and members. SwiftBot ignores older per-channel and per-member preferences. Switching voices replaces pending audio rendered with the previous voice after the current utterance finishes.
+
+- Admins can select one of 28 English Kokoro voices, a system voice or a saved blend. **Advanced voice settings** provides live blend percentages, speed, naming and browser preview. **Use voice** switches the active choice. **Update voice** changes a saved blend, and **Save copy** creates a variation. The Mac’s Speech settings manage pack installation and availability.
+
+- The Announcer page follows Connect, Reconnect and Disconnect through Discord’s voice transitions. It refreshes live status separately from editor data and stops checking when you leave the page.
+
+- Optional local HTTPS and the Cloudflare loopback origin run simultaneously with one dashboard URL. The paired SwiftMiner dashboard can share port 443 with its own hostname. Local DNS setup is in the README. The loopback server now reports connection closure and accepts HEAD health probes.
+
+- Working tree. Keep the Kokoro helper alive in voice, remove the sidebar focus outline, use the direct HTTPS feed and complete unattended installs. Replace Freesound with opt-in Myinstants and extend Emoji.gg search beyond the legacy catalogue. Verified Sparkle relaunch with a local signed test feed.
+
 ### 2026-12-17 — Highlighter controls
 
 - Added Highlighter to web Settings beside SwiftMiner. Discord administrators in the paired channel can check the queue, scan watched folders and build the latest completed session reel.
@@ -34,7 +55,7 @@
 
 ### 2026-12-17 — Custom Announcer voice previews
 
-- Type a phrase in the WebUI channel editor to compare voices. The active Mac synthesizes the audio and the browser plays it. The field stays out of saved channel settings and resets when the editor closes. [Usage and validation](VOICE_AUDIO_VALIDATION.md#voice-previews-in-the-webui).
+- Type a phrase in **Announcer voice** in the WebUI to compare voices. The active Mac synthesizes the audio and the browser plays it. The field stays out of saved channel settings and resets when the editor closes. [Usage and validation](VOICE_AUDIO_VALIDATION.md#voice-previews-in-the-webui).
 
 ### 2026-12-16 — Compact wiki cards and inline links
 

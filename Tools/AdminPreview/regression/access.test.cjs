@@ -68,6 +68,7 @@ test('H5 accessible names in landing views and open editors', async t => {
   const failures = [];
   for (const [view, ready, edit] of [
     ['commands','#cmdMaster'], ['gametracker','#gtDaily'], ['rewind','#rwDropMonthly'],
+    ['integrations','#configureHighlighter',true],
     ['wikibridge','#wikiEnabled'], ['settings','#setAutoStart'], ['userprefs','#prefsStartPage'],
     ['patchy','#patchyMonitoring','[data-patchy-edit]'], ['announcer','#announcerView .ub-item-main',true],
     ['sweep','#sweepView .ub-item-main',true], ['automations','#automationsRulesPanel .ub-item-main',true],

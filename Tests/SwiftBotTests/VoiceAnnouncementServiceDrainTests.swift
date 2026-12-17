@@ -13,6 +13,7 @@ final class VoiceAnnouncementServiceDrainTests: XCTestCase {
         private var continuations: [CheckedContinuation<Void, Never>] = []
 
         var hasEntered: Bool { entered }
+        var isWaiting: Bool { !continuations.isEmpty }
 
         func speak(pcm wrapped: SendableAudioBuffer) async throws {
             entered = true
@@ -166,6 +167,38 @@ final class VoiceAnnouncementServiceDrainTests: XCTestCase {
         XCTAssertEqual(spokenOrder, ["one a", "two a", "three"])
         let speaks = await playback.speakCount
         XCTAssertEqual(speaks, 3, "long messages must not coalesce into one utterance")
+    }
+
+    func testSwitchingTheAnnouncerVoiceReplacesPrefetchedAudio() async throws {
+        actor Renders {
+            var ids = [String]()
+            func append(_ id: String?) { ids.append(id ?? "") }
+        }
+        let renders = Renders()
+        let playback = NonCooperativePlayback()
+        let original = "kokoro:af_bella"
+        let mix = "kokoro:af_heart+am_puck@30~110"
+        let announcer = try VoiceAnnouncementService(playback: playback, initialVoiceID: original, renderOverride: { _, id in
+            await renders.append(id)
+            return makeRenderedBuffer()
+        })
+        await announcer.setPaused(true)
+        // Two long messages exceed the coalescing limit. Keep the short
+        // middle message in the first batch while the third is prefetched.
+        await announcer.enqueue(longMessage("first"))
+        await announcer.enqueue("Second")
+        await announcer.enqueue(longMessage("third"))
+        await announcer.setPaused(false)
+        await waitUntil { await playback.hasEntered }
+        await waitUntil { await renders.ids.count == 2 }
+        await announcer.setVoice(identifier: mix)
+        await playback.release()
+        await waitUntil { await renders.ids.count == 3 }
+        await waitUntil { await playback.isWaiting }
+        await playback.release()
+        await waitUntil { await announcer.recentHistory.count == 3 }
+        let ids = await renders.ids
+        XCTAssertEqual(ids, [original, original, mix])
     }
 
     func testShortMessagesCoalesceIntoOneUtterance() async throws {
