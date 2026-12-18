@@ -241,6 +241,7 @@
 		A8D1B2A940DCCAA5F8006C19 /* ReplayTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 01920F21A201163E878C331E /* ReplayTests.swift */; };
 		AA8E2FF0DCF42060A5075E8C /* Markdown in Frameworks */ = {isa = PBXBuildFile; productRef = 1E48035D96FB76D2346BA906 /* Markdown */; };
 		AB032A30088A7C871924318D /* ReleaseNotes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02F8C6D82B63AC2D6CBF3707 /* ReleaseNotes.swift */; };
+		AB21D86400D3BBDFB0EE35CE /* SwiftBotRecovery.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A9401C5D7AEBC1D25DC541C /* SwiftBotRecovery.swift */; };
 		ABF5B40DBC52122824590658 /* SwiftMinerEditGamesModalTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EC86FAC3F5E18EB5479DFF96 /* SwiftMinerEditGamesModalTests.swift */; };
 		AC55DF43FED0AFC0CC0E93AD /* VersionStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 56B92A68CA713508AFAA6AB5 /* VersionStore.swift */; };
 		AC89E15CC398241D8F76E214 /* AppModel+RuruSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6125012ED324104E64CE1367 /* AppModel+RuruSync.swift */; };
@@ -517,6 +518,7 @@
 		47FB5492E7AD64FBC5083CB8 /* DiscordTimestamp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiscordTimestamp.swift; sourceTree = "<group>"; };
 		49621D2D238D7DF11D2356CE /* AnnouncerReadAloudThreadTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AnnouncerReadAloudThreadTests.swift; sourceTree = "<group>"; };
 		49A8AD2AFDAD25BAA68640B6 /* KeychainIsolationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainIsolationTests.swift; sourceTree = "<group>"; };
+		4A9401C5D7AEBC1D25DC541C /* SwiftBotRecovery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SwiftBotRecovery.swift; sourceTree = "<group>"; };
 		4AD4FA9BA54D2BA5352BFE43 /* AppModel+Rewind.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AppModel+Rewind.swift"; sourceTree = "<group>"; };
 		4BEED9AA31DA223B10FC247A /* MeshFailoverIntegrationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeshFailoverIntegrationTests.swift; sourceTree = "<group>"; };
 		4C5788F384AF1C5CEC1A7137 /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
@@ -998,6 +1000,7 @@
 				31FE5AFD1E2C9156E81C57C9 /* RTPPacketBuilder.swift */,
 				17611E019528073B6208EB1A /* ShortcutIntelligenceBridge.swift */,
 				7880F5B8180E070166397ACD /* SweepService.swift */,
+				4A9401C5D7AEBC1D25DC541C /* SwiftBotRecovery.swift */,
 				D6D5B1293EB5A245701B5F04 /* SwiftMinerClient.swift */,
 				EDD694DB2603BFF235153B63 /* SwiftMinerDMEmbedBuilders.swift */,
 				21C16880906FB1F98EF051F3 /* SwiftMinerDMRouter.swift */,
@@ -1644,6 +1647,7 @@
 				346894C9B18502F12472EDBE /* SteamService.swift in Sources */,
 				D269722CFD7C900DA20391E6 /* SweepService.swift in Sources */,
 				DA2877F7CC2FF7B338372ABD /* SwiftBotApp.swift in Sources */,
+				AB21D86400D3BBDFB0EE35CE /* SwiftBotRecovery.swift in Sources */,
 				2EF66FF6C9822F0BFC85DD5E /* SwiftBotWorkflowAttributionIntent.swift in Sources */,
 				A499BD5065A998B8493ECB6C /* SwiftMeshView.swift in Sources */,
 				9C0192C375D6B9626513FCEF /* SwiftMinerClient.swift in Sources */,
@@ -2317,7 +2321,7 @@
 			repositoryURL = "https://github.com/johnwatso/ruru.git";
 			requirement = {
 				kind = revision;
-				revision = 01ebe5547ef6d065861514c10e73bd9f9950fe80;
+				revision = 4fba99833d804216a1fbaf280040d9faa3945fd2;
 			};
 		};
 		53F525F39820A67BBF1FBBAB /* XCRemoteSwiftPackageReference "swift-nio" */ = {

@@ -91,6 +91,52 @@ a degraded peer link. These reports are observation only—neither a degraded
 report nor a missing report changes a lease, output gate, promotion, or
 failover decision.
 
+### Application-confirmed recovery in managed mode
+
+An active SwiftBot can report one observation per Ruru connection and grant term.
+The trigger is a Discord Gateway heartbeat acknowledgement received while running
+after READY or RESUMED. No user message, synthetic Discord write or extra timer is
+required. A quiet guild can therefore supply evidence. The first acknowledgement
+may arrive well after a grant.
+
+SwiftBot requires its own live session-bound lease, a verified sync term, the
+coordinator's active ownership, a ready operational evaluation and the shared
+Discord write permit. It excludes paused writes, import, transfer and demotion.
+The asynchronous observer checks the service, owner, term and capability through
+the active RuruClient, then checks that the connection, Gateway, grant and write
+permit still match. Ruru validates the session again. The observer cannot acquire,
+renew, release or switch ownership. Failed requests retry on a later eligible
+heartbeat. Ruru deduplicates ambiguous delivery. Unsupported authorities are
+skipped for that grant.
+
+The measurement ends when Ruru records application confirmation. It includes
+heartbeat scheduling and reporting latency. It does not measure Discord message
+delivery, every automation, voice availability or the start of a real outage.
+
+SwiftBot pins [RuruClient 0.4.0](https://github.com/johnwatso/ruru/tree/0.4.0/Clients/RuruClient)
+at `4fba99833d804216a1fbaf280040d9faa3945fd2`. The observer calls the typed
+client directly. Only authorities advertising `applicationConfirmation` v1
+receive confirmations. Older authorities continue their usual lease operations.
+Updating the package does not upgrade a running authority or bot.
+
+To exercise the reporter and Gateway parser without launching SwiftBot, run
+from SwiftBot with a fully materialised Ruru checkout and a local signing identity.
+
+```sh
+Tools/RecoveryRehearsal/rehearse.sh ../ruru "SwiftBot Local Development"
+```
+
+The runner checks the lockfile revision against the XcodeGen spec and project,
+fetches that exact revision from GitHub and verifies the commit before building.
+The authority comes from the supplied Ruru checkout and must support confirmation.
+The runner copies inputs to a private temporary directory, builds RuruChaos,
+signs disposable test products and runs two loopback participants. Each worker
+uses an in-memory Gateway socket and a disabled Discord session-limit lookup.
+The harness supplies test checkpoint, readiness and output state, checks that
+blocked output cannot confirm, then requires acceptance followed by duplicate
+suppression. Only synthetic effects and disposable identities are involved.
+Keep raw rehearsal files private. Share only the aggregate summary.
+
 ### Preferred Primary (Ruru)
 
 Ruru can store a **Preferred Primary** per service (Guarding → service → Preferred Primary). It is advisory intent, separate from the **Current Owner**, and never grants ownership. Each SwiftBot reads it with the service token via `POST /v1/service/policy` every 5 seconds while witness-backed SwiftMesh runs, following Ruru's [client contract](https://github.com/johnwatso/ruru/blob/main/Documentation/PRIMARY_PREFERENCE.md).

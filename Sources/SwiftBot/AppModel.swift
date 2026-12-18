@@ -303,6 +303,8 @@ final class AppModel: ObservableObject {
     @Published var ruruSyncStatus = ""
     var ruruSyncTask: Task<Void, Never>?
     var ruruSyncState = RuruSyncState()
+    let swiftBotRecovery = SwiftBotRecovery()
+    var recoveryGatewayGeneration = UUID()
     var ruruLeaseClient: RuruLeaseClient?
     var currentRuruLease: RuruLease?
     var ruruConnectionGeneration = UUID()
@@ -1267,6 +1269,7 @@ final class AppModel: ObservableObject {
 
         await service.setOnConnectionState { [weak self] state in
             await MainActor.run {
+                if self?.status != state { self?.recoveryGatewayGeneration = UUID() }
                 self?.status = state
                 self?.logs.append("Connection state: \(state.rawValue)")
             }
@@ -1279,6 +1282,7 @@ final class AppModel: ObservableObject {
         await service.setOnHeartbeatLatency { [weak self] latencyMs in
             await MainActor.run {
                 self?.connectionDiagnostics.recordHeartbeatLatency(latencyMs)
+                self?.observeRuruRecovery()
             }
         }
 

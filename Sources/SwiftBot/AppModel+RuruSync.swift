@@ -69,6 +69,39 @@ extension MeshCredentialEnrollment {
 }
 
 extension AppModel {
+    /// An ACK after READY/RESUMED is evidence even on a quiet Discord server.
+    /// Snapshot the write permit at the ACK, then recheck it after all awaits.
+    func observeRuruRecovery() {
+        guard let client = ruruLeaseClient, let serviceID = settings.requiredRuruService,
+              let lease = currentRuruLease, lease.isValid, lease.ownerNodeID == meshLocalNodeID,
+              meshHasValidLocalLease, shouldProcessPrimaryGatewayActions, status == .running,
+              ruruSyncState.verifiedTerm == lease.term, !ruruSyncState.switching,
+              !ruruSyncState.importing, ruruSyncState.transferTo == nil,
+              // Voice and REST share this revocable write permit.
+              let permit = service.voiceOutputGeneration() else { return }
+        let connection = ruruConnectionGeneration
+        let gateway = recoveryGatewayGeneration
+        Task { [weak self, swiftBotRecovery] in
+            _ = await swiftBotRecovery.heartbeatAcknowledged(
+                client: client, lease: lease, serviceID: serviceID, connection: connection
+            ) {
+                guard let self else { return nil }
+                let readiness = await self.currentMeshOperationalReadiness()
+                let owns = await self.cluster.hasActiveOwnership()
+                guard self.ruruConnectionGeneration == connection, self.recoveryGatewayGeneration == gateway,
+                      self.ruruLeaseClient === client, self.settings.requiredRuruService == serviceID,
+                      let current = self.currentRuruLease, current.term == lease.term,
+                      current.leaseID == lease.leaseID, current.isValid else { return nil }
+                let sync = self.ruruSyncState
+                return .init(verifiedTerm: sync.verifiedTerm, gatewayRunning: self.status == .running,
+                             applicationReady: readiness.state == .ready,
+                             activeOwner: owns && self.meshHasValidLocalLease,
+                             outputAllowed: self.shouldProcessPrimaryGatewayActions && self.service.voiceOutputGeneration() == permit,
+                             transferring: sync.switching || sync.importing || sync.transferTo != nil)
+            }
+        }
+    }
+
     /// Persist the fail-closed mode independently of Keychain availability.
     /// A failed enrolment cannot restart this Mac as a standalone writer.
     func adoptRuruService(_ connection: MeshWitnessConfiguration) async throws {

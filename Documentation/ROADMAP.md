@@ -9,6 +9,12 @@
 
 ## Recent Engineering Log
 
+### 2026-12-18 — Managed recovery confirmation
+
+- Connected active Gateway acknowledgements to the [Ruru recovery observer](SWIFTMESH_RELIABILITY.md#application-confirmed-recovery-in-managed-mode). The existing failover settings, output gates and lease lifecycle are unchanged.
+- Pinned [RuruClient 0.4.0](https://github.com/johnwatso/ruru/commit/4fba99833d804216a1fbaf280040d9faa3945fd2) in the XcodeGen spec, project and SwiftPM lockfile. Removed the legacy adapter. The signed rehearsal fetches that revision and uses local Gateway frames. Capability discovery keeps older authorities compatible.
+- The published pin passed all 86 focused Xcode tests. On one Mac with two isolated signed participants, the standby received its grant at 30.34 seconds and logged confirmation at 30.49 seconds. Each owner reported once. No late work or overlap was observed. Live Discord and separate machines remain untested.
+
 ### 2026-12-17 — Highlighter setup
 
 - Added reel and reply addresses, a draft connection check and write-only Keychain pairing to the WebUI Integrations editor.

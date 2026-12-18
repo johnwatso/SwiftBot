@@ -4,6 +4,24 @@ import XCTest
 @testable import SwiftBot
 
 final class RuruManagedTests: XCTestCase {
+    func testApplicationConfirmationRequiresCurrentActiveAndWritableGateway() {
+        let ready = SwiftBotRecovery.Evidence(verifiedTerm: 42, gatewayRunning: true, applicationReady: true,
+                                              activeOwner: true, outputAllowed: true, transferring: false)
+        XCTAssertTrue(ready.permitsConfirmation(term: 42))
+        XCTAssertFalse(ready.permitsConfirmation(term: 43))
+        for field in [\SwiftBotRecovery.Evidence.gatewayRunning, \.applicationReady, \.activeOwner, \.outputAllowed] {
+            var blocked = ready
+            blocked[keyPath: field] = false
+            XCTAssertFalse(blocked.permitsConfirmation(term: 42))
+        }
+        var moving = ready
+        moving.transferring = true
+        XCTAssertFalse(moving.permitsConfirmation(term: 42))
+        var unsynced = ready
+        unsynced.verifiedTerm = nil
+        XCTAssertFalse(unsynced.permitsConfirmation(term: 42))
+    }
+
     private func decision(_ selected: String?, revision: Int = 1, running: Bool = true) throws -> RuruServiceDecision {
         var data: [String: Any] = ["revision": revision, "running": running, "automaticFailback": false]
         data["selectedNodeID"] = selected

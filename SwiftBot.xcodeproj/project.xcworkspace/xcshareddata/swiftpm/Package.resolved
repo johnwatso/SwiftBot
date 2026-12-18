@@ -32,7 +32,7 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/johnwatso/ruru.git",
       "state" : {
-        "revision" : "01ebe5547ef6d065861514c10e73bd9f9950fe80"
+        "revision" : "4fba99833d804216a1fbaf280040d9faa3945fd2"
       }
     },
     {
