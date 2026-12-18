@@ -6,7 +6,7 @@ reproduced here to satisfy the attribution terms those licenses require.
 
 This file is generated — edit `scripts/generate_third_party_notices.py` and re-run it
 rather than editing this file by hand. Package versions reflect the pins in
-`SwiftBot.xcodeproj/.../Package.resolved` as of 2026-12-17.
+`SwiftBot.xcodeproj/.../Package.resolved` as of 2026-12-18.
 
 SwiftBot's own license is in [LICENSE](LICENSE).
 
@@ -1412,7 +1412,7 @@ Apache License
 
 ## Ruru
 
-* Version: `01ebe554`
+* Version: `4fba9983`
 * Upstream: https://github.com/johnwatso/ruru
 * Used for: RuruClient, the client for the Ruru lease authority.
 
@@ -1446,7 +1446,7 @@ SOFTWARE.
 
 ## cloudflared
 
-* Version: `2026.12.1`
+* Version: `2026.12.2`
 * Upstream: https://github.com/cloudflare/cloudflared
 * Used for: Cloudflare Tunnel connector for the WebUI's public address. Bundled as Cloudflare's unmodified release binary.
 
