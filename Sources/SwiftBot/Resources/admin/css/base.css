@@ -1851,7 +1851,6 @@
     }
     #appShell .nav-link,
     #appShell .sidebar-action {
-      min-height: 34px;
       padding: 6px 10px;
       gap: 10px;
       border-radius: 8px;
@@ -2122,15 +2121,21 @@
       color: #fff;
     }
 
-    /* On shorter laptops keep the last destinations above Preferences. */
-    @media (min-width: 881px) and (max-height: 920px) {
-      #appShell #sidebar .nav-link { padding-block: 2px; min-height: 30px; }
+    #appShell #sidebar :is(.nav-link, .sidebar-action) {
+      min-height: var(--sidebar-row-height);
+      padding-block: 2px;
+    }
+
+    /* Trim group spacing on shorter laptops while preserving the chosen row height. */
+    @media (min-width: 881px) and (max-height: 960px) {
       #appShell #sidebar .nav-heading { margin-block: 3px 2px; }
       #appShell #sidebar .nav-section + .nav-section { margin-top: 4px; }
-      #appShell #sidebar .nav-icon.home-nav-icon { width: 22px; height: 22px; }
       #appShell #sidebar .sidebar-inner { gap: 4px; }
       #appShell #sidebar .sidebar-brand { padding-block: 4px; }
       #appShell #sidebar .sidebar-user { padding-block: 4px; }
+    }
+    @media (min-width: 881px) and (max-height: 920px) {
+      #appShell #sidebar .nav-icon.home-nav-icon { width: 22px; height: 22px; }
     }
 
     /* ---- Narrow-layout drawer: close button + backdrop ---- */

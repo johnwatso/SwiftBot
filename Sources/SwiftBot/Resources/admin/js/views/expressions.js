@@ -9,8 +9,11 @@
   let subTab = 'server';      // 'server' | 'vault' | 'collections' | 'submissions'
   let selectedGuildID = '';
   let searchQuery = '';
-  let filterMode = 'all';     // 'all' | 'unused' | 'favourites' | 'protected' | 'static' | 'animated' | 'unbacked'
+  const filters = new Set();
+  let filtersOpen = false;
   let sortMode = 'most_used';
+  const pageSize = 48;
+  let shown = pageSize;
   let activeCollectionID = '';
   let showSwiftBotManaged = false;
   let selectedIDs = new Set();
@@ -76,12 +79,13 @@
   }
 
   function formatLastUsed(iso) {
-    if (!iso) return 'Never used';
+    if (!iso) return destination === 'soundboard' ? 'No plays recorded' : 'Never used';
     return typeof relativeTime === 'function' ? `Last used ${relativeTime(iso)}` : 'Recently used';
   }
 
   function renderWaveform(peaks) {
-    const bars = Array.isArray(peaks) && peaks.length ? peaks.slice(0, 18) : [0.2, 0.45, 0.7, 0.9, 0.6, 0.8, 0.5, 0.65, 0.4, 0.3, 0.5, 0.35, 0.25, 0.2];
+    if (!Array.isArray(peaks) || !peaks.length) return '<i class="lucide" data-lucide="volume-2" aria-hidden="true"></i>';
+    const bars = peaks.slice(0, 18);
     return `<span class="expr-waveform" aria-hidden="true">${bars.map(p => `<span class="expr-wave-bar" style="height:${Math.max(18, Math.round(Number(p) * 100))}%"></span>`).join('')}</span>`;
   }
 
@@ -89,8 +93,11 @@
     stopDiscovery();
     if (tab !== 'discover') discovery = null;
     subTab = tab;
+    shown = pageSize;
     activeCollectionID = tab === 'collections' ? '' : collection;
-    filterMode = filter;
+    filters.clear();
+    filtersOpen = filter !== 'all' && filter !== 'archived';
+    if (filter !== 'all') filters.add(filter);
     searchQuery = '';
     selectedIDs.clear();
     swapState = null;
@@ -164,11 +171,11 @@
         let score = 0;
         let reason = '';
         if ((item.uses30d || 0) === 0 && (item.totalUses || 0) === 0) {
-          score += 100; reason = 'Never used on this server';
+          score += 100; reason = isEmoji ? 'Never used on this server' : 'No plays recorded';
         } else if ((item.uses30d || 0) === 0 && (item.uses60d || 0) === 0) {
-          score += 85; reason = 'Not used in the last 60 days';
+          score += 85; reason = isEmoji ? 'Not used in the last 60 days' : 'No plays recorded in 60 days';
         } else if ((item.uses30d || 0) === 0) {
-          score += 75; reason = 'Not used in the last 30 days';
+          score += 75; reason = isEmoji ? 'Not used in the last 30 days' : 'No plays recorded in 30 days';
         } else if (item.uses30d <= 2) {
           score += 45; reason = `Low activity · ${formatLastUsed(item.lastUsedAt)}`;
         } else {
@@ -237,7 +244,7 @@
     renderSwapModal();
   }
 
-  function renderSwapModal(restoreSearchFocus = false) {
+  function renderSwapModal(updateList = false) {
     if (!swapState || !data) return;
     const isEmoji = swapState.kind === 'emoji';
     const liveList = isEmoji ? (data.emojis || []) : (data.sounds || []);
@@ -267,24 +274,44 @@
     const noun = isEmoji ? 'emoji' : 'soundboard clip';
     const anchorIsBot = swapState.direction === 'out' && isSwiftBotOwned(anchor);
 
-    const anchorThumb = isEmoji
-      ? `<span class="expr-thumb"><img src="${escapeHTML(anchor.mediaURL || anchor.imageURL)}" alt=""></span>`
-      : `<button class="icon-btn expr-play-btn${playingSoundID === anchor.id ? ' is-playing' : ''}" type="button" data-expr-play="${escapeHTML(anchor.id)}" data-expr-url="${escapeHTML(anchor.mediaURL || anchor.audioURL || '')}" data-expr-vol="${anchor.volume ?? 1}" ${(anchor.mediaURL || anchor.audioURL) ? '' : 'disabled'}><i class="lucide" data-lucide="${playingSoundID === anchor.id ? 'square' : 'play'}"></i></button>`;
-    const anchorMeta = isEmoji
-      ? `${anchor.animated ? 'Animated' : 'Static'}${anchor.byteCount ? ` · ${formatBytesCompact(anchor.byteCount)}` : ''}`
-      : `${formatDuration(anchor.durationSeconds)} · ${Math.round(Number(anchor.volume ?? 1) * 100)}%`;
-
+    const swapMeta = (item, inVault) => [
+      isEmoji ? (item.animated ? 'Animated' : 'Static') : item.durationSeconds ? formatDuration(item.durationSeconds) : 'Sound',
+      inVault ? 'Saved in Vault' : item.isBackedUp ? 'Backed up' : 'Needs backup',
+      usageLabel(item, isEmoji), formatLastUsed(item.lastUsedAt)
+    ].join(' · ');
+    const swapThumb = item => isEmoji
+      ? `<span class="expr-thumb">${emojiArt(item)}</span>` : previewButton(item);
+    const anchorMeta = swapMeta(anchor, swapState.direction === 'in');
     const summary = candidate => {
       if (!candidate) return '';
       const [original, replacement] = swapState.direction === 'in' ? [candidate, anchor] : [anchor, candidate];
       return `Replace ${original.name} with ${replacement.name}`;
     };
     const outgoing = swapState.direction === 'out' && !readOnly;
+    const choices = filteredCandidates.length ? `
+      <div class="expr-swap-list">
+        ${visibleCandidates.map((c, idx) => {
+          const picked = swapState.selectedCandidateID === c.item.id;
+          return `
+            <div class="expr-swap-option${picked ? ' is-picked' : ''}">
+              <input type="radio" name="exprSwapChoice" id="exprChoice${idx}" value="${escapeHTML(c.item.id)}"${picked ? ' checked' : ''}>
+              ${swapThumb(c.item)}
+              <label class="expr-swap-opt-text" for="exprChoice${idx}">
+                <span class="expr-swap-opt-name">${isEmoji ? `:${escapeHTML(c.item.name)}:` : escapeHTML(c.item.name)}</span>
+                <span class="expr-swap-opt-reason">${escapeHTML(c.reason)}</span>
+                <span class="expr-swap-opt-reason">${escapeHTML(swapMeta(c.item, swapState.direction === 'out'))}</span>
+              </label>
+            </div>`;
+        }).join('')}
+      </div>
+      ${hiddenCount > 0 ? `<button id="exprSwapShowAll" class="expr-rename-hint" type="button">Other options (${hiddenCount} more) <i class="lucide" data-lucide="chevron-right" aria-hidden="true"></i></button>` : ''}
+    ` : `<div class="ub-empty expr-swap-empty"><div class="ub-empty-sub">${q ? 'No matching items found.' : `No compatible ${isEmoji ? (anchor.animated ? 'animated ' : 'static ') : ''}${noun}s available to swap.`}</div></div>`;
+    const selectedSummary = summary(visibleCandidates.find(c => c.item.id === swapState.selectedCandidateID)?.item);
     const bodyHTML = `
       <div class="expr-swap-modal-body">
         <p class="ub-help is-flush">${swapState.direction === 'in'
-          ? `Add this ${noun} to <strong>${escapeHTML(currentServerName)}</strong> by swapping with an existing one.`
-          : `Choose a replacement for this ${noun} on ${escapeHTML(currentServerName)}.`}</p>
+          ? `Choose which live ${noun} to replace. Only matching slots are shown.`
+          : `Pick a replacement from the Vault or save a new ${noun} first.`}</p>
 
         ${anchorIsBot ? `
         <div class="expr-swap-warn">
@@ -298,7 +325,7 @@
         <div>
           <div class="expr-drawer-section-label"><span>${swapState.direction === 'in' ? 'Adding to server' : 'Moving to Vault'}</span></div>
           <div class="expr-swap-anchor">
-            ${anchorThumb}
+            ${swapThumb(anchor)}
             <div class="expr-swap-opt-text">
               <span class="expr-swap-opt-name">${isEmoji ? `:${escapeHTML(anchor.name)}:` : escapeHTML(anchor.name)}</span>
               <span class="expr-swap-opt-reason">${escapeHTML(anchorMeta)}</span>
@@ -307,45 +334,24 @@
         </div>
 
         ${outgoing ? `<div class="expr-bulk-actions">
-          <button type="button" class="secondary-action" id="exprSwapUpload">Upload file</button>
-          ${data.providers?.some(p => p.kind === swapState.kind) ? '<button type="button" class="secondary-action" id="exprSwapDiscover">Discover</button>' : ''}
+          <button type="button" class="secondary-action" id="exprSwapUpload"><i class="lucide" data-lucide="upload"></i> Upload file</button>
+          ${data.providers?.some(p => p.kind === swapState.kind) ? '<button type="button" class="secondary-action" id="exprSwapDiscover"><i class="lucide" data-lucide="compass"></i> Discover</button>' : ''}
         </div>` : ''}
-        <div class="expr-swap-divider"><i class="lucide" data-lucide="arrow-up-down"></i></div>
 
-        <div>
+        <div id="exprSwapOptions">
           <div class="expr-drawer-section-label">
-            <span>${q ? `Matching ${swapState.direction === 'in' ? 'active' : 'Vault'} items (${filteredCandidates.length})` : 'Suggested swaps'}</span>
+            <span>${swapState.direction === 'in' ? 'Remove from Discord' : 'Add from Vault'} · <span id="exprMatchCount">${filteredCandidates.length}</span></span>
             <span>${swapState.direction === 'in' ? 'Sorted by least used' : 'Sorted by best fit'}</span>
           </div>
-          <input id="exprSwapSearch" class="field-input" type="search" value="${escapeHTML(swapState.search || '')}" placeholder="${swapState.direction === 'in' ? 'Search active server items…' : 'Search Vault archive…'}" aria-label="Search swap candidates">
-          ${filteredCandidates.length ? `
-            <div class="expr-swap-list">
-              ${visibleCandidates.map((c, idx) => {
-                const picked = swapState.selectedCandidateID === c.item.id;
-                const thumb = isEmoji
-                  ? `<span class="expr-thumb"><img src="${escapeHTML(c.item.mediaURL || c.item.imageURL)}" alt=""></span>`
-                  : `<button class="icon-btn expr-play-btn${playingSoundID === c.item.id ? ' is-playing' : ''}" type="button" data-expr-play="${escapeHTML(c.item.id)}" data-expr-url="${escapeHTML(c.item.mediaURL || c.item.audioURL || '')}" data-expr-vol="${c.item.volume ?? 1}" ${(c.item.mediaURL || c.item.audioURL) ? '' : 'disabled'}><i class="lucide" data-lucide="${playingSoundID === c.item.id ? 'square' : 'play'}"></i></button>`;
-                return `
-                  <label class="expr-swap-option${picked ? ' is-picked' : ''}">
-                    <input type="radio" name="exprSwapChoice" value="${escapeHTML(c.item.id)}"${picked ? ' checked' : ''}>
-                    ${thumb}
-                    <span class="expr-swap-opt-text">
-                      <span class="expr-swap-opt-name">${isEmoji ? `:${escapeHTML(c.item.name)}:` : escapeHTML(c.item.name)}</span>
-                      <span class="expr-swap-opt-reason">${escapeHTML(c.reason)}</span>
-                    </span>
-                    ${!q && idx === 0 ? '<span class="badge is-accent">Best match</span>' : ''}
-                  </label>`;
-              }).join('')}
-            </div>
-            ${hiddenCount > 0 ? `<button id="exprSwapShowAll" class="expr-rename-hint" type="button">Other options (${hiddenCount} more) <i class="lucide" data-lucide="chevron-right" aria-hidden="true"></i></button>` : ''}
-          ` : `<div class="ub-empty expr-swap-empty"><div class="ub-empty-sub">${q ? 'No matching items found.' : `No compatible ${isEmoji ? (anchor.animated ? 'animated ' : 'static ') : ''}${noun}s available to swap.`}</div></div>`}
+          <input id="exprSwapSearch" aria-label="Search compatible replacements" class="field-input" type="search" value="${escapeHTML(swapState.search || '')}" placeholder="${swapState.direction === 'in' ? 'Search active server items…' : 'Search Vault archive…'}" aria-label="Search swap candidates">
+          <div id="exprSwapResults">${choices}</div>
         </div>
 
         <div class="expr-swap-safe">
           <i class="lucide" data-lucide="shield-check"></i>
           <div>
-            <strong id="exprSwapSummary">${escapeHTML(summary(visibleCandidates.find(c => c.item.id === swapState.selectedCandidateID)?.item))}</strong>
-            SwiftBot backs up the original ${noun} to the Vault before removal. Discord assigns a new ID.
+            <strong id="exprSwapSummary" aria-live="polite">${escapeHTML(selectedSummary)}</strong>
+            SwiftBot saves the original ${noun} in the Vault before removal. The replacement takes the same slot. You can swap back, but Discord assigns a new ID each time.
           </div>
         </div>
       </div>`;
@@ -354,26 +360,34 @@
       <button class="secondary-action" type="button" data-action="hideModal">Cancel</button>
       <button id="exprSwapConfirm" class="primary-action" type="button" ${readOnly || !swapState.selectedCandidateID ? 'disabled' : ''}><i class="lucide" data-lucide="arrow-left-right"></i> Swap &amp; Add</button>`;
 
-    showModal('Swap Expression', bodyHTML, footerHTML);
-    modalDismissHandler = () => { stopAudio(); updatePlayingUI(); };
+    if (updateList) {
+      // Keep the query, selection range, composition and dialog scroll position.
+      byID('exprMatchCount').textContent = filteredCandidates.length;
+      byID('exprSwapResults').innerHTML = choices;
+      byID('exprSwapSummary').textContent = selectedSummary;
+      byID('exprSwapConfirm').disabled = readOnly || !swapState.selectedCandidateID;
+    } else {
+      showModal('Review swap', bodyHTML, footerHTML, { subtitle: currentServerName });
+      modalDismissHandler = () => { stopAudio(); updatePlayingUI(); };
+    }
     refreshIcons();
 
     const overlay = document.getElementById('modalOverlay');
-    const swapKind = swapState.kind;
-    byID('exprSwapUpload')?.addEventListener('click', () => { hideModal(); openUpload(swapKind, { replacement: anchor }); });
-    byID('exprSwapDiscover')?.addEventListener('click', () => { hideModal(); startDiscovery(anchor); byID('exprDiscoverQuery')?.focus(); });
-    const searchInput = overlay?.querySelector('#exprSwapSearch');
-    if (restoreSearchFocus && searchInput) {
-      searchInput.focus();
-      searchInput.setSelectionRange(searchInput.value.length, searchInput.value.length);
+    if (!updateList) {
+      const swapKind = swapState.kind;
+      byID('exprSwapUpload')?.addEventListener('click', () => { hideModal(); openUpload(swapKind, { replacement: anchor }); });
+      byID('exprSwapDiscover')?.addEventListener('click', () => { hideModal(); startDiscovery(anchor); byID('exprDiscoverQuery')?.focus(); });
+      byID('exprSwapSearch').oninput = e => {
+        if (!swapState) return;
+        swapState.search = e.currentTarget.value;
+        renderSwapModal(true);
+      };
     }
-    searchInput?.addEventListener('input', (e) => {
-      if (!swapState) return;
-      swapState.search = e.currentTarget.value;
-      renderSwapModal(true);
-    });
     overlay?.querySelector('#exprSwapShowAll')?.addEventListener('click', () => {
-      if (swapState) { swapState.showAll = true; renderSwapModal(); }
+      if (!swapState) return;
+      swapState.showAll = true;
+      renderSwapModal(true);
+      byID('exprSwapOptions').querySelector('input:checked')?.focus();
     });
     overlay?.querySelectorAll('input[name="exprSwapChoice"]').forEach(r => r.addEventListener('change', () => {
       if (!swapState || !r.checked) return;
@@ -381,27 +395,27 @@
       overlay.querySelectorAll('.expr-swap-option').forEach(option => option.classList.toggle('is-picked', option.contains(r)));
       byID('exprSwapSummary').textContent = summary(visibleCandidates.find(c => c.item.id === r.value)?.item);
     }));
-    overlay?.querySelectorAll('[data-expr-play]').forEach(btn => btn.addEventListener('click', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      togglePlayAudio(btn.dataset.exprPlay, btn.dataset.exprUrl, btn.dataset.exprVol);
-    }));
+    overlay.querySelectorAll('[data-expr-play]').forEach(btn => {
+      btn.onclick = e => {
+        e.preventDefault();
+        e.stopPropagation();
+        togglePlayAudio(btn.dataset.exprPlay, btn.dataset.exprUrl, btn.dataset.exprVol);
+      };
+    });
+    if (updateList) return;
     overlay?.querySelector('#exprSwapConfirm')?.addEventListener('click', async (e) => {
       if (!swapState || !swapState.selectedCandidateID || selectedGuildID !== swapGuildID) return;
-      e.currentTarget.disabled = true;
       const outgoingID = swapState.direction === 'in' ? swapState.selectedCandidateID : swapState.anchorID;
       const targetVaultID = swapState.direction === 'in' ? swapState.anchorID : swapState.selectedCandidateID;
       const kind = swapState.kind;
-      hideModal();
-      swapState = null;
-      await runAction({
-        action: 'swapExpressions',
-        guildID: selectedGuildID,
-        id: 'swap',
-        kind,
-        outgoingID,
-        targetVaultID
-      }, 'Swapped');
+      const payload = { action: 'swapExpressions', guildID: swapGuildID, id: 'swap', kind, outgoingID, targetVaultID };
+      stopAudio();
+      updatePlayingUI();
+      await commitEditor(e.currentTarget, () => postJSON(actionPath, payload), () => {
+        if (swapGuildID !== selectedGuildID) return;
+        showSaveStatus('saved', 'Swapped');
+        return refreshExpressions();
+      });
     });
   }
 
@@ -409,7 +423,11 @@
 
   function openRenameModal(kind, item, isVault) {
     const isEmoji = kind === 'emoji';
-    showModal(`Rename ${isEmoji ? `:${item.name}:` : item.name}`, `
+    showModal(`${isEmoji || isVault ? 'Rename' : 'Edit'} ${isEmoji ? `:${item.name}:` : item.name}`, `
+      <div class="expr-swap-anchor">
+        ${isEmoji ? `<span class="expr-thumb"><img src="${escapeHTML(item.imageURL || item.mediaURL)}" alt=""></span>` : renderWaveform(item.waveformPeaks)}
+        <div class="expr-note"><strong id="exprNamePreview"></strong><span>${isVault ? 'Only the Vault copy will change.' : 'Changes appear on Discord.'}</span></div>
+      </div>
       <p class="ub-help">${isEmoji ? 'Emoji names must be 2–32 letters, numbers, or underscores.' : 'Sound names must be 2–32 characters.'}</p>
       <label class="mesh-field"><span class="field-label">Name</span>
         <input id="exprRenameInput" class="field-input" value="${escapeHTML(item.name)}" minlength="2" maxlength="32" autocomplete="off" spellcheck="false">
@@ -422,36 +440,37 @@
       <span id="exprModalHint" class="modal-hint"></span>
       <button class="secondary-action" type="button" data-action="hideModal">Cancel</button>
       <button id="exprRenameSave" class="primary-action" type="button">Save</button>`);
+    refreshIcons();
     const input = document.getElementById('exprRenameInput');
     const volInput = document.getElementById('exprVolInput');
     volInput?.addEventListener('input', () => {
       const lbl = document.getElementById('exprVolLbl');
       if (lbl) lbl.textContent = `${volInput.value}%`;
     });
-    input?.focus(); input?.select();
+    input.oninput = () => { byID('exprNamePreview').textContent = isEmoji ? ':' + input.value.trim() + ':' : input.value.trim(); };
+    input.oninput();
+    input.focus(); input.select();
     document.getElementById('exprRenameSave')?.addEventListener('click', async (e) => {
       const nextName = (input?.value || '').trim();
       if (isEmoji ? !/^[A-Za-z0-9_]{2,32}$/.test(nextName) : (nextName.length < 2 || nextName.length > 32)) {
         document.getElementById('exprModalHint').textContent = isEmoji ? 'Use 2–32 letters, numbers, or underscores.' : 'Must be 2–32 characters.';
         return;
       }
-      e.currentTarget.disabled = true;
-      hideModal();
-      if (isVault) {
-        await runAction({ action: 'renameVaultItem', guildID: selectedGuildID, id: item.id, name: nextName }, 'Renamed');
-      } else if (isEmoji) {
-        await runAction({ action: 'renameEmoji', guildID: selectedGuildID, id: item.id, name: nextName }, 'Renamed');
-      } else {
-        const vol = Math.min(1, Math.max(0, Number(volInput?.value ?? 100) / 100));
-        await runAction({ action: 'updateSound', guildID: selectedGuildID, id: item.id, name: nextName, volume: vol }, 'Saved');
-      }
+      const payload = { action: isVault ? 'renameVaultItem' : isEmoji ? 'renameEmoji' : 'updateSound',
+        guildID: selectedGuildID, id: item.id, name: nextName };
+      if (volInput) payload.volume = Number(volInput.value) / 100;
+      await commitEditor(e.currentTarget, () => postJSON(actionPath, payload), refreshExpressions);
     });
   }
 
   function openCollectionsModal(kind, item, bulk = null) {
     const collections = (data?.collections || []).filter(c => !c.kind || c.kind === kind);
     const current = new Set(item?.collectionIDs || []);
+    const server = data.servers.find(s => s.id === selectedGuildID)?.name || 'this server';
+    const selectedNames = bulk ? (subTab === 'vault' ? data.vault : kind === 'emoji' ? data.emojis : data.sounds)
+      .filter(x => bulk.itemIDs.includes(x.id)).map(x => escapeHTML(x.name)).join(', ') : '';
     showModal(bulk ? `Add ${bulk.itemIDs.length} to collections` : `Collections for ${kind === 'emoji' ? `:${item.name}:` : item.name}`, `
+      ${bulk ? `<p class="ub-help">${escapeHTML(server)} · ${selectedNames}</p><p class="ub-help">Existing memberships stay in place.</p>` : ''}
       ${collections.length ? `
         <div class="expr-rename-list">
           ${collections.map(c => `
@@ -472,16 +491,24 @@
     document.getElementById('exprAddColInline')?.addEventListener('click', async () => {
       const val = (document.getElementById('exprNewColInline')?.value || '').trim();
       if (!val) return;
-      await runAction({ action: 'createCollection', guildID: selectedGuildID, id: 'new', name: val, kind }, 'Collection created');
-      openCollectionsModal(kind, item);
+      const checked = [...byID('modalBody').querySelectorAll('input:checked')].map(el => el.value);
+      const guildID = selectedGuildID;
+      const created = await runAction({ action: 'createCollection', guildID, id: 'new', name: val, kind }, 'Collection created');
+      if (!created || !save.closest('#modalOverlay.active') || guildID !== selectedGuildID) return;
+      const added = data.collections.find(c => !collections.some(prev => prev.id === c.id) && c.name === val);
+      if (added) checked.push(added.id);
+      openCollectionsModal(kind, { ...item, collectionIDs: checked });
     });
     document.getElementById('exprSaveCols')?.addEventListener('click', async (e) => {
       const checked = Array.from(document.querySelectorAll('#modalOverlay input[type="checkbox"]:checked')).map(cb => cb.value);
       if (bulk && (!checked.length || bulk.guildID !== selectedGuildID)) return;
-      e.currentTarget.disabled = true;
-      hideModal();
-      if (bulk) return runAction({ ...bulk, collectionIDs: checked }, 'Added to collections');
-      await runAction({ action: 'setItemCollections', guildID: selectedGuildID, id: item.id, kind, collectionIDs: checked }, 'Collections updated');
+      const payload = bulk ? { ...bulk, collectionIDs: checked } :
+        { action: 'setItemCollections', guildID: selectedGuildID, id: item.id, kind, collectionIDs: checked };
+      await commitEditor(e.currentTarget, () => postJSON(actionPath, payload), () => {
+        if (payload.guildID !== selectedGuildID) return;
+        bulk?.itemIDs.forEach(id => selectedIDs.delete(id));
+        return refreshExpressions();
+      });
     });
   }
 
@@ -498,9 +525,8 @@
     document.getElementById('exprColCreateSave')?.addEventListener('click', async (e) => {
       const name = (document.getElementById('exprColNameInput')?.value || '').trim();
       if (!name) return;
-      e.currentTarget.disabled = true;
-      hideModal();
-      await runAction({ action: 'createCollection', guildID: selectedGuildID, id: 'new', name, kind }, 'Collection created');
+      const payload = { action: 'createCollection', guildID: selectedGuildID, id: 'new', name, kind };
+      await commitEditor(e.currentTarget, () => postJSON(actionPath, payload), refreshExpressions);
     });
   }
 
@@ -531,6 +557,7 @@
 
   // Keep source media local. Only the selected PCM samples leave the browser.
   async function soundDraft(file, host, item, current) {
+    const limit = 249600; // Discord allows 5.2 seconds at 48 kHz.
     const offline = new OfflineAudioContext(1, 1, 48000);
     const buffer = await offline.decodeAudioData(await file.arrayBuffer());
     if (!current()) return;
@@ -543,9 +570,14 @@
     const volume = Math.round((item?.volume ?? 1) * 100);
     host.innerHTML = editorSection('audio-waveform', 'Trim sound',
       `<canvas class="expr-trim" id="exprWave" width="1000" height="140" aria-label="Drag either end of the selection or use the sliders"></canvas>
-       <div class="expr-insight-head expr-playback"><button class="mini-btn" id="exprListen" type="button">Play selection</button><output id="exprTime"></output></div>`
+       <div class="expr-insight-head expr-playback"><button class="mini-btn" id="exprListen" type="button">Play selection</button><output id="exprTime"></output></div>
+       <div class="expr-bulk-actions">
+         ${count > limit ? '<button class="mini-btn" id="exprLoudest" type="button">Find loudest 5.2s</button>' : ''}
+         <button class="mini-btn" id="exprTrimReset" type="button">Reset trim</button>
+       </div>
+       <p class="ub-help">Drag either edge to choose up to 5.2 seconds. Preview uses the volume and fades below.</p>`
       + range('exprFrom', 'Start', 0, 0, count - 1)
-      + range('exprTo', 'End', Math.min(count, 249600), 1, count)
+      + range('exprTo', 'End', Math.min(count, limit), 1, count)
       + range('exprImportVol', 'Volume', volume, 0, 100)
       + input('exprImportEmoji', 'Emoji (optional)', 'text', `maxlength="20" value="${escapeHTML(item?.emojiName || '')}"`)
       + editorToggle('exprNormal', !item, 'Normalise volume', 'Set the loudest peak to 90% before applying volume.')
@@ -566,8 +598,8 @@
     function draw(changed) {
       stop();
       let a = +from.value, b = +to.value;
-      if (changed === to) a = Math.max(b - 249600, Math.min(b - 1, a));
-      else b = Math.min(a + 249600, Math.max(a + 1, b));
+      if (changed === to) a = Math.max(b - limit, Math.min(b - 1, a));
+      else b = Math.min(a + limit, Math.max(a + 1, b));
       from.value = a;
       to.value = b;
       const seconds = n => (n / 48000).toFixed(2) + 's';
@@ -600,6 +632,27 @@
       if (wave.hasPointerCapture(event.pointerId)) { handle.value = value; draw(handle); }
     }
     wave.onpointerdown = wave.onpointermove = drag;
+    function moveWindow(start) {
+      from.value = start;
+      to.value = Math.min(count, start + limit);
+      draw();
+    }
+    byID('exprTrimReset').onclick = () => moveWindow(0);
+    // Scan once on demand for the full Discord-length window with the most energy.
+    // Work with the decoded mono samples so the choice matches the playback.
+    const loudest = byID('exprLoudest');
+    if (loudest) loudest.onclick = () => {
+      let start = 0, best = 0, energy = 0;
+      for (let i = 0; i < count; i++) {
+        energy += mono[i] * mono[i];
+        if (i >= limit) energy -= mono[i - limit] * mono[i - limit];
+        if (i >= (limit - 1) && energy > best) {
+          best = energy;
+          start = i - (limit - 1);
+        }
+      }
+      moveWindow(start);
+    };
     host.oninput = event => draw(event.target);
     draw();
     function selection() {
@@ -650,13 +703,24 @@
     try { await image.decode(); } finally { URL.revokeObjectURL(url); }
     if (!current()) return;
     host.innerHTML = editorSection('crop', 'Crop emoji',
-      `<div class="expr-image-preview"><canvas id="exprCrop" width="128" height="128"></canvas>
-        <canvas id="exprTiny" width="24" height="24"></canvas><span class="ub-help">Chat size${gif ? ' · GIF preview shows the first frame' : ''}</span></div>`
+      `<div class="expr-image-preview">
+        <canvas id="exprCrop" width="128" height="128" aria-label="Drag to position the image or use the sliders"></canvas>
+        <div class="expr-note">
+          <strong>Chat preview</strong>
+          <div class="expr-sample-line">Nice one! <canvas id="exprTiny" width="24" height="24"></canvas></div>
+          <span class="badge is-accent"><canvas id="exprReaction" width="16" height="16"></canvas> 1</span>
+        </div>
+      </div>
+      <div class="expr-library-head">
+        <span class="ub-help">Zoom in and drag to frame the emoji.${gif ? ' Preview shows the first GIF frame.' : ''}</span>
+        <button class="mini-btn" type="button" id="exprCropReset">Reset crop</button>
+      </div>`
       + range('exprZoom', 'Zoom', 100, 100, 500) + range('exprX', 'Horizontal', 50, 0, 100)
       + range('exprY', 'Vertical', 50, 0, 100)
       + editorToggle('exprKey', false, 'Remove solid background', 'Make colours close to the top left pixel transparent.'));
     const canvas = byID('exprCrop'), ctx = canvas.getContext('2d', { willReadFrequently: true });
     const tiny = byID('exprTiny').getContext('2d');
+    const reaction = byID('exprReaction').getContext('2d');
     function settings() {
       return { cropX: byID('exprX').value / 100, cropY: byID('exprY').value / 100,
         zoom: byID('exprZoom').value / 100, removeBackground: byID('exprKey').checked };
@@ -676,7 +740,29 @@
       }
       tiny.clearRect(0, 0, 24, 24);
       tiny.drawImage(canvas, 0, 0, 24, 24);
+      reaction.clearRect(0, 0, 16, 16);
+      reaction.drawImage(canvas, 0, 0, 16, 16);
+      byID('exprX').disabled = w === size;
+      byID('exprY').disabled = h === size;
+      byID('exprZoom').setAttribute('aria-valuetext', Math.round(zoom * 100) + '%');
     }
+    canvas.onpointerdown = event => {
+      const { cropX, cropY, zoom } = settings();
+      const w = image.naturalWidth, h = image.naturalHeight, size = Math.min(w, h) / zoom;
+      const scale = size / canvas.getBoundingClientRect().width;
+      canvas.setPointerCapture(event.pointerId);
+      canvas.onpointermove = move => {
+        if (!canvas.hasPointerCapture(move.pointerId)) return;
+        if (w > size) byID('exprX').value = 100 * (cropX - (move.clientX - event.clientX) * scale / (w - size));
+        if (h > size) byID('exprY').value = 100 * (cropY - (move.clientY - event.clientY) * scale / (h - size));
+        draw();
+      };
+    };
+    byID('exprCropReset').onclick = () => {
+      byID('exprZoom').value = 100;
+      byID('exprX').value = byID('exprY').value = 50;
+      draw();
+    };
     host.oninput = draw;
     draw();
     return {
@@ -690,7 +776,8 @@
   }
 
   function capacityKnown(kind) {
-    return !data.error && (kind !== 'sound' || data.soundboardCapacity?.available !== false);
+    const capacity = kind === 'sound' ? data.soundboardCapacity : data.emojiCapacity;
+    return !data.error && !!capacity && capacity.available !== false;
   }
 
   function hasRoom(kind, animated) {
@@ -726,12 +813,12 @@
         <div id="exprFields" class="hidden">${input('exprImportName', 'Name', 'text', 'maxlength="32" autocomplete="off"')}
           <div id="exprDraft"></div>
         </div>
-        <p class="ub-help" id="exprDestination"></p>
+        <p class="ub-help" id="exprDestination" role="status"></p>
       </div>`,
       `${cancel}<button id="exprSkip" class="tertiary-action hidden" type="button">Skip</button>
        <button id="exprImportSave" class="${direct ? 'secondary-action' : 'primary-action'}" type="button" disabled>${label}</button>
        ${direct ? '<button id="exprPublish" class="primary-action" type="button" disabled>Add to server</button>' : ''}
-       ${discovered && !replacement ? '<button id="exprSaveSwap" class="primary-action hidden" type="button" disabled>Save and swap…</button>' : ''}`,
+       ${direct ? '<button id="exprSaveSwap" class="primary-action hidden" type="button" disabled>Save and swap…</button>' : ''}`,
       { wide: true, subtitle: server });
     refreshIcons();
     const drop = byID('exprDrop'), picker = byID('exprImportFile'), host = byID('exprDraft'), progress = byID('exprProgress');
@@ -749,7 +836,12 @@
       const current = () => token === generation && !closed && drop.isConnected;
       dispose();
       save.disabled = true;
-      if (add) add.disabled = true;
+      if (add) {
+        add.disabled = true;
+        add.classList.remove('hidden');
+        saveSwap.disabled = true;
+        saveSwap.classList.add('hidden');
+      }
       byID('editorError')?.remove();
       byID('exprFields').classList.add('hidden');
       byID('exprDestination').textContent = '';
@@ -785,7 +877,7 @@
         } else if (add) {
           const animated = !sound && draft.animated;
           add.disabled = !hasRoom(kind, animated);
-          const canSwap = saveSwap && add.disabled && capacityKnown(kind) && (sound ? data.sounds : data.emojis)
+          const canSwap = queue.length === 1 && add.disabled && capacityKnown(kind) && (sound ? data.sounds : data.emojis)
             .some(v => !v.managed && !v.isProtected && !isSwiftBotOwned(v) && (sound || !!v.animated === animated));
           if (saveSwap) {
             add.classList.toggle('hidden', !!canSwap);
@@ -793,9 +885,9 @@
             saveSwap.disabled = !canSwap;
           }
           byID('exprDestination').textContent = !capacityKnown(kind) ? 'Server capacity unavailable. You can still save to the Vault.'
-            : canSwap ? 'No available slot. Save privately or choose which live item to replace.'
+            : canSwap ? 'All matching slots are full. Save privately or review a swap before changing Discord.'
             : add.disabled ? 'No available slot. Save to Vault and swap later.'
-            : `Add to ${server} and keep a Vault copy, or save privately to the Vault.`;
+            : `Save to Vault keeps this private. Add to server also publishes it on ${server}.`;
         } else {
           byID('exprDestination').textContent = member ? 'Eligible members can preview and vote while this awaits review.'
             : revision ? 'The previous version stays in the Vault. Live sounds stay unchanged.' : pack ? 'Review each file before adding it to the collection.' : '';
@@ -886,7 +978,7 @@
           discovery = null;
           destination = sound ? 'soundboard' : 'emojis';
           subTab = (publish && !warning) || replacement ? 'server' : 'vault';
-          filterMode = 'all'; searchQuery = ''; activeCollectionID = ''; selectedIDs.clear();
+          filters.clear(); filtersOpen = false; searchQuery = ''; activeCollectionID = ''; selectedIDs.clear();
         }
         await refreshExpressions();
         if ((replacement || button === saveSwap) && !closed && selectedGuildID === guildID && currentView === 'expressions' && !document.querySelector('#modalOverlay.active')) {
@@ -910,7 +1002,8 @@
   }
 
   function submissionRows(board, rows, member, readOnly = false) {
-    if (!rows.length) return '<div class="ub-empty glass"><div class="ub-empty-title">No submissions yet</div></div>';
+    if (!rows.length) return `<div class="ub-empty glass"><div class="ub-empty-title">No submissions yet</div>
+      <div class="ub-empty-sub">${member ? 'Submitted files and their review status will appear here.' : board.policy?.enabled ? 'New emoji and sounds from members appear here for review.' : 'Enable submissions to let members suggest and vote on files.'}</div></div>`;
     return `<div class="ub-list glass">${rows.map(row => {
       const id = escapeHTML(row.id);
       const url = escapeHTML(submissionURL(board.guildID, row.id));
@@ -924,7 +1017,7 @@
       return `<div class="ub-item expr-submission">
         ${preview}<div class="ub-item-main expr-submission-meta"><strong class="ub-item-title">${escapeHTML(row.name)}</strong>
           <div class="ub-help">${row.mine ? 'You' : escapeHTML(row.author)} · ${pending ? row.votes + ' votes' : escapeHTML(row.status)}</div></div>
-        ${readOnly ? '' : member ? vote : admin}</div>`;
+        ${readOnly ? '' : member ? vote : pending ? admin : ''}</div>`;
     }).join('')}</div>`;
   }
 
@@ -1101,21 +1194,24 @@
     };
   }
 
-  async function openRenameSuggestionsModal() {
+  async function openRenameSuggestionsModal(targetID) {
     const kind = destination === 'soundboard' ? 'sound' : 'emoji';
+    const guildID = selectedGuildID;
     showModal('Review suggested renames', `
-      <p class="ub-help">Analysing unclear ${kind === 'emoji' ? 'emoji' : 'soundboard'} names using <strong>${escapeHTML(data?.aiProviderLabel || 'Apple Intelligence (On-Device)')}</strong>…</p>`, `
+      <p class="ub-help">Checking ${kind === 'emoji' ? 'emoji' : 'soundboard'} names on this Mac…</p>`, `
       <button class="secondary-action" type="button" data-action="hideModal">Close</button>`);
+    const loading = byID('modalBody').firstElementChild;
     try {
-      const res = await postJSON('/api/expressions/analyze-names', { guildID: selectedGuildID, kind });
-      const suggestions = res?.suggestions || [];
+      const res = await postJSON('/api/expressions/analyze-names', { guildID, kind, targetID });
+      if (!loading.closest('#modalOverlay.active') || selectedGuildID !== guildID) return;
+      const suggestions = (res?.suggestions || []).filter(s => !targetID || s.targetID === targetID);
       if (!suggestions.length) {
-        showModal('Review suggested renames', `<p class="ub-help">All ${kind === 'emoji' ? 'emoji' : 'soundboard'} names look clear. Nothing needs renaming.</p>`,
+        showModal('Review suggested renames', `<p class="ub-help">No name suggestions are available right now.</p>`,
           `<button class="primary-action" type="button" data-action="hideModal">Done</button>`);
         return;
       }
       showModal('Review suggested renames', `
-        <p class="ub-help">Analysed on-device via <strong>${escapeHTML(res.aiProviderLabel || 'Apple Intelligence (On-Device)')}</strong>. Nothing is renamed without your approval.</p>
+        <p class="ub-help">${suggestions.some(s => s.source === 'apple_intelligence') ? 'Includes suggestions from Apple Intelligence.' : 'Suggestions generated on this Mac.'} Choose a suggestion or edit the name before applying it.</p>
         <div class="expr-rename-list">
           ${suggestions.map((s) => `
             <div class="expr-rename-card" data-sug-id="${escapeHTML(s.targetID)}" data-sug-cur="${escapeHTML(s.currentName)}">
@@ -1124,10 +1220,10 @@
                 <span class="expr-usage-sub">${escapeHTML(s.reason)}</span>
               </div>
               <div class="expr-rename-chips">
-                ${(s.suggestedNames || []).map((cand, idx) => `<button type="button" class="expr-rename-pick${idx === 0 ? ' is-selected' : ''}" data-pick="${escapeHTML(cand)}">${kind === 'emoji' ? `:${escapeHTML(cand)}:` : escapeHTML(cand)}</button>`).join('')}
+                ${(s.suggestedNames || []).map(cand => `<button type="button" class="mini-btn" data-pick="${escapeHTML(cand)}">${kind === 'emoji' ? `:${escapeHTML(cand)}:` : escapeHTML(cand)}</button>`).join('')}
               </div>
               <div class="expr-rename-edit">
-                <input class="field-input expr-rename-custom ub-flex-fill" value="${escapeHTML(s.suggestedNames?.[0] || '')}" maxlength="32">
+                <input class="field-input expr-rename-custom ub-flex-fill" aria-label="New name for ${escapeHTML(s.currentName)}" value="${escapeHTML(s.suggestedNames?.[0] || '')}" maxlength="32">
                 <button type="button" class="secondary-action expr-rename-dismiss">Dismiss</button>
                 <button type="button" class="primary-action expr-rename-apply">Rename</button>
               </div>
@@ -1139,87 +1235,172 @@
         const targetID = card.dataset.sugId;
         const curName = card.dataset.sugCur;
         const customInput = card.querySelector('.expr-rename-custom');
-        card.querySelectorAll('.expr-rename-pick').forEach((btn) => btn.addEventListener('click', () => {
-          card.querySelectorAll('.expr-rename-pick').forEach(b => b.classList.remove('is-selected'));
-          btn.classList.add('is-selected');
+        card.querySelectorAll('[data-pick]').forEach((btn) => btn.addEventListener('click', () => {
           if (customInput) customInput.value = btn.dataset.pick;
         }));
-        card.querySelector('.expr-rename-dismiss')?.addEventListener('click', async () => {
+        card.querySelector('.expr-rename-dismiss')?.addEventListener('click', async e => {
+          const button = e.currentTarget;
+          button.disabled = true;
           const dismissKey = `${kind}:${targetID}:${curName.toLowerCase()}`;
-          await runAction({ action: 'dismissNameSuggestion', guildID: selectedGuildID, id: dismissKey }, 'Suggestion dismissed');
-          card.remove();
+          const ok = await runAction({ action: 'dismissNameSuggestion', guildID: selectedGuildID, id: dismissKey }, 'Suggestion dismissed');
+          if (ok && card.closest('#modalOverlay.active')) {
+            card.remove();
+            if (!byID('modalBody').querySelector('[data-sug-id]')) hideModal();
+          } else button.disabled = false;
         });
         card.querySelector('.expr-rename-apply')?.addEventListener('click', async (e) => {
           const nextName = (customInput?.value || '').trim();
           if (!nextName) return;
-          e.currentTarget.disabled = true;
+          if (selectedGuildID !== guildID) return;
+          // The sound edit endpoint updates both fields and defaults missing volume to 100%.
+          const volume = kind === 'sound' ? data.sounds.find(item => item.id === targetID)?.volume : undefined;
+          if (kind === 'sound' && !Number.isFinite(volume)) {
+            customInput.setCustomValidity('Refresh the soundboard to check the current volume before renaming.');
+            customInput.reportValidity();
+            return;
+          }
+          const button = e.currentTarget;
+          button.disabled = true;
           const ok = await runAction({
             action: kind === 'emoji' ? 'renameEmoji' : 'updateSound',
-            guildID: selectedGuildID,
-            id: targetID,
-            name: nextName
+            guildID, id: targetID, name: nextName, volume
           }, 'Renamed');
-          if (ok) card.remove();
+          if (ok && card.closest('#modalOverlay.active')) {
+            card.remove();
+            if (!byID('modalBody').querySelector('[data-sug-id]')) hideModal();
+          } else button.disabled = false;
         });
       });
     } catch {
+      if (!loading.closest('#modalOverlay.active')) return;
       showModal('Review suggested renames', `<p class="ub-help">Could not run name analysis right now. Core expression management continues to work normally.</p>`,
         `<button class="primary-action" type="button" data-action="hideModal">Close</button>`);
     }
   }
 
-  function openInsightsModal(insights) {
-    const kind = destination === 'emojis' ? 'emoji' : 'sound';
-    const pick = currentUser?.role !== 'viewer' && (data.vault || []).filter(v => v.kind === kind && !v.isOnServer && !v.isProtected && v.totalUses > 0)
-      .sort((a, b) => b.totalUses - a.totalUses).map(v => ({ incoming: v, outgoing: computeSwapCandidates({ kind, direction: 'in', anchorID: v.id })[0]?.item }))
-      .find(pair => pair.outgoing && !pair.outgoing.isFavourite && pair.outgoing.uses30d < pair.incoming.totalUses && pair.outgoing.uses30d < 3);
-    showModal('Suggestions & insights', `
-      ${pick && !data.isFailoverManagedNode ? `<div class="expr-rename-card"><strong>Suggested rotation</strong>
-        <p class="ub-help">${escapeHTML(pick.outgoing.name)} had ${pick.outgoing.uses30d} uses in 30 days. ${escapeHTML(pick.incoming.name)} had ${pick.incoming.totalUses} before archiving.</p>
-        <button id="exprRotate" type="button" class="mini-btn">Review swap</button></div>` : ''}
-      ${insights.length ? `
-        <div class="expr-rename-list">
-          ${insights.map(ins => `
-            <div class="expr-rename-card">
-              <div class="expr-insight-head">
-                <div>
-                  <strong class="expr-insight-title">${escapeHTML(ins.title)}</strong>
-                  <div class="expr-usage-sub expr-insight-detail">${escapeHTML(ins.detail)}</div>
-                </div>
-                <button class="secondary-action" type="button" data-insight-action="${escapeHTML(ins.actionType)}">${escapeHTML(ins.actionLabel)}</button>
-              </div>
-            </div>`).join('')}
-        </div>` : '<p class="ub-help is-leading">Everything looks healthy — no suggestions right now.</p>'}`, `
-      <button class="primary-action" type="button" data-action="hideModal">Done</button>`);
-    byID('exprRotate')?.addEventListener('click', () => openSwapModal('in', kind, pick.incoming.id));
-    document.querySelectorAll('[data-insight-action]').forEach((btn) => btn.addEventListener('click', async () => {
-      const act = btn.dataset.insightAction;
-      hideModal();
-      if (act === 'filter_unused') { changeLibrary('server', '', 'unused'); }
-      else if (act === 'open_vault') { changeLibrary('vault'); }
-      else if (act === 'sync_vault') { await runAction({ action: 'syncVault', guildID: selectedGuildID, id: 'all' }, 'Vault synced'); }
-      else if (act === 'review_renames') { await openRenameSuggestionsModal(); }
-    }));
+  // Derive individual actions from the same inventory and constraints used by
+  // the library. Opening the panel does not request AI or contact Discord.
+  function recommendations(kind, items, archived, insights, readOnly) {
+    const emoji = kind === 'emoji';
+    const prefix = selectedGuildID + '/' + kind + '/';
+    const dismissed = new Set(userPrefs.dismissedExpressions || []);
+    const rows = [];
+    let hidden = 0;
+    function add(action, item, title, reason, label, replacement) {
+      const context = action === 'names' ? item.name : action === 'backup' ? '' : item?.uses30d;
+      const key = prefix + [action, item?.id, context, replacement?.id].join('/');
+      if (dismissed.has(key)) { hidden++; return; }
+      rows.push({ key, action, item, title, reason, label, replacement });
+    }
+    const live = items.filter(item => !item.managed && item.available !== false);
+    const quiet = live.filter(item => !item.isProtected && !item.isFavourite && !isSwiftBotOwned(item)
+      && Number.isFinite(item.uses30d) && item.uses30d <= 2)
+      .sort((a, b) => a.uses30d - b.uses30d || a.totalUses - b.totalUses);
+    const capacity = insights.find(i => i.kind === 'capacity');
+    const popular = archived.filter(item => !item.isProtected && item.totalUses > 0)
+      .sort((a, b) => b.totalUses - a.totalUses);
+    const bySlot = new Map();
+    for (const saved of popular) {
+      const slot = emoji && !!saved.animated;
+      if (!bySlot.has(slot)) bySlot.set(slot, saved);
+    }
+    const outgoing = quiet.find(asset => (bySlot.get(emoji && !!asset.animated)?.totalUses ?? 0) > asset.uses30d);
+    const incoming = outgoing && bySlot.get(emoji && !!outgoing.animated);
+    if (incoming && !readOnly) {
+      add('swap', outgoing, 'Consider a swap',
+        `${usageLabel(outgoing, emoji)}. ${incoming.name} had ${incoming.totalUses} recorded ${emoji ? 'uses' : 'plays'} before archiving. The swap uses the same slot.`,
+        'Review swap', incoming);
+    }
+    if (!readOnly) {
+      for (const item of live.filter(i => i.poorNameReason)) {
+        add('names', item, 'Clarify the name', item.poorNameReason, 'Suggest names');
+      }
+      for (const item of quiet) {
+        const full = !hasRoom(kind, item.animated);
+        add('archive', item, full ? 'Reclaim a slot' : 'Review low activity',
+          `${usageLabel(item, emoji)}. ${full ? 'This slot type is full. ' : ''}Moving this ${kind} to the Vault frees one server slot and keeps a copy.`, 'Review move');
+      }
+      for (const item of live.filter(i => !i.isBackedUp)) {
+        add('backup', item, 'Save a backup', 'This item is only on Discord. Save a copy on this Mac without changing the server.', 'Back up');
+      }
+    } else if (quiet.length) {
+      add('quiet', null, 'Review low activity', `${quiet.length} with two or fewer recorded ${emoji ? 'uses' : 'plays'} in 30 days.`, 'Sort by usage');
+    }
+    if (capacity && (readOnly || !quiet.length)) add('capacity', null, capacity.title, capacity.detail, 'Review usage');
+    for (const insight of insights.filter(i => i.actionType === 'open_vault')) {
+      add(insight.id, null, insight.title, insight.detail, 'Open Vault');
+    }
+    return { rows, hidden, prefix };
   }
 
-  function confirmArchiveBotEmoji(kind, item) {
-    showModal(`Move SwiftBot emoji :${item.name}: to Vault?`, `
-      <div class="expr-swap-warn is-separated">
-        <i class="lucide" data-lucide="triangle-alert"></i>
-        <div>
-          <strong>Used by SwiftBot</strong>
-          This emoji was added by SwiftBot (such as a Game Tracker rank badge). Removing it from Discord may cause SwiftBot posts to fall back to plain text until you reinstall rank emojis.
-        </div>
-      </div>
-      <p class="ub-help is-flush">A backup copy will be saved in your Vault before removing it from Discord.</p>`, `
-      <button class="secondary-action" type="button" data-action="hideModal">Cancel</button>
-      <button id="exprArchiveBotConfirm" class="primary-action is-destructive" type="button">Move to Vault anyway</button>`);
+  function openRecommendations(model, activity, kind) {
+    const { rows, hidden, prefix } = model;
+    const asset = item => `<div class="expr-recommended-asset">
+      ${kind === 'emoji' ? emojiArt(item) : '<i class="lucide" data-lucide="audio-waveform"></i>'}
+      <strong>${escapeHTML(item.name)}</strong>
+    </div>`;
+    showModal('Recommendations', `
+      <p class="ub-help is-flush">${activity == null ? 'Usage totals are unavailable.' : activity + (kind === 'emoji' ? ' uses across server emojis in 30 days, including SwiftBot items.' : ' recorded plays in 30 days. Only plays in SwiftBot’s voice channel count.')}</p>
+      <div class="expr-rename-list">
+        ${rows.map(({ item, title, reason, label, replacement, action }, index) => `
+          <div class="expr-rename-card" data-recommendation="${escapeHTML(action)}">
+            <strong>${escapeHTML(title)}</strong>
+            ${item ? `<div class="expr-comparison">${asset(item)}${replacement ? `<i class="lucide" data-lucide="arrow-right" aria-label="Replace with"></i>${asset(replacement)}` : ''}</div>` : ''}
+            <span class="ub-help is-flush">${escapeHTML(reason)}</span>
+            <div class="expr-bulk-actions">
+              <button type="button" class="secondary-action" data-review-recommendation="${index}">${escapeHTML(label)}</button>
+              <button type="button" class="tertiary-action" data-dismiss-recommendation="${index}">Dismiss</button>
+            </div>
+          </div>`).join('') || '<div class="ub-empty">No pending recommendations.</div>'}
+      </div>`, `
+      ${hidden ? `<button type="button" class="secondary-action" id="exprRestoreIdeas">Show dismissed (${hidden})</button>` : ''}
+      <button class="primary-action" type="button" data-action="hideModal">Done</button>`);
+    function updateDismissals(keys, index) {
+      userPrefs.dismissedExpressions = keys.slice(-200);
+      saveUserPrefs();
+      const scroll = byID('modalBody').querySelector('.expr-rename-list').scrollTop;
+      renderExpressionsView({ resultsOnly: true });
+      byID('exprCardInsights').click();
+      const list = byID('modalBody').querySelector('.expr-rename-list');
+      list.scrollTop = scroll;
+      const buttons = list.querySelectorAll('[data-dismiss-recommendation]');
+      (buttons[Math.min(index, buttons.length - 1)] || byID('exprRestoreIdeas'))?.focus({ preventScroll: true });
+    }
     refreshIcons();
-    document.getElementById('exprArchiveBotConfirm')?.addEventListener('click', async (e) => {
-      e.currentTarget.disabled = true;
-      hideModal();
-      await runAction({ action: kind === 'emoji' ? 'archiveEmoji' : 'archiveSound', guildID: selectedGuildID, id: item.id, name: item.name, animated: !!item.animated }, 'Moved to Vault');
+    byID('exprRestoreIdeas')?.addEventListener('click', () =>
+      updateDismissals(userPrefs.dismissedExpressions.filter(key => !key.startsWith(prefix)), 0));
+    byID('modalBody').querySelectorAll('[data-dismiss-recommendation]').forEach(button => {
+      button.onclick = () => {
+        const index = Number(button.dataset.dismissRecommendation);
+        updateDismissals([...(userPrefs.dismissedExpressions || []), rows[index].key], index);
+      };
     });
+    byID('modalBody').querySelectorAll('[data-review-recommendation]').forEach(button => {
+      button.onclick = async () => {
+        const { action, item, replacement } = rows[Number(button.dataset.reviewRecommendation)];
+        if (action === 'backup') {
+          await commitEditor(button, () => postJSON(actionPath, backupRequest(item, kind)), refreshExpressions);
+          return;
+        }
+        hideModal();
+        if (action === 'swap') reviewReplacement(kind, item, replacement.id);
+        else if (action === 'names') openRenameSuggestionsModal(item.id);
+        else if (action === 'archive') reviewArchive(item, kind);
+        else if (action === 'quiet' || action === 'capacity') {
+          sortMode = 'least_used';
+          changeLibrary('server', '');
+        } else changeLibrary('vault', '', action === 'restore_popular' ? 'archived' : 'all');
+      };
+    });
+  }
+
+  function reviewArchive(item, kind) {
+    const server = data.servers.find(s => s.id === selectedGuildID)?.name || 'this server';
+    const payload = { action: kind === 'emoji' ? 'archiveEmoji' : 'archiveSound', guildID: selectedGuildID,
+      id: item.id, name: item.name, animated: !!item.animated, volume: item.volume, emojiID: item.emojiID, emojiName: item.emojiName };
+    const warning = isSwiftBotOwned(item) ? ' SwiftBot posts may fall back to plain text until you reinstall the emoji.' : '';
+    confirmDestructive('Move to Vault?', `Save <strong>${escapeHTML(item.name)}</strong> in the Vault, then remove it from <strong>${escapeHTML(server)}</strong> on Discord?${warning}`,
+      'Move to Vault', () => runAction(payload, 'Moved to Vault', true));
   }
 
   function backupSource(item) {
@@ -1235,7 +1416,8 @@
       : 'This removes the expression from Discord. Use Move to Vault to keep a backup first.';
     const action = isVault ? 'deleteVaultItem' : (kind === 'emoji' ? 'deleteEmoji' : 'deleteSound');
     const payload = { action, guildID: selectedGuildID, id: item.id };
-    const source = isVault ? `Backup from ${escapeHTML(backupSource(item))}. ` : '';
+    const server = data.servers.find(s => s.id === selectedGuildID)?.name || 'this server';
+    const source = isVault ? `Backup from ${escapeHTML(backupSource(item))}. ` : `On ${escapeHTML(server)}. `;
     confirmDestructive(`Delete ${label} permanently?`, source + warning + effect, 'Delete permanently',
       () => runAction(payload, 'Deleted', true));
   }
@@ -1243,17 +1425,19 @@
   // ---- Filtering & Sorting ----
 
   function getFilteredItems(list, isEmoji) {
-    const q = searchQuery.trim().toLowerCase();
+    const query = searchQuery.trim().toLowerCase();
+    const q = isEmoji ? query.replace(/^:|:$/g, '') : query;
     return list.filter((item) => {
       if (isEmoji && !showSwiftBotManaged && isSwiftBotOwned(item)) return false;
       if (q && ![item.name, item.creatorName, item.source?.title, item.source?.provider, item.source?.author,
         ...(item.previousNames || [])].some(value => value?.toLowerCase().includes(q))) return false;
-      if (filterMode === 'unused') return (item.uses30d || 0) === 0;
-      if (filterMode === 'favourites') return !!item.isFavourite;
-      if (filterMode === 'protected') return !!item.isProtected;
-      if (filterMode === 'unbacked') return !item.isBackedUp;
-      if (isEmoji && filterMode === 'static') return !item.animated;
-      if (isEmoji && filterMode === 'animated') return !!item.animated;
+      if (filters.has('unused') && item.uses30d !== 0) return false;
+      if (filters.has('favourites') && !item.isFavourite) return false;
+      if (filters.has('protected') && !item.isProtected) return false;
+      if (filters.has('unbacked') && (item.managed || item.isBackedUp)) return false;
+      if (filters.has('archived') && item.isOnServer) return false;
+      if (filters.has('static') && item.animated) return false;
+      if (filters.has('animated') && !item.animated) return false;
       return true;
     }).sort((a, b) => {
       if (sortMode === 'least_used') return ((a.uses30d || 0) - (b.uses30d || 0)) || ((a.totalUses || 0) - (b.totalUses || 0)) || a.name.localeCompare(b.name);
@@ -1261,6 +1445,14 @@
         const ta = a.lastUsedAt ? new Date(a.lastUsedAt).getTime() : 0;
         const tb = b.lastUsedAt ? new Date(b.lastUsedAt).getTime() : 0;
         return (tb - ta) || a.name.localeCompare(b.name);
+      }
+      if (sortMode === 'backup') {
+        const saved = item => subTab === 'vault' ? item.isOnServer : item.isBackedUp || item.managed;
+        return Number(!!saved(a)) - Number(!!saved(b)) || a.name.localeCompare(b.name);
+      }
+      if (sortMode === 'type') {
+        const type = item => isEmoji ? Number(!!item.animated) : item.durationSeconds ?? Infinity;
+        return type(a) - type(b) || a.name.localeCompare(b.name);
       }
       if (sortMode === 'name') return a.name.localeCompare(b.name);
       return ((b.uses30d || 0) - (a.uses30d || 0)) || ((b.totalUses || 0) - (a.totalUses || 0)) || a.name.localeCompare(b.name);
@@ -1346,6 +1538,10 @@
           ${d.anchor.poorNameReason ? '<button type="button" class="mini-btn" id="exprSuggest">Suggest search</button>' : ''}
           <button type="button" class="mini-btn" id="exprEndReplacement">Cancel replacement</button>
         </div></div>` : ''}
+      <div class="expr-note">
+        <strong>Browse ${escapeHTML(active.map(p => p.name).join(' and '))}</strong>
+        <span>Search terms go to the provider. Preview here, then choose Import to edit before saving.</span>
+      </div>
       <div class="page-filters-row">
         <label class="search-field"><i class="lucide" data-lucide="search"></i>
           <input id="exprDiscoverQuery" type="search" maxlength="80" aria-label="Search providers" placeholder="Search providers…" value="${escapeHTML(d.q)}"></label>
@@ -1441,7 +1637,7 @@
             const row = document.createElement('div');
             row.className = 'ub-item';
             row.innerHTML = `${!supports('preview') ? '' : emoji
-              ? `<span class="expr-thumb"><img loading="lazy" src="${escapeHTML(media)}" alt=""></span>`
+              ? `<img class="expr-discover-art" loading="lazy" src="${escapeHTML(media)}" alt="">`
               : `<button type="button" class="icon-btn expr-play-btn" data-expr-play="${escapeHTML(item.id)}" aria-label="Play preview"><i class="lucide" data-lucide="play"></i></button>`}
               <div class="ub-item-main expr-submission-meta">
                 <div class="expr-name-line"><span class="expr-name-text" title="${escapeHTML(name)}">${escapeHTML(name)}</span></div>
@@ -1592,14 +1788,323 @@
     run();
   }
 
+  function reviewBackup() {
+    const guildID = selectedGuildID;
+    const server = data.servers.find(s => s.id === guildID)?.name || 'this server';
+    const items = [...(data.emojis || []), ...(data.sounds || [])].filter(item => !item.managed && item.available !== false);
+    showModal('Back up all to the Vault?', `
+      <p class="ub-help">Check ${items.length} available emojis and sounds on <strong>${escapeHTML(server)}</strong> and save missing copies on this Mac. Nothing will be removed from Discord.</p>
+      <div class="expr-rename-list">${items.map(x => `<div class="expr-library-head"><strong>${escapeHTML(x.name)}</strong>
+        <span class="expr-summary-sub">${x.isBackedUp ? 'Already saved' : 'Needs backup'}</span></div>`).join('')}</div>`,
+      cancel + '<button type="button" id="exprBackupConfirm" class="primary-action">Back up all</button>');
+    byID('exprBackupConfirm').onclick = e => commitEditor(e.currentTarget,
+      () => postJSON(actionPath, { action: 'syncVault', guildID, id: 'all' }), refreshExpressions);
+  }
+
+  // Keep the same sample sentence while comparing the visible results. Nothing is sent.
+  function tryInChat(items, id) {
+    let index = items.findIndex(item => item.id === id);
+    if (index < 0) return;
+    showModal('Try in chat', `
+      <div class="expr-trial">
+        <div class="expr-library-head">
+          ${items.length > 1 ? '<button type="button" class="icon-btn" id="exprPrev" aria-label="Previous emoji"><i class="lucide" data-lucide="chevron-left"></i></button>' : ''}
+          <div id="exprSample" aria-live="polite"></div>
+          ${items.length > 1 ? '<button type="button" class="icon-btn" id="exprNext" aria-label="Next emoji"><i class="lucide" data-lucide="chevron-right"></i></button>' : ''}
+        </div>
+        <div class="expr-chat">
+          <strong>You</strong>
+          <div><span id="exprSentence"></span> <img alt="" width="24" height="24"></div>
+          <span class="badge is-accent"><img alt="" width="16" height="16"> 1</span>
+        </div>
+        ${input('exprSampleText', 'Sample message', 'text', 'maxlength="180" value="That was close!"')}
+      </div>`, '<button type="button" class="primary-action" data-action="hideModal">Done</button>',
+      { subtitle: 'Local preview only. Nothing is sent to Discord.' });
+    function show(offset) {
+      index = (index + offset + items.length) % items.length;
+      const item = items[index], url = item.imageURL || item.mediaURL;
+      byID('exprSample').innerHTML = `<img class="expr-art" alt="" src="${escapeHTML(url)}">
+        <strong>:${escapeHTML(item.name)}:</strong>
+        <span class="expr-summary-sub">${index + 1} of ${items.length} · ${escapeHTML(formatLastUsed(item.lastUsedAt))}</span>`;
+      byID('modalBody').querySelectorAll('.expr-chat img').forEach(image => { image.src = url; });
+    }
+    const field = byID('exprSampleText');
+    field.oninput = () => { byID('exprSentence').textContent = field.value; };
+    field.oninput();
+    if (items.length > 1) {
+      byID('exprPrev').onclick = () => show(-1);
+      byID('exprNext').onclick = () => show(1);
+    }
+    show(0);
+    refreshIcons();
+  }
+
   // ---- Main Render ----
 
-  function renderExpressionsView() {
+  // Only poll local counts for the visible soundboard. The full inventory read
+  // calls Discord and replaces the entire library, including editor metadata.
+  let tracking = null;
+
+  function stopTracking() {
+    if (!tracking) return;
+    SwiftBotLifecycle.cancelViewTimer('expressions', tracking.timer);
+    tracking.controller.abort();
+    tracking = null;
+  }
+
+  function watchSoundUsage(enabled) {
+    if (!enabled || tracking?.library !== data) stopTracking();
+    if (!enabled || tracking) return;
+    const watch = { library: data, controller: new AbortController(), message: 'Checking voice connection…' };
+    tracking = watch;
+    const guild = selectedGuildID;
+    const sounds = data.sounds || [];
+    const ids = sounds.map(item => item.id).join(',');
+    const url = `/api/expressions/sound-usage?guildId=${encodeURIComponent(guild)}&ids=${encodeURIComponent(ids)}`;
+    const active = () => tracking === watch && data === watch.library && currentView === 'expressions' && selectedGuildID === guild;
+    async function update() {
+      if (!active() || document.hidden || watch.busy) return;
+      watch.busy = true;
+      try {
+        const usage = await SwiftBotAPI.getJSON(url, { signal: watch.controller.signal, timeoutMs: 8000 });
+        if (!active() || usage.guildID !== guild) return;
+        watch.message = !usage.online ? 'Tracking paused. SwiftBot is offline on this Mac.'
+          : usage.channelName ? `Counting plays in ${usage.channelName} only. Previews don’t count.`
+          : 'Tracking paused. SwiftBot must be in the same voice channel as the person playing a sound.';
+        // Leave an open menu or review dialog intact until the next check.
+        if (document.querySelector('#modalOverlay.active, #expressionsWorkspace :popover-open')) return;
+        let changed = false;
+        for (const item of sounds) {
+          const counts = usage.sounds[item.id];
+          if (!counts) continue;
+          const { totalUses, uses30d, uses60d, uses90d, lastUsedAt = null } = counts;
+          const next = { totalUses, uses30d, uses60d, uses90d, lastUsedAt };
+          if (!Object.keys(next).some(key => (item[key] ?? null) !== next[key])) continue;
+          Object.assign(item, next);
+          const copy = item.vaultID && data.vault?.find(v => v.kind === 'sound' && v.id === item.vaultID);
+          if (copy) Object.assign(copy, next);
+          changed = true;
+        }
+        if (changed) {
+          // Usage sorting can move the focused card or remove it from a filter.
+          const results = byID('exprResults');
+          const focused = document.activeElement;
+          const row = focused.closest('.expr-row');
+          const controls = 'button, input, a';
+          const index = row ? [...row.querySelectorAll(controls)].indexOf(focused) : -1;
+          const id = row?.querySelector('[data-expr-play]')?.dataset.exprPlay;
+          const restore = results.contains(focused);
+          renderExpressionsView({ resultsOnly: true });
+          if (restore) {
+            const nextRow = id && results.querySelector(`[data-expr-play="${CSS.escape(id)}"]`)?.closest('.expr-row');
+            const target = nextRow?.querySelectorAll(controls)[index] || (focused.id && byID(focused.id));
+            (target || byID('exprSearch'))?.focus({ preventScroll: true });
+          }
+        }
+      } catch {
+        if (active()) watch.message = 'Couldn’t update play counts. Showing the last available counts.';
+      } finally {
+        watch.busy = false;
+        const note = byID('exprTracking');
+        if (active() && note && note.textContent !== watch.message) note.textContent = watch.message;
+      }
+    }
+    watch.timer = SwiftBotLifecycle.setViewInterval('expressions', update, 5000);
+    update();
+  }
+
+  function previewButton(item) {
+    const url = item.mediaURL || item.audioURL || '';
+    const playing = playingSoundID === item.id;
+    return `<button type="button" class="icon-btn expr-play-btn${playing ? ' is-playing' : ''}"
+      data-expr-play="${escapeHTML(item.id)}" data-expr-url="${escapeHTML(url)}" data-expr-vol="${Number(item.volume ?? 1)}"
+      aria-label="${playing ? 'Stop preview' : 'Play preview'}" aria-description="${escapeHTML(item.name)}" ${url ? '' : 'disabled'}>
+      <i class="lucide" data-lucide="${playing ? 'square' : 'play'}"></i></button>`;
+  }
+
+  function emojiArt(item) {
+    const url = item.mediaURL || item.imageURL;
+    return url ? `<img class="expr-art" src="${escapeHTML(url)}" alt=":${escapeHTML(item.name)}:" loading="lazy">`
+      : '<i class="lucide" data-lucide="image-off" aria-label="Preview unavailable"></i>';
+  }
+
+  function usageLabel(item, isEmoji) {
+    if (!Number.isFinite(item.uses30d)) return 'Usage unknown';
+    return `${item.uses30d.toLocaleString()} ${isEmoji ? 'use' : 'play'}${item.uses30d === 1 ? '' : 's'} in 30 days`;
+  }
+
+  function backupRequest(item, kind) {
+    return { action: kind === 'emoji' ? 'backupEmoji' : 'backupSound', guildID: selectedGuildID,
+      id: item.id, name: item.name, animated: !!item.animated, volume: item.volume,
+      emojiID: item.emojiID, emojiName: item.emojiName };
+  }
+
+  async function backUpOne(item, kind, button) {
+    button.disabled = true;
+    try {
+      return await runAction(backupRequest(item, kind), 'Backed up');
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  function expressionRow(item, { kind, isVaultTab, known, readOnly, listMode, vaultByID }) {
+    const isEmoji = kind === 'emoji';
+    const checked = selectedIDs.has(item.id);
+    const canMutate = !readOnly && !item.managed;
+    const id = escapeHTML(item.id);
+    const name = escapeHTML(item.name);
+    const credit = item.creatorName ? 'by ' + item.creatorName : isVaultTab ? formatBytesCompact(item.byteCount) : '';
+    const uses = usageLabel(item, isEmoji);
+    const type = isEmoji ? (item.animated ? 'Animated' : 'Static') : item.durationSeconds ? formatDuration(item.durationSeconds) : 'Sound';
+    const media = isEmoji
+      ? emojiArt(item)
+      : `<div class="expr-audio">
+          ${previewButton(item)}
+          ${listMode ? '' : renderWaveform(item.waveformPeaks)}
+          <span>${Math.round(Number(item.volume ?? 1) * 100)}%</span>
+        </div>`;
+    const status = isVaultTab
+      ? (!known ? 'Saved in Vault' : item.isOnServer ? 'On server' : 'Off server')
+      : item.managed ? 'Managed by Discord' : item.isBackedUp ? 'Backed up' : 'No backup';
+    const source = item.source || vaultByID.get(item.vaultID)?.source;
+    const quickAction = !canMutate || !capacityKnown(kind) ? '' : (isVaultTab
+      ? (item.isOnServer ? '' : hasRoom(kind, item.animated)
+        ? `<button class="mini-btn" type="button" data-add-live="${escapeHTML(item.id)}">Add to server</button>`
+        : `<button class="mini-btn" type="button" data-quick-swap-in="${escapeHTML(item.id)}">Swap in</button>`)
+      : `<button class="mini-btn" type="button" data-quick-swap-out="${escapeHTML(item.id)}">Swap</button>`);
+
+    const menuHTML = `
+      <div class="action-popover" popover="auto">
+        ${!isVaultTab && !item.isBackedUp ? `<button class="action-popover-item" type="button" data-act="backup" data-id="${escapeHTML(item.id)}"><i class="lucide" data-lucide="cloud-download"></i> Back up</button>` : ''}
+        ${isVaultTab && !isEmoji ? `<button type="button" class="action-popover-item" data-act="versions" data-id="${escapeHTML(item.id)}"><i class="lucide" data-lucide="history"></i> Sound versions…</button>` : ''}
+        ${isVaultTab && item.isDuplicate ? `<button type="button" class="action-popover-item" data-act="merge" data-id="${escapeHTML(item.id)}"><i class="lucide" data-lucide="copy"></i> Consolidate duplicates…</button>` : ''}
+        ${isVaultTab && !item.isOnServer && hasRoom(kind, item.animated) ? `<button class="action-popover-item" type="button" data-act="swap" data-id="${escapeHTML(item.id)}"><i class="lucide" data-lucide="arrow-left-right"></i> Swap…</button>` : ''}
+        <button class="action-popover-item" type="button" data-act="rename" data-id="${escapeHTML(item.id)}"><i class="lucide" data-lucide="pencil"></i> ${isEmoji || isVaultTab ? 'Rename…' : 'Edit name &amp; volume…'}</button>
+        <div class="action-popover-sep"></div>
+        <button class="action-popover-item" type="button" data-act="favourite" data-id="${escapeHTML(item.id)}"><i class="lucide" data-lucide="star"></i> ${item.isFavourite ? 'Remove favourite' : 'Favourite'}</button>
+        <button class="action-popover-item" type="button" data-act="protect" data-id="${escapeHTML(item.id)}"><i class="lucide" data-lucide="shield"></i> ${item.isProtected ? 'Allow rotation' : 'Protect from rotation'}</button>
+        <button class="action-popover-item" type="button" data-act="collections" data-id="${escapeHTML(item.id)}"><i class="lucide" data-lucide="folder"></i> Collections…</button>
+        <a class="action-popover-item" href="/api/expressions/download?kind=${kind}&id=${encodeURIComponent(item.id)}&guildId=${encodeURIComponent(selectedGuildID)}" download><i class="lucide" data-lucide="download"></i> Download original</a>
+        <div class="action-popover-sep"></div>
+        ${!isVaultTab ? `<button class="action-popover-item" type="button" data-act="archive" data-id="${id}"><i class="lucide" data-lucide="archive"></i> Move to Vault…</button>` : ''}
+        <button class="action-popover-item is-danger" type="button" data-act="delete" data-id="${escapeHTML(item.id)}"><i class="lucide" data-lucide="trash-2"></i> Delete from ${isVaultTab ? 'Vault' : 'server'}…</button>
+      </div>`;
+
+    return `
+      <article role="listitem" class="expr-row${listMode ? '' : ' glass'}${checked ? ' is-selected' : ''}${playingSoundID === item.id ? ' is-playing' : ''}">
+        <div class="expr-stage">
+          ${readOnly ? '' : `<input type="checkbox" class="expr-row-check"${canMutate ? '' : ' disabled'} value="${id}"${checked ? ' checked' : ''} aria-label="Select ${name}">`}
+          <span class="expr-summary-sub expr-type">${type}</span>
+          <div class="expr-media">${media}</div>
+          <div class="expr-options">
+            ${item.poorNameReason && canMutate ? `<button type="button" class="icon-btn" data-open-renames="${id}" aria-label="Suggest names for ${name}" data-tooltip="Suggest names"><i class="lucide" data-lucide="sparkles"></i></button>` : ''}
+            ${canMutate ? `<div class="expr-menu-wrap"><button class="icon-btn" type="button" data-menu-toggle="${id}" aria-label="More actions for ${name}" aria-expanded="false"><i class="lucide" data-lucide="ellipsis"></i></button>${menuHTML}</div>` : ''}
+          </div>
+        </div>
+        <div class="expr-caption">
+          <div class="expr-name-line">
+            ${!isEmoji && item.emojiName ? `<span class="expr-sound-emoji">${escapeHTML(item.emojiName)}</span>` : ''}
+            <strong class="expr-name-text" title="${name}">${isEmoji ? ':' + name + ':' : name}</strong>
+            ${item.isFavourite ? '<span class="expr-flag" title="Favourite"><i class="lucide expr-flag-icon is-fav" data-lucide="star"></i><span class="visually-hidden">Favourite</span></span>' : ''}
+            ${item.isProtected ? '<span class="expr-flag" title="Protected from rotation"><i class="lucide expr-flag-icon is-protected" data-lucide="shield"></i><span class="visually-hidden">Protected from rotation</span></span>' : ''}
+          </div>
+          ${credit ? `<span class="expr-summary-sub expr-credit" title="${escapeHTML(credit)}">${escapeHTML(credit)}</span>` : ''}
+          ${source ? `<div class="expr-sub-line">${sourceCredit(source)}</div>` : ''}
+        </div>
+        <div class="expr-activity expr-summary-sub">
+          <span>${uses}</span>
+          <span>${escapeHTML(formatLastUsed(item.lastUsedAt))}</span>
+        </div>
+        <div class="expr-location">
+          ${!isVaultTab && !item.isBackedUp && canMutate && item.available !== false
+            ? `<button class="mini-btn" type="button" data-backup-one="${id}" aria-label="Back up ${name}">Back up</button>`
+            : `<i class="lucide" data-lucide="${isVaultTab ? 'archive' : item.isBackedUp ? 'circle-check' : 'cloud-off'}"></i>${status}`}
+          ${item.isDuplicate ? '<span class="badge is-danger">Duplicate</span>' : ''}
+        </div>
+        <div class="expr-actions">
+          ${isEmoji ? `<button type="button" class="mini-btn" data-try="${id}">Try in chat</button>` : canMutate ? `<button type="button" class="mini-btn" data-edit-sound="${id}">${isVaultTab ? 'Versions' : 'Edit'}</button>` : ''}
+          ${quickAction}
+        </div></article>`;
+  }
+
+  function renderLibraryHeader(headerActions, servers, kind, upload, canUpload) {
+    headerActions.innerHTML = `
+      ${servers.length ? `
+        <select id="exprGuildSelect" class="field-select expr-guild-select" aria-label="Discord server">
+          ${servers.map(s => `<option value="${escapeHTML(s.id)}"${s.id === selectedGuildID ? ' selected' : ''}>${escapeHTML(s.name)}</option>`).join('')}
+        </select>` : ''}
+      ${!canUpload ? '' : `<button type="button" class="primary-action" id="exprUpload" aria-label="${upload}"><i class="lucide" data-lucide="upload"></i><span>Upload<span class="expr-upload-type"> ${kind}</span></span></button>`}
+      <button id="exprRefreshBtn" class="icon-btn" type="button" aria-label="Refresh" data-tooltip="Refresh" data-tooltip-pos="bottom"><i class="lucide" data-lucide="refresh-cw"></i></button>`;
+    headerActions.querySelector('#exprUpload')?.addEventListener('click', () => openUpload(kind));
+    headerActions.querySelector('#exprGuildSelect')?.addEventListener('change', (e) => {
+      selectedGuildID = e.currentTarget.value;
+      data = null;
+      changeLibrary('server', '');
+    });
+    headerActions.querySelector('#exprRefreshBtn')?.addEventListener('click', async (e) => {
+      e.currentTarget.disabled = true;
+      const refresh = e.currentTarget;
+      await refreshExpressions();
+      refresh.disabled = false;
+    });
+  }
+
+  function librarySummary({ known, isEmoji, onServer, vaultForKind, archivedVault, needsBackup, readOnly }) {
+    const slots = (label, used, limit, tone) => {
+      const free = Math.max(0, limit - used);
+      const pct = limit ? Math.min(100, Math.round(used / limit * 100)) : 100;
+      return `<div class="expr-cap-row" title="${used} of ${limit} slots used">
+        <div class="expr-cap-meta"><span>${label}</span><strong>${free ? free + ' free' : 'Full'}</strong></div>
+        <div class="expr-bar-track" role="meter" aria-label="${label} slots used" aria-valuemin="0" aria-valuemax="${limit}" aria-valuenow="${used}">
+          <div class="expr-bar-fill is-${!free ? 'full' : pct >= 85 ? 'warn' : tone}" data-percent="${pct}"></div>
+        </div></div>`;
+    };
+    const ec = data.emojiCapacity, sc = data.soundboardCapacity;
+    const capacity = !known ? '<span class="ub-help">Refresh to check available slots.</span>' : isEmoji
+      ? slots('Static', ec.staticUsed, ec.staticLimit, 'static') + slots('Animated', ec.animatedUsed, ec.animatedLimit, 'animated')
+      : slots('Soundboard', sc.used, sc.limit, 'animated');
+    const vaultBytes = vaultForKind.reduce((sum, v) => sum + (v.byteCount || 0), 0);
+    return `<div class="page-summary glass expr-overview">
+      <div class="expr-cap-bars">${capacity}</div>
+      <div class="expr-library-head">
+        ${onServer ? `<div class="expr-note">
+          <strong>${needsBackup.length ? needsBackup.length + (needsBackup.length === 1 ? ' needs backup' : ' need backup') : 'Backups up to date'}</strong>
+          <span class="expr-totals">${data.lastSyncedAt ? 'Last synced ' + escapeHTML(relativeTime(data.lastSyncedAt)) + ' · ' : ''}Originals stay on Discord.</span></div>
+          <div class="expr-bulk-actions">
+            ${readOnly ? '' : '<button class="mini-btn" type="button" id="exprSyncVaultBtn">Back up all</button>'}
+            <button type="button" class="mini-btn" id="exprCardVault">${archivedVault.length ? `Archived (${archivedVault.length})` : 'Vault'}</button>
+          </div>` : `<div class="expr-note">
+            <strong>Private Vault · ${formatBytesCompact(vaultBytes)}</strong>
+            <span>Saved on this Mac across servers. Archived items are off this server.</span></div>
+            ${known && archivedVault.length && !activeCollectionID ? `<button class="filter-chip${filters.has('archived') ? ' is-active' : ''}" type="button" data-filter-chip="archived">Archived <span class="filter-chip-count">${archivedVault.length}</span></button>` : ''}`}
+      </div>
+      ${tracking ? `<span class="expr-summary-sub" id="exprTracking" role="status">${escapeHTML(tracking.message)}</span>` : ''}
+    </div>`;
+  }
+
+  function selectionToolbar({ selected, hidden, visible, visibleSelection, allVisibleSelected, matching, isVaultTab, hasCollections }) {
+    return selected.length ? `
+      <div class="expr-bulk-bar" role="group" aria-label="Selection actions">
+        <span role="status" class="expr-bulk-label">${selected.length} selected${hidden ? ' · ' + hidden + ' hidden' : ''}</span>
+        <button class="mini-btn" type="button" id="exprBulkClear">Clear</button>
+        ${!hidden && allVisibleSelected && matching.length > visible.length ? `<button type="button" id="exprSelectMatching" class="mini-btn">Select all ${matching.length} matches</button>` : ''}
+        ${hidden ? `<button type="button" id="exprVisibleOnly" class="mini-btn">Keep visible only (${visibleSelection.length})</button>` : ''}
+        ${hidden ? '<span class="ub-help">Keep only visible items or clear the filters to continue.</span>' : ''}
+        <div class="expr-bulk-actions">
+          ${!isVaultTab ? `<button class="mini-btn" type="button"${hidden ? ' disabled' : ''} data-bulk="backup">Back up</button><button class="mini-btn" type="button"${hidden ? ' disabled' : ''} data-bulk="archive">Move to Vault</button>` : `<button class="mini-btn is-destructive" type="button"${hidden ? ' disabled' : ''} data-bulk="deleteVault">Delete from Vault</button>`}
+          ${hasCollections ? `<button class="mini-btn" type="button"${hidden ? ' disabled' : ''} data-bulk="addToCollection">Add to collection</button>` : ''}
+        </div>
+      </div>` : '';
+  }
+
+  function renderExpressionsView({ resultsOnly = false } = {}) {
     const headerActions = document.getElementById('expressionsHubActions');
     const workspace = document.getElementById('expressionsWorkspace');
     if (!workspace) return;
 
     if (!data) {
+      stopTracking();
       workspace.className = 'expr-workspace';
       workspace.replaceChildren();
       headerActions?.replaceChildren();
@@ -1635,113 +2140,43 @@
     }
     const allTypes = discovering && discovery.all;
     const known = capacityKnown(kind);
+    if (!known || !archivedVault.length || activeCollectionID) filters.delete('archived');
     const browsing = subTab === 'vault' || (subTab === 'server' && known);
+    watchSoundUsage(!isEmoji && browsing && known && !!selectedGuildID && currentView === 'expressions');
     const upload = `Upload ${kind}`;
-    const insights = isEmoji ? (data.emojiInsights || []) : (data.soundInsights || []);
-    const unbackedTotal = emojis.filter(e => !e.managed && !e.isBackedUp).length + sounds.filter(s => !s.isBackedUp).length;
+    const insights = (isEmoji ? data.emojiInsights : data.soundInsights)?.filter(i =>
+      !readOnly || ['open_vault', 'filter_unused'].includes(i.actionType)) || [];
+    const advice = browsing && known ? recommendations(kind, liveAll, archivedVault, insights, readOnly) : null;
+    const onServer = subTab === 'server';
+    const noun = isEmoji ? 'emojis' : 'sounds';
+    const needsBackup = liveAll.filter(item => !item.managed && item.available !== false && !item.isBackedUp);
+    const activity = liveAll.every(x => Number.isFinite(x.uses30d))
+      ? liveAll.reduce((sum, x) => sum + x.uses30d, 0).toLocaleString() : null;
+    const activityLabel = activity == null ? 'Usage unavailable' : `${activity} ${isEmoji ? 'uses' : 'plays'} in 30 days`;
+    const count = advice?.rows.length || 0;
 
-    // Header actions: Server selector, Backup all, Refresh
-    if (headerActions) {
-      headerActions.innerHTML = `
-        ${servers.length ? `
-          <select id="exprGuildSelect" class="field-select expr-guild-select" aria-label="Discord server">
-            ${servers.map(s => `<option value="${escapeHTML(s.id)}"${s.id === selectedGuildID ? ' selected' : ''}>${escapeHTML(s.name)}</option>`).join('')}
-          </select>` : ''}
-        ${!readOnly && selectedGuildID && known ? `<button id="exprSyncVaultBtn" class="secondary-action" type="button" title="Back up all active emojis and soundboard clips to the Vault"><i class="lucide" data-lucide="cloud-download"></i> Back up all${unbackedTotal > 0 ? ` (${unbackedTotal})` : ''}</button>` : ''}
-        ${readOnly || allTypes ? '' : `<button type="button" class="primary-action" id="exprUpload"><i class="lucide" data-lucide="upload"></i> ${upload}</button>`}
-        <button id="exprRefreshBtn" class="icon-btn" type="button" aria-label="Refresh" data-tooltip="Refresh" data-tooltip-pos="bottom"><i class="lucide" data-lucide="refresh-cw"></i></button>`;
-      headerActions.querySelector('#exprUpload')?.addEventListener('click', () => openUpload(kind));
-      headerActions.querySelector('#exprGuildSelect')?.addEventListener('change', (e) => {
-        selectedGuildID = e.currentTarget.value;
-        data = null;
-        changeLibrary('server', '');
-      });
-      headerActions.querySelector('#exprSyncVaultBtn')?.addEventListener('click', async (e) => {
-        const button = e.currentTarget;
-        button.disabled = true;
-        await runAction({ action: 'syncVault', guildID: selectedGuildID, id: 'all' }, 'Vault synced');
-        button.disabled = false;
-      });
-      headerActions.querySelector('#exprRefreshBtn')?.addEventListener('click', async (e) => {
-        e.currentTarget.disabled = true;
-        const refresh = e.currentTarget;
-        await refreshExpressions();
-        refresh.disabled = false;
-      });
+    if (headerActions && !resultsOnly) {
+      renderLibraryHeader(headerActions, servers, kind, upload, !readOnly && !allTypes);
     }
+    const summary = browsing
+      ? librarySummary({ known, isEmoji, onServer, vaultForKind, archivedVault, needsBackup, readOnly }) : '';
 
-    // Summary Card 1: Capacity (Static & Animated separated for Emojis)
-    const ec = data.emojiCapacity || { staticUsed: 0, staticLimit: 50, animatedUsed: 0, animatedLimit: 50 };
-    const sc = data.soundboardCapacity || { used: 0, limit: 8 };
-    const capacityCard = !capacityKnown(kind) ? `<div class="expr-summary-card glass">
-      <div class="expr-summary-head">Server capacity</div>
-      <div class="expr-summary-sub">Unavailable. Refresh to check slots.</div></div>` : isEmoji ? (() => {
-      const sPct = ec.staticLimit ? Math.min(100, Math.round((ec.staticUsed / ec.staticLimit) * 100)) : 0;
-      const aPct = ec.animatedLimit ? Math.min(100, Math.round((ec.animatedUsed / ec.animatedLimit) * 100)) : 0;
-      const sAvail = Math.max(0, ec.staticLimit - ec.staticUsed);
-      const aAvail = Math.max(0, ec.animatedLimit - ec.animatedUsed);
-      return `
-        <div class="expr-summary-card glass">
-          <div class="expr-summary-head"><span class="expr-summary-head-left"><i class="lucide" data-lucide="hard-drive"></i> Server capacity</span></div>
-          <div class="expr-cap-bars">
-            <div class="expr-cap-row">
-              <div class="expr-cap-meta"><span>Static</span><strong>${ec.staticUsed} / ${ec.staticLimit}</strong></div>
-              <div class="expr-bar-track"><div class="expr-bar-fill ${sPct >= 100 ? 'is-full' : sPct >= 85 ? 'is-warn' : 'is-static'}" style="width:${sPct}%"></div></div>
-            </div>
-            <div class="expr-cap-row">
-              <div class="expr-cap-meta"><span>Animated</span><strong>${ec.animatedUsed} / ${ec.animatedLimit}</strong></div>
-              <div class="expr-bar-track"><div class="expr-bar-fill ${aPct >= 100 ? 'is-full' : aPct >= 85 ? 'is-warn' : 'is-animated'}" style="width:${aPct}%"></div></div>
-            </div>
-          </div>
-          <div class="expr-summary-sub">${sAvail} static · ${aAvail} animated available</div>
-        </div>`;
-    })() : (() => {
-      const pct = sc.limit ? Math.min(100, Math.round((sc.used / sc.limit) * 100)) : 0;
-      const avail = Math.max(0, sc.limit - sc.used);
-      return `
-        <div class="expr-summary-card glass">
-          <div class="expr-summary-head"><span class="expr-summary-head-left"><i class="lucide" data-lucide="volume-2"></i> Server capacity</span></div>
-          <div class="expr-summary-value">${sc.used} <span class="expr-summary-unit">/ ${sc.limit}</span></div>
-          <div class="expr-bar-track"><div class="expr-bar-fill ${pct >= 100 ? 'is-full' : pct >= 85 ? 'is-warn' : 'is-animated'}" style="width:${pct}%"></div></div>
-          <div class="expr-summary-sub">${avail} soundboard slot${avail === 1 ? '' : 's'} available</div>
-        </div>`;
-    })();
-
-    // Summary Card 2: Vault library
-    const vaultBytes = vaultForKind.reduce((sum, v) => sum + (v.byteCount || 0), 0);
-    const vaultCard = `
-      <button type="button" class="expr-summary-card glass is-clickable" id="exprCardVault">
-        <span class="expr-summary-head"><span class="expr-summary-head-left"><i class="lucide" data-lucide="layers"></i> Vault</span><i class="lucide" data-lucide="chevron-right"></i></span>
-        <span class="expr-summary-value">${vaultForKind.length}</span>
-        <span class="expr-summary-sub">${known ? `${archivedVault.length} archived · ` : ''}${formatBytesCompact(vaultBytes)}</span>
-      </button>`;
-
-    // Summary Card 3: Suggestions & recent activity
-    const uses30d = liveAll.reduce((sum, x) => sum + (x.uses30d || 0), 0);
-    const insightsCard = `
-      <button type="button" class="expr-summary-card glass is-clickable" id="exprCardInsights">
-        <span class="expr-summary-head"><span class="expr-summary-head-left"><i class="lucide" data-lucide="sparkles"></i> ${insights.length ? 'Suggestions' : 'Activity'}</span><i class="lucide" data-lucide="chevron-right"></i></span>
-        <span class="expr-summary-value">${insights.length ? insights.length : uses30d.toLocaleString()}</span>
-        <span class="expr-summary-sub">${insights.length ? uses30d.toLocaleString() + ' ' : ''}${isEmoji ? 'uses' : 'plays'} in 30 days</span>
-      </button>`;
-
-    // Contextual action chips
-    const unclearCount = liveAll.filter(x => x.poorNameReason).length;
-    const unusedCount = liveAll.filter(x => !x.managed && !x.isProtected && !isSwiftBotOwned(x) && (x.uses30d || 0) === 0).length;
     const inCollection = item => !activeCollectionID || item.collectionIDs?.includes(activeCollectionID);
     const sourceList = (subTab === 'vault' ? (activeCollectionID ? archivedVault : vaultForKind) : liveAll).filter(inCollection);
     const swiftBotHiddenCount = isEmoji ? sourceList.filter(isSwiftBotOwned).length : 0;
     const eligible = item => !readOnly && !item.managed;
     const selected = sourceList.filter(item => eligible(item) && selectedIDs.has(item.id));
     selectedIDs = new Set(selected.map(item => item.id));
-    const filtered = getFilteredItems(sourceList, isEmoji);
+    const matches = getFilteredItems(sourceList, isEmoji);
+    const filtered = matches.slice(0, shown);
+    const listMode = userPrefs.expressionView === 'list';
     if (['server', 'vault'].includes(subTab) && playingSoundID && !filtered.some(item => item.id === playingSoundID)) stopAudio();
     const visible = filtered.filter(eligible);
     const visibleSelection = visible.filter(item => selectedIDs.has(item.id));
     const hidden = selected.length - visibleSelection.length;
     const activeColObj = collections.find(c => c.id === activeCollectionID);
 
-    // Main table or Collections content
+    // The active library owns its own context, filters and results.
     let contentHTML = '';
     if (discovering) {
       contentHTML = discoveryMarkup(kind);
@@ -1749,167 +2184,77 @@
       contentHTML = `<div class="ub-empty glass"><div class="ub-empty-title">${isEmoji ? 'Expressions' : 'Soundboard'} unavailable</div><div class="ub-empty-sub">${escapeHTML(data.error || 'Could not read the soundboard. Refresh to try again. Your Vault is still available.')}</div></div>`;
     } else if (subTab === 'submissions') {
       contentHTML = `<div class="expr-library-head">
-        <p class="ub-help">${board.policy?.enabled ? 'Members can submit and vote. Approval ' + (board.policy.publish ? 'publishes to Discord.' : 'saves to the Vault.') : 'Member submissions are off.'}</p>
+        <div class="expr-note"><strong>Member submissions · ${submissions.length}</strong>
+        <span>${board.policy?.enabled ? 'Members can submit and vote. Approval ' + (board.policy.publish ? 'publishes to Discord.' : 'saves to the Vault.') : 'Member submissions are off.'}</span></div>
         ${readOnly || !board.policy ? '' : '<button type="button" id="exprPolicy" class="secondary-action">Submission settings</button>'}
         </div>${submissionRows(board, submissions, false, readOnly)}`;
     } else if (subTab === 'collections') {
       const colCards = collections.map(col => {
         const members = [...liveAll, ...archivedVault].filter(x => (x.collectionIDs || []).includes(col.id));
+        const liveCount = liveAll.filter(x => x.collectionIDs?.includes(col.id)).length;
         const thumbs = members.slice(0, 5).map(m => isEmoji
           ? `<span class="expr-collection-mini"><img src="${escapeHTML(m.imageURL || m.mediaURL)}" alt=""></span>`
           : `<span class="expr-collection-mini">${escapeHTML(m.emojiName || '🔊')}</span>`).join('');
         return `
           <div class="expr-collection-card glass">
             <div class="expr-collection-top">
-              <button class="tertiary-action expr-collection-name" type="button" data-open-col="${escapeHTML(col.id)}">${escapeHTML(col.name)}</button>
+              <strong class="expr-collection-title">${escapeHTML(col.name)}</strong>
               ${!readOnly ? `<button class="icon-btn mesh-forget-icon" type="button" data-del-col="${escapeHTML(col.id)}" aria-label="Delete ${escapeHTML(col.name)}" title="Delete collection"><i class="lucide" data-lucide="trash-2"></i></button>` : ''}
             </div>
-            ${readOnly ? '' : `<div class="expr-pack"><button class="mini-btn" type="button" data-pack="${escapeHTML(col.id)}">Manage pack</button>
-              ${data.schedules?.some(j => j.collectionID === col.id) ? '<span class="badge">Schedule</span>' : ''}</div>`}
-            <div class="expr-collection-thumbs">${thumbs || '<span class="expr-usage-sub">No items yet</span>'}</div>
-            <div class="expr-summary-sub">${members.length} ${isEmoji ? (members.length === 1 ? 'emoji' : 'emojis') : (members.length === 1 ? 'clip' : 'clips')}</div>
+            <div class="expr-collection-thumbs">${thumbs || '<span class="expr-summary-sub">Choose Collections from an item’s menu to add it here.</span>'}</div>
+            <span class="expr-summary-sub">${known ? `${liveCount} on server · ${members.length - liveCount} archived` : members.length + ' saved'}</span>
+            <div class="expr-bulk-actions">
+              <button class="mini-btn expr-collection-name" type="button" data-open-col="${escapeHTML(col.id)}">Open<span class="visually-hidden"> ${escapeHTML(col.name)}</span></button>
+              ${readOnly ? '' : `<div class="expr-pack"><button class="mini-btn" type="button" data-pack="${escapeHTML(col.id)}">Manage pack<span class="visually-hidden"> for ${escapeHTML(col.name)}</span></button></div>`}
+            </div>
+            ${data.schedules?.some(j => j.collectionID === col.id) ? '<span class="expr-summary-sub">Includes scheduled changes</span>' : ''}
           </div>`;
       }).join('');
       contentHTML = `
         <div class="expr-library-head">
-          <div class="ub-group-head"><h2>Collections · ${collections.length}</h2></div>
+          <div class="expr-note"><div class="ub-group-head"><h2>Collections · ${collections.length}</h2></div>
+          <span>Group ${noun} without copying them. Manage a pack to import, export or schedule a release.</span></div>
           ${!readOnly ? '<button id="exprNewColBtn" class="secondary-action" type="button"><i class="lucide" data-lucide="folder-plus"></i> New collection</button>' : ''}
         </div>
         ${collections.length ? `<div class="expr-collections-grid">${colCards}</div>` : `<div class="ub-empty glass"><div class="ub-empty-title">No collections yet</div><div class="ub-empty-sub">Create collections like Gaming, Memes, or Seasonal to group expressions.</div></div>`}`;
     } else {
       const isVaultTab = subTab === 'vault';
-      const maxUses = Math.max(1, ...filtered.map(x => x.uses30d || 0));
+      const place = activeColObj?.name || (isEmoji ? 'Emojis' : 'Sounds');
       const allVisibleSelected = visible.length > 0 && visible.length === visibleSelection.length;
+      const matching = matches.filter(eligible);
 
-      const bulkBar = selectedIDs.size > 0 ? `
-        <div class="expr-bulk-bar">
-          <span class="expr-bulk-label">${selected.length} selected · ${hidden} hidden</span>
-          ${hidden ? `<button type="button" id="exprVisibleOnly" class="mini-btn">Keep visible only (${visibleSelection.length})</button>` : ''}
-          <div class="expr-bulk-actions">
-            ${!isVaultTab ? `<button class="secondary-action" type="button" data-bulk="backup">Back up</button><button class="secondary-action" type="button" data-bulk="archive">Move to Vault</button>` : `<button class="secondary-action is-destructive" type="button" data-bulk="deleteVault">Delete from Vault</button>`}
-            ${collections.length ? `<button class="secondary-action" type="button" data-bulk="addToCollection">Add to collection</button>` : ''}
-            <button class="secondary-action" type="button" id="exprBulkClear">Clear</button>
-          </div>
-        </div>` : '';
+      const bulkBar = selectionToolbar({ selected, hidden, visible, visibleSelection, allVisibleSelected,
+        matching, isVaultTab, hasCollections: collections.length > 0 });
 
+      const vaultByID = new Map(vaultForKind.map(item => [item.id, item]));
       const rowsHTML = !filtered.length
-        ? `<div class="ub-empty expr-list-empty"><div class="ub-empty-title">No ${isEmoji ? 'emojis' : 'soundboard clips'} ${sourceList.length ? 'match' : 'yet'}</div>
+        ? `<div class="ub-empty glass expr-list-empty"><div class="ub-empty-title">No ${isEmoji ? 'emojis' : 'soundboard clips'} ${sourceList.length ? 'match' : 'yet'}</div>
           <div class="ub-empty-sub">${sourceList.length ? `${sourceList.length} hidden by your search or filters.` : activeColObj ? 'No items in this collection for this view.' : isVaultTab ? 'Back up expressions or save an upload here.' : 'None configured on this server yet.'}</div>
           ${sourceList.length || activeColObj ? '<button type="button" id="exprResetFilters" class="mini-btn">Clear search and filters</button>' : ''}
           ${!readOnly && !sourceList.length ? `<button type="button" class="secondary-action" id="exprEmptyUpload">${upload}</button>` : ''}</div>`
-        : filtered.map((item) => {
-            const checked = selectedIDs.has(item.id);
-            const canMutate = !readOnly && !item.managed;
-            const mediaURL = item.mediaURL || item.imageURL || item.audioURL || '';
-            const leading = isEmoji
-              ? `<span class="expr-thumb"><img src="${escapeHTML(mediaURL)}" alt=":${escapeHTML(item.name)}:" loading="lazy"></span>`
-              : `<button class="icon-btn expr-play-btn${playingSoundID === item.id ? ' is-playing' : ''}" type="button" data-expr-play="${escapeHTML(item.id)}" data-expr-url="${escapeHTML(mediaURL)}" data-expr-vol="${item.volume ?? 1}" aria-label="${playingSoundID === item.id ? 'Stop preview' : 'Play preview'}" ${mediaURL ? '' : 'disabled'}><i class="lucide" data-lucide="${playingSoundID === item.id ? 'square' : 'play'}"></i></button>`;
-            const typeCol = isEmoji
-              ? `<span class="badge">${item.animated ? 'Animated' : 'Static'}</span>`
-              : `<div class="expr-waveform-cell">${renderWaveform(item.waveformPeaks)}<span class="expr-usage-sub">${formatDuration(item.durationSeconds)} · ${Math.round(Number(item.volume ?? 1) * 100)}%</span></div>`;
-            const pct = Math.round(((item.uses30d || 0) / maxUses) * 100);
-            const usageCol = `
-              <div class="expr-usage-cell" role="group" aria-label="Usage in 30 days">
-                <span class="expr-usage-top">${(item.uses30d || 0).toLocaleString()} ${isEmoji ? 'uses' : 'plays'}</span>
-                <div class="expr-bar-track"><div class="expr-bar-fill" style="width:${(item.uses30d || 0) > 0 ? Math.max(8, pct) : 0}%"></div></div>
-                <span class="expr-usage-sub">${escapeHTML(formatLastUsed(item.lastUsedAt))}</span>
-              </div>`;
-
-            // Clearly distinguish Server presence vs Backup status — never conflated.
-            const serverBadge = `<span class="badge">${isVaultTab && !item.isOnServer ? 'In Vault' : 'On server'}</span>`;
-            const backupBadge = isVaultTab
-              ? (item.isDuplicate ? '<span class="badge is-warn"><i class="lucide" data-lucide="copy"></i> Duplicate</span>' : `<span class="badge">${formatBytesCompact(item.byteCount)}</span>`)
-              : (item.isBackedUp
-                  ? '<span class="badge"><i class="lucide" data-lucide="cloud-check"></i> Backed up</span>'
-                  : '<span class="badge is-warn"><i class="lucide" data-lucide="cloud-off"></i> Not backed up</span>');
-
-            const quickAction = !canMutate || !capacityKnown(kind) ? '' : (isVaultTab
-              ? (item.isOnServer ? '' : hasRoom(kind, item.animated)
-                ? `<button class="mini-btn" type="button" data-add-live="${escapeHTML(item.id)}">Add to server</button>`
-                : `<button class="mini-btn" type="button" data-quick-swap-in="${escapeHTML(item.id)}"><i class="lucide" data-lucide="arrow-left-right"></i> Swap in</button>`)
-              : `<button class="mini-btn" type="button" data-quick-swap-out="${escapeHTML(item.id)}"><i class="lucide" data-lucide="arrow-left-right"></i> Swap</button>`);
-
-            const menuHTML = `
-              <div class="action-popover" popover="auto">
-                ${!isVaultTab && !item.isBackedUp ? `<button class="action-popover-item" type="button" data-act="backup" data-id="${escapeHTML(item.id)}"><i class="lucide" data-lucide="cloud-download"></i> Back up</button>` : ''}
-                ${!isVaultTab ? `<button class="action-popover-item" type="button" data-act="archive" data-id="${escapeHTML(item.id)}"><i class="lucide" data-lucide="archive"></i> Move to Vault</button>` : ''}
-                ${isVaultTab && !isEmoji ? `<button type="button" class="action-popover-item" data-act="versions" data-id="${escapeHTML(item.id)}">Sound versions…</button>` : ''}
-                ${isVaultTab && item.isDuplicate ? `<button type="button" class="action-popover-item" data-act="merge" data-id="${escapeHTML(item.id)}">Consolidate duplicates…</button>` : ''}
-                ${isVaultTab && !item.isOnServer && hasRoom(kind, item.animated) ? `<button class="action-popover-item" type="button" data-act="restore" data-id="${escapeHTML(item.id)}"><i class="lucide" data-lucide="upload"></i> Add to server</button>` : ''}
-                ${capacityKnown(kind) && !(isVaultTab && item.isOnServer) ? `<button class="action-popover-item" type="button" data-act="swap" data-id="${escapeHTML(item.id)}"><i class="lucide" data-lucide="arrow-left-right"></i> Swap…</button>` : ''}
-                <button class="action-popover-item" type="button" data-act="rename" data-id="${escapeHTML(item.id)}"><i class="lucide" data-lucide="pencil"></i> ${isEmoji || isVaultTab ? 'Rename…' : 'Edit name &amp; volume…'}</button>
-                <div class="action-popover-sep"></div>
-                <button class="action-popover-item" type="button" data-act="favourite" data-id="${escapeHTML(item.id)}"><i class="lucide" data-lucide="star"></i> ${item.isFavourite ? 'Remove favourite' : 'Favourite'}</button>
-                <button class="action-popover-item" type="button" data-act="protect" data-id="${escapeHTML(item.id)}"><i class="lucide" data-lucide="shield"></i> ${item.isProtected ? 'Allow rotation' : 'Protect from rotation'}</button>
-                <button class="action-popover-item" type="button" data-act="collections" data-id="${escapeHTML(item.id)}"><i class="lucide" data-lucide="folder"></i> Collections…</button>
-                <a class="action-popover-item" href="/api/expressions/download?kind=${kind}&id=${encodeURIComponent(item.id)}&guildId=${encodeURIComponent(selectedGuildID)}" download><i class="lucide" data-lucide="download"></i> Download original</a>
-                <div class="action-popover-sep"></div>
-                <button class="action-popover-item is-danger" type="button" data-act="delete" data-id="${escapeHTML(item.id)}"><i class="lucide" data-lucide="trash-2"></i> Delete permanently</button>
-              </div>`;
-
-            return `
-              <div class="expr-row${checked ? ' is-selected' : ''}${playingSoundID === item.id ? ' is-playing' : ''}">
-                <input type="checkbox" class="expr-row-check"${canMutate ? '' : ' disabled'} value="${escapeHTML(item.id)}"${checked ? ' checked' : ''} aria-label="Select ${escapeHTML(item.name)}">
-                <div class="expr-name-cell">
-                  ${leading}
-                  <div class="expr-name-stack">
-                    <div class="expr-name-line">
-                      ${!isEmoji && item.emojiName ? `<span class="expr-sound-emoji">${escapeHTML(item.emojiName)}</span>` : ''}
-                      <span class="expr-name-text">${isEmoji ? `:${escapeHTML(item.name)}:` : escapeHTML(item.name)}</span>
-                      ${isSwiftBotOwned(item) ? '<span class="badge is-accent" title="Managed by SwiftBot (e.g. Game Tracker rank badge)"><i class="lucide" data-lucide="bot"></i> SwiftBot</span>' : ''}
-                      ${item.isFavourite ? '<i class="lucide expr-flag-icon is-fav" data-lucide="star" title="Favourite"></i>' : ''}
-                      ${item.isProtected ? '<i class="lucide expr-flag-icon is-protected" data-lucide="shield" title="Protected from rotation"></i>' : ''}
-                    </div>
-                    <div class="expr-sub-line">
-                      ${item.poorNameReason ? `<button class="expr-rename-hint" type="button" data-open-renames="1"><i class="lucide" data-lucide="sparkles"></i> Suggest rename</button>` : ''}
-                      ${sourceCredit(item.source || vaultForKind.find(v => v.id === item.vaultID)?.source)}
-                      ${item.creatorName ? `<span>by ${escapeHTML(item.creatorName)}</span>` : ''}
-                    </div>
-                  </div>
-                </div>
-                <div class="expr-type-col" role="group" aria-label="Type or audio">${typeCol}</div>
-                ${usageCol}
-                <div class="expr-status-cell" role="group" aria-label="Location and backup">${serverBadge}${backupBadge}</div>
-                <div class="expr-row-actions">
-                  ${quickAction}
-                  ${canMutate ? `<div class="expr-menu-wrap"><button class="icon-btn" type="button" data-menu-toggle="${escapeHTML(item.id)}" aria-label="More actions for ${escapeHTML(item.name)}" aria-expanded="false"><i class="lucide" data-lucide="ellipsis"></i></button>${menuHTML}</div>` : ''}
-                </div>
-              </div>`;
-          }).join('');
-
-      const backedUpLive = liveAll.filter(x => !x.managed && x.isBackedUp).length;
-      const eligibleLive = liveAll.filter(x => !x.managed).length;
-      const syncedNote = data.lastSyncedAt && typeof relativeTime === 'function' ? `Last synced ${relativeTime(data.lastSyncedAt)}` : 'Auto-backup enabled';
+        : filtered.map(item => expressionRow(item, { kind, isVaultTab, known, readOnly, listMode, vaultByID })).join('');
 
       contentHTML = `
-        <div class="page-filters-row">
-          <label class="ub-help"><input type="checkbox" id="exprSelectAll"${allVisibleSelected ? ' checked' : ''}${visible.length ? '' : ' disabled'}> Select all visible (${visible.length})</label>
-          <span role="status" class="ub-help">${isVaultTab ? (activeColObj ? 'Archived' : 'Vault') : 'On server'} · ${filtered.length} of ${sourceList.length} shown</span>
-          ${activeColObj ? `<button type="button" class="mini-btn" data-subtab="${isVaultTab ? 'server' : 'vault'}">${isVaultTab ? 'View on server' : 'View archived'} (${(isVaultTab ? liveAll : archivedVault).filter(inCollection).length})</button>` : ''}
+        <div class="expr-library-head expr-result-heading">
+          <div class="ub-group-head" role="status"><h2>${escapeHTML(place)} · ${filtered.length}${matches.length > filtered.length ? ' of ' + matches.length + ' matches' : filtered.length !== sourceList.length ? ' of ' + sourceList.length : ''}</h2></div>
+          <div class="expr-bulk-actions">
+            ${activeColObj ? `<button type="button" class="mini-btn" data-subtab="${isVaultTab ? 'server' : 'vault'}">${isVaultTab ? 'View on server' : 'View archived'} (${(isVaultTab ? liveAll : archivedVault).filter(inCollection).length})</button>
+              <button type="button" class="mini-btn" id="exprClearCol">Exit collection</button>` : ''}
+            ${swiftBotHiddenCount ? `<button type="button" class="filter-chip${showSwiftBotManaged ? ' is-active' : ''}" aria-pressed="${showSwiftBotManaged}" id="exprToggleBotManaged"><i class="lucide" data-lucide="bot"></i><span><span class="expr-asset-count">${showSwiftBotManaged ? 'Hide' : 'Show'} </span>SwiftBot (${swiftBotHiddenCount})</span></button>` : ''}
+            ${!readOnly && visible.length ? `<label class="expr-selection"><input type="checkbox" id="exprSelectAll"${allVisibleSelected ? ' checked' : ''}> <span>Select ${matches.length > filtered.length ? 'visible' : 'all'}<span class="expr-selection-count"> (${visible.length})</span></span></label>` : ''}
+          </div>
         </div>
         ${bulkBar}
-        <div class="expr-table-card glass">
-          <div class="expr-table-head">
-            <span></span>
-            <span>Name</span>
-            <span>${isEmoji ? 'Type' : 'Audio'}</span>
-            <span>Usage (30 days)</span>
-            <span>Status</span>
-            <span class="expr-actions-heading">Actions</span>
-          </div>
-          ${rowsHTML}
-          <div class="expr-footer-bar">
-            <span class="expr-footer-left"><i class="lucide" data-lucide="check-circle-2"></i><span>${backedUpLive} of ${eligibleLive} ${isEmoji ? 'emojis' : 'soundboard clips'} backed up · ${escapeHTML(syncedNote)}</span></span>
-            ${!isEmoji ? '<span>Play counts are recorded while SwiftBot is connected to voice.</span>' : ''}
-          </div>
-        </div>`;
+        ${filtered.length ? `<div class="expr-gallery${listMode ? ' is-list glass' : ''}" role="list" aria-label="${escapeHTML(place)}">
+          ${rowsHTML}</div>` : rowsHTML}
+        ${matches.length > filtered.length ? `<div><button class="secondary-action" id="exprMore" type="button">Show ${Math.min(pageSize, matches.length - filtered.length)} more</button></div>` : ''}`;
     }
 
     // Keep the live search node, selection and composition while filtering.
     const search = workspace.querySelector('#exprSearch');
     const filtering = search && document.activeElement === search && search.value === searchQuery && browsing;
     workspace.className = 'expr-workspace';
-    if (filtering) {
+    if (filtering || resultsOnly) {
       workspace.querySelector('#exprResults').innerHTML = contentHTML;
     } else {
         // Keep the mounted tablists (and the focused tab) across re-renders.
@@ -1923,43 +2268,48 @@
               ${discovering && !discovery.anchor && combinedSearch
                 ? `<button type="button" class="${allTypes ? 'active' : ''}" data-dest="all" role="tab" aria-selected="${allTypes}">All types</button>` : ''}
             </div>
+            ${browsing && known ? `<div class="expr-bulk-actions">
+              <span class="expr-summary-sub expr-totals" id="exprActivity">${activityLabel}</span>
+              <button class="mini-btn" id="exprCardInsights" type="button" title="Recommendations">
+                <i class="lucide" data-lucide="sparkles"></i><span class="expr-recommend-text">Recommendations</span><span class="expr-short-label">Review</span><span id="exprIdeasLabel">${count}</span><span class="expr-short-label"><span class="visually-hidden">recommendations</span></span></button>
+            </div>` : ''}
           </div>
 
           <div id="exprKindPanel" role="tabpanel">
-          ${allTypes || (discovering && !isEmoji) ? '' : `<div class="expr-summary-grid">
-            ${capacityCard}
-            ${vaultCard}
-            ${known ? insightsCard : ''}
-          </div>`}
-
+          ${summary}
           <div class="page-filters-stack">
-            <div class="tab-strip" role="tablist" aria-label="Library scope">
-              <button type="button" class="tab-strip-btn${subTab === 'server' ? ' active' : ''}" data-subtab="server" role="tab" aria-selected="${subTab === 'server'}">On server${known ? ` (${liveAll.length})` : ''}</button>
-              <button type="button" class="tab-strip-btn${subTab === 'vault' ? ' active' : ''}" data-subtab="vault" role="tab" aria-selected="${subTab === 'vault'}">Vault (${vaultForKind.length})</button>
+            <div class="expr-destinations"><div class="tab-strip" role="tablist" aria-label="Library scope">
+              <button type="button" class="tab-strip-btn${subTab === 'server' ? ' active' : ''}" data-subtab="server" role="tab" aria-selected="${subTab === 'server'}"><i class="lucide" data-lucide="radio"></i> On server${known ? ' (' + liveAll.length + ')' : ''}</button>
+              <button type="button" class="tab-strip-btn${subTab === 'vault' ? ' active' : ''}" data-subtab="vault" role="tab" aria-selected="${subTab === 'vault'}"><i class="lucide" data-lucide="archive"></i> Vault (${vaultForKind.length})</button>
               <button type="button" class="tab-strip-btn${subTab === 'collections' ? ' active' : ''}" data-subtab="collections" role="tab" aria-selected="${subTab === 'collections'}"><i class="lucide" data-lucide="folder"></i> Collections (${collections.length})</button>
-              <button type="button" class="tab-strip-btn${subTab === 'submissions' ? ' active' : ''}" data-subtab="submissions" role="tab" aria-selected="${subTab === 'submissions'}">Submissions (${submissions.length})</button>
-              ${!readOnly && data.providers ? `<button type="button" class="tab-strip-btn${discovering ? ' active' : ''}" data-subtab="discover" role="tab" aria-selected="${discovering}">Discover</button>` : ''}
-            </div>
+              <button type="button" class="tab-strip-btn${subTab === 'submissions' ? ' active' : ''}" data-subtab="submissions" role="tab" aria-selected="${subTab === 'submissions'}"><i class="lucide" data-lucide="inbox"></i> Submissions${submissions.length ? ` (${submissions.length})` : ''}</button>
+              ${!readOnly && data.providers ? `<button type="button" class="tab-strip-btn${discovering ? ' active' : ''}" data-subtab="discover" role="tab" aria-selected="${discovering}"><i class="lucide" data-lucide="compass"></i> Discover</button>` : ''}
+            </div></div>
             ${browsing ? `
-              <div class="page-filters-row">
-                <label class="search-field"><i class="lucide" data-lucide="search"></i><input id="exprSearch" type="search" value="${escapeHTML(searchQuery)}" placeholder="Search ${isEmoji ? 'emojis' : 'sounds'}…" aria-label="Search expressions"></label>
+              <div class="page-filters-row expr-tools">
+                <label class="search-field"><i class="lucide" data-lucide="search"></i><input id="exprSearch" type="search" value="${escapeHTML(searchQuery)}" placeholder="Search ${onServer ? 'server' : 'Vault'} ${noun}…" aria-label="Search expressions"></label>
                 <select id="exprSort" class="field-select" aria-label="Sort expressions">
                   <option value="most_used"${sortMode === 'most_used' ? ' selected' : ''}>Most used</option>
                   <option value="least_used"${sortMode === 'least_used' ? ' selected' : ''}>Least used</option>
                   <option value="recent"${sortMode === 'recent' ? ' selected' : ''}>Recently used</option>
                   <option value="name"${sortMode === 'name' ? ' selected' : ''}>Name (A–Z)</option>
+                  <option value="type"${sortMode === 'type' ? ' selected' : ''}>${isEmoji ? 'Type' : 'Duration'}</option>
+                  <option value="backup"${sortMode === 'backup' ? ' selected' : ''}>${onServer ? 'Backup status' : 'Off server first'}</option>
                 </select>
-                ${subTab === 'server' && unclearCount > 0 ? `<button type="button" class="secondary-action" id="exprChipRenames"><i class="lucide" data-lucide="sparkles"></i> Suggest renames <span class="filter-chip-count">${unclearCount}</span></button>` : ''}
-              </div>` : ''}
-          ${browsing ? `
-              <div class="page-filters-row">
-                ${activeColObj ? `<button type="button" class="mini-btn" id="exprClearCol" aria-label="Clear collection ${escapeHTML(activeColObj.name)}"><i class="lucide" data-lucide="folder"></i> ${escapeHTML(activeColObj.name)} <i class="lucide" data-lucide="x"></i></button>` : ''}
-                ${subTab === 'server' && unusedCount > 0 ? `<button type="button" class="filter-chip${filterMode === 'unused' ? ' is-active' : ''}" data-filter-chip="unused"><i class="lucide" data-lucide="search"></i> Find unused <span class="filter-chip-count">${unusedCount}</span></button>` : ''}
-                <button type="button" class="filter-chip${filterMode === 'favourites' ? ' is-active' : ''}" data-filter-chip="favourites"><i class="lucide" data-lucide="star"></i> Favourites</button>
-                ${isEmoji ? `
-                  <button type="button" class="filter-chip${filterMode === 'static' ? ' is-active' : ''}" data-filter-chip="static">Static</button>
-                  <button type="button" class="filter-chip${filterMode === 'animated' ? ' is-active' : ''}" data-filter-chip="animated">Animated</button>
-                  ${swiftBotHiddenCount > 0 ? `<button type="button" class="filter-chip${showSwiftBotManaged ? ' is-active' : ''}" id="exprToggleBotManaged"><i class="lucide" data-lucide="bot"></i> ${showSwiftBotManaged ? 'Showing SwiftBot' : 'Show SwiftBot'} <span class="filter-chip-count">${swiftBotHiddenCount}</span></button>` : ''}` : ''}
+                <button class="secondary-action" id="exprFiltersToggle" type="button" aria-controls="exprFilters" aria-label="Filters${filters.size ? ' (' + filters.size + ')' : ''}" aria-expanded="${filtersOpen}" title="Filters"><i class="lucide" data-lucide="sliders-horizontal"></i><span class="expr-filters-text">Filters</span>${filters.size ? ' (' + filters.size + ')' : ''}</button>
+                <div class="segmented" id="exprLayout" role="radiogroup" aria-label="Library layout">
+                  ${[['Grid', 'layout-grid'], ['List', 'list']].map(([label, icon]) => {
+                    const checked = listMode === (label === 'List');
+                    return `<button class="${checked ? 'active' : ''}" type="button" id="expr${label}" role="radio" aria-checked="${checked}" aria-label="${label} view" title="${label} view"><i class="lucide" data-lucide="${icon}"></i></button>`;
+                  }).join('')}
+                </div>
+              </div>
+              <div id="exprFilters" class="page-filters-row${filtersOpen ? '' : ' hidden'}">
+                ${filters.size ? '<button type="button" id="exprClearFilters" class="tertiary-action">Clear filters</button>' : ''}
+                ${[['favourites', 'Favourites'], ['protected', 'Protected'], ['unused', isEmoji ? 'Unused in 30 days' : 'No plays recorded in 30 days'],
+                  ...(onServer ? [['unbacked', 'No backup']] : []),
+                  ...(isEmoji ? [['static', 'Static'], ['animated', 'Animated']] : [])
+                ].map(([key, label]) => `<button type="button" class="filter-chip${filters.has(key) ? ' is-active' : ''}" data-filter-chip="${key}">${label}</button>`).join('')}
               </div>` : ''}
           </div>
           <div id="exprResults" role="tabpanel">${contentHTML}</div>
@@ -1986,6 +2336,13 @@
           if (tab.classList.contains('active')) panel.setAttribute('aria-labelledby', tab.id);
         });
         bindChoiceKeys(group);
+        if (group.matches('.tab-strip')) {
+          const tab = group.querySelector('[aria-selected=true]');
+          const strip = group.parentElement;
+          if (tab && strip.scrollWidth > strip.clientWidth) {
+            strip.scrollLeft = tab.offsetLeft - group.offsetLeft - (strip.clientWidth - tab.offsetWidth) / 2;
+          }
+        }
       });
       workspace.querySelectorAll('.filter-chip').forEach(chip => {
         chip.setAttribute('aria-pressed', String(chip.classList.contains('is-active')));
@@ -1998,51 +2355,88 @@
             if (!discovery.all) destination = btn.dataset.dest;
             discovery.provider = ''; discovery.category = ''; discovery.popular = false;
             changeLibrary('discover', '');
+            btn.focus({ preventScroll: true });
             return;
           }
           if (destination === btn.dataset.dest) return;
           destination = btn.dataset.dest;
           changeLibrary('server', '');
+          btn.focus({ preventScroll: true });
         };
       });
-      workspace.querySelector('#exprCardVault')?.addEventListener('click', () => { changeLibrary('vault'); });
-      workspace.querySelector('#exprCardInsights')?.addEventListener('click', () => openInsightsModal(insights));
-      workspace.querySelector('#exprChipRenames')?.addEventListener('click', () => openRenameSuggestionsModal());
+      byID('exprCardVault')?.addEventListener('click', () => {
+        changeLibrary('vault', '', archivedVault.length ? 'archived' : 'all');
+        byID('expr-vault')?.focus({ preventScroll: true });
+      });
+      byID('exprSyncVaultBtn')?.addEventListener('click', () => reviewBackup());
+      if (byID('exprLayout')) bindRadioChoices(byID('exprLayout'), choice => {
+        userPrefs.expressionView = choice.id === 'exprList' ? 'list' : 'grid';
+        saveUserPrefs();
+        renderExpressionsView();
+        byID(choice.id).focus({ preventScroll: true });
+      });
+      byID('exprFiltersToggle')?.addEventListener('click', e => {
+        filtersOpen = !filtersOpen;
+        byID('exprFilters').classList.toggle('hidden', !filtersOpen);
+        e.currentTarget.setAttribute('aria-expanded', String(filtersOpen));
+      });
+      byID('exprClearFilters')?.addEventListener('click', () => {
+        filters.clear();
+        renderExpressionsView();
+        byID('exprFiltersToggle')?.focus();
+      });
       workspace.querySelector('#exprNewColBtn')?.addEventListener('click', () => openCreateCollectionModal());
-      workspace.querySelector('#exprClearCol')?.addEventListener('click', () => { changeLibrary(subTab, ''); });
-      workspace.querySelector('#exprToggleBotManaged')?.addEventListener('click', () => { showSwiftBotManaged = !showSwiftBotManaged; renderExpressionsView(); });
-
       workspace.querySelectorAll('[data-filter-chip]').forEach(btn => btn.addEventListener('click', () => {
         const f = btn.dataset.filterChip;
-        filterMode = filterMode === f ? 'all' : f;
+        if (f === 'animated') filters.delete('static');
+        if (f === 'static') filters.delete('animated');
+        if (filters.has(f)) filters.delete(f); else filters.add(f);
         renderExpressionsView();
         workspace.querySelector(`[data-filter-chip="${f}"]`)?.focus({ preventScroll: true });
       }));
 
       workspace.querySelector('#exprSearch')?.addEventListener('input', (e) => {
+        shown = pageSize;
         searchQuery = e.currentTarget.value;
         renderExpressionsView();
       });
       workspace.querySelector('#exprSort')?.addEventListener('change', (e) => {
         sortMode = e.currentTarget.value;
         renderExpressionsView();
+        byID('exprSort')?.focus({ preventScroll: true });
       });
 
     }
 
+    const ideas = byID('exprCardInsights');
+    if (ideas) {
+      ideas.onclick = () => openRecommendations(advice, activity, kind);
+      if (resultsOnly) {
+        byID('exprActivity').textContent = activityLabel;
+        byID('exprIdeasLabel').textContent = count;
+      }
+    }
     workspace.querySelectorAll('[data-subtab]').forEach(btn => {
       btn.onclick = () => {
         if (btn.dataset.subtab === 'discover' && discovering) return;
         if (btn.dataset.subtab === 'discover') startDiscovery();
-        else changeLibrary(btn.dataset.subtab);
-        document.getElementById('expr-' + subTab)?.focus({ preventScroll: true });
+        else changeLibrary(btn.dataset.subtab, btn.dataset.subtab === 'submissions' ? '' : activeCollectionID);
+        byID('expr-' + subTab)?.focus({ preventScroll: true });
       };
     });
-    workspace.querySelectorAll('[data-open-renames]').forEach(btn => btn.addEventListener('click', () => openRenameSuggestionsModal()));
+    workspace.querySelectorAll('[data-percent]').forEach(bar => { bar.style.width = bar.dataset.percent + '%'; });
+    byID('exprClearCol')?.addEventListener('click', () => changeLibrary(subTab, ''));
+    byID('exprToggleBotManaged')?.addEventListener('click', () => {
+      showSwiftBotManaged = !showSwiftBotManaged;
+      renderExpressionsView();
+      byID('exprToggleBotManaged')?.focus({ preventScroll: true });
+    });
     // Collections cards
     workspace.querySelectorAll('[data-open-col]').forEach(card => card.addEventListener('click', (e) => {
       if (e.target.closest('[data-del-col]')) return;
-      changeLibrary('server', card.dataset.openCol);
+      const hasLive = liveAll.some(x => x.collectionIDs?.includes(card.dataset.openCol));
+      const hasSaved = archivedVault.some(x => x.collectionIDs?.includes(card.dataset.openCol));
+      changeLibrary(!hasLive && hasSaved ? 'vault' : 'server', card.dataset.openCol);
     }));
     workspace.querySelectorAll('[data-del-col]').forEach(btn => btn.addEventListener('click', () => {
       const col = collections.find(c => c.id === btn.dataset.delCol);
@@ -2051,6 +2445,20 @@
         'Delete collection', () => runAction(payload, 'Collection deleted', true));
     }));
 
+    // Expanding results keeps every ID about to be acted on inspectable.
+    byID('exprMore')?.addEventListener('click', () => {
+      const previous = shown;
+      shown += pageSize;
+      renderExpressionsView();
+      const firstNew = workspace.querySelectorAll('.expr-row')[previous];
+      firstNew?.querySelector('input:enabled, button:enabled')?.focus();
+    });
+    byID('exprSelectMatching')?.addEventListener('click', () => {
+      shown = matches.length;
+      selectedIDs = new Set(matches.filter(eligible).map(item => item.id));
+      renderExpressionsView();
+      byID('exprBulkClear')?.focus({ preventScroll: true });
+    });
     // Bulk selection
     const selectAll = workspace.querySelector('#exprSelectAll');
     if (selectAll) selectAll.indeterminate = visibleSelection.length > 0 && visibleSelection.length < visible.length;
@@ -2068,19 +2476,38 @@
       renderExpressionsView();
       workspace.querySelector(`.expr-row-check[value="${CSS.escape(cb.value)}"]`)?.focus({ preventScroll: true });
     }));
-    workspace.querySelector('#exprBulkClear')?.addEventListener('click', () => { selectedIDs.clear(); renderExpressionsView(); });
+    byID('exprBulkClear')?.addEventListener('click', () => {
+      selectedIDs.clear();
+      renderExpressionsView();
+      (byID('exprSelectAll') || byID('exprSearch'))?.focus();
+    });
     workspace.querySelector('#exprVisibleOnly')?.addEventListener('click', () => {
       selectedIDs = new Set(visibleSelection.map(item => item.id));
       renderExpressionsView();
+      (byID('exprBulkClear') || byID('exprSearch'))?.focus();
     });
     workspace.querySelectorAll('[data-bulk]').forEach(btn => btn.addEventListener('click', () => {
       const op = btn.dataset.bulk;
-      if (readOnly || !selected.length || (op !== 'addToCollection' && (subTab === 'vault') !== (op === 'deleteVault'))) return;
+      if (readOnly || hidden || !selected.length || (op !== 'addToCollection' && (subTab === 'vault') !== (op === 'deleteVault'))) return;
       const payload = { action: 'bulkAction', guildID: selectedGuildID, id: op, kind, itemIDs: selected.map(item => item.id) };
       if (op === 'addToCollection') return openCollectionsModal(kind, null, payload);
-      if (op === 'backup') return runAction(payload, 'Backed up');
+      if (op === 'backup') {
+        showModal('Back up selected items?', `<p class="ub-help"><strong>${escapeHTML(currentServerName)}</strong> · ${selected.length} selected</p>
+          <p class="ub-help">${selected.map(x => escapeHTML(x.name)).join(', ')}</p>
+          <p class="ub-help">Save copies in the Vault. The originals stay on Discord.</p>`,
+          cancel + '<button type="button" id="exprBackupConfirm" class="primary-action">Back up</button>');
+        byID('exprBackupConfirm').onclick = e => commitEditor(e.currentTarget,
+          () => postJSON(actionPath, payload), () => {
+            if (payload.guildID !== selectedGuildID) return;
+            payload.itemIDs.forEach(id => selectedIDs.delete(id));
+            return refreshExpressions();
+          });
+        return;
+      }
       const deleting = op === 'deleteVault';
-      const effect = deleting ? 'Permanently delete these backups? Live copies stay on Discord.' : 'Back up these items and remove the live copies from Discord?';
+      const effect = deleting ? 'Permanently delete these backups? Live copies stay on Discord.' :
+        'Back up these items and remove the live copies from Discord?' +
+        (selected.some(isSwiftBotOwned) ? ' SwiftBot posts may fall back to plain text until you reinstall the emoji.' : '');
       const names = selected.map(item => {
         const source = deleting ? ` (${escapeHTML(backupSource(item))})` : '';
         return `${escapeHTML(item.name)}${source}`;
@@ -2095,9 +2522,19 @@
     bind('#exprResetFilters', () => {
       if (!sourceList.length) activeCollectionID = '';
       if (isEmoji && sourceList.length && sourceList.every(isSwiftBotOwned)) showSwiftBotManaged = true;
-      searchQuery = ''; filterMode = 'all';
+      searchQuery = ''; filters.clear(); filtersOpen = false;
       renderExpressionsView();
       byID('exprSearch')?.focus();
+    });
+    bind('[data-open-renames]', btn => openRenameSuggestionsModal(btn.dataset.openRenames));
+    bind('[data-backup-one]', btn => {
+      const item = liveAll.find(asset => asset.id === btn.dataset.backupOne);
+      if (item && !readOnly && !item.managed) backUpOne(item, kind, btn);
+    });
+    bind('[data-try]', btn => tryInChat(filtered, btn.dataset.try));
+    bind('[data-edit-sound]', btn => {
+      const item = filtered.find(x => x.id === btn.dataset.editSound);
+      if (subTab === 'vault') openVersions(item); else openRenameModal(kind, item, false);
     });
     bind('#exprEmptyUpload', () => openUpload(kind));
     bind('#exprPolicy', openPolicy);
@@ -2114,10 +2551,19 @@
       await runAction({ action: 'restoreVaultItem', guildID: selectedGuildID, id: btn.dataset.addLive }, 'Added to server');
       btn.disabled = false;
     });
-    workspace.ondragover = readOnly ? null : e => e.preventDefault();
+    workspace.ondragover = readOnly ? null : e => {
+      e.preventDefault();
+      if (!allTypes && e.dataTransfer.types.includes('Files')) workspace.classList.add('is-dragging');
+    };
+    workspace.ondragleave = e => {
+      if (!workspace.contains(e.relatedTarget)) workspace.classList.remove('is-dragging');
+    };
     workspace.ondrop = readOnly ? null : e => {
       e.preventDefault();
-      if (e.dataTransfer.files.length) openUpload(kind, { files: e.dataTransfer.files });
+      workspace.classList.remove('is-dragging');
+      if (!e.dataTransfer.files.length) return;
+      if (allTypes) return setMessage('Choose Emojis or Soundboard before dropping files.', 'error');
+      openUpload(kind, { files: e.dataTransfer.files });
     };
     if (discovering) bindDiscovery(kind);
     // Quick swap buttons
@@ -2137,19 +2583,13 @@
       const item = (isVaultTab ? vaultForKind : liveAll).find(x => x.id === id);
       if (!item) return;
       if (act === 'backup') {
-        await runAction({ action: isEmoji ? 'backupEmoji' : 'backupSound', guildID: selectedGuildID, id: item.id, name: item.name, animated: !!item.animated, volume: item.volume, emojiID: item.emojiID, emojiName: item.emojiName }, 'Backed up');
+        await backUpOne(item, kind, btn);
       } else if (act === 'archive') {
-        if (isSwiftBotOwned(item)) {
-          confirmArchiveBotEmoji(kind, item);
-        } else {
-          await runAction({ action: isEmoji ? 'archiveEmoji' : 'archiveSound', guildID: selectedGuildID, id: item.id, name: item.name, animated: !!item.animated, volume: item.volume, emojiID: item.emojiID, emojiName: item.emojiName }, 'Moved to Vault');
-        }
+        reviewArchive(item, kind);
       } else if (act === 'versions') {
         openVersions(item);
       } else if (act === 'merge') {
         consolidate(item);
-      } else if (act === 'restore') {
-        await runAction({ action: 'restoreVaultItem', guildID: selectedGuildID, id: item.id, name: item.name }, 'Added to server');
       } else if (act === 'swap') {
         openSwapModal(isVaultTab ? 'in' : 'out', kind, item.id);
       } else if (act === 'rename') {
@@ -2183,6 +2623,7 @@
   if (typeof SwiftBotLifecycle !== 'undefined') {
     SwiftBotLifecycle.registerView('expressions', {
       deactivate() {
+        stopTracking();
         stopDiscovery();
         if (discovery?.anchor) { discovery = null; subTab = 'server'; }
         stopAudio();

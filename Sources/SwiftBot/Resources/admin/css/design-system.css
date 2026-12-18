@@ -46,7 +46,9 @@
   --page-region-gap: 16px;
   --page-section-gap: 20px;
 
-  /* Density changes whitespace around content, never control or type sizes. */
+  /* Comfortable is the default. Density preserves type and form control sizes. */
+  --page-inset: var(--space-6);
+  --sidebar-row-height: 38px;
   --row-padding: var(--space-2);
   --list-inset: var(--space-4);
   --summary-padding: 10px;
@@ -940,7 +942,23 @@ select:not([multiple], [size]) {
   margin: 0 0 var(--page-region-gap);
 }
 
-.compact-density #appShell {
+[data-density="spacious"] #appShell {
+  --page-inset: 32px;
+  --page-section-gap: 28px;
+  --sidebar-row-height: 42px;
+  --row-padding: var(--space-3);
+  --summary-padding: 14px;
+}
+
+/* Keep the full text width beside row actions on phones. */
+@media (min-width: 641px) {
+  [data-density="spacious"] #appShell { --list-inset: var(--space-5); }
+}
+
+[data-density="compact"] #appShell {
+  --page-inset: 18px;
+  --page-section-gap: var(--space-4);
+  --sidebar-row-height: 34px;
   --row-padding: var(--space-1);
   --list-inset: var(--space-3);
   --summary-padding: 6px;

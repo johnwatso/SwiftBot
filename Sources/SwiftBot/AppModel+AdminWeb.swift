@@ -2682,6 +2682,9 @@ extension AppModel {
                 guard let model = self else { return nil }
                 return await model.adminWebExpressionsSnapshot(guildID: guildID)
             },
+            soundUsageProvider: { [weak self] guildID, ids in
+                await self?.adminWebSoundUsage(guildID: guildID, soundIDs: ids)
+            },
             runExpressionsAction: { [weak self] action in
                 guard let model = self else { return "Unavailable." }
                 return await model.runAdminWebExpressionsAction(action)

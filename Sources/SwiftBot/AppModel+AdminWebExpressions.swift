@@ -4,6 +4,30 @@ import Foundation
 /// resilient bidirectional Swap, audio import, download, and optional on-device AI naming).
 extension AppModel {
 
+    // The inventory comes from Discord. Refresh plays independently so an open
+    // soundboard never polls Discord or needs to download the Vault again.
+    func adminWebSoundUsage(guildID: String, soundIDs: Set<String>) async -> AdminWebSoundUsage? {
+        guard connectedServers[guildID] != nil else { return nil }
+        let usage = await expressionUsageStore.usage(forGuild: guildID)
+        let now = Date()
+        var sounds: [String: AdminWebSoundUsage.Counts] = [:]
+        for id in soundIDs {
+            let vaulted = await expressionVaultStore.item(kind: .sound, discordID: id)
+            let stats = usage.mergedSoundStats(forIDs: soundUsageIDs(id, vaulted: vaulted, guildID: guildID))
+            sounds[id] = .init(totalUses: stats.playCount, uses30d: stats.plays(inLastDays: 30, now: now),
+                               uses60d: stats.plays(inLastDays: 60, now: now), uses90d: stats.plays(inLastDays: 90, now: now),
+                               lastUsedAt: stats.lastUsedAt)
+        }
+        let online = status == .running && shouldProcessPrimaryGatewayActions
+        let channel = activeVoice.first { $0.guildId == guildID && $0.userId == botUserId }
+        return AdminWebSoundUsage(guildID: guildID, online: online,
+                                  channelName: online ? channel?.channelName : nil, sounds: sounds)
+    }
+
+    private func soundUsageIDs(_ id: String, vaulted: ExpressionVaultStore.Item?, guildID: String) -> [String] {
+        [id, vaulted?.originalID ?? "", vaulted?.links?[guildID] ?? vaulted?.currentDiscordID ?? ""]
+    }
+
     // MARK: - Snapshot
 
     @MainActor
@@ -106,7 +130,7 @@ extension AppModel {
             for sound in inventory.sounds {
                 let vaulted = await expressionVaultStore.item(kind: .sound, discordID: sound.soundID)
                 let flags = await expressionVaultStore.flags(kind: .sound, discordID: sound.soundID)
-                let ids = [sound.soundID, vaulted?.originalID ?? "", vaulted?.links?[guildID] ?? vaulted?.currentDiscordID ?? ""]
+                let ids = soundUsageIDs(sound.soundID, vaulted: vaulted, guildID: guildID)
                 let stats = usage.mergedSoundStats(forIDs: ids)
                 let dismissKey = "sound:\(sound.soundID):\(sound.name.lowercased())"
                 let dismissed = await expressionVaultStore.isRenameDismissed(key: dismissKey)
@@ -588,7 +612,7 @@ extension AppModel {
             await expressionVaultStore.updateCurrentDiscordID(vaultID: item.id, newDiscordID: newID, newName: name, guild: guildID)
             if let newID {
                 await expressionUsageStore.linkSoundID(guildID: guildID, previousID: item.originalID, newID: newID)
-                if let prev = item.currentDiscordID {
+                if let prev = item.links?[guildID] ?? (item.guildID == guildID ? item.currentDiscordID : nil) {
                     await expressionUsageStore.linkSoundID(guildID: guildID, previousID: prev, newID: newID)
                 }
             }

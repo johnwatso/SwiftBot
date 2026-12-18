@@ -2,12 +2,41 @@
 
 Open **Discord → Expressions** in the admin WebUI. Pick the destination server first. The **On server** tab reflects Discord. The **Vault** is shared by the bot’s admins across connected servers on this Mac. Treat its media, review queue and schedules as local data when switching Macs.
 
+## Find and preview
+
+Choose **Emojis** or **Soundboard**. The space indicators show free slots on the selected server. **Archived** opens the Vault with only items missing from that server. Clear the filter to see all saved copies.
+
+- Search by name or paste an emoji like `:party_parrot:`. Combine **Filters** to find, for example, animated emojis without a backup. **Show SwiftBot** includes bot-managed items.
+- Choose **Try in chat** to compare the visible emojis in one sample message and as reactions. The arrows keep your text in place. The message stays in the browser. Sound previews play locally too.
+- Choose **Grid** for larger previews or **List** to compare usage, backups and uploaders. Sort by recent use, 30-day usage, name, backup status, emoji type or sound duration. SwiftBot remembers the layout for your account in this browser across the two libraries and their Vaults.
+- **Back up all** covers both emojis and sounds. It keeps the originals on Discord. **Move to Vault** saves a copy and removes the original from Discord after confirmation.
+
+## Manage a selection
+
+Select an item or use the checkbox above the results. The library initially shows up to 48 matches. **Select visible** selects the loaded items you can manage. **Select all matches** expands the rest so you can inspect them before applying an action. A new search can hide selected items. Actions remain unavailable until you clear the filter or choose **Keep visible only**.
+
+A collection groups live and archived assets without copying them. The Vault holds saved originals, including backups that are still on Discord. Use **Archived** to show only items missing from the selected server. Deleting a backup leaves any live copy in place.
+
+## Review recommendations
+
+Open **Recommendations** (**Review** on phones) to see why each item was suggested. You can request names for a single item, back it up, or review an archive or swap. Name suggestions run on this Mac and use Apple Intelligence when available. You can edit a proposed name before applying it. Moves, swaps and renames require an explicit decision.
+
+Low activity means at most two recorded uses in 30 days. A swap suggestion compares that period with an archived item's historical total. Favourites, protected items and SwiftBot-managed items are excluded from automatic choices of what to move out. A swap keeps the original in the Vault and reuses one compatible slot. Swapping back assigns another Discord ID.
+
+**Dismiss** in Recommendations hides that suggestion for your account in this browser. **Show dismissed** restores dismissed suggestions for this server and expression type. Dismissing a proposed name inside the rename editor still saves the existing shared decision on the bot.
+
+## Soundboard tracking
+
+The Soundboard summary shows the voice channel SwiftBot is in, or why tracking is paused. [Discord sends sound effects](https://docs.discord.com/developers/events/gateway-events#voice-channel-effect-send) only from that channel. Local previews do not count. Zero recorded plays can mean SwiftBot was elsewhere.
+
+While the server or Vault sound library is visible, the browser checks the local play counts every five seconds. Restoring a clip keeps plays linked across its Discord IDs on this server. A manual refresh reloads the full Discord inventory.
+
 ## Upload files
 
 Pick **Upload emoji** or **Upload sound**, or drop files on the matching library. **Save to Vault** stores a private admin copy. **Add to server** saves the copy first, then publishes it to the selected server. If Discord refuses, check the Vault before uploading again. A full library offers **Swap in**. Review the outgoing item before confirming.
 
-- For sound, use audio or video your browser can decode, up to 64 MB per source file. Drag the selection edges or use the Start and End sliders. Preview plays the selection with the current gain, optional peak normalisation and fades. Only the selected audio leaves the browser. SwiftBot encodes up to 5.2 seconds as mono audio in a stereo Ogg Opus file. The optional icon takes one Unicode emoji.
-- For images, adjust the square crop and zoom. Use the small preview to check recognition at chat size. Background removal keys out colours close to the top left pixel. Use GIF for animation. The preview shows the first frame. SwiftBot accepts GIFs up to 740 KB and 180 frames, with a 4096-pixel side limit and a 50-million-pixel total decode limit. It reduces dimensions as needed to fit 256 KB.
+- For sound, use audio or video your browser can decode, up to 64 MB per source file. On longer clips, **Find loudest 5.2s** selects the interval with the most audio energy. **Reset trim** returns to the beginning. Drag the selection edges or use the Start and End sliders. Preview plays the selection with the current gain, optional peak normalisation and fades. Only the selected audio leaves the browser. SwiftBot encodes up to 5.2 seconds as mono audio in a stereo Ogg Opus file. The optional icon takes one Unicode emoji.
+- For images, zoom and drag the crop or use the position sliders. Check the message and reaction previews. **Reset crop** restores the centred framing. Background removal keys out colours close to the top left pixel. Use GIF for animation. The preview shows the first frame. SwiftBot accepts GIFs up to 740 KB and 180 frames, with a 4096-pixel side limit and a 50-million-pixel total decode limit. It reduces dimensions as needed to fit 256 KB.
 - Select up to 100 files. Review each in turn, skip a file or choose **Save remaining to Vault**. The batch keeps the current edit, then uses centre crops or the first 5.2 seconds of each remaining file. A batch never publishes directly. It stops on refusal and keeps the accepted items.
 
 ## Let members submit and vote

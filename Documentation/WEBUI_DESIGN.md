@@ -39,14 +39,26 @@ Use the platform system font stack (`-apple-system, BlinkMacSystemFont, "SF Pro 
 - `4px` (`xs`) — tight icon-to-label or badge gaps
 - `8px` (`sm`) — inline control gaps, compact row spacing
 - `12px` (`md`) — standard padding inside inset rows and tiles
-- `16px` (`lg`) — card internal padding, grid gutters
+- `16px` (`lg`) — default card padding and grid gutters
 - `16px` (`--page-region-gap`) — after a summary strip or filter row, before the first section
-- `20px` (`--page-section-gap`) — between sections. Peer pages use `.gt-shell` (grid gap) or `.page-section` (top margin) for a section that follows another region in the same flow; never an inline margin
+- `20px` (`--page-section-gap`) — default spacing between sections. Use `.gt-shell` (grid gap) or `.page-section` (top margin) for a section that follows another region in the same flow.
 
 ### Density
-Preferences → Density changes the space around content. Comfortable uses 8px vertical row padding, 16px list insets and 10px summary padding. Compact uses 4px, 12px and 6px respectively. Use `--row-padding`, `--list-inset` and `--summary-padding` from `design-system.css`. Both settings keep the same text, control sizes, focus rings and gaps between page regions. The component gallery has a Compact density toggle by the grouped rows.
+Preferences → Appearance → Density changes spacing immediately. The browser remembers the choice for each account. Reset to defaults selects Comfortable. Settings is the layout peer. Preferences and the component gallery reuse the Theme tiles with miniature lists showing three, four or five rows. The radio group has one tab stop and supports arrow keys, Home and End.
+
+| Density | Row padding | Card and list inset | Summary padding | Section gap | Sidebar row height | Desktop page inset |
+|---|---|---|---|---|---|---|
+| Spacious | 12px | 20px | 14px | 28px | 42px | 32px |
+| Comfortable (default) | 8px | 16px | 10px | 20px | 38px | 24px |
+| Compact | 4px | 12px | 6px | 16px | 34px | 18px |
+
+Use `--row-padding` and `--summary-padding` for vertical padding, `--list-inset` for card padding and horizontal list insets, and `--page-section-gap`, `--sidebar-row-height` and `--page-inset` for layout. All live in `design-system.css`. Keep the 16px gap after page headers, summaries and filters. Typography, form controls and focus rings stay the same size.
+
+At widths up to 880px the drawer layout keeps 16px page gutters. At widths up to 640px Spacious also keeps 16px card and list insets so labels have room beside row actions.
 
 Commands combines the global switch and count in the page summary. Its catalogue uses two columns when it has at least 920px of its own width, with keyboard focus moving across each pair. Activity keeps short details beside their titles on desktop and stacks the timestamp and outcome on phones. Expressions puts static and animated capacity side by side when both fit.
+
+Expressions uses the same header, capacity summary, destination tabs, filters and selection toolbar for emojis and sounds. The layout picker uses the shared segmented control and account preferences. Grid and list share one asset renderer and menu. The list reflows within the available content width, including when the sidebar is open. On phones the destinations scroll within the tab strip and the search field keeps its standard full width. When expanding the result set, preserve keyboard focus and keep hidden selections out of pending writes. See [Expressions](EXPRESSIONS.md) for recommendation and voice tracking limits.
 
 ### Surface Hierarchy
 1. **Canvas / Wallpaper:** Aurora (default) or user-selected wallpaper in Light or Dark appearance.
@@ -126,14 +138,14 @@ Every service, rule, target, and cluster surface **must** use the six canonical 
 Use Settings as the layout peer for **Services → Integrations**. The route owns an on-demand admin read and a Highlighter editor in `js/views/settings.js`. Administrators can edit both Highlighter addresses, check the draft reel server and submit a write-only pairing key. Store the key in Keychain on the bot’s Mac. Only reuse it for the paired reply address, server and channel. SwiftMiner, Emoji.gg and MyInstants show status only. A provider that has been enabled without a connection check shows Enabled. SwiftMiner uses the same paired and enabled state as the Mac. The Settings link opens this route through `selectView`. Use the bundled logos for all four integrations. Show the last successful Highlighter reply sync and authenticated SwiftMiner contact for the running session. Refresh reads these values without contacting either app. Keep the previous success time visible alongside a sync failure and recovery guidance.
 
 ### Sidebar & Mobile Behaviour
-- Navigation rows use compact, consistent height (`36–38px`), subtle uppercase section labels (`11px`), and aligned `16px` icons.
-- The navigation list scrolls independently of the main content and pinned footer, with subtle scroll-fade affordances when overflowing.
+- Navigation rows and the Preferences link use the [selected density](#density). Shorter windows reduce spacing around groups while keeping row heights consistent.
+- The navigation list scrolls independently of the main content and pinned footer.
 - On mobile (`≤ 880px`), every available destination is accessible in the slide-over drawer. The closed drawer is `inert` (no tab stops); the open drawer contains focus, makes the page `inert`, closes on Escape and returns focus to the menu button, or to the new page's `h1` after navigating.
 - Existing URL hashes (`#welcome`, `#moderation`, `#events`, `#automations`, etc.) remain functional and route directly to the corresponding Automations hub tab. `navigableViews()` registers the three specialist routes, so reload, palette, Back and Forward all agree on the active tab, title and sidebar parent. All and Rules share `#automations`.
 - The `⌘K` palette is a modal dialog: Tab stays inside it, Escape closes it and returns focus to the opener, and choosing a destination focuses that page's `h1`. The palette and Recordings share the first page via `ensureMediaLibrary`. Render the static hint immediately. A late count must preserve the query, selected destination and focus. Keep media access off the Overview startup path.
 
 ### Standard Page Anatomy (6 Regions)
-Every WebUI destination follows a shared 6-region vertical composition defined in `css/design-system.css` (`--page-header-height: 44px`, `--page-region-gap: 16px`, `--page-section-gap: 20px`). Omit regions a page does not need—never render empty placeholder blocks solely to pad alignment:
+Every WebUI destination follows a shared 6-region vertical composition defined in `css/design-system.css` (`--page-header-height: 44px`, `--page-region-gap: 16px`, and `--page-section-gap` from the selected density). Omit regions a page does not need.
 
 1. **Page Header (`.section-sticky` → `.section-sticky-row`):** Despite the historical class name the header scrolls with the page (computed `position: static`); do not make it sticky without separate focus and viewport testing. Identical `44px` minimum height, `16px` bottom margin, `36×36px` feature icon tile (`10px` radius), `h1.section-mini-title` at `21px / 650` (`19px` at `≤ 880px`, `10px` icon-to-title gap), optional `.scope-pill`, and right-aligned **page-level actions only** (`.section-actions`: primary CTA, global refresh/export/clear, or server scope picker). Never place content search fields inside the Page Header.
 2. **Page Toolbar (`.page-toolbar`, optional):** View-level mode switcher directly beneath the header (Expressions `Emojis | Soundboard`, Analytics period, Recordings `Recent | Games`). One mode switch per level. Filters never share this row.
@@ -252,7 +264,7 @@ Sources/SwiftBot/Resources/admin/
 │   │                            #   segmented, tabs, chips, badges, status, rows, menus, inline results)
 │   ├── components.css           # Feature layout (Overview, Analytics, Game Tracker, Recordings…) and dialogs
 │   ├── refinements.css          # Automations hub shell and a few historical overrides (do not grow)
-│   └── expressions.css          # Expressions hub layout, table, waveform and Swap dialog
+│   └── expressions.css          # Expressions gallery, chat preview, waveform and Swap dialog
 ├── js/
 │   ├── state.js                 # Controlled application state store (SwiftBotStore) & stale-response sequence tokens
 │   ├── api.js                   # Shared API layer (SwiftBotAPI getJSON/postJSON/request, requestErrorBody/Text): safe JSON parsing,

@@ -524,6 +524,13 @@ async function handleAPI(req, res, pathname, query) {
       case '/api/member/expressions/media':
         res.writeHead(200, { 'Content-Type': 'image/png' });
         return res.end(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64'));
+      case '/api/expressions/sound-usage': {
+        const sounds = {};
+        for (const { id, totalUses, uses30d, uses60d, uses90d, lastUsedAt } of globalThis.__previewExpressions?.sounds || []) {
+          sounds[id] = { totalUses, uses30d, uses60d, uses90d, lastUsedAt };
+        }
+        return sendJSON(res, { guildID: query.get('guildId'), online: true, channelName: 'Lounge', sounds });
+      }
       case '/api/expressions': {
         const guildID = (query.get ? query.get('guildId') : query.guildId) || '123456789012345678';
         if (!globalThis.__previewExpressions) {
@@ -574,10 +581,11 @@ async function handleAPI(req, res, pathname, query) {
         const sounds = store.sounds.map(s => {
           const v = vaultedBySound.get(s.id);
           const dKey = `sound:${s.id}:${s.name.toLowerCase()}`;
-          return { ...s, isBackedUp: !!v, vaultID: v?.id || null, poorNameReason: store.dismissedRenames.has(dKey) ? null : s.poorNameReason };
+          return { ...s, audioURL: s.audioURL || '/api/expressions/download?kind=sound&id=' + s.id, isBackedUp: !!v, vaultID: v?.id || null, poorNameReason: store.dismissedRenames.has(dKey) ? null : s.poorNameReason };
         });
         const vault = store.vault.map(v => ({
           ...v,
+          mediaURL: v.mediaURL || (v.kind === 'sound' ? '/api/expressions/download?kind=sound&id=' + v.id : ''),
           isOnServer: v.kind === 'emoji' ? activeEmojiIDs.has(v.currentDiscordID || v.originalID) : activeSoundIDs.has(v.currentDiscordID || v.originalID)
         }));
 
@@ -630,6 +638,7 @@ async function handleAPI(req, res, pathname, query) {
         });
       }
       case '/api/expressions/download': {
+        if (query.get('kind') === 'sound') return previewWave(res, 2);
         res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Disposition': 'attachment; filename="expression-preview.png"' });
         return res.end('preview-binary');
       }

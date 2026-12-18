@@ -73,18 +73,27 @@ actor ExpressionUsageStore {
             return combined
         }
 
-        func mergedSoundStats(forIDs ids: [String]) -> SoundStats {
-            var unique: Set<String> = []
-            for id in ids where !id.isEmpty {
-                unique.insert(id)
-                if let mapped = soundAliases?[id] { unique.insert(mapped) }
+        // Old saves can contain chains in either direction. Follow the entire
+        // component regardless of dictionary order, counting each ID once.
+        func linkedSoundIDs(_ ids: [String]) -> Set<String> {
+            var seen = Set(ids.filter { !$0.isEmpty })
+            guard let aliases = soundAliases, !aliases.isEmpty else { return seen }
+            var neighbours: [String: [String]] = [:]
+            for (old, new) in aliases {
+                neighbours[old, default: []].append(new)
+                neighbours[new, default: []].append(old)
             }
-            if let aliases = soundAliases {
-                for (oldID, newID) in aliases where unique.contains(oldID) || unique.contains(newID) {
-                    unique.insert(oldID)
-                    unique.insert(newID)
+            var pending = Array(seen)
+            while let id = pending.popLast() {
+                for next in neighbours[id] ?? [] where seen.insert(next).inserted {
+                    pending.append(next)
                 }
             }
+            return seen
+        }
+
+        func mergedSoundStats(forIDs ids: [String]) -> SoundStats {
+            let unique = linkedSoundIDs(ids)
             var combined = SoundStats()
             for id in unique {
                 guard let s = sounds[id] else { continue }
@@ -139,8 +148,13 @@ actor ExpressionUsageStore {
     func linkSoundID(guildID: String, previousID: String, newID: String) {
         guard !guildID.isEmpty, !previousID.isEmpty, !newID.isEmpty, previousID != newID else { return }
         var guild = document.guilds[guildID] ?? GuildUsage()
+        // Replacing original -> last restore would orphan that restore on
+        // the next publish, especially after the Vault cleared currentDiscordID.
         var aliases = guild.soundAliases ?? [:]
-        aliases[previousID] = newID
+        for id in guild.linkedSoundIDs([previousID, newID]) where id != newID {
+            aliases[id] = newID
+        }
+        aliases[newID] = nil
         guild.soundAliases = aliases
         document.guilds[guildID] = guild
         scheduleSave()

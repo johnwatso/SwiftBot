@@ -4,6 +4,17 @@
     // moon pop in then and not every time the page redraws.
     let prefsRevealWallpaper = false;
 
+    function bindDensityChoices(group, density, onChange) {
+      const choices = [['spacious', 'Spacious', 3], ['comfortable', 'Comfortable', 4], ['compact', 'Compact', 5]];
+      group.innerHTML = choices.map(([value, label, rows]) => {
+        const list = `<span class="prefs-density-list">${'<span></span>'.repeat(rows)}</span>`;
+        return `<button class="prefs-theme${density === value ? ' is-selected' : ''}" type="button" role="radio" data-value="${value}" aria-checked="${density === value}">`
+          + `<span class="prefs-theme-preview" aria-hidden="true">${list}</span>`
+          + `<span class="prefs-theme-label">${label}</span></button>`;
+      }).join('');
+      bindRadioChoices(group, button => onChange(button.dataset.value));
+    }
+
     function renderUserPrefsView() {
       if (!currentUser) return;
       const top = document.getElementById('userPrefsTop');
@@ -17,7 +28,6 @@
       const viaPassword = currentUser.signInMethod === 'password' || String(currentUser.id || '').startsWith('local:');
       const expires = currentUser.sessionExpiresAt ? new Date(currentUser.sessionExpiresAt) : null;
       const theme = resolvedTheme();
-      const density = userPrefs.compactMode ? 'compact' : 'comfortable';
       top.innerHTML = '';
 
       const group = (title, rows, note = '') => `
@@ -78,6 +88,10 @@
               <div class="prefs-themes">${themeTile('auto', 'System')}${themeTile('light', 'Light')}${themeTile('dark', 'Dark')}</div>
             </div>
             <div class="ub-row prefs-block">
+              <div class="ub-row-text"><div class="ub-row-title">Density</div><div class="ub-row-desc" id="prefsDensityDesc">Adjust spacing in the sidebar, lists and cards.</div></div>
+              <div class="prefs-themes" id="prefsDensity" role="radiogroup" aria-label="Density" aria-describedby="prefsDensityDesc"></div>
+            </div>
+            <div class="ub-row prefs-block">
               <div class="ub-row-text"><div class="ub-row-title">Wallpaper</div></div>
               <div class="prefs-wallpapers">${Object.keys(PREF_WALLPAPERS).map(wallpaperTile).join('')}</div>
             </div>
@@ -85,13 +99,6 @@
               <div class="ub-row-text"><div class="ub-row-title">Accent colour</div><div class="ub-row-desc">Buttons and the selected page in the sidebar.</div></div>
               <div class="prefs-accents" role="group" aria-label="Accent colour">
                 ${Object.entries(PREF_ACCENTS).map(([id, a]) => `<button class="prefs-accent${userPrefs.accent === id ? ' is-selected' : ''}" type="button" data-accent="${id}" style="--swatch:${a.color};" title="${a.name}" aria-label="${a.name}" aria-pressed="${userPrefs.accent === id}"></button>`).join('')}
-              </div>
-            </div>
-            <div class="ub-row">
-              <div class="ub-row-text"><div class="ub-row-title">Density</div><div class="ub-row-desc">Compact fits more on screen.</div></div>
-              <div class="segmented prefs-seg" id="prefsDensity" role="radiogroup" aria-label="Density">
-                ${[['comfortable', 'Comfortable'], ['compact', 'Compact']].map(([value, label]) =>
-                  `<button type="button" role="radio" data-value="${value}" class="${value === density ? 'active' : ''}" aria-checked="${value === density}">${label}</button>`).join('')}
               </div>
             </div>
           `)}
@@ -110,15 +117,15 @@
 
       panels.querySelector('#prefsManagePasskeys')?.addEventListener('click', openPasskeyPreferences);
 
-      panels.querySelectorAll('.prefs-seg, .prefs-accents').forEach(bindChoiceKeys);
-      const update = (change) => {
-        const active = document.activeElement;
-        const group = active?.closest('.prefs-seg, .prefs-accents');
+      bindChoiceKeys(panels.querySelector('.prefs-accents'));
+      const update = (change, { render = true } = {}) => {
+        const restoreAccent = document.activeElement?.closest('.prefs-accents');
         Object.assign(userPrefs, change);
         saveUserPrefs();
         applyUserPrefs();
+        if (!render) return;
         renderUserPrefsView();
-        if (group) panels.querySelector(group.id ? '#' + group.id + ' [aria-checked=true]' : '.prefs-accents [aria-pressed=true]')?.focus({ preventScroll: true });
+        if (restoreAccent) panels.querySelector('.prefs-accents [aria-pressed=true]')?.focus({ preventScroll: true });
       };
       panels.querySelectorAll('[data-theme-choice]').forEach(b => b.addEventListener('click', () => update({ theme: b.dataset.themeChoice })));
       prefsRevealWallpaper = false;
@@ -127,7 +134,7 @@
         update({ wallpaper: b.dataset.wallpaper });
       }));
       panels.querySelectorAll('[data-accent]').forEach(b => b.addEventListener('click', () => update({ accent: b.dataset.accent })));
-      panels.querySelectorAll('#prefsDensity button').forEach(b => b.addEventListener('click', () => update({ compactMode: b.dataset.value === 'compact' })));
+      bindDensityChoices(panels.querySelector('#prefsDensity'), userPrefs.density, density => update({ density }, { render: false }));
       panels.querySelector('#prefsStartPage')?.addEventListener('change', e => update({ startPage: e.target.value }));
       panels.querySelector('#prefsReset')?.addEventListener('click', () => update(defaultUserPrefs()));
       panels.querySelector('#prefsLogout')?.addEventListener('click', logout);

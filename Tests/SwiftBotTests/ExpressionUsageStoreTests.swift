@@ -660,3 +660,58 @@ extension ExpressionUsageStoreTests {
         print("Discovery: \(page.results.count) oof results, \(emoji.results.count) pepe results")
     }
 }
+
+extension ExpressionUsageStoreTests {
+    @MainActor
+    func testSoundboardGatewayToLiveCounts() async throws {
+        let app = AppModel()
+        let guild = UUID().uuidString
+        let sound = "1423796211589218361"
+        app.connectedServers = [guild: "Test server"]
+        app.botUserId = "100"
+        app.status = .running
+        app.activeVoice = [.init(id: "bot", userId: "100", username: "SwiftBot", guildId: guild,
+                                 channelId: "123", channelName: "Lounge", joinedAt: Date())]
+        let decoder = DiscordGatewayConnection.Dependencies().decodePayload
+        func effect(_ id: String) throws -> GatewayPayload {
+            try XCTUnwrap(decoder(#"{"op":0,"t":"VOICE_CHANNEL_EFFECT_SEND","s":7,"d":{"channel_id":"123","guild_id":"\#(guild)","user_id":"99887766","emoji":{"name":"wave"},"sound_id":\#(id),"sound_volume":0.8}}"#))
+        }
+        try await app.handlePayload(effect("\"\(sound)\""))
+        try await app.handlePayload(effect(sound))
+        try await app.handlePayload(effect("null"))
+        try await app.handlePayload(effect("3"))
+        try await app.makeGatewayEventDispatcher().dispatch(effect(sound), shouldProcessPrimaryGatewayActions: false)
+        let result = await app.adminWebSoundUsage(guildID: guild, soundIDs: [sound, "3"])
+        let usage = try XCTUnwrap(result)
+        XCTAssertEqual(usage.channelName, "Lounge")
+        XCTAssertEqual(usage.sounds[sound]?.uses30d, 2)
+        XCTAssertEqual(usage.sounds[sound]?.totalUses, 2)
+        XCTAssertNotNil(usage.sounds[sound]?.lastUsedAt)
+        XCTAssertEqual(usage.sounds["3"]?.totalUses, 1)
+        XCTAssertFalse(String(decoding: try JSONEncoder().encode(usage), as: UTF8.self).contains("99887766"))
+        app.status = .stopped
+        let offline = await app.adminWebSoundUsage(guildID: guild, soundIDs: [sound])
+        XCTAssertNil(offline?.channelName)
+        XCTAssertEqual(offline?.sounds[sound]?.uses30d, 2)
+        let other = await app.adminWebSoundUsage(guildID: "other", soundIDs: [sound])
+        XCTAssertNil(other)
+    }
+
+    func testRepeatedVaultRestoresPreserveSoundPlaysAcrossRestart() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("usage.json")
+        let store = ExpressionUsageStore(fileURL: url)
+        for id in ["first", "second", "third"] {
+            await store.linkSoundID(guildID: "g", previousID: "original", newID: id)
+            await store.recordSoundboardPlay(guildID: "g", soundID: id)
+        }
+        await store.recordSoundboardPlay(guildID: "other", soundID: "first")
+        await store.recordSoundboardPlay(guildID: "g", soundID: "unrelated")
+        await store.flush()
+        var usage = await ExpressionUsageStore(fileURL: url).usage(forGuild: "g")
+        XCTAssertEqual(usage.mergedSoundStats(forIDs: ["third", "original"]).plays(inLastDays: 30), 3)
+        usage.soundAliases = ["first": "second", "second": "third", "third": "fourth", "fourth": "second"]
+        XCTAssertEqual(usage.mergedSoundStats(forIDs: ["fourth"]).playCount, 3)
+    }
+}

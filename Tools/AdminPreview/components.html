@@ -176,7 +176,10 @@
   <section class="ub-group-card glass">
     <div class="gallery-section-head" style="padding-top:14px">
       <h2>6. Grouped List Rows &amp; Data Table</h2>
-      <button class="mini-btn" type="button" id="sampleDensity" aria-pressed="false">Compact density</button>
+    </div>
+    <div class="ub-row prefs-block">
+      <div class="ub-row-title">Density</div>
+      <div class="prefs-themes" id="sampleDensity" role="radiogroup" aria-label="Density"></div>
     </div>
     <div class="ub-list glass" id="sampleRows">
     <div class="ub-item">
@@ -269,6 +272,7 @@
 <!-- production-dialogs -->
 <script src="/assets/lucide.min.js"></script>
 <script src="/js/utils.js"></script>
+<script src="/js/views/preferences.js"></script>
 <script src="/js/components/feature-icons.js"></script>
 <script src="/js/status.js"></script>
 <script src="/js/api.js"></script>
@@ -288,10 +292,9 @@
     disabledRow.append(clone);
   }
 
-  document.querySelector('#sampleDensity').onclick = ({ currentTarget }) => {
-    const compact = document.body.classList.toggle('compact-density');
-    currentTarget.setAttribute('aria-pressed', String(compact));
-  };
+  bindDensityChoices(document.querySelector('#sampleDensity'), 'comfortable', density => {
+    document.documentElement.dataset.density = density;
+  });
 
   // Appearance switcher
   const setTheme = (val) => {

@@ -1532,3 +1532,26 @@ extension AdminWebServerAuthTests {
         XCTAssertEqual(statusCode(from: standby), 403)
     }
 }
+
+extension AdminWebServerAuthTests {
+    func testSoundUsageReadRequiresDashboardAccess() async {
+        let server = AdminWebServer()
+        let member = await server.testSeedSession(memberRole: true, userID: "member")
+        let viewer = await server.testSeedSession(viewerRole: true)
+        let path = "/api/expressions/sound-usage?guildId=g&ids=123%2C456"
+        await server.testSetSoundUsageProvider { guild, ids in
+            guard guild == "g", ids == ["123", "456"] else { return nil }
+            return .init(guildID: guild, online: true, channelName: "Lounge",
+                         sounds: ["123": .init(totalUses: 9, uses30d: 4, uses60d: 6, uses90d: 8, lastUsedAt: nil)])
+        }
+        let anonymous = await server.testProcessRequest(makeRequest(path: path))
+        XCTAssertEqual(statusCode(from: anonymous), 401)
+        let forbidden = await server.testProcessRequest(makeRequest(path: path, cookie: member.id))
+        XCTAssertEqual(statusCode(from: forbidden), 403)
+        let invalid = await server.testProcessRequest(makeRequest(path: path + ",abc", cookie: viewer.id))
+        XCTAssertEqual(statusCode(from: invalid), 400)
+        let allowed = await server.testProcessRequest(makeRequest(path: path, cookie: viewer.id))
+        XCTAssertEqual(statusCode(from: allowed), 200)
+        XCTAssertTrue(bodyString(from: allowed).contains(#""uses30d":4"#))
+    }
+}

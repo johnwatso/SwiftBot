@@ -15,6 +15,16 @@
 - Pinned [RuruClient 0.4.0](https://github.com/johnwatso/ruru/commit/4fba99833d804216a1fbaf280040d9faa3945fd2) in the XcodeGen spec, project and SwiftPM lockfile. Removed the legacy adapter. The signed rehearsal fetches that revision and uses local Gateway frames. Capability discovery keeps older authorities compatible.
 - The published pin passed all 86 focused Xcode tests. On one Mac with two isolated signed participants, the standby received its grant at 30.34 seconds and logged confirmation at 30.49 seconds. Each owner reported once. No late work or overlap was observed. Live Discord and separate machines remain untested.
 
+### 2026-12-18 — Expressions
+
+- Added account-specific grid and list views, per-item recommendations, explicit selection of loaded or matching items, and usage and backup details during swap review.
+- Added live soundboard counts, voice channel coverage and play history across repeated Vault restores.
+- Reworked [Expressions](EXPRESSIONS.md) around a searchable gallery, local chat and sound previews, drag cropping, audio selection and explicit review of Vault changes.
+
+### 2026-12-18 — WebUI density
+
+- Added Spacious alongside Comfortable and Compact with [density previews](WEBUI_DESIGN.md#density). Each account’s choice now sets desktop margins, sidebar height, section spacing and card insets as well as row and summary padding.
+
 ### 2026-12-17 — Highlighter setup
 
 - Added reel and reply addresses, a draft connection check and write-only Keychain pairing to the WebUI Integrations editor.

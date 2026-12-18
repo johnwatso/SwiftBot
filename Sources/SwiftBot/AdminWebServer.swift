@@ -232,6 +232,22 @@ struct AdminWebSwiftMeshAction: Codable {
     var ruruUnreachablePolicy: String?
 }
 
+/// Local counts for the open soundboard. Never send the identity of the last player.
+struct AdminWebSoundUsage: Codable, Sendable {
+    struct Counts: Codable, Sendable {
+        let totalUses: Int
+        let uses30d: Int
+        let uses60d: Int
+        let uses90d: Int
+        let lastUsedAt: Date?
+    }
+
+    let guildID: String
+    let online: Bool
+    let channelName: String?
+    let sounds: [String: Counts]
+}
+
 /// GET /api/expressions: guild custom emojis & soundboard inventory with usage stats.
 struct AdminWebExpressionsPayload: Codable {
     struct EmojiCapacity: Codable {
@@ -2377,6 +2393,7 @@ actor AdminWebServer {
     private var runSwiftMeshAction: (@Sendable (AdminWebSwiftMeshAction) async -> String?)?
     private var communityProvider: (@Sendable (ExpressionViewer, AdminWebExpressionsAction) async throws -> ExpressionCommunity)?
     private var expressionsProvider: (@Sendable (String?) async -> AdminWebExpressionsPayload?)?
+    private var soundUsageProvider: (@Sendable (String, Set<String>) async -> AdminWebSoundUsage?)?
     private var runExpressionsAction: (@Sendable (AdminWebExpressionsAction) async -> String?)?
     private var expressionVaultMediaProvider: (@Sendable (UUID) async -> (data: Data, mimeType: String)?)?
     private var expressionDownloadProvider: (@Sendable (String, String, String?) async -> (data: Data, mimeType: String, fileName: String)?)?
@@ -2533,6 +2550,7 @@ actor AdminWebServer {
         runSwiftMeshAction: (@Sendable (AdminWebSwiftMeshAction) async -> String?)? = nil,
         communityProvider: (@Sendable (ExpressionViewer, AdminWebExpressionsAction) async throws -> ExpressionCommunity)? = nil,
         expressionsProvider: (@Sendable (String?) async -> AdminWebExpressionsPayload?)? = nil,
+        soundUsageProvider: (@Sendable (String, Set<String>) async -> AdminWebSoundUsage?)? = nil,
         runExpressionsAction: (@Sendable (AdminWebExpressionsAction) async -> String?)? = nil,
         expressionVaultMediaProvider: (@Sendable (UUID) async -> (data: Data, mimeType: String)?)? = nil,
         expressionDownloadProvider: (@Sendable (String, String, String?) async -> (data: Data, mimeType: String, fileName: String)?)? = nil,
@@ -2650,6 +2668,7 @@ actor AdminWebServer {
         self.runSwiftMeshAction = runSwiftMeshAction
         self.communityProvider = communityProvider
         self.expressionsProvider = expressionsProvider
+        self.soundUsageProvider = soundUsageProvider
         self.runExpressionsAction = runExpressionsAction
         self.expressionVaultMediaProvider = expressionVaultMediaProvider
         self.expressionDownloadProvider = expressionDownloadProvider
@@ -5295,6 +5314,17 @@ actor AdminWebServer {
             if authenticatedSession(for: request)?.role != .admin { payload.community = nil }
             else if !payload.isFailoverManagedNode { payload.providers = await ExpressionProviderHub.shared.available() }
             return codableResponse(payload)
+        case ("GET", "/api/expressions/sound-usage"):
+            guard authenticatedSession(for: request) != nil else { return unauthorizedResponse() }
+            let ids = Set((request.query["ids"] ?? "").split(separator: ",").map(String.init))
+            guard let guildID = request.query["guildId"], !guildID.isEmpty, ids.count <= 128,
+                  ids.allSatisfy({ UInt64($0) != nil }) else {
+                return jsonResponse(["error": "Invalid soundboard request"], status: "400 Bad Request")
+            }
+            guard let usage = await soundUsageProvider?(guildID, ids) else {
+                return jsonResponse(["error": "unavailable"], status: "503 Service Unavailable")
+            }
+            return codableResponse(usage)
         case ("GET", "/api/expressions/vault-media"):
             guard authenticatedSession(for: request) != nil else {
                 return unauthorizedResponse()
@@ -8022,6 +8052,10 @@ private final class AdminWebNIOHTTPHandler: ChannelInboundHandler, @unchecked Se
 extension AdminWebServer {
     func testSetCustomVoiceEditor(_ editor: @escaping CustomVoiceEditor) {
         editCustomVoice = editor
+    }
+
+    func testSetSoundUsageProvider(_ provider: @escaping @Sendable (String, Set<String>) async -> AdminWebSoundUsage?) {
+        soundUsageProvider = provider
     }
 
     func testSetCommunityProvider(_ provider: @escaping @Sendable (ExpressionViewer, AdminWebExpressionsAction) async throws -> ExpressionCommunity) {

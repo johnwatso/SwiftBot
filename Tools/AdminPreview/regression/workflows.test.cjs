@@ -2008,6 +2008,71 @@ test('Expressions animated Discover import keeps GIF frames and filter selection
 });
 
 for (const engine of [undefined, webkit]) {
+  test('Density previews change desktop spacing and keep sidebar destinations reachable ' + (engine ? 'WebKit' : 'Chromium'), async t => {
+    const { open } = await fixture(t, { engine });
+    const p = await open(1440);
+    await p.goto('/#userprefs');
+    const group = p.getByRole('radiogroup', { name: 'Density' });
+    await group.waitFor();
+    assert.deepEqual(await group.locator('.prefs-density-list').evaluateAll(lists => lists.map(list => list.childElementCount)), [3, 4, 5]);
+    for (const [label, inset, gap, card, height] of [
+      ['Compact', 18, 16, 12, 34], ['Comfortable', 24, 20, 16, 38], ['Spacious', 32, 28, 20, 42]
+    ]) {
+      const choice = group.getByRole('radio', { name: label });
+      await choice.click();
+      assert.equal(await choice.getAttribute('aria-checked'), 'true');
+      assert.equal(await group.locator('.is-selected').innerText(), label);
+      const metrics = await p.evaluate(() => {
+        const css = selector => getComputedStyle(document.querySelector(selector));
+        return [css('#userPrefsView').paddingLeft, css('#userPrefsPanels .ub-settings').rowGap,
+          css('#userPrefsPanels .ub-group-card').paddingLeft, css('#sidebar .nav-link').height,
+          css('#sidebarUserSettings').height].map(parseFloat);
+      });
+      assert.deepEqual(metrics, [inset, gap, card, height, height]);
+    }
+    await p.setViewportSize({ width: 1280, height: 720 });
+    await p.click('#sidebar [data-view=settings]');
+    await p.waitForSelector('#settingsPanels .ub-row');
+    await p.click('#sidebar [data-view=overview]');
+    await p.waitForSelector('#overviewPanelActiveVoice');
+    assert.equal(await p.locator('#overviewPanelActiveVoice').evaluate(el => getComputedStyle(el).padding), '20px');
+    assert.equal(p.writes.length, 0);
+  });
+
+  test('Spacious density persists, fits small phones and resets to Comfortable ' + (engine ? 'WebKit' : 'Chromium'), async t => {
+    const { open } = await fixture(t, { engine });
+    const p = await open(320);
+    await p.goto('/#userprefs');
+    const group = p.getByRole('radiogroup', { name: 'Density' });
+    const selected = group.locator('[aria-checked=true]');
+    await group.waitFor();
+    assert.deepEqual(await group.getByRole('radio').allTextContents(), ['Spacious', 'Comfortable', 'Compact']);
+    assert.equal(await selected.innerText(), 'Comfortable');
+    const row = group.locator('..');
+    const normal = await row.boundingBox();
+    const control = await group.boundingBox();
+    await selected.focus();
+    await p.keyboard.press('ArrowLeft');
+    assert.equal(await group.locator(':focus[aria-checked=true]').innerText(), 'Spacious');
+    assert.equal(await group.locator('[tabindex="0"]').count(), 1);
+    assert.ok((await row.boundingBox()).height > normal.height);
+    assert.deepEqual(await group.evaluate(el => [el.scrollWidth <= el.clientWidth, el.offsetHeight]), [true, control.height]);
+    await p.goto('/#commands');
+    await p.reload();
+    const first = p.locator('#commandsCatalog .ub-item').first();
+    const spaciousHeight = (await first.boundingBox()).height;
+    const switchSize = () => first.locator('.switch-track').evaluate(el => [el.offsetWidth, el.offsetHeight]);
+    const spaciousSwitch = await switchSize();
+    await p.goto('/#userprefs');
+    assert.equal(await selected.innerText(), 'Spacious');
+    await p.click('#prefsReset');
+    assert.equal(await selected.innerText(), 'Comfortable');
+    await p.goto('/#commands');
+    assert.ok((await first.boundingBox()).height < spaciousHeight);
+    assert.deepEqual(await switchSize(), spaciousSwitch);
+    assert.equal(p.writes.length, 0);
+  });
+
   test('Density keeps controls full-size and commands reflow in reading order ' + (engine ? 'WebKit' : 'Chromium'), async t => {
     const { open } = await fixture(t, { engine });
     const p = await open(1280);
@@ -2247,4 +2312,381 @@ test('Myinstants keeps clips during a cooldown and retries only the requested pa
   await retry.click();
   await p.getByText('Myinstants · 2', { exact: true }).waitFor();
   assert.deepEqual(pages, ['1', '2', '2']);
+});
+
+for (const engine of [undefined, webkit]) {
+  const browser = engine ? 'WebKit' : 'Chromium';
+  test('Expressions combines filters and compares emoji locally in the same message ' + browser, async t => {
+    const { open } = await fixture(t, { engine });
+    const p = await open(engine ? 390 : 1440);
+    await p.goto('/#expressions');
+    await p.click('#exprFiltersToggle');
+    await p.click('[data-filter-chip=animated]');
+    assert.equal(await p.locator('.expr-row').count(), 2);
+    await p.locator('[data-try]').first().click();
+    const sentence = 'hello <b>world</b>';
+    await p.fill('#exprSampleText', sentence);
+    await p.click('#exprNext');
+    assert.match(await p.innerText('#exprSample'), /gif_final_v2/);
+    assert.equal(await p.innerText('#exprSentence'), sentence);
+    await p.click('#exprNext');
+    assert.match(await p.innerText('#exprSample'), /party_parrot/);
+    await p.keyboard.press('Escape');
+    await p.click('[data-filter-chip=unbacked]');
+    assert.equal(await p.locator('.expr-row').count(), 1);
+    await p.click('[data-filter-chip=static]');
+    assert.equal(await p.getAttribute('[data-filter-chip=animated]', 'aria-pressed'), 'false');
+    await p.fill('#exprSearch', ':image_20261214:');
+    assert.match(await p.innerText('.expr-row'), /image_20261214/);
+    await p.click('#exprClearFilters');
+    assert.equal(await p.inputValue('#exprSearch'), ':image_20261214:');
+    assert.equal(p.writes.length, 0);
+  });
+
+  test('Expressions blocks hidden changes and preserves a refused edit or swap ' + browser, async t => {
+    const { open } = await fixture(t, { engine });
+    const p = await open(engine ? 390 : 1440);
+    await p.goto('/#expressions');
+    await p.click('#exprSelectAll');
+    await p.fill('#exprSearch', 'party');
+    assert.ok(await p.isDisabled('[data-bulk=archive]'));
+    await p.click('#exprVisibleOnly');
+    await p.click('[data-bulk=backup]');
+    assert.match(await p.innerText('#modalBody'), /party_parrot/);
+    assert.doesNotMatch(await p.innerText('#modalBody'), /gif_final/);
+    await p.keyboard.press('Escape');
+    await p.click('[data-menu-toggle]');
+    await p.click('[data-act=archive]:visible');
+    assert.equal(await p.innerText(':focus'), 'Cancel');
+    assert.match(await p.innerText('#modalBody'), /party_parrot.*Preview server/);
+    await p.keyboard.press('Escape');
+    assert.equal(p.writes.length, 0);
+    p.writeStatus = 409;
+    await p.click('[data-menu-toggle]');
+    await p.click('[data-act=rename]:visible');
+    await p.fill('#exprRenameInput', 'new_parrot');
+    await p.click('#exprRenameSave');
+    await p.waitForSelector('#editorError');
+    assert.equal(await p.inputValue('#exprRenameInput'), 'new_parrot');
+    await p.keyboard.press('Escape');
+    await p.click('[data-quick-swap-out]');
+    const chosen = await p.inputValue('[name=exprSwapChoice]:checked');
+    await p.click('#exprSwapConfirm');
+    await p.waitForSelector('#editorError');
+    assert.equal(await p.inputValue('[name=exprSwapChoice]:checked'), chosen);
+    assert.deepEqual(p.writes.map(r => r.postDataJSON().action), ['renameEmoji', 'swapExpressions']);
+  });
+}
+
+for (const engine of [undefined, webkit]) {
+  const browser = engine ? 'WebKit' : 'Chromium';
+  test('Expressions reframes images and finds a loud section without sending files ' + browser, async t => {
+    const { open } = await fixture(t, { engine });
+    const p = await open(engine ? 390 : 1440);
+    await p.goto('/#expressions');
+    await p.click('#exprUpload');
+    const png = await p.locator('.expr-row').first().screenshot();
+    await p.setInputFiles('#exprImportFile', { name: 'crop.png', mimeType: 'image/png', buffer: png });
+    await p.waitForSelector('#exprReaction');
+    await p.locator('#exprZoom').press('End');
+    const crop = p.locator('#exprCrop');
+    await crop.scrollIntoViewIfNeeded();
+    const rect = await crop.boundingBox();
+    await p.mouse.move(rect.x + 64, rect.y + 64);
+    await p.mouse.down();
+    await p.mouse.move(rect.x + 90, rect.y + 40, { steps: 4 });
+    await p.mouse.up();
+    assert.ok(Number(await p.inputValue('#exprX')) < 50);
+    assert.ok(Number(await p.inputValue('#exprY')) > 50);
+    await p.click('#exprCropReset');
+    assert.equal(await p.inputValue('#exprZoom'), '100');
+    assert.equal(await p.inputValue('#exprX'), '50');
+    await p.keyboard.press('Escape');
+    await p.click('#expr-soundboard');
+    await p.click('#exprUpload');
+    const wav = testWave();
+    wav.buffer.fill(0, 44, 44 + 96000);
+    await p.setInputFiles('#exprImportFile', wav);
+    await p.click('#exprLoudest');
+    assert.match(await p.innerText('#exprTime'), /0.80s.*6.00s.*5.20s/);
+    await p.click('#exprTrimReset');
+    assert.equal(await p.inputValue('#exprFrom'), '0');
+    assert.equal(p.writes.length, 0);
+  });
+}
+
+test('Expressions keeps long collection names and swap search usable at phone width', async t => {
+  const { open } = await fixture(t);
+  const p = await open(320);
+  await p.goto('/');
+  const name = 'A'.repeat(40);
+  await overrideRead(p, '/api/expressions', data => { data.collections[0].name = name; });
+  await p.goto('/#expressions');
+  await p.click('#expr-collections');
+  const card = p.locator('.expr-collection-card').first();
+  assert.match(await card.innerText(), new RegExp(name));
+  assert.ok(await card.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+  await p.click('#expr-server');
+  await p.locator('[data-quick-swap-out]').first().click();
+  const search = p.locator('#exprSwapSearch');
+  await search.pressSequentially('part');
+  await search.press('ArrowLeft');
+  await search.press('x');
+  assert.deepEqual(await search.evaluate(el => [el.value, el.selectionStart]), ['parxt', 4]);
+  assert.equal(await p.isDisabled('#exprSwapConfirm'), true);
+  await search.press('Backspace');
+  assert.equal(await p.isEnabled('#exprSwapConfirm'), true);
+  assert.equal(p.writes.length, 0);
+});
+
+test('Expressions suggests a name only for the chosen emoji and offers a swap when full', async t => {
+  const { open } = await fixture(t);
+  const p = await open(390);
+  await p.goto('/');
+  await overrideRead(p, '/api/expressions', data => { data.emojiCapacity.staticLimit = data.emojiCapacity.staticUsed; });
+  await p.route('**/api/expressions/analyze-names', route => route.fulfill({ json: {
+    suggestions: [{ targetID: '100000000000000004', currentName: 'image_20261214', suggestedNames: ['bronze', 'shield'], reason: 'Generated name' }]
+  } }));
+  await p.goto('/#expressions');
+  const request = p.waitForRequest(r => r.url().endsWith('/expressions/analyze-names'));
+  await p.locator('.expr-row').filter({ hasText: 'image_20261214' }).locator('[data-open-renames]').click();
+  assert.equal((await request).postDataJSON().targetID, '100000000000000004');
+  await p.click('[data-pick=shield]');
+  assert.equal(await p.inputValue('.expr-rename-custom'), 'shield');
+  await p.keyboard.press('Escape');
+  const png = await p.locator('.expr-row').first().screenshot();
+  await p.click('#exprUpload');
+  await p.setInputFiles('#exprImportFile', { name: 'test.png', mimeType: 'image/png', buffer: png });
+  await p.waitForSelector('#exprSaveSwap:enabled');
+  assert.ok(await p.isHidden('#exprPublish'));
+  assert.ok(await p.isEnabled('#exprImportSave'));
+  assert.equal(p.writes.length, 0);
+});
+
+for (const engine of [undefined, webkit]) {
+  const browser = engine ? 'WebKit' : 'Chromium';
+  test('Soundboard refreshes observed plays without replacing the search or rereading Discord ' + browser, async t => {
+    const { open } = await fixture(t, { engine });
+    const p = await open(engine ? 390 : 1440);
+    await p.clock.install({ time: Date.parse('2026-12-14T07:30:00Z') });
+    let inventory = 0, plays = 0, refused = false;
+    p.on('request', req => { if (new URL(req.url()).pathname === '/api/expressions') inventory++; });
+    await p.route('**/api/expressions/sound-usage?*', async route => {
+      if (refused) return route.fulfill({ status: 503, json: { error: 'busy' } });
+      const url = new URL(route.request().url());
+      assert.ok(url.searchParams.get('ids').split(',').includes('200000000000000001'));
+      await route.fulfill({ json: {
+        guildID: url.searchParams.get('guildId'), online: true, channelName: plays ? 'Music <room>' : null,
+        sounds: { '200000000000000001': { totalUses: 57 + plays, uses30d: 22 + plays,
+          uses60d: 39 + plays, uses90d: 51 + plays, lastUsedAt: '2026-12-14T07:29:00Z' } }
+      } });
+    });
+    await p.goto('/#expressions');
+    await p.click('#expr-soundboard');
+    await p.locator('#exprTracking').filter({ hasText: 'Tracking paused' }).waitFor();
+    await p.locator('.expr-row-check').first().check();
+    await p.focus('#exprSearch');
+    await p.keyboard.type('air');
+    plays = 1;
+    await p.clock.fastForward(5000);
+    await p.locator('.expr-row').filter({ hasText: '23 plays in 30 days' }).waitFor();
+    assert.match(await p.innerText('#exprTracking'), /Music <room> only/);
+    assert.equal(await p.evaluate(() => document.activeElement.id), 'exprSearch');
+    assert.equal(await p.inputValue('#exprSearch'), 'air');
+    assert.equal(await p.isChecked('.expr-row-check'), true);
+    assert.match(await p.textContent('.expr-bulk-actions .expr-totals'), /34 plays/);
+    refused = true;
+    await p.clock.fastForward(5000);
+    await p.locator('#exprTracking').filter({ hasText: 'Couldn’t update' }).waitFor();
+    assert.match(await p.innerText('.expr-row'), /23 plays/);
+    await p.focus('.expr-row-check');
+    refused = false;
+    plays = 2;
+    await p.clock.fastForward(5000);
+    await p.locator('.expr-row').filter({ hasText: '24 plays' }).waitFor();
+    assert.equal(await p.evaluate(() => document.activeElement.matches('.expr-row-check:checked')), true);
+    await p.click('#expr-vault');
+    assert.match(await p.innerText('#exprResults'), /24 plays/);
+    assert.equal(inventory, 1);
+    await p.click('#expr-emojis');
+    assert.equal(await p.evaluate(() => SwiftBotLifecycle.activeTimerCount('expressions')), 0);
+    assert.equal(p.writes.length, 0);
+  });
+
+  test('Soundboard isolates late plays by server and stops checks on exit ' + browser, async t => {
+    const { open } = await fixture(t, { engine });
+    const p = await open(1440);
+    let release;
+    const delayed = new Promise(resolve => { release = resolve; });
+    await p.route('**/api/expressions/sound-usage?*', async route => {
+      const guildID = new URL(route.request().url()).searchParams.get('guildId');
+      const first = guildID === '123456789012345678';
+      if (first) await delayed;
+      await route.fulfill({ json: { guildID, online: true, channelName: first ? 'Old room' : 'New room', sounds: {} } });
+    });
+    await p.goto('/#expressions');
+    const read = p.waitForRequest('**/api/expressions/sound-usage?*');
+    await p.click('#expr-soundboard');
+    await read;
+    await p.selectOption('#exprGuildSelect', '234567890123456789');
+    await p.locator('#exprTracking').filter({ hasText: 'New room' }).waitFor();
+    release();
+    await p.click('#expr-vault');
+    assert.match(await p.innerText('#exprTracking'), /New room/);
+    assert.equal(await p.evaluate(() => SwiftBotLifecycle.activeTimerCount('expressions')), 1);
+    await p.goto('/#commands');
+    await p.waitForFunction(() => SwiftBotLifecycle.getActiveView() === 'commands');
+    assert.equal(await p.evaluate(() => SwiftBotLifecycle.activeTimerCount('expressions')), 0);
+    await p.goto('/#expressions');
+    await p.locator('#exprTracking').filter({ hasText: 'New room' }).waitFor();
+    assert.equal(p.writes.length, 0);
+  });
+}
+
+for (const engine of [undefined, webkit]) {
+  const browser = engine ? 'WebKit' : 'Chromium';
+  test('Asset layouts share account preferences, sorting, filters and selection ' + browser, async t => {
+    const { open } = await fixture(t, { engine });
+    const p = await open(engine ? 390 : 1440);
+    await p.goto('/#expressions');
+    await p.focus('#exprGrid');
+    await p.keyboard.press('ArrowRight');
+    await p.waitForSelector('#exprList[aria-checked=true]:focus');
+    assert.equal(await p.locator('#exprLayout [tabindex="0"]').count(), 1);
+    await p.locator('.expr-row-check').first().check();
+    await p.click('#exprGrid');
+    assert.equal(await p.locator('.expr-row-check:checked').count(), 1);
+    await p.click('#exprList');
+    await p.reload();
+    await p.waitForSelector('.expr-gallery.is-list .expr-row');
+    await p.click('#exprFiltersToggle');
+    await p.selectOption('#exprSort', 'type');
+    assert.equal(await p.locator('.expr-type').first().innerText(), 'Static');
+    await p.selectOption('#exprSort', 'backup');
+    assert.equal(await p.locator('.expr-row').first().locator('[data-backup-one]').count(), 1);
+    await p.click('[data-filter-chip=animated]');
+    assert.equal(await p.locator('.expr-row').count(), 2);
+    await p.click('#expr-soundboard');
+    await p.click('#exprFiltersToggle');
+    await p.selectOption('#exprSort', 'type');
+    assert.match(await p.locator('.is-list .expr-row').first().innerText(), /Bruh/);
+    await p.click('#expr-vault');
+    assert.equal(await p.locator('.is-list .expr-row').count(), 2);
+    await p.click('#exprGrid');
+    assert.equal(await p.locator('.is-list .expr-row').count(), 0);
+    await p.reload();
+    await p.waitForSelector('#exprGrid[aria-checked=true]');
+    assert.equal(p.writes.length, 0);
+  });
+
+  test('Asset recommendations preserve dismissal scope and require confirmation ' + browser, async t => {
+    const { open } = await fixture(t, { engine });
+    const p = await open(engine ? 390 : 1440, 'dark');
+    await p.goto('/#expressions');
+    await p.click('#exprCardInsights');
+    const swap = p.locator('[data-recommendation=swap]');
+    assert.match(await swap.innerText(), /image_20261214.*crown_react/s);
+    await swap.locator('[data-dismiss-recommendation]').click();
+    assert.equal(await swap.count(), 0);
+    await p.keyboard.press('Escape');
+    await p.reload();
+    await p.click('#expr-soundboard');
+    await p.click('#exprCardInsights');
+    assert.match(await swap.innerText(), /sound_001.*Xmas Bells/s);
+    await swap.locator('[data-review-recommendation]').click();
+    assert.match(await p.innerText('#exprSwapSummary'), /sound_001 with Xmas Bells/);
+    assert.match(await p.innerText('#modalBody'), /Needs backup.*plays in 30 days.*same slot/s);
+    await p.keyboard.press('Escape');
+    await p.click('#expr-emojis');
+    await p.click('#exprCardInsights');
+    assert.equal(await swap.count(), 0);
+    await p.click('#exprRestoreIdeas');
+    await swap.locator('[data-review-recommendation]').click();
+    assert.equal(await p.inputValue('[name=exprSwapChoice]:checked'), 'v-0001');
+    await p.keyboard.press('Escape');
+    await p.click('#exprCardInsights');
+    await p.locator('[data-recommendation=archive] [data-review-recommendation]').first().click();
+    await p.waitForSelector('#confirmDestructive');
+    assert.match(await p.innerText('#modalBody'), /Preview server/);
+    await p.keyboard.press('Escape');
+    assert.equal(p.writes.length, 0);
+    await p.click('#exprCardInsights');
+    await p.locator('[data-recommendation=backup] [data-review-recommendation]').first().click();
+    await p.waitForSelector('#modalOverlay.active', { state: 'detached' });
+    assert.deepEqual(p.writes.map(r => r.postDataJSON().action), ['backupEmoji']);
+  });
+}
+
+test('Asset library distinguishes visible from all matching results and blocks hidden actions', async t => {
+  const { open } = await fixture(t);
+  const p = await open(430);
+  await p.goto('/');
+  await overrideRead(p, '/api/expressions', data => {
+    data.emojis = Array.from({ length: 55 }, (_, i) => ({
+      ...data.emojis[2], id: String(i + 1), name: 'sample_' + i, isBackedUp: false, vaultID: null
+    }));
+  });
+  await p.goto('/#expressions');
+  await p.click('#exprSelectAll');
+  assert.equal(await p.locator('.expr-row-check:checked').count(), 48);
+  await p.click('#exprSelectMatching');
+  assert.equal(await p.locator('.expr-row-check:checked').count(), 55);
+  await p.fill('#exprSearch', 'sample_54');
+  assert.match(await p.innerText('.expr-bulk-label'), /54 hidden/);
+  assert.equal(await p.isDisabled('[data-bulk=archive]'), true);
+  await p.click('#exprVisibleOnly');
+  await p.click('[data-bulk=archive]');
+  assert.match(await p.innerText('#modalBody'), /sample_54/);
+  await p.keyboard.press('Escape');
+  assert.equal(p.writes.length, 0);
+});
+
+test('Asset library recovers from initial failure and empty results without enabling viewer writes', async t => {
+  const { open } = await fixture(t);
+  const p = await open(320);
+  let retries = 0;
+  await p.route('**/api/expressions', async route => {
+    if (!retries++) return route.fulfill({ status: 503, json: { error: 'Unavailable' } });
+    const response = await route.fetch();
+    const json = await response.json();
+    json.isFailoverManagedNode = true;
+    await route.fulfill({ json });
+  });
+  await p.goto('/#expressions');
+  await p.click('#expressionsWorkspaceReadNotice button');
+  await p.waitForSelector('.expr-row');
+  await p.click('#exprList');
+  assert.equal(await p.locator('#exprUpload, [data-menu-toggle], [data-backup-one], .expr-row-check').count(), 0);
+  await p.fill('#exprSearch', 'no-matches-in-this-library');
+  await p.click('#exprResetFilters');
+  await p.click('#exprCardInsights');
+  assert.equal(await p.locator('[data-recommendation=archive], [data-recommendation=swap], [data-recommendation=names], [data-recommendation=backup]').count(), 0);
+  assert.equal(p.writes.length, 0);
+});
+
+test('Asset name review keeps the current sound volume and reset restores grid preferences', async t => {
+  const { open } = await fixture(t);
+  const p = await open(390, 'dark');
+  await p.route('**/api/expressions/analyze-names', route => route.fulfill({ json: {
+    suggestions: [{ targetID: '200000000000000003', currentName: 'sound_001', suggestedNames: ['crickets'],
+      reason: 'Generic filename', source: 'heuristic' }]
+  } }));
+  await p.goto('/#expressions');
+  await p.click('#expr-soundboard');
+  await p.click('#exprList');
+  await p.click('#exprCardInsights');
+  await p.click('[data-recommendation=names] [data-review-recommendation]');
+  await p.waitForSelector('.expr-rename-custom');
+  assert.doesNotMatch(await p.innerText('#modalBody'), /Apple Intelligence/);
+  assert.equal(p.writes.length, 0);
+  await p.fill('.expr-rename-custom', 'night sounds');
+  await p.click('.expr-rename-apply');
+  await p.waitForSelector('#modalOverlay.active', { state: 'detached' });
+  assert.deepEqual(p.writes.map(r => r.postDataJSON()), [{
+    action: 'updateSound', guildID: '123456789012345678', id: '200000000000000003', name: 'night sounds', volume: 0.65
+  }]);
+  await p.goto('/#userprefs');
+  await p.click('#prefsReset');
+  await p.goto('/#expressions');
+  await p.waitForSelector('#exprGrid[aria-checked=true]');
 });

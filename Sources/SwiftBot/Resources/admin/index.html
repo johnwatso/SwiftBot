@@ -476,7 +476,7 @@
         <section id="expressionsView" class="view hidden">
           <div class="section-sticky">
             <div class="section-sticky-row">
-              <h1 class="section-mini-title" tabindex="-1"><i class="lucide" data-lucide="smile"></i> Expressions <span class="scope-pill">Emojis &amp; Soundboard</span></h1>
+              <h1 class="section-mini-title" tabindex="-1"><i class="lucide" data-lucide="smile"></i> Expressions</h1>
               <div id="expressionsHubActions" class="section-actions"></div>
             </div>
           </div>
@@ -794,20 +794,31 @@
         theme: ['auto', 'light', 'dark'].includes(parsed.theme) ? parsed.theme : 'auto',
         wallpaper: PREF_WALLPAPERS[parsed.wallpaper] ? parsed.wallpaper : 'aurora',
         accent: PREF_ACCENTS[parsed.accent] ? parsed.accent : 'blue',
-        compactMode: parsed.compactMode === true,
+        density: parsed.density === 'spacious' ? 'spacious' : parsed.compactMode === true ? 'compact' : 'comfortable',
+        // Grid is the default for older profiles. Keep optional library choices account-scoped.
+        expressionView: parsed.expressionView === 'list' ? 'list' : 'grid',
+        dismissedExpressions: Array.isArray(parsed.dismissedExpressions)
+          ? parsed.dismissedExpressions.filter(key => typeof key === 'string').slice(-200) : [],
         // Older saves had a "remember last page" switch instead.
         startPage: typeof parsed.startPage === 'string' ? parsed.startPage : (parsed.rememberLastTab === false ? 'overview' : 'last')
       };
     }
 
     function defaultUserPrefs() {
-      return { theme: 'auto', wallpaper: 'aurora', accent: 'blue', compactMode: false, startPage: 'last' };
+      return { theme: 'auto', wallpaper: 'aurora', accent: 'blue', density: 'comfortable', startPage: 'last',
+        expressionView: 'grid', dismissedExpressions: [] };
     }
 
     function saveUserPrefs() {
       const key = prefsStorageKey();
       if (!key) return;
-      try { localStorage.setItem(key, JSON.stringify(userPrefs)); } catch {}
+      // Preserve the existing on-disk format for the two original choices.
+      const { density, ...saved } = userPrefs;
+      if (saved.expressionView === 'grid') delete saved.expressionView;
+      if (!saved.dismissedExpressions.length) delete saved.dismissedExpressions;
+      if (density === 'spacious') saved.density = density;
+      else saved.compactMode = density === 'compact';
+      try { localStorage.setItem(key, JSON.stringify(saved)); } catch {}
     }
 
     // Wallpapers: four soft colour blobs over a base gradient, in a light
@@ -880,7 +891,6 @@
 
     function applyUserPrefs() {
       const root = document.documentElement;
-      const body = document.body;
       if (userPrefs.theme === 'auto') {
         root.removeAttribute('data-theme');
       } else {
@@ -901,7 +911,7 @@
       if (userPrefs.accent && userPrefs.accent !== 'blue') root.setAttribute('data-accent', userPrefs.accent);
       else root.removeAttribute('data-accent');
 
-      if (body) body.classList.toggle('compact-density', !!userPrefs.compactMode);
+      root.dataset.density = userPrefs.density;
     }
 
     window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
