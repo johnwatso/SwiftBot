@@ -10,6 +10,7 @@ struct MeshWitnessPreferencesSection: View {
     @Binding private var showSetup: Bool
     @State private var witness = MeshWitnessSettingsStore.load()
     @State private var showWitnessEditor = false
+    @State private var showBackupJoin = false
 
     init(showSetup: Binding<Bool> = .constant(false)) {
         _showSetup = showSetup
@@ -30,6 +31,9 @@ struct MeshWitnessPreferencesSection: View {
                 .buttonBorderShape(.capsule)
             }
 
+            if !witness.isConfigured && !app.isFailoverManagedNode && !ScreenshotDemo.isEnabled {
+                Button("Join as Backup…") { showBackupJoin = true }
+            }
             if witness.isConfigured {
                 LabeledContent("Ruru Address") {
                     Text(URL(string: witness.endpoint)?.host ?? witness.endpoint)
@@ -38,6 +42,11 @@ struct MeshWitnessPreferencesSection: View {
                 }
                 LabeledContent("Reachability", value: reachabilityText)
                 LabeledContent("Ownership Protection", value: protectionText)
+                if app.settings.clusterMode != .standalone {
+                    LabeledContent("If Ruru is unreachable", value: "Pause at lease expiry")
+                    Text("The Primary can keep working until its current lease expires. A standby must have a new grant from Ruru before it can take over.")
+                        .foregroundStyle(.secondary)
+                }
                 if !app.ruruSyncStatus.isEmpty { LabeledContent("Sync", value: app.ruruSyncStatus) }
                 if let deadline = app.meshOwnershipDeadline, app.currentRuruLease != nil {
                     TimelineView(.periodic(from: .now, by: 1)) { _ in
@@ -53,11 +62,14 @@ struct MeshWitnessPreferencesSection: View {
                  ? "This Mac runs on its own, so Ruru isn’t guarding it. Don’t run the same bot on a second Mac: both would connect to Discord."
                  : "Ruru helps prevent multiple Macs from becoming Primary during network interruptions.")
         }
+        .sheet(isPresented: $showBackupJoin, onDismiss: { witness = MeshWitnessSettingsStore.load() }, content: {
+            BackupJoinSheet()
+        })
         .sheet(isPresented: $showWitnessEditor) {
             MeshWitnessEditor(configuration: witness, nodeID: app.meshLocalNodeID,
                               nodeName: app.settings.clusterNodeName) { saved in
                 witness = saved
-                if !ScreenshotDemo.isEnabled { Task { await app.configureMeshRecovery() } }
+                if saved.initialSource == nil && !ScreenshotDemo.isEnabled { Task { await app.configureMeshRecovery() } }
             }
         }
         .onChange(of: showSetup) { _, requested in
@@ -341,8 +353,9 @@ struct MeshWitnessEditor: View {
                     await MainActor.run { if !Task.isCancelled { verification = value } }
                 }
                 try Task.checkCancellation()
-                var connection = MeshWitnessConfiguration(endpoint: config.endpoint.absoluteString,
-                                                           clusterID: config.clusterID, token: config.token)
+                var connection = MeshWitnessConfiguration(
+                    endpoint: config.endpoint.absoluteString, clusterID: config.clusterID, token: config.token
+                )
                 if manage {
                     connection.initialSource = creating
                     try await app.adoptRuruService(connection)
@@ -377,5 +390,92 @@ struct MeshWitnessEditor: View {
         error = nil
         onSave(value)
         if value.isConfigured { saved = value } else { dismiss() }
+    }
+}
+
+struct BackupJoinSheet: View {
+    @EnvironmentObject private var app: AppModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var request: BackupJoin?
+    @State private var copied = false
+    @State private var reply = ""
+    @State private var check = ""
+    @State private var replace = false
+    @State private var busy = false
+    @State private var problem: String?
+
+    var body: some View {
+        SetupPanel(title: "Join as Backup", stages: [
+            .init(title: "This Mac", detail: "Copy pairing request"),
+            .init(title: "Primary WebUI", detail: "Approve the backup"),
+            .init(title: "Encrypted sync", detail: "Verify and join")
+        ], current: reply.isEmpty ? (copied ? 1 : 0) : 2, error: problem) {
+            Text("This Mac stays read-only until it has verified the Primary’s data and Ruru grants ownership. No Discord token is needed.")
+                .foregroundStyle(.secondary)
+        } content: {
+            ConsolePageHeader(title: "Pair with the Primary", subtitle: "Keep this window open. The request expires after 15 minutes.")
+            if let request {
+                SetupGuideRow(1, "On the active Primary, open **SwiftMesh → Add Backup** in the WebUI.")
+                HStack {
+                    Button(copied ? "Copy Again" : "Copy Request") {
+                        NSPasteboard.general.clearContents()
+                        copied = NSPasteboard.general.setString(request.text, forType: .string)
+                    }
+                    Text("Request check").foregroundStyle(.secondary)
+                    Text(BackupJoin.fingerprint(request.text)).monospaced().textSelection(.enabled)
+                }
+                SetupGuideRow(2, "Paste the request and enter the check above. Ask the operator to approve this Mac.")
+                SetupGuideRow(3, "Paste the encrypted reply and enter the reply check shown in the trusted Primary WebUI.")
+                TextField("Encrypted reply", text: $reply)
+                TextField("Reply check", text: $check)
+                Toggle("Replace this Mac’s shared settings and bot credentials with the Primary’s data", isOn: $replace)
+            } else if problem == nil {
+                ProgressView("Preparing this Mac’s identity…")
+            }
+        } actions: {
+            Button("Cancel", role: .cancel) { dismiss() }.disabled(busy)
+            Spacer()
+            if busy { ProgressView().controlSize(.small) }
+            Button("Join as Backup") { Task { await join() } }
+                .keyboardShortcut(.defaultAction)
+                .buttonStyle(.glassProminent)
+                .disabled(busy || request == nil || reply.isEmpty || check.isEmpty || !replace)
+        }
+        .frame(width: 860, height: 560)
+        .interactiveDismissDisabled(busy)
+        .task {
+            do {
+                let enrollment = try await app.meshCredentialStore.loadOrCreateLocalEnrollment()
+                request = try BackupJoin(enrollment: enrollment, name: app.settings.clusterNodeName)
+            } catch {
+                problem = "Could not load this Mac’s identity. Check Keychain access and try again."
+            }
+        }
+    }
+
+    @MainActor private func join() async {
+        guard !busy, replace, let request, !app.isFailoverManagedNode else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            let local = try await app.meshCredentialStore.loadOrCreateLocalEnrollment()
+            let connection = try request.open(reply.trimmingCharacters(in: .whitespacesAndNewlines),
+                                              check: check.trimmingCharacters(in: .whitespacesAndNewlines), enrollment: local)
+            guard MeshWitnessSettingsStore.canInherit(connection, existing: MeshWitnessSettingsStore.load()),
+                  let config = connection.toRuruConfiguration(nodeID: local.nodeID, nodeName: app.settings.clusterNodeName) else {
+                problem = "This Mac is configured for a different service. Review its Ruru settings first."
+                return
+            }
+            // Verify the approved identity at the authority before stopping or changing this Mac.
+            let directory = try await RuruLeaseClient(configuration: config).relayDirectory()
+            guard directory.keys[local.nodeID] == (try local.transferIdentity().publicKey),
+                  directory.owner != local.nodeID, !app.isFailoverManagedNode else { throw RuruError.invalidRequest }
+            try await app.adoptRuruService(connection)
+            dismiss()
+        } catch {
+            problem = app.settings.requiredRuruService == nil
+                ? "Check the reply and verification number, confirm the Primary is online and retry. If the request expired, start again."
+                : app.ruruSyncStatus
+        }
     }
 }

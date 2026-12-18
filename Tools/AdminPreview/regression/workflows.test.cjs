@@ -2690,3 +2690,223 @@ test('Asset name review keeps the current sound volume and reset restores grid p
   await p.goto('/#expressions');
   await p.waitForSelector('#exprGrid[aria-checked=true]');
 });
+
+for (const engine of [undefined, webkit]) {
+  const browser = engine ? 'WebKit' : 'Chromium';
+  test('Sweep manual rows simulate directly and confirm live candidates without opening the editor ' + browser, async t => {
+    const { open } = await fixture(t, { engine });
+    const p = await open(engine ? 390 : 1194, 'dark');
+    const preview = {id:'fresh', dryRun:true, scanned:300, matched:17, suppressed:4, executed:0};
+    const runs = [];
+    await p.route('**/api/sweep/policy/preview', r => r.fulfill({json:{report:{...preview, ...r.request().postDataJSON()}}}));
+    await p.route('**/api/sweep/policy/run', r => {
+      const body = r.request().postDataJSON();
+      runs.push(body);
+      return r.fulfill({json:{report:{...preview, dryRun:!body.simulationID, executed:body.simulationID ? 17 : 0}}});
+    });
+    await p.goto('/#sweep');
+    await p.waitForLoadState('networkidle');
+    const manual = p.locator('[data-sweep-run]');
+    await manual.first().focus();
+    await p.keyboard.press('Enter');
+    await p.waitForSelector('#confirmCancel:focus');
+    assert.match(await p.innerText('#confirmOverlay'), /Permanently delete 17/);
+    assert.equal(await p.isVisible('#sweepEditorBody'),false);
+    await p.keyboard.press('Escape');
+    assert.equal(runs.length,0);
+    await manual.first().click();
+    await p.click('#confirmOK');
+    await p.waitForSelector('#message.success');
+    assert.equal(runs[0].simulationID,'fresh');
+    await manual.last().click();
+    await p.getByText(/Simulation complete/).waitFor();
+    assert.equal(runs.length,2);
+    assert.equal(runs[1].simulationID,undefined);
+    assert.equal(await p.isVisible('#modalOverlay'),false);
+  });
+
+  test('Sweep keeps the recommended project and source through edits and simulates again before saving ' + browser, async t => {
+    const { open } = await fixture(t, { engine });
+    const p = await open(engine ? 834 : 1440);
+    const previews = [], saves = [];
+    await p.route('**/api/sweep/draft/preview', route => {
+      const body = route.request().postDataJSON();
+      previews.push(body);
+      return route.fulfill({json:{report:{id:'simulation-'+previews.length,policyID:body.id,policyName:body.name,
+        scanned:300,dryRun:true,matched:42-body.strategies[0].keepCount,suppressed:0,groups:[
+          {kind:'outside',count:258,reason:'Other projects'},{kind:'deferred',reason:'Limit',count:1}
+        ]}}});
+    });
+    await p.route('**/api/sweep/policy/update', r => { saves.push(r.request().postDataJSON()); return r.fulfill({json:{ok:true}}); });
+    await p.goto('/#sweep');
+    await p.click('[data-suggestion-review]');
+    assert.equal(await p.locator('[data-suggestion-review]').count(),1);
+    await p.fill('#seName','Keep two CI updates');
+    await p.click('#sweepEditorTry');
+    await p.waitForSelector('#sweepReportBack');
+    assert.match(await p.innerText('#modalBody'),/41 deletion candidates/);
+    await p.click('#sweepReportBack');
+    assert.equal(await p.inputValue('#seName'),'Keep two CI updates');
+    await p.fill('#seKeep0','2');
+    await p.click('#sweepEditorSave');
+    await p.waitForSelector('#sweepConfirmSave');
+    assert.match(await p.innerText('#modalBody'),/40 deletion candidates/);
+    assert.equal(saves.length,0);
+    await p.click('#sweepConfirmSave');
+    await p.waitForSelector('#modalOverlay',{state:'hidden'});
+    assert.equal(saves[0].simulationID,'simulation-2');
+    assert.equal(saves[0].safety.dryRunOnly,true);
+    assert.deepEqual(saves[0].strategies[0].target,{source:'webhook',sourceID:'887766554433221100',pattern:'numbered',value:'ShipHook SwiftBot build #'});
+    assert.deepEqual(saves[0].strategies,previews[1].strategies);
+  });
+
+  test('Sweep separates stale, failed, paused and scanning states from empty results ' + browser, async t => {
+    const {open} = await fixture(t,{engine});
+    const p = await open(1194);
+    await p.setViewportSize({width:1194,height:834});
+    await p.goto('/components');
+    await overrideRead(p,'/api/sweep', data => {
+      data.observations.t100.error = 'Missing Read Message History';
+      data.pausedGuildIDs = ['1001'];
+      data.isScanningSuggestions = true;
+      data.scanProgressTotal = 8;
+      data.scanProgressDone = 4;
+    });
+    await p.goto('/#sweep');
+    await p.waitForSelector('[data-sweep-run]:disabled');
+    assert.match(await p.innerText('#sweepScan'),/4\/8/);
+    await p.click('[data-sweep-section=analysis]');
+    assert.match(await p.innerText('#sweepSuggestions'),/Stale/);
+    assert.match(await p.innerText('#sweepSuggestions'),/Missing Read Message History/);
+    await p.click('[data-observation=t100]');
+    await p.waitForSelector('#sweepRescan');
+    await p.keyboard.press('Escape');
+    await p.click('[data-sweep-section=history]');
+    await p.waitForSelector('[data-report-id]:visible');
+    const empty = await open(390);
+    await empty.goto('/components');
+    await overrideRead(empty,'/api/sweep', data => Object.assign(data,{policies:[],observations:{},suggestions:[],recentReports:[],lastSuggestionScanAt:null}));
+    await empty.goto('/#sweep');
+    await empty.getByText('No Sweep rules yet').waitFor();
+    assert.equal(await empty.locator('[data-sweep-run]').count(),0);
+  });
+}
+
+for (const engine of [undefined, webkit]) {
+  const browser = engine ? 'WebKit' : 'Chromium';
+  test('Execution history keeps one cooldown, focus, filters and open details through refresh ' + browser, async t => {
+    const {open} = await fixture(t,{engine});
+    const p = await open(engine ? 390 : 1194,'dark');
+    await p.goto('/#automations');
+    const host = p.locator('#automationHistory');
+    const rows = host.locator('[data-run]');
+    await rows.first().waitFor();
+    assert.equal(await rows.count(),5);
+    assert.equal(await host.locator('summary,details').count(),0);
+    assert.match(await rows.first().innerText(),/Message sent to #announcements/);
+    await rows.first().focus();
+    await p.keyboard.press('Enter');
+    assert.match(await host.innerText(),/At least one condition matched/);
+    await host.getByRole('button',{name:'Edit rule'}).click();
+    await p.waitForSelector('#automationEditorBody');
+    await p.keyboard.press('Escape');
+    await host.locator('[data-all]').click();
+    assert.equal(await rows.count(),9);
+    assert.equal(await rows.filter({hasText:'Cooldown active'}).count(),1);
+    assert.equal(await host.locator('.run-date').count(),3);
+    assert.equal(await host.locator('.run-state').evaluateAll(es => new Set(es.map(e=>e.textContent)).size),6);
+    const filter = host.getByLabel('Run status');
+    await filter.selectOption('Failed');
+    const search = host.getByRole('searchbox');
+    await search.pressSequentially('highlights');
+    assert.equal(await rows.count(),1);
+    const row = rows.first();
+    await row.focus();
+    await p.keyboard.press('Space');
+    assert.match(await host.innerText(),/Branch inactive/);
+    assert.match(await host.innerText(),/No longer available/);
+    assert.equal(await host.getByText('Edit rule').count(),0);
+    await host.locator('[data-diagnostic]').click();
+    const copy = host.locator('[data-copy]');
+    await copy.focus();
+    const before = await copy.evaluate(e => e.getBoundingClientRect().top);
+    await p.evaluate(() => {
+      const data = automationData.automation;
+      data.diagnostics.unshift({...data.diagnostics[0],id:'arrival',updatedAt:new Date().toISOString()});
+      renderAutomationsView('automation');
+    });
+    await host.locator('[data-updates]').waitFor();
+    assert.ok(await copy.evaluate(e => e === document.activeElement));
+    assert.equal(await copy.evaluate(e => e.getBoundingClientRect().top),before);
+    await host.locator('[data-updates]').click();
+    assert.equal(await search.inputValue(),'highlights');
+    assert.equal(await filter.inputValue(),'Failed');
+    assert.equal(await row.getAttribute('aria-expanded'),'true');
+    await search.fill('missing rule');
+    await host.getByText('Reset filters').click();
+    assert.equal(await rows.count(),10);
+    assert.equal(await p.locator('.content').evaluate(e=>e.scrollWidth > e.clientWidth),false);
+    assert.equal(p.writes.length,0);
+  });
+
+  test('Execution history handles legacy, empty, private and high-volume samples ' + browser, async t => {
+    const {open} = await fixture(t,{engine});
+    const p = await open(320);
+    await p.goto('/components');
+    await overrideRead(p,'/api/automations?category=automation',data => {
+      data.diagnostics = Array.from({length:99},(_,i) => ({...data.diagnostics[0],id:'batch-' + i,
+        updatedAt:new Date(Date.parse(data.diagnostics[0].updatedAt) - i * 3600000).toISOString()}));
+      Object.assign(data.diagnostics[0],{ruleName:'<img src=x> '+ 'Long'.repeat(60),status:'Failed',
+        errors:['Request failed https://example.invalid/private-path Bearer private-key ' + 'error'.repeat(120)],
+        event:{content:'private-message'},aiOutput:'private-output',traces:[]});
+    });
+    await p.goto('/#automations');
+    const host = p.locator('#automationHistory');
+    await host.locator('[data-all]').click();
+    assert.equal(await host.locator('[data-run]').count(),100);
+    await host.locator('[data-run]').first().click();
+    await host.locator('[data-diagnostic]').click();
+    assert.doesNotMatch(await host.textContent(), /private-|Invalid Date/);
+    assert.equal(await host.locator('img').count(),0);
+    await p.evaluate(() => Object.defineProperty(navigator,'clipboard',{value:{
+      writeText: async text => { window.fixtureCopy = text; }
+    }}));
+    await host.getByRole('button',{name:'Copy diagnostics'}).click();
+    const copied = await p.evaluate(() => window.fixtureCopy);
+    assert.equal(copied, await host.locator('pre').innerText());
+    assert.doesNotMatch(copied,/private-/);
+    const position = await host.locator('pre').evaluate(el => el.getBoundingClientRect().top);
+    await p.evaluate(() => {
+      automationData.automation.diagnostics.pop();
+      renderAutomationsView('automation');
+    });
+    await host.getByRole('button',{name:'Show updates'}).waitFor();
+    assert.equal(await host.locator('pre').evaluate(el => el.getBoundingClientRect().top),position);
+    assert.equal(await p.locator('.content').evaluate(e=>e.scrollWidth > e.clientWidth),false);
+    await p.click('#hub-events');
+    await p.waitForSelector('#eventsHistory .ub-empty');
+    await p.click('#hub-moderation');
+    await p.waitForSelector('#moderationHistory [data-run]');
+    assert.match(await p.innerText('#moderationHistory'),/Message deleted/);
+    assert.equal(p.writes.length,0);
+  });
+
+  test('Sweep history separates simulated candidates and confirmed deletions ' + browser, async t => {
+    const {open} = await fixture(t,{engine});
+    const p = await open(834);
+    await p.goto('/#sweep');
+    await p.click('[data-sweep-section=history]');
+    const host = p.locator('#sweepAuditList');
+    const simulation = host.locator('[data-run]').filter({hasText:'Simulation'}).first();
+    await simulation.click();
+    assert.match(await simulation.innerText(),/2 deletion candidates/);
+    assert.doesNotMatch(await simulation.innerText(),/deleted/);
+    await host.locator('[data-diagnostic]').click();
+    assert.doesNotMatch(await host.locator('pre').innerText(),/author|preview|content|actions|summary/i);
+    await host.getByText('View report').click();
+    await p.waitForSelector('#modalOverlay.active');
+    await p.keyboard.press('Escape');
+    assert.match(await host.innerText(),/31 messages deleted/);
+    assert.equal(p.writes.length,0);
+  });
+}

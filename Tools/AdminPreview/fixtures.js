@@ -476,6 +476,37 @@ const automationTemplates = (() => {
   });
   return catalogs;
 })();
+// Journal records and the separate legacy log deliberately have unrelated IDs.
+function automationRuns(category) {
+  const [voice, reaction] = automationRules.automation;
+  const step = (kind, outcome, detail = 'Completed', extra = {}) => ({
+    kind, outcome, detail, stepId: 'step-' + kind, executed: !['inactive','failed'].includes(outcome), ...extra
+  });
+  const run = (rule, status, minutes, traces, extra = {}) => ({
+    id: 'run-' + minutes, ruleId: rule.id, ruleName: rule.name, status, triggerKind: rule.trigger.kind,
+    guildId: '1001', channelId: 't100', updatedAt: minutesAgo(minutes), durationMS: 328, traces, errors: [], ...extra
+  });
+  if (category === 'moderation') return [run(automationRules.moderation[0], 'Success', 7, [step('modifyMessage','delete')])];
+  if (category === 'events') return [];
+  const error = 'Missing permission to send messages in #announcements';
+  const sent = step('sendMessage','sent','Completed',{ destinationId:'t101' });
+  const cooldown = run(voice,'Skipped',12,[],{ skipReason:'cooldown', errors:['Skipped: cooldown'] });
+  const archive = { id:'archived', name:'Weekly highlights', trigger:{ kind:'schedule' } };
+  return [
+    run(voice,'Success',2,[sent], {channelId:'v100',matchedFilterLogic:'any'}),
+    run(archive,'Failed',6,[step('branch','matched','If matched: taking this branch'),step('sendMessage','failed',error),
+      step('otherwise','inactive','Otherwise skipped'),step('log','inactive','Skipped: other branch selected'),step('endBranch','completed')],{errors:[error]}),
+    cooldown,
+    run(reaction,'Waiting',23,[step('delay',undefined,'Wait 3600 seconds')],{durationMS:null,wakeAt:minutesAgo(-37)}),
+    run(voice,'Needs review',47,[],{durationMS:null,pendingKind:'sendMessage',ruleName:'Voice welcome'}),
+    run(archive,'Running',55,[step('incrementCounter','completed')],{durationMS:null,pendingKind:'sendMessage'}),
+    run(reaction,'Success',1500,[step('modifyMember','addRole')]),
+    run(archive,'Failed',1510,[],{ruleName:'Send the weekly summary to all moderators and team leads after the last scheduled event of the week',
+      errors:['The destination is unavailable. ' + 'Check the linked channel and the bot’s permissions. '.repeat(6)]}),
+    {id:'old',ruleName:'Retired announcement',status:'Success',updatedAt:minutesAgo(3010)}
+  ];
+}
+
 const automations = (category, rules = automationRules[category] || []) => ({
   category,
   rules,
@@ -484,7 +515,9 @@ const automations = (category, rules = automationRules[category] || []) => ({
   servers: [{id:'1001', name:'Preview Server'}],
   textChannelsByServer: {'1001':textChannels},
   scheduledEvents: [{id:'season12',guild_id:'1001',name:'The Finals Season 12',description:'A new season of THE FINALS begins.',scheduled_start_time:new Date(Date.now()+86400000).toISOString(),status:1}],
-  eventErrors: {}, history: [], diagnostics: [],
+  eventErrors: {}, diagnostics: automationRuns(category),
+  history: category === 'automation' ? [{id:'log-12', ruleName:'Welcome to voice', ruleId:automationRules.automation[0].id,
+    timestamp:minutesAgo(12), status:'Skipped: cooldown'}] : [],
   metrics: { total: rules.length, enabled: rules.filter(r => r.enabled).length, triggerKinds: new Set(rules.map(r => r.trigger.kind)).size },
   recentModeration: category === 'moderation' ? [
     { id: 'moderation-preview-1', time: minutesAgo(4), source: 'Moderation', actor: 'Automation', action: 'Timed out member', detail: 'Alex · General · 600s', level: 'warning' },
@@ -599,48 +632,39 @@ const sweepPolicy = (id, name, channelID, channelName, strategies, schedule, ext
 });
 const sweepPolicies = [
   sweepPolicy('e1e1e1e1-0000-4000-8000-000000000001', 'Tidy patch notes', 't101', 'announcements',
-    [{ id: 'e1e1e1e1-0000-4000-8000-0000000000a1', kind: 'reduceNoise', ageHours: 48, keepCount: 1, fromBotsOnly: true }],
+    [{ id: 'e1e1e1e1-0000-4000-8000-0000000000a1', kind: 'reduceNoise', ageHours: 48, keepCount: 1, fromBotsOnly: true, target:{source:"bots",pattern:"any"} }],
     { interval: { minutes: 120 } }),
   sweepPolicy('e1e1e1e1-0000-4000-8000-000000000002', 'Weekly voice-chat reset', 't100', 'general',
-    [{ id: 'e1e1e1e1-0000-4000-8000-0000000000a2', kind: 'keepLatest', ageHours: 24, keepCount: 20, fromBotsOnly: false }],
-    { daily: { hour: 4 } }, { isEnabled: false, lastRunAt: minutesAgo(1500), nextRunAt: null })
+    [{ id: 'e1e1e1e1-0000-4000-8000-0000000000a2', kind: 'keepLatest', ageHours: 24, keepCount: 20, fromBotsOnly: false, target:{source:"everyone",pattern:"any"} }],
+    { daily: { hour: 4 } }, { isEnabled: false, lastRunAt: minutesAgo(1500), nextRunAt: null }),
+  ...['memes','stream-chat'].map((name,i) => sweepPolicy('e1e1e1e1-0000-4000-8000-00000000000'+(3+i), i ? 'Observe repeated links' : 'Remove repeat posts', i ? 't102' : 't103',name,
+    [{id:'e1e1e1e1-0000-4000-8000-0000000000a'+(3+i),kind:'deduplicate',ageHours:24,keepCount:1,fromBotsOnly:true,target:{source:'bots',pattern:'any'}}],
+    {manual:{}}, {lastRunAt:null,nextRunAt:null,safety:{maxMessagesPerRun:20,minMessageAgeMinutes:5,protectPinned:true,protectReacted:true,dryRunOnly:!!i}}))
 ];
 const sweep = {
   globalPaused: false, state: 'Active', stateTone: 'success', nextRunDescription: 'Next run in 25m',
-  enabledPolicyCount: 1, totalPolicyCount: 2, messagesTodayCount: 31, suppressedTodayCount: 3, summariesThisWeekCount: 0,
+  enabledPolicyCount: 3, totalPolicyCount: 4, messagesTodayCount: 31, suppressedTodayCount: 3, summariesThisWeekCount: 0,
   policies: sweepPolicies,
   recentReports: [
-    sweepReport('f2f2f2f2-0000-4000-8000-000000000001', sweepPolicies[0].id, 'Tidy patch notes', 95),
+    sweepReport('f2f2f2f2-0000-4000-8000-000000000001', sweepPolicies[0].id, 'Tidy patch notes', 95, {channelID:'t101', matched:31, failed:0}),
+    sweepReport('f2f2f2f2-0000-4000-8000-000000000004', sweepPolicies[2].id, 'Remove repeat posts', 132, {channelID:'t103', dryRun:true, executed:0, matched:2}),
+    sweepReport('f2f2f2f2-0000-4000-8000-000000000005', 'deleted', 'Clear old reminders', 170, {scanned:8, matched:0, executed:0, suppressed:0, actions:[]}),
     sweepReport('f2f2f2f2-0000-4000-8000-000000000002', sweepPolicies[0].id, 'Tidy patch notes', 215, { executed: 12, matched: 14, suppressed: 2 }),
     sweepReport('f2f2f2f2-0000-4000-8000-000000000003', sweepPolicies[1].id, 'Weekly voice-chat reset', 1500, { error: 'Missing Manage Messages permission in #general', executed: 0, matched: 0, actions: [] })
   ],
-  suggestions: [{
-    id: 'a7a7a7a7-0000-4000-8000-000000000001', guildID: '1001', guildName: 'Swift Lounge', channelID: 't102', channelName: 'stream-chat',
-    strategyKind: 'deduplicate', title: 'Remove duplicate clip links in #stream-chat',
-    rationale: '42 messages in the last week repeat an earlier link. Deduplicating keeps the newest copy of each.',
-    evidenceCount: 42, confidence: 0.86,
-    proposedStrategy: { id: 'a7a7a7a7-0000-4000-8000-0000000000b1', kind: 'deduplicate', ageHours: 24, keepCount: 1, fromBotsOnly: false },
-    proposedSchedule: { daily: { hour: 3 } }, createdAt: minutesAgo(600),
-    projection: sweepReport('a7a7a7a7-0000-4000-8000-0000000000c1', 'a7a7a7a7-0000-4000-8000-000000000001', 'Suggested: deduplicate', 600, {
-      dryRun: true, scanned: 300, matched: 142, executed: 0, suppressed: 4,
-      // Shaped like SweepActionGroup, which newer reports carry.
-      groups: [
-        { kind: 'delete', reason: 'Duplicate of newer message', count: 118, botCount: 0, authors: [{ name: 'alex', count: 61 }, { name: 'sam', count: 40 }, { name: 'jonwatso', count: 17 }], examples: ['alex: https://clips.twitch.tv/HungryCleverOtter', 'sam: https://youtu.be/finals-clutch', 'alex: https://clips.twitch.tv/HungryCleverOtter'] },
-        { kind: 'delete', reason: 'Older than 24h', count: 24, botCount: 24, authors: [{ name: 'StreamBot', count: 24 }], examples: ['StreamBot: jonwatso is live playing THE FINALS!'] },
-        { kind: 'skip', reason: 'Has reactions — protected', count: 3, botCount: 0, authors: [{ name: 'sam', count: 3 }], examples: ['sam: that last round 😂'] },
-        { kind: 'skip', reason: 'Pinned — protected', count: 1, botCount: 0, authors: [{ name: 'jonwatso', count: 1 }], examples: ['jonwatso: Post clips here, not in #general'] },
-        { kind: 'keep', reason: 'No matching strategy', count: 154, botCount: 2, authors: [], examples: [] }
-      ]
-    })
-  }, ...['bot-spam', 'patch-notes', 'github', 'game-alerts', 'voice-log'].map((name, i) => ({
-    id: `a7a7a7a7-0000-4000-8000-00000000010${i}`, guildID: '1001', guildName: 'Swift Lounge', channelID: `t2${i}`, channelName: name,
-    strategyKind: 'reduceNoise', title: `Reduce noise in #${name}`,
-    rationale: `${240 - i * 30} of the last 300 messages are from bots — Sweep can dedupe duplicates and compact older bot posts.`,
-    evidenceCount: 240 - i * 30, confidence: 0.8,
-    proposedStrategy: { id: `a7a7a7a7-0000-4000-8000-00000000020${i}`, kind: 'reduceNoise', ageHours: 48, keepCount: 1, fromBotsOnly: true },
-    proposedSchedule: { interval: { minutes: 120 } }, createdAt: minutesAgo(600),
-    projection: sweepReport(`a7a7a7a7-0000-4000-8000-00000000030${i}`, 'x', `Reduce noise in #${name}`, 600, { dryRun: true, scanned: 300, matched: 120 - i * 20, executed: 0, suppressed: 0 })
-  }))],
+  observations: Object.fromEntries(['ci-alerts','dev-log','general','announcements'].map((channelName,i) => [
+    ['t201','t200','t100','t101'][i], {channelName,guildID:i<2?'1002':'1001',checkedAt:minutesAgo(i===1?3000:45),
+      newest:minutesAgo(50),scanned:300,bots:i===2?16:240,webhooks:i===2?2:96,engaged:21,rich:31}
+  ])),
+  suggestions: ['ci-alerts','dev-log'].map((channelName,i) => ({
+    id:'a7a7a7a7-0000-4000-8000-00000000000'+(i+1), guildID:'1002', guildName:'Dev Bunker',channelID:i?'t200':'t201',channelName,
+    strategyKind:'keepLatest',title:'Keep the latest ShipHook update',
+    rationale:'42 numbered updates from ShipHook differ only in their final number. Keep the newest if this is a rolling status feed.',
+    evidenceCount:42,confidence:0.84,createdAt:minutesAgo(i?3000:45),
+    proposedStrategy:{id:'a7a7a7a7-0000-4000-8000-0000000000b1',kind:'keepLatest',ageHours:24,keepCount:1,fromBotsOnly:true,
+      target:{source:'webhook',sourceID:'887766554433221100',pattern:'numbered',value:'ShipHook SwiftBot build #'}},
+    proposedSchedule:{daily:{hour:4}},projection:{scanned:300,matched:39,suppressed:2}
+  })),
   isScanningSuggestions: false, lastSuggestionScanAt: minutesAgo(600),
   scanProgressDone: 0, scanProgressTotal: 0, servers: serverOptions, textChannelsByServer: textByServer,
   voiceChannelsByServer: Object.fromEntries(Object.entries(voiceChannelsByServer).map(([id, list]) => [id, list.map(c => ({ id: c.id, name: c.name }))]))

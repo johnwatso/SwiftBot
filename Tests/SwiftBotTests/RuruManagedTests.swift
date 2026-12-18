@@ -4,6 +4,85 @@ import XCTest
 @testable import SwiftBot
 
 final class RuruManagedTests: XCTestCase {
+    @MainActor
+    func testManagedStandbyOnboardsBeforeCredentialsWithoutGrantingOwnership() async throws {
+        let app = AppModel()
+        var settings = BotSettings()
+        settings.token = ""
+        settings.clusterMode = .standby
+        XCTAssertFalse(app.onboardingCompleted(for: settings))
+        settings.requiredRuruService = "test"
+        XCTAssertTrue(app.onboardingCompleted(for: settings))
+        app.settings = settings
+        app.lastPublishedRole = .standby
+        XCTAssertFalse(app.canPairBackup)
+        XCTAssertFalse(app.shouldProcessPrimaryGatewayActions)
+        XCTAssertFalse(app.meshHasValidLocalLease)
+        let response = app.pairBackup(.init(operation: "start"), sessionID: "test")
+        XCTAssertEqual(response.state, "failed")
+        XCTAssertNil(app.backupPairing)
+        XCTAssertNil(app.currentRuruLease)
+        settings.clusterMode = .standalone
+        XCTAssertFalse(app.onboardingCompleted(for: settings))
+    }
+
+    @MainActor
+    func testAdoptingABackupExitsOnboardingBeforeSyncAndSurvivesReload() async throws {
+        let old = MeshWitnessSettingsStore.load()
+        defer { MeshWitnessSettingsStore.save(old) }
+        let model = AppModel()
+        let previousMesh = await model.swiftMeshConfigStore.load()
+        let previousSettings = await model.store.load()
+        model.settings.token = ""
+        model.settings.clusterListenPort = 0
+        model.settings.adminWebUI.enabled = false
+        model.isOnboardingComplete = false
+        let connection = MeshWitnessConfiguration(initialSource: false, endpoint: "https://127.0.0.1:1",
+                                                  clusterID: "join-fixture", token: String(repeating: "B", count: 43))
+        try await model.adoptRuruService(connection)
+        XCTAssertTrue(model.isOnboardingComplete)
+        XCTAssertEqual(model.settings.clusterMode, .standby)
+        XCTAssertTrue(model.settings.token.isEmpty)
+        XCTAssertFalse(model.shouldProcessPrimaryGatewayActions)
+        XCTAssertNil(model.currentRuruLease)
+        var reloaded = await model.store.load()
+        let persistedMesh = await model.swiftMeshConfigStore.load()
+        reloaded.swiftMeshSettings = try XCTUnwrap(persistedMesh)
+        XCTAssertTrue(model.onboardingCompleted(for: reloaded))
+        XCTAssertEqual(reloaded.requiredRuruService, connection.clusterID)
+        XCTAssertTrue(reloaded.token.isEmpty)
+        await model.stopBot()
+        try await model.store.save(previousSettings)
+        try await model.swiftMeshConfigStore.save(previousMesh ?? previousSettings.swiftMeshSettings)
+    }
+
+    func testBackupJoinBindsTheReplyToOneRequestAndOneInstallation() throws {
+        let enrollment = MeshCredentialEnrollment(nodeID: UUID().uuidString, token: Data(repeating: 5, count: 32).base64EncodedString())
+        let now = ContinuousClock.now
+        let join = try BackupJoin(enrollment: enrollment, name: "Backup", now: now)
+        let request = try BackupJoin.Request.decode(join.text, check: BackupJoin.fingerprint(join.text))
+        XCTAssertEqual(request.nodeID, enrollment.nodeID)
+        XCTAssertEqual(request.transferKey, try enrollment.transferIdentity().publicKey)
+        XCTAssertThrowsError(try BackupJoin.Request.decode(join.text, check: "wrong"))
+        var connection = MeshWitnessConfiguration(initialSource: false, endpoint: "https://ruru.example.test",
+                                                  clusterID: "test", token: String(repeating: "X", count: 48))
+        let reply = try BackupJoin.seal(connection, request: request, text: join.text)
+        let check = BackupJoin.fingerprint(reply)
+        XCTAssertFalse(reply.contains(connection.token))
+        XCTAssertEqual(try join.open(reply, check: check, enrollment: enrollment), connection)
+        XCTAssertThrowsError(try join.open(reply, check: "wrong", enrollment: enrollment))
+        XCTAssertThrowsError(try join.open(reply, check: check, enrollment: enrollment, now: now + .seconds(900)))
+        let other = try BackupJoin(enrollment: enrollment, name: "Backup")
+        XCTAssertThrowsError(try other.open(reply, check: check, enrollment: enrollment))
+        let changed = MeshCredentialEnrollment(nodeID: UUID().uuidString, token: enrollment.token)
+        XCTAssertThrowsError(try join.open(reply, check: check, enrollment: changed))
+        let altered = reply.prefix(16) + (reply.dropFirst(16).first == "a" ? "b" : "a") + reply.dropFirst(17)
+        let tampered = String(altered)
+        XCTAssertThrowsError(try join.open(tampered, check: BackupJoin.fingerprint(tampered), enrollment: enrollment))
+        connection.initialSource = true
+        XCTAssertThrowsError(try BackupJoin.seal(connection, request: request, text: join.text))
+    }
+
     func testApplicationConfirmationRequiresCurrentActiveAndWritableGateway() {
         let ready = SwiftBotRecovery.Evidence(verifiedTerm: 42, gatewayRunning: true, applicationReady: true,
                                               activeOwner: true, outputAllowed: true, transferring: false)

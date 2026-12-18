@@ -28,6 +28,16 @@ struct ConsoleOverviewView: View {
                 header(snapshot)
                     .padding(.bottom, 4)
 
+                if app.settings.isManagedStandby && app.runtimeClusterMode == .standby {
+                    Label(app.ruruSyncStatus.isEmpty ? "Standby · Waiting for verified sync from the Primary" : app.ruruSyncStatus,
+                          systemImage: "arrow.triangle.2.circlepath")
+                        .foregroundStyle(.secondary)
+                    if app.settings.token.isEmpty {
+                        Text("The Primary sends the bot credentials through encrypted sync. No Discord token is needed here.")
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
                 HostSummaryCard(
                     botName: app.resolvedBotUsername,
                     status: snapshot.host,

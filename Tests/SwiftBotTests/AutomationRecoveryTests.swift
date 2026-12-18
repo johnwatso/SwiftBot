@@ -21,7 +21,7 @@ final class AutomationRecoveryTests: XCTestCase {
         var deps = AutomationService.Dependencies(
             canExecute: canExecute, scheduledRuleStillValid: ruleValid, scheduledEventStillValid: eventValid,
             sendMessage: { _, _, _ in
-                if failingSend { throw NSError(domain: "Test", code: 403) }
+                if failingSend { throw NSError(domain: "Test", code: 403, userInfo: ["statusCode": 403, "responseBody": "private-body"]) }
                 await counter.increment()
             },
             sendPayloadMessage: { _, _, _ in await counter.increment() },
@@ -53,6 +53,49 @@ final class AutomationRecoveryTests: XCTestCase {
         XCTAssertEqual(count, 1)
     }
 
+    func testDiagnosticUsesRuleSnapshotAndOnlyConfirmedEffects() async throws {
+        let service = engine(counter: Counter())
+        var original = rule()
+        original.steps.append(.init(kind: .modifyMember, memberOp: .addRole, roleId: "role"))
+        original.filters = [.init(kind: .messageContains, text: "hello")]
+        await service.dispatch(event: event, rules: [original], token: "test-token")
+        let runs = await service.runDiagnostics(category: .automation)
+        let run = try XCTUnwrap(runs.first)
+        XCTAssertEqual(run.status, "Success")
+        XCTAssertEqual(run.triggerKind, .messageCreated)
+        XCTAssertEqual(run.matchedFilterLogic, .all)
+        XCTAssertEqual(run.guildId, "g")
+        XCTAssertEqual(run.channelId, "c")
+        XCTAssertNotNil(run.durationMS)
+        XCTAssertEqual(run.traces[1].outcome, "sent")
+        XCTAssertEqual(run.traces[1].destinationId, "c")
+        XCTAssertEqual(run.traces.last?.outcome, "addRole")
+        XCTAssertNil(run.traces.last?.destinationId)
+        let moderation = await service.runDiagnostics(category: .moderation)
+        XCTAssertTrue(moderation.isEmpty)
+        let json = String(decoding: try JSONEncoder().encode(run), as: UTF8.self)
+        for value in ["tester", "hello", "test-token", "recovered"] {
+            XCTAssertFalse(json.contains(value))
+        }
+    }
+
+    func testLegacyCheckpointProjectsCooldownWithoutInventingTimeOrErrors() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        var journal = AutomationExecutionJournal(fileURL: url)
+        var old = AutomationExecutionCheckpoint(id: "old", rule: rule(), event: event)
+        old.completed = true
+        old.errors = ["Skipped: cooldown"]
+        try journal.save(old)
+        let runs = await engine(counter: Counter(), url: url).runDiagnostics()
+        let run = try XCTUnwrap(runs.first)
+        XCTAssertEqual(run.status, "Skipped")
+        XCTAssertEqual(run.skipReason, "cooldown")
+        XCTAssertNil(run.durationMS)
+        XCTAssertNil(run.matchedFilterLogic)
+        XCTAssertTrue(run.errors.isEmpty)
+    }
+
     func testPausedDelayResumesOnAnotherNodeFromCheckpoint() async throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: url) }
@@ -66,6 +109,10 @@ final class AutomationRecoveryTests: XCTestCase {
         let drained = await original.pauseAndDrain()
         await work.value
         XCTAssertTrue(drained)
+        let pendingRuns = await original.runDiagnostics()
+        XCTAssertEqual(pendingRuns.first?.status, "Waiting")
+        XCTAssertNotNil(pendingRuns.first?.wakeAt)
+        XCTAssertNil(pendingRuns.first?.durationMS)
         let prior = await counter.value
         XCTAssertEqual(prior, 0)
         let backup = engine(counter: counter, url: url)
@@ -95,6 +142,9 @@ final class AutomationRecoveryTests: XCTestCase {
         try? await Task.sleep(for: .milliseconds(50))
         let count = await counter.value
         XCTAssertEqual(count, 0)
+        let held = await service.runDiagnostics()
+        XCTAssertEqual(held.first?.status, "Needs review")
+        XCTAssertEqual(held.first?.pendingKind, .sendMessage)
     }
 
     func testNestedConditionGroupsAndNot() throws {
@@ -163,6 +213,8 @@ final class AutomationRecoveryTests: XCTestCase {
         await recovered.execute(rule: cooled, event: differentUser, token: "test")
         let sends = await counter.value
         XCTAssertEqual(sends, 2)
+        let runs = await recovered.runDiagnostics()
+        XCTAssertEqual(runs.filter { $0.skipReason == "cooldown" }.count, 1)
     }
 
     func testCounterExpiryAndScope() {
@@ -275,6 +327,9 @@ final class AutomationRecoveryTests: XCTestCase {
         let diagnostics = await service.runDiagnostics()
         XCTAssertEqual(diagnostics.first?.status, "Failed")
         XCTAssertEqual(diagnostics.first?.traces.count, 1)
+        XCTAssertEqual(diagnostics.first?.traces.first?.outcome, "failed")
+        XCTAssertEqual(diagnostics.first?.traces.first?.responseStatus, 403)
+        XCTAssertFalse(diagnostics.first?.errors.joined().contains("private-body") == true)
         failing.id = "continue"
         failing.failurePolicy = .continueOnError
         await service.execute(rule: failing, event: event, token: "test")

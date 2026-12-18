@@ -855,13 +855,25 @@ async function handleAPI(req, res, pathname, query) {
         sweep.enabledPolicyCount = sweep.policies.filter((p) => p.isEnabled).length;
         sweep.totalPolicyCount = sweep.policies.length;
       };
-      const projection = (policy) => ({ ...JSON.parse(JSON.stringify(sweep.recentReports[0])), id: `preview-${Date.now()}`, policyID: policy.id, policyName: policy.name, dryRun: true, startedAt: new Date().toISOString() });
+      const projection = policy => {
+        const keep = policy.strategies[0].keepCount;
+        const matched = Math.min(Math.max(0,40-keep),policy.safety.maxMessagesPerRun);
+        const group = (kind,reason,count,examples=[]) => ({kind,reason,count,examples,authors:[],botCount:0});
+        return {id:'preview-'+Date.now(),policyID:policy.id,policyName:policy.name,startedAt:new Date().toISOString(),
+          scanned:300,matched,executed:0,suppressed:2,dryRun:true,groups:[
+            group('delete','Superseded by a newer matching post',matched,['ShipHook: ShipHook SwiftBot build #431']),
+            group('keep','Newest matches',Math.min(40,keep)),group('skip','Has reactions',2),
+            group('outside','Outside the selected source or pattern',258),
+            group('deferred','Per-run limit reached',40-Math.min(40,keep)-matched)
+          ].filter(g=>g.count>0)};
+      };
       switch (pathname) {
         case '/api/sweep/pause':
           sweep.globalPaused = !!body.paused;
           sweep.state = sweep.globalPaused ? 'Paused' : 'Active';
           break;
         case '/api/sweep/policy/update': {
+          sweep.suggestions = sweep.suggestions.filter(s => s.id !== body.suggestionID);
           const index = sweep.policies.findIndex((p) => p.id === body.id);
           if (index < 0) sweep.policies.push(body); else sweep.policies[index] = body;
           console.log('[sweep upsert]', JSON.stringify(body, null, 2));
@@ -880,15 +892,20 @@ async function handleAPI(req, res, pathname, query) {
           const policy = find(body.policyID);
           if (policy) {
             policy.lastRunAt = new Date().toISOString();
-            sweep.recentReports.unshift({ ...projection(policy), dryRun: false, id: `run-${Date.now()}` });
+            const report = projection(policy);
+            report.dryRun = policy.safety.dryRunOnly;
+            report.executed = report.dryRun ? 0 : report.matched;
+            sweep.recentReports.unshift(report);
+            return sendJSON(res,{report});
           }
           break;
         }
         case '/api/sweep/policy/preview':
-          return sendJSON(res, projection(find(body.policyID) || { id: body.policyID, name: 'Rule' }));
+          return sendJSON(res, {report: projection(find(body.policyID))});
         case '/api/sweep/draft/preview':
-          return sendJSON(res, projection(body));
+          return sendJSON(res, {report: projection(body)});
         case '/api/sweep/suggestions/scan':
+          if (typeof body.automatic === "boolean") sweep.automaticAnalysis = body.automatic;
           sweep.lastSuggestionScanAt = new Date().toISOString();
           break;
         case '/api/sweep/suggestions/apply':

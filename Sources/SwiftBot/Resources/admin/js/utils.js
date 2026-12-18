@@ -259,3 +259,40 @@ function switchRow(id, title, desc, on, extra = '') {
           <label class="switch"><input id="${id}" type="checkbox" aria-labelledby="${id}-label"${desc ? ` aria-describedby="${id}-desc"` : ''} ${on ? 'checked' : ''} ${extra}><span class="switch-track"><span class="switch-knob"></span></span></label>
         </div>`;
 }
+
+// Calendar arithmetic keeps Yesterday correct through daylight saving changes.
+function activityDayLabel(date) {
+  if (!Number.isFinite(date.getTime())) return 'Date unavailable';
+  const today = new Date();
+  const yesterday = new Date(today);
+  yesterday.setDate(today.getDate() - 1);
+  if (date.toDateString() === today.toDateString()) return 'Today';
+  if (date.toDateString() === yesterday.toDateString()) return 'Yesterday';
+  return date.toLocaleDateString(undefined, {
+    weekday: 'long', day: 'numeric', month: 'long',
+    year: date.getFullYear() === today.getFullYear() ? undefined : 'numeric'
+  });
+}
+
+// Load the inspector only when a history surface needs it.
+async function renderRunHistory(host, options) {
+  const session = typeof currentUser === 'undefined' ? undefined : currentUser;
+  let history;
+  try { history = await import('./components/activity-history.js'); }
+  catch {
+    readNotice(host, 'run history', { retry: () => renderRunHistory(host, options) });
+    return;
+  }
+  if (typeof currentUser !== 'undefined' && session !== currentUser) return;
+  readNotice(host);
+  history.render(host, options);
+}
+
+// Legacy errors may contain request URLs or credentials. The adapters also
+// exclude trigger payloads, authors, message samples and AI output entirely.
+function runDiagnosticText(value) {
+  return String(value ?? '')
+    .replace(/https?:\/\/\S+/gi, '[URL removed]')
+    .replace(/\b(?:Bot|Bearer)\s+[A-Za-z0-9_.~-]{8,}/g, '[credential removed]')
+    .replace(/\b(?:token|password|secret|authorization)\s*[:=]\s*\S+/gi, '[credential removed]');
+}

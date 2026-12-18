@@ -338,18 +338,25 @@ actor AutomationService {
     func dispatch(event: SwiftBotEvent, rules: [Automations.Rule], token: String?) async {
         var moderated = false
         for rule in matchingRules(event: event, in: rules.filter { $0.category == .moderation }) {
-            await execute(rule: rule, event: event, token: token)
+            await execute(rule: rule, event: event, token: token, matchedFilterLogic: matchedLogic(rule))
             if rule.steps.contains(where: \.isDestructiveModeration) { moderated = true }
         }
         guard !moderated else { return }
         for rule in matchingRules(event: event, in: rules.filter { $0.category != .moderation }) {
-            await execute(rule: rule, event: event, token: token)
+            await execute(rule: rule, event: event, token: token, matchedFilterLogic: matchedLogic(rule))
         }
+    }
+
+    // Only matched live rules reach dispatch or the scheduler. Preserve the
+    // aggregate decision without re-evaluating mutable counters or claiming
+    // that every individual condition was evaluated.
+    private func matchedLogic(_ rule: Automations.Rule) -> Automations.FilterLogic? {
+        rule.filters.isEmpty && (rule.conditionGroups ?? []).isEmpty ? nil : rule.filterLogic
     }
 
     /// Runs `rule` until it finishes or reaches a pending delay. A delayed run
     /// is already journaled, and continues in its own task.
-    func execute(rule: Automations.Rule, event: SwiftBotEvent, token: String?) async {
+    func execute(rule: Automations.Rule, event: SwiftBotEvent, token: String?, matchedFilterLogic: Automations.FilterLogic? = nil) async {
         let id = rule.id + ":" + (event.occurrenceId ?? event.triggerMessageId ?? UUID().uuidString)
         if let checkpoint = journal.records[id] { await executeCheckpoint(checkpoint, token: token); return }
         guard token != nil, !paused, memoryReadable, await dependencies.canExecute() else { return }
@@ -357,7 +364,8 @@ actor AutomationService {
         do {
             let sealed = try dependencies.sealWebhookRule(rule)
             try AutomationWebhookVault.requireSealed([sealed])
-            let checkpoint = AutomationExecutionCheckpoint(id: id, rule: sealed, event: event)
+            let checkpoint = AutomationExecutionCheckpoint(
+                id: id, rule: sealed, event: event, startedAt: Date(), matchedFilterLogic: matchedFilterLogic)
             await executeCheckpoint(checkpoint, token: token)
         } catch { dependencies.log("Automation paused: " + error.localizedDescription) }
     }
@@ -399,7 +407,8 @@ actor AutomationService {
                     let key = AutomationMemory.scopeKey(name: checkpoint.rule.id, scope: cooldown.scope, ruleId: checkpoint.rule.id, event: checkpoint.event)
                     if (memory.cooldowns[key] ?? .distantPast) > Date() {
                         checkpoint.completed = true
-                        checkpoint.errors = ["Skipped: cooldown"]
+                        checkpoint.skipReason = "cooldown"
+                        checkpoint.errors = ["Skipped: cooldown"]  // Older peers read this marker.
                         try journal.save(checkpoint)
                         dependencies.recordAutomationRun(
                             checkpoint.rule.id, checkpoint.rule.name, checkpoint.event.kind.rawValue, checkpoint.event.username, 0, "Skipped: cooldown")
@@ -432,7 +441,15 @@ actor AutomationService {
                 if [.branch, .otherwise, .endBranch].contains(step.kind) {
                     let detail = processBranch(step, event: ctx.event, ruleId: ctx.ruleId, branches: &branches)
                     checkpoint.branchStack = branches
-                    checkpoint.traces = (checkpoint.traces ?? []) + [Automations.StepTrace(stepId: step.id, kind: step.kind, executed: true, detail: detail)]
+                    let outcome: String
+                    switch step.kind {
+                    case .branch: outcome = !active ? "inactive" : (branches.last?.active == true ? "matched" : "unmatched")
+                    case .otherwise: outcome = branches.last?.active == true ? "selected" : "inactive"
+                    default: outcome = "completed"
+                    }
+                    checkpoint.traces = (checkpoint.traces ?? []) + [
+                        Automations.StepTrace(stepId: step.id, kind: step.kind, executed: true, detail: detail, outcome: outcome)
+                    ]
                     checkpoint.nextStep += 1
                     try journal.save(checkpoint)
                     continue
@@ -440,7 +457,7 @@ actor AutomationService {
                 if !active {
                     checkpoint.traces =
                         (checkpoint.traces ?? []) + [
-                            Automations.StepTrace(stepId: step.id, kind: step.kind, executed: false, detail: "Skipped: other branch selected")
+                            Automations.StepTrace(stepId: step.id, kind: step.kind, executed: false, detail: "Skipped: other branch selected", outcome: "inactive")
                         ]
                     checkpoint.nextStep += 1
                     try journal.save(checkpoint)
@@ -487,20 +504,28 @@ actor AutomationService {
                 try journal.save(checkpoint)
                 if isEffect { activeEffects += 1 }
                 let errorCount = ctx.errors.count
+                // Early returns (for example a missing destination) imply no effect.
+                ctx.outcome = "noAction"
+                ctx.destinationId = nil
+                ctx.responseStatus = nil
                 if step.kind == .incrementCounter || step.kind == .resetCounter {
-                    do { try applyCounter(step, event: ctx.event, ruleId: ctx.ruleId, executionId: initial.id) } catch {
+                    do {
+                        try applyCounter(step, event: ctx.event, ruleId: ctx.ruleId, executionId: initial.id)
+                        ctx.outcome = "completed"
+                    } catch {
                         ctx.errors.append("Counter could not be saved: " + error.localizedDescription)
                     }
                 } else {
                     await runStep(step, ctx: &ctx, token: token)
                 }
                 let failed = ctx.errors.count > errorCount
-                checkpoint.traces =
-                    (checkpoint.traces ?? []) + [
-                        Automations.StepTrace(
-                            stepId: step.id, kind: step.kind, executed: !failed,
-                            detail: failed ? ctx.errors.suffix(from: errorCount).joined(separator: " | ") : "Completed")
-                    ]
+                let performed = !failed && ctx.outcome != "noAction"
+                let detail = failed ? ctx.errors.suffix(from: errorCount).joined(separator: " | ") : (performed ? "Completed" : "No action taken")
+                checkpoint.traces = (checkpoint.traces ?? []) + [
+                    Automations.StepTrace(
+                        stepId: step.id, kind: step.kind, executed: performed, detail: detail,
+                        outcome: failed ? "failed" : ctx.outcome, destinationId: ctx.destinationId, responseStatus: ctx.responseStatus)
+                ]
                 if isEffect { activeEffects -= 1 }
                 // A superseded generation can finish its currently admitted
                 // effect, but cannot begin another one or overwrite imported state.
@@ -560,6 +585,22 @@ actor AutomationService {
         /// runs; overwritten by any subsequent aiTransform step.
         var aiOutput: String?
         var ruleId: String = ""
+        var outcome = "noAction"
+        var destinationId: String?
+        var responseStatus: Int?
+
+        mutating func sendFailed(_ operation: String, _ error: Error) {
+            // A local ownership refusal also has code 403. Only a transport
+            // response supplies statusCode. Never include its response body.
+            responseStatus = (error as NSError).userInfo["statusCode"] as? Int
+            errors.append(operation + " failed: " + error.localizedDescription)
+        }
+
+        mutating func sent(to channel: String) {
+            eventHandled = true
+            outcome = "sent"
+            if !event.isDirectMessage { destinationId = channel }
+        }
     }
 
     private func runStep(_ step: Automations.Step, ctx: inout ExecutionContext, token: String) async {
@@ -619,8 +660,8 @@ actor AutomationService {
                     message["message_reference"] = ["message_id": id, "fail_if_not_exists": false]
                 }
                 try await dependencies.sendPayloadMessage(channel, message, token)
-                ctx.eventHandled = true
-            } catch { ctx.errors.append("sendEmbed failed: " + error.localizedDescription) }
+                ctx.sent(to: channel)
+            } catch { ctx.sendFailed("sendEmbed", error) }
             return
         }
 
@@ -638,9 +679,9 @@ actor AutomationService {
                 ]
                 do {
                     _ = try await dependencies.sendPayloadMessage(cid, payload, token)
-                    ctx.eventHandled = true
+                    ctx.sent(to: cid)
                 } catch {
-                    ctx.errors.append("sendPayloadMessage failed: \(error.localizedDescription)")
+                    ctx.sendFailed("sendPayloadMessage", error)
                 }
             } else {
                 await sendToFirstAvailable(rawContent, event: event, fallback: step.channelId, token: token, ctx: &ctx)
@@ -651,9 +692,9 @@ actor AutomationService {
             guard !cid.isEmpty else { return }
             do {
                 try await dependencies.sendMessage(cid, rawContent, token)
-                ctx.eventHandled = true
+                ctx.sent(to: cid)
             } catch {
-                ctx.errors.append("sendMessage failed: \(error.localizedDescription)")
+                ctx.sendFailed("sendMessage", error)
             }
 
         case .directMessage:
@@ -661,17 +702,18 @@ actor AutomationService {
             do {
                 try await dependencies.sendDM(event.userId, rawContent)
                 ctx.eventHandled = true
+                ctx.outcome = "directMessage"
             } catch {
-                ctx.errors.append("sendDM failed: \(error.localizedDescription)")
+                ctx.sendFailed("sendDM", error)
             }
 
         case .specificChannel:
             guard let cid = step.channelId, !cid.isEmpty else { return }
             do {
                 try await dependencies.sendMessage(cid, rawContent, token)
-                ctx.eventHandled = true
+                ctx.sent(to: cid)
             } catch {
-                ctx.errors.append("sendMessage failed: \(error.localizedDescription)")
+                ctx.sendFailed("sendMessage", error)
             }
         }
     }
@@ -687,9 +729,9 @@ actor AutomationService {
         guard !cid.isEmpty else { return }
         do {
             try await dependencies.sendMessage(cid, content, token)
-            ctx.eventHandled = true
+            ctx.sent(to: cid)
         } catch {
-            ctx.errors.append("sendMessage failed: \(error.localizedDescription)")
+            ctx.sendFailed("sendMessage", error)
         }
     }
 
@@ -761,6 +803,7 @@ actor AutomationService {
             }
         }
         ctx.eventHandled = true
+        ctx.outcome = op.rawValue
     }
 
     // MARK: - Step: modifyMessage
@@ -787,6 +830,7 @@ actor AutomationService {
             }
         }
         ctx.eventHandled = true
+        ctx.outcome = op.rawValue
     }
 
     // MARK: - Step: log
@@ -795,6 +839,7 @@ actor AutomationService {
         let text = await render(step.logText ?? "", event: ctx.event, aiOutput: ctx.aiOutput)
         guard !text.isEmpty else { return }
         dependencies.log(text)
+        ctx.outcome = "logged"
     }
 
     // MARK: - Step: webhook
@@ -810,6 +855,7 @@ actor AutomationService {
         let body = await render(step.webhookContent ?? "", event: ctx.event, aiOutput: ctx.aiOutput)
         do {
             _ = try await dependencies.sendWebhook(url, body)
+            ctx.outcome = "webhook"
         } catch {
             ctx.errors.append("sendWebhook failed: \(error.localizedDescription)")
         }
@@ -838,6 +884,7 @@ actor AutomationService {
         // Store regardless of success: a nil reply collapses {ai_output} to
         // "" downstream, matching the convention used by missing event tokens.
         ctx.aiOutput = reply
+        ctx.outcome = "completed"
         if reply == nil {
             ctx.errors.append("aiTransform: Apple Intelligence returned no response")
         }
@@ -1302,14 +1349,39 @@ extension AutomationService {
         if let footer = rendered.footer, !footer.isEmpty { body["footer"] = ["text": footer] }
         return ["content": content, "embeds": [body], "allowed_mentions": ["parse": []]]
     }
-    func runDiagnostics() -> [AutomationRunDiagnostic] {
-        journal.records.values.sorted { $0.updatedAt > $1.updatedAt }.prefix(100).map {
-            AutomationRunDiagnostic(
-                id: $0.id, ruleId: $0.rule.id, ruleName: $0.rule.name, updatedAt: $0.updatedAt,
-                status: $0.needsReview
-                    ? "Needs review" : ($0.completed ? ($0.errors.isEmpty ? "Success" : ($0.errors.first == "Skipped: cooldown" ? "Skipped" : "Failed")) : ($0.wakeAt != nil ? "Waiting" : "Running")),
-                traces: $0.traces ?? [], errors: $0.errors)
-        }
+    func runDiagnostics(category: Automations.Category? = nil) -> [AutomationRunDiagnostic] {
+        // Scope by the immutable rule snapshot, before limiting history. Renames
+        // and deletions must neither erase a run nor move it to another tab.
+        journal.records.values.filter { category == nil || $0.rule.category == category }
+            .sorted { $0.updatedAt == $1.updatedAt ? $0.id < $1.id : $0.updatedAt > $1.updatedAt }
+            .prefix(100).map { record in
+                let skip = record.skipReason ?? (record.errors == ["Skipped: cooldown"] ? "cooldown" : nil)
+                let status: String
+                if record.needsReview {
+                    status = "Needs review"
+                } else if !record.completed {
+                    status = record.wakeAt == nil ? "Running" : "Waiting"
+                } else if skip != nil {
+                    status = "Skipped"
+                } else {
+                    status = record.errors.isEmpty ? "Success" : "Failed"
+                }
+
+                let pending = record.inFlightStep.flatMap { index in
+                    record.rule.steps.indices.contains(index) ? record.rule.steps[index].kind : nil
+                }
+                let duration = record.startedAt.flatMap { start -> Int? in
+                    guard record.completed, record.updatedAt >= start else { return nil }
+                    return Int(record.updatedAt.timeIntervalSince(start) * 1000)
+                }
+                return AutomationRunDiagnostic(
+                    id: record.id, ruleId: record.rule.id, ruleName: record.rule.name, updatedAt: record.updatedAt,
+                    status: status, traces: record.traces ?? [], errors: skip == nil ? record.errors : [],
+                    skipReason: skip, matchedFilterLogic: record.matchedFilterLogic,
+                    triggerKind: record.rule.trigger.kind, guildId: record.event.guildId,
+                    channelId: record.event.isDirectMessage || record.event.channelId.isEmpty ? nil : record.event.channelId,
+                    durationMS: duration, wakeAt: record.wakeAt, pendingKind: pending)
+            }
     }
 }
 
@@ -1355,7 +1427,9 @@ extension AutomationService {
             let id = rule.id + ":" + (payload.occurrenceId ?? payload.messageId)
             do {
                 if journal.records[id] == nil {
-                    try journal.save(AutomationExecutionCheckpoint(id: id, rule: dependencies.sealWebhookRule(rule), event: event))
+                    try journal.save(AutomationExecutionCheckpoint(
+                        id: id, rule: dependencies.sealWebhookRule(rule), event: event,
+                        startedAt: Date(), matchedFilterLogic: matchedLogic(rule)))
                 }
                 var updated = memory
                 updated.scheduleCursors[cursorKey] = due

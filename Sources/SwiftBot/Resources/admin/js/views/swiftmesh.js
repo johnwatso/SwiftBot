@@ -236,16 +236,100 @@
     let swiftMeshRuruTimer = null;
     let swiftMeshDiagnosticsOpen = false;
 
-    const RURU_UNREACHABLE_POLICIES = {
-      pauseOnLeaseExpiry: {
-        label: 'Pause when lease expires (Safest)',
-        desc: 'Stops Discord output and steps down once the local lease deadline passes. Prevents two Macs from running the bot during a network split.'
-      },
-      stayPrimary: {
-        label: 'Stay as Primary',
-        desc: 'Keeps the active Primary running Discord if Ruru goes offline, retrying renewal in the background. Standby Macs still will not promote without Ruru, and an explicit refusal when Ruru returns still steps down.'
-      }
-    };
+    function openBackupPairing() {
+      showModal('Add Backup', `
+        <p class="ub-help" data-join-field>On the backup Mac, choose <strong>Join as Backup</strong>. Copy its request here and type the check from that Mac.</p>
+        <div data-join-field><label class="mesh-field"><span class="field-label">Backup request</span><input class="field-input" id="meshJoinRequest" maxlength="2048" autocomplete="off" spellcheck="false"></label></div>
+        <div data-join-field><label class="mesh-field"><span class="field-label">Request check</span><input class="field-input" id="meshJoinCheck" maxlength="10" autocomplete="off" spellcheck="false"></label></div>
+        <div data-join-field><label class="mesh-field"><span class="field-label">Ruru code</span><input class="field-input" id="meshJoinCode" maxlength="12" placeholder="7KQ4-M2XP" autocomplete="off" spellcheck="false"></label></div>
+        <p class="ub-help" data-join-field>In Ruru, create a code for this service. Only the operator needs access to Ruru.</p>
+        <div id="meshJoinStatus" role="status" hidden></div>
+        <div id="meshJoinResult" hidden><label class="mesh-field"><span class="field-label">Encrypted reply</span><input id="meshJoinReply" class="field-input" readonly autocomplete="off"></label></div>`, `
+        <button class="secondary-action" type="button" data-action="hideModal">Close</button>
+        <button id="meshJoinCancel" class="secondary-action" type="button" hidden>Cancel Request</button>
+        <button id="meshJoinSubmit" class="primary-action" type="button" disabled>Request Pairing</button>`);
+      const field = id => document.getElementById('meshJoin' + id);
+      const submit = field('Submit'), cancel = field('Cancel'), status = field('Status');
+      const fields = document.querySelectorAll('#modalBody [data-join-field]'), result = field('Result'), reply = field('Reply');
+      let timer, closed = false, mode = 'status', busy = false;
+      modalDismissHandler = () => {
+        closed = true;
+        SwiftBotLifecycle.cancelViewTimer('swiftmesh', timer);
+        reply.value = '';
+        fields.forEach(wrapper => { const input = wrapper.querySelector('input'); if (input) input.value = ''; });
+        status.textContent = '';
+      };
+      const update = async operation => {
+        if (busy || closed) return;
+        busy = true;
+        SwiftBotLifecycle.cancelViewTimer('swiftmesh', timer);
+        document.getElementById('editorError')?.remove();
+        submit.disabled = cancel.disabled = true;
+        const body = { operation };
+        if (operation === 'start') {
+          body.request = field('Request').value.trim();
+          body.check = field('Check').value.trim();
+          body.code = field('Code').value.trim();
+        }
+        try {
+          const data = await postJSON('/api/swiftmesh/backup', body);
+          if (closed || !submit.isConnected) return;
+          if (operation === 'close' && data.state === 'closed') { hideModal(); return; }
+          const waiting = data.state === 'waiting', approved = data.state === 'approved';
+          const ended = data.state === 'failed' && operation === 'status';
+          fields.forEach(wrapper => { wrapper.hidden = waiting || approved || ended; });
+          status.hidden = !waiting && !approved;
+          result.hidden = !approved;
+          cancel.hidden = !waiting && !approved && !ended;
+          cancel.textContent = waiting ? 'Stop Waiting' : 'Clear Request';
+          submit.hidden = waiting || ended;
+          mode = approved ? 'copy' : 'start';
+          submit.textContent = approved ? 'Copy Reply' : 'Request Pairing';
+          if (!approved) reply.value = '';
+          if (waiting) {
+            field('Code').value = '';
+            status.textContent = data.verification
+              ? 'Approve only the expected Mac in Ruru. Match verification ' + data.verification + '. Closing this window leaves the request pending for up to 10 minutes.'
+              : 'Checking the current lease and backup identity…';
+          } else if (approved) {
+            reply.value = data.reply;
+            status.textContent = 'Ruru approved the request. Paste the reply on the backup Mac and enter reply check ' + data.check + '. Clear the request after joining.';
+          } else {
+            status.textContent = '';
+            if (data.state === 'failed') editorFeedback(data.message || 'Pairing failed.');
+            else if (operation === 'status' && field('Request').value) editorFeedback('Request ended. Check Ruru before creating a new code.');
+          }
+          if (waiting || approved) {
+            timer = SwiftBotLifecycle.setViewTimeout('swiftmesh', () => update('status'), waiting ? 2000 : 10000);
+          }
+        } catch (error) {
+          if (!closed && submit.isConnected) {
+            mode = 'status';
+            submit.hidden = false;
+            submit.textContent = 'Check Status';
+            reply.value = '';
+            result.hidden = true;
+            status.hidden = true;
+            editorFeedback(error.message || 'Could not verify the request. Check your admin session, secure connection and Primary role.');
+          }
+        } finally {
+          busy = false;
+          submit.disabled = cancel.disabled = false;
+        }
+      };
+      cancel.addEventListener('click', () => update('close'));
+      submit.addEventListener('click', async () => {
+        if (mode !== 'copy') return update(mode);
+        try {
+          await navigator.clipboard.writeText(reply.value);
+          submit.textContent = 'Copied';
+        } catch {
+          reply.select();
+          editorFeedback('Copy the selected encrypted reply manually.');
+        }
+      });
+      update('status');
+    }
 
     async function loadSwiftMesh() {
       return readWithNotice('swiftmeshPanels', 'SwiftMesh status', async () => {
@@ -336,8 +420,6 @@
       const configuredLabel = meshModeLabel(configured);
       const transition = mesh.runtimeState && mesh.runtimeState !== 'idle' ? mesh.runtimeState : '';
       const holdingPrimary = Boolean(mesh.holdingPrimaryWhileWitnessUnreachable);
-      const policyKey = RURU_UNREACHABLE_POLICIES[mesh.ruruUnreachablePolicy] ? mesh.ruruUnreachablePolicy : 'pauseOnLeaseExpiry';
-      const policyMeta = RURU_UNREACHABLE_POLICIES[policyKey];
       const h = mesh.handover || {};
       const w = mesh.witness;
 
@@ -353,7 +435,11 @@
           }
         } else {
           let primaryBtn = '';
-          if (isLeader) {
+          if (mesh.ruruManaged) {
+            if (mesh.canPairBackup) {
+              primaryBtn = '<button id="meshAddBackup" class="primary-action" type="button"><i class="lucide" data-lucide="plus"></i> Add Backup</button>';
+            }
+          } else if (isLeader) {
             if (h.scheduledAt && !h.isActive) {
               primaryBtn = '<button id="meshHeaderCancelTest" class="secondary-action" type="button">Cancel Test</button>';
             } else if (!h.isActive) {
@@ -375,6 +461,7 @@
       const roleSub = isStandalone ? 'Single-node mode'
         : transition ? transition.charAt(0).toUpperCase() + transition.slice(1) + '…'
         : holdingPrimary ? 'Holding Primary · Ruru unreachable'
+        : mesh.ruruManaged ? (w?.leaseHeld ? 'Active · Lease held' : 'Waiting for ownership')
         : configuredLabel !== runtimeLabel ? `Configured as ${configuredLabel}`
         : w?.leaseHeld ? 'Active · Lease held'
         : w ? 'Active' : 'Active · Legacy peer';
@@ -478,7 +565,7 @@
             </span>
             <button class="icon-btn mesh-operator-btn" type="button" data-mesh-icon="${escapeHTML(node.displayName)}" aria-label="Set icon for ${escapeHTML(node.displayName)}" title="Set icon"><i class="lucide" data-lucide="image"></i></button>
             <button class="icon-btn mesh-operator-btn" type="button" data-mesh-operator="${escapeHTML(node.displayName)}" aria-label="Set operator for ${escapeHTML(node.displayName)}" title="Set operator"><i class="lucide" data-lucide="user-cog"></i></button>
-            <span class="mesh-node-trailing">${node.status === 'disconnected' && !node.isThisNode
+            <span class="mesh-node-trailing">${node.status === 'disconnected' && !node.isThisNode && !mesh.ruruManaged
               ? `<button class="icon-btn mesh-operator-btn is-destructive" type="button" data-mesh-forget="${escapeHTML(node.displayName)}" aria-label="Forget ${escapeHTML(node.displayName)}" title="Forget node"><i class="lucide" data-lucide="trash-2"></i></button>`
               : `<span class="mesh-latency">${typeof node.latencyMs === 'number' ? `${Math.round(node.latencyMs)} ms` : '—'}</span>`}</span>
           </div>`;
@@ -493,7 +580,7 @@
             ${nodes.length ? '<div class="glass mesh-map-card"><div id="meshTopologyMap" class="mesh-map-panel"></div></div>' : ''}
             ${nodes.length
               ? `<div class="ub-list glass">${nodeRows}</div>`
-              : `<div class="ub-empty glass"><div class="ub-empty-title">No nodes reported yet</div><div class="ub-empty-sub">${isLeader ? 'No other nodes have reported to this mesh.' : 'Waiting to reach the Primary at ' + escapeHTML(mesh.leaderAddress || 'its address') + '.'}</div></div>`}
+              : `<div class="ub-empty glass"><div class="ub-empty-title">No nodes reported yet</div><div class="ub-empty-sub">${mesh.ruruManaged ? 'Check paired Macs and their readiness in Ruru.' : isLeader ? 'No other nodes have reported to this mesh.' : 'Waiting to reach the Primary at ' + escapeHTML(mesh.leaderAddress || 'its address') + '.'}</div></div>`}
           </div>
         </section>`;
 
@@ -538,46 +625,35 @@
           unavailable: preferred ? `Unavailable (last: ${preferred})` : 'Unavailable',
           checking: 'Checking…'
         }[w.preferenceStatus] || 'Checking…';
-        const preferredDesc = w.preferenceStatus === 'current' && preferred
+        const preferredDesc = mesh.ruruManaged ? 'Ruru controls priority and automatic return. A preference alone does not establish ownership.' : w.preferenceStatus === 'current' && preferred
           ? 'Configured in Ruru. Reclaims Primary through a coordinated handover once healthy and caught up.'
           : w.preferenceStatus === 'unsupported'
             ? 'This Ruru version is older; the configured Primary reclaims automatically.'
             : 'Choose a preferred Primary in Ruru under Guarding → Preferred Primary.';
-        return valueRow('Current owner', w.currentOwner || 'None', 'The Mac currently running the Discord bot.')
+        return valueRow('Current owner', w.currentOwner || 'None', 'The Mac holding permission to run the bot. Check Discord separately for connectivity.')
           + valueRow('Preferred Primary', preferredValue, preferredDesc);
       })() : '';
 
-      const unreachablePolicyRow = isLeader
-        ? `<div class="ub-row mesh-policy-row">
-            <div class="ub-row-text"><div class="ub-row-title">If Ruru becomes unreachable</div><div class="ub-row-desc"><span id="meshRuruPolicyDesc">${escapeHTML(policyMeta.desc)}</span></div></div>
-            <select id="meshRuruUnreachablePolicy" class="field-select mesh-policy-select" aria-label="If Ruru becomes unreachable">
-              <option value="pauseOnLeaseExpiry"${policyKey === 'pauseOnLeaseExpiry' ? ' selected' : ''}>${escapeHTML(RURU_UNREACHABLE_POLICIES.pauseOnLeaseExpiry.label)}</option>
-              <option value="stayPrimary"${policyKey === 'stayPrimary' ? ' selected' : ''}>${escapeHTML(RURU_UNREACHABLE_POLICIES.stayPrimary.label)}</option>
-            </select>
-          </div>`
-        : !isStandalone
-          ? valueRow(
-              'If Ruru becomes unreachable',
-              'Pause when lease expires',
-              'Standby and Fail Over nodes always pause when the local lease expires. Only the configured Primary can stay active if Ruru goes offline.'
-            )
-          : '';
-
-      const ownershipFootnote = w
-        ? 'Change or disconnect Ruru on this Mac in the SwiftBot app under SwiftMesh → Ruru. Connect every Mac in the mesh to the same Ruru service.'
-        : isStandalone
-          ? 'Backup setup is not available yet; connecting to Ruru alone does not link or synchronise another SwiftBot.'
-          : 'Connect Ruru on the Primary in the SwiftBot app under SwiftMesh → Ruru to enable partition-safe ownership.';
+      const unreachablePolicyRow = w && !isStandalone
+        ? valueRow('If Ruru becomes unreachable', 'Pause at lease expiry',
+            'The Primary can continue until its current lease expires. A standby needs a new grant from Ruru before it can take over.')
+        : '';
+      const ownershipFootnote = mesh.ruruManaged
+        ? (mesh.canPairBackup ? 'Add backups here. Ruru controls priority, automatic failover and return.'
+          : 'Adding a backup requires the active Primary, a valid lease and an HTTPS connection to Ruru.')
+        : w ? 'Manage this Mac’s Ruru connection in SwiftBot settings.'
+          : 'Set up a managed service in SwiftBot settings before adding a backup.';
+      const syncRow = mesh.ruruManaged && mesh.syncStatus ? row('Encrypted sync', escapeHTML(mesh.syncStatus), '') : '';
 
       const ownershipSection = group(
         'Ownership & Ruru',
-        ruruStatusRow + ownerAndPreferenceRows + unreachablePolicyRow,
+        ruruStatusRow + ownerAndPreferenceRows + syncRow + unreachablePolicyRow,
         '',
         ownershipFootnote
       );
 
       // Section 3: Failover & Handback (cluster mode)
-      const failoverSection = isStandalone ? '' : (() => {
+      const failoverSection = isStandalone || mesh.ruruManaged ? '' : (() => {
         let primaryActionRow = '';
         if (isLeader) {
           let desc;
@@ -723,17 +799,7 @@
       panels.querySelector('#meshRuruConnect')?.addEventListener('click', openRuruConnectModal);
       headerActions?.querySelector('#meshHeaderRuruConnect')?.addEventListener('click', openRuruConnectModal);
 
-      const policySelect = panels.querySelector('#meshRuruUnreachablePolicy');
-      policySelect?.addEventListener('change', async () => {
-        const nextPolicy = policySelect.value;
-        const descEl = panels.querySelector('#meshRuruPolicyDesc');
-        if (descEl && RURU_UNREACHABLE_POLICIES[nextPolicy]) {
-          descEl.textContent = RURU_UNREACHABLE_POLICIES[nextPolicy].desc;
-        }
-        policySelect.disabled = true;
-        const ok = await act('setRuruUnreachablePolicy', { ruruUnreachablePolicy: nextPolicy });
-        if (ok && typeof showSaveStatus === 'function') showSaveStatus('saved', 'Saved');
-      });
+      headerActions?.querySelector('#meshAddBackup')?.addEventListener('click', openBackupPairing);
 
       // Check back quickly while a pairing waits for approval in Ruru.
       SwiftBotLifecycle.cancelViewTimer('swiftmesh', swiftMeshRuruTimer);

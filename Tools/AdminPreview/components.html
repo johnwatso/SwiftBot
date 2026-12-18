@@ -251,6 +251,7 @@
     <div class="ac-note">Members who join while the bot is offline are greeted when it reconnects.</div>
   </section>
 
+  <div id="sampleHistory"></div>
   <section class="glass ub-empty">
     <div class="ub-empty-icon"><i data-lucide="inbox"></i></div>
     <div class="ub-empty-title">No matching commands</div>
@@ -279,6 +280,12 @@
 <script src="/js/components/dialogs.js"></script>
 <script>
   function refreshIcons() { lucide.createIcons(); }
+
+  renderRunHistory(document.getElementById('sampleHistory'), {
+    title:'Recent runs', records:[{ key:'sample', title:'Voice welcome', outcome:'Message sent to #general',
+      status:'Success', timestamp:new Date().toISOString(), timeLabel:'Updated', durationMS:328, facts:[],
+      steps:[{name:'Send a message',detail:'Message sent to #general',status:'Success'}] }]
+  });
 
   // Populate operational status taxonomy
   document.querySelector('#status').innerHTML = Object.keys(OPERATIONAL_STATUS).map(s => operationalStatusBadge(s)).join('');

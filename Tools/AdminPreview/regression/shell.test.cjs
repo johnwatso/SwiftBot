@@ -282,3 +282,56 @@ for (const engine of [undefined, webkit]) {
     assert.deepEqual(p.writes[2].postDataJSON(), p.writes[3].postDataJSON());
   });
 }
+
+for (const engine of [undefined, webkit]) {
+  const name = engine ? 'WebKit' : 'Chromium';
+  test('Managed Primary pairs a backup without exposing a token ' + name, async t => {
+    const { open } = await fixture(t, { engine });
+    const p = await open(engine ? 390 : 1280, engine ? 'dark' : 'light');
+    const read = p.waitForResponse(r => new URL(r.url()).pathname === '/api/swiftmesh');
+    await p.goto('/#swiftmesh');
+    const mesh = await (await read).json();
+    const managed = { ...mesh, configuredMode: 'Standby', runtimeMode: 'Leader', ruruManaged: true,
+      canPairBackup: true, syncStatus: 'Active · No approved standby',
+      witness: { host: 'ruru.example.test', health: 'ready', leaseHeld: true } };
+    await p.route('**/api/swiftmesh', route => route.fulfill({ json: managed }));
+    let started = 0, closed = 0;
+    await p.route('**/api/swiftmesh/backup', route => {
+      const data = route.request().postDataJSON();
+      if (data.operation === 'start') {
+        assert.equal(data.request, 'SBJ1.test');
+        started++;
+        return route.fulfill({ json: started === 1 ? { state: 'failed', message: 'Check the request' }
+          : { state: 'waiting', verification: 'CAFE1234' } });
+      }
+      if (data.operation === 'close') {
+        closed++;
+        return route.fulfill({ json: { state: 'closed' } });
+      }
+      return route.fulfill({ json: started < 2 ? { state: 'idle' }
+        : { state: 'approved', reply: 'SBR1.' + 'X'.repeat(512), check: 'AABBCC1234' } });
+    });
+    await p.reload();
+    await p.waitForSelector('#meshAddBackup');
+    assert.equal(await p.locator('#meshRuruUnreachablePolicy, #meshPromote, #meshHeaderPromote').count(), 0);
+    assert.match(await p.innerText('#swiftmeshPanels'), /Pause at lease expiry/);
+    await p.click('#meshAddBackup');
+    assert.equal(await p.isVisible('#meshJoinReply'), false);
+    await p.fill('#meshJoinRequest', 'SBJ1.test');
+    await p.fill('#meshJoinCheck', '0011223344');
+    await p.fill('#meshJoinCode', '7KQ4-M2XP');
+    await p.click('#meshJoinSubmit');
+    await p.waitForSelector('#editorError:has-text("Check the request")');
+    assert.equal(await p.inputValue('#meshJoinRequest'), 'SBJ1.test');
+    await p.click('#meshJoinSubmit');
+    await p.waitForSelector('#meshJoinStatus:has-text("CAFE1234")');
+    await p.waitForSelector('#meshJoinStatus:has-text("AABBCC1234")');
+    assert.equal(await p.isVisible('#meshJoinRequest'), false);
+    assert.ok(await p.isVisible('#meshJoinReply'));
+    assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await p.click('#meshJoinCancel');
+    await p.waitForSelector('#modalOverlay.active', { state: 'hidden' });
+    assert.equal(started, 2);
+    assert.equal(closed, 1);
+  });
+}

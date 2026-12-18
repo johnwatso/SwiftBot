@@ -273,6 +273,7 @@ Sources/SwiftBot/Resources/admin/
 │   ├── utils.js                 # escapeHTML(), formatting, media URLs, saveSwitch(), setMessage(), showSaveStatus(), readNotice(), readWithNotice(), switchRow(), bindChoiceKeys(), bindRadioChoices()
 │   ├── status.js                # Six-state operational status taxonomy & Overview health labels
 │   ├── components/
+│   │   ├── activity-history.js  # On-demand run list, filters, inspector and diagnostic copy
 │   │   ├── dialogs.js           # Dialogs, editor rows, sections, toggles, writes and feedback, focus and row menus
 │   │   ├── feature-icons.js     # Feature glyphs and gradients shared by sidebar, headers and palette
 │   │   ├── palette.js           # Command Palette (⌘K / Ctrl+K): contained focus, Escape, focus return
@@ -308,6 +309,23 @@ The shell’s `viewRoutes` maps each destination to its title and either `render
 Keep feature data, its read and editor together. Use `saveSwitch` for immediate switches and `commitEditor(button, write, refresh)` for editor submissions. Omit `refresh` when the action needs no follow-up read. Check the returned boolean before showing a follow-up dialog to avoid replacing a newer editor. A `readWithNotice` success calls its render callback once. Preserve draft state across retries, capture the initiating button before awaiting a write and check that it still belongs to the visible editor before updating it. Use `SwiftBotLifecycle.setViewTimeout` for delayed refreshes. Completed timeouts release their entries and leaving the view cancels pending timers.
 
 Recordings retains the selected clip separately from its player. Background library updates keep a mounted player intact. Deactivation flushes progress, releases playback and probes, cancels suggestion reads and clears the element’s clip ID. Returning to the view attaches a fresh player to the selected clip. Game Tracker post style and player saves use `commitEditor`. A refused save retains the draft, and an accepted write followed by a failed refresh can retry the read separately.
+
+### Execution history
+
+**Inspect automation and Sweep outcomes without losing the current run.** The layout peer is the **Activity grouped list**. Rules, Moderation, Events and Sweep share the standard list and row button. The execution disclosure adds a 44px minimum touch target and turns the trailing chevron when the timeline opens. Status text, an icon and a separate clock remain in the row. Long reasons wrap on expansion. The [phone comparison](../Documentation/WebUI-Audit/evidence/history/inspector-390.webp) illustrates the difference.
+
+- Use `renderRunHistory(host, options)` from `js/utils.js` with a unique host ID. The component loads on demand. Each view supplies a stable key, timestamp, time label, title, outcome, execution status, optional subtitle, facts, duration, steps, guidance, diagnostic fields and contextual actions. Keep the fields as text. Exclude credentials, message samples, AI output and member identities from diagnostics. A history action may open the current rule or a historical report. Never replay an effect from history.
+- The latest five appear by default. **View all** opens search and a status filter within the available snapshot. Search includes rule names, servers, channels, triggers and outcomes where recorded. While inspecting a run or using the controls, **Show updates** applies the latest snapshot on request. No additional API polling is needed. Calendar dates follow the browser’s time zone.
+- Each Automations tab receives up to 100 journal entries by last update, scoped by the saved rule category before limiting. The journal retains at most 1,000 checkpoints across categories and prunes completed runs older than seven days on save. A historical name can differ from the current editor. Deleted rules remain inspectable. A cooldown is mirrored to the analytics log with an independent ID. Use the journal for cooldowns whenever available and fall back to legacy log records without matching names or nearby timestamps.
+- Live conditions describe the aggregate result of the recorded logic. A nonmatching trigger or top-level filter normally creates no run. Inactive branches are distinct from failed steps. Older checkpoints may have no timing, destination or action outcome. Keep those omissions visible through conservative wording. **Needs review** means an action may already have taken effect.
+- Sweep retains up to 50 reports locally. Keep candidates, confirmed deletions, protected messages, deferred work and unconfirmed outcomes separate. **View report** opens the original report. Simulations never count as deletions.
+- The main Activity feed shares calendar labels and keeps its category filters, audit levels, copy, pagination and clear workflow. Moderation’s separate enforcement audit has no journal linkage. Overview is a live summary. Game Tracker records rank events, Expressions shows usage and asset versions, Commands uses the Activity feed, and Announcer and Patchy show current service state. None of those data sources provides a rule execution timeline.
+
+Run `CAPTURES=/tmp/history node --test history-visual.cjs` in the regression folder on both revisions with the same synthetic data. Compare with `compare.cjs`. See the [desktop](WebUI-Audit/evidence/history/rules-1440.webp), [iPad portrait](WebUI-Audit/evidence/history/rules-834.webp), [iPad landscape](WebUI-Audit/evidence/history/inspector-1194.webp) and [Sweep](WebUI-Audit/evidence/history/sweep-history-390.webp) comparisons.
+
+### Sweep
+
+[Channel housekeeping](SWEEP.md) follows Patchy’s compact collections and Game Tracker’s segmented navigation. Channels puts manual Run and scheduled Pause beside the relevant rule. Analysis owns observations, failures, targeted rescans and optional daily reads. History separates confirmed results from plans. Keep historical counts labelled at scan time. Only a new simulation can lead to activation. Review uses the existing editor and returns a draft intact after Back. The shared destructive confirmation names the saved target and count. See [visual comparisons](SWEEP.md#visual-verification) and the intercepted Sweep checks in `workflows.test.cjs`.
 
 ### Overview, authentication and the member portal
 

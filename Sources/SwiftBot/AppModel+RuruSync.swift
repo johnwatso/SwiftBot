@@ -61,6 +61,12 @@ struct RuruBotCheckpoint: Codable, Sendable {
     }
 }
 
+extension BotSettings {
+    var isManagedStandby: Bool {
+        clusterMode == .standby && requiredRuruService?.isEmpty == false
+    }
+}
+
 extension MeshCredentialEnrollment {
     func transferIdentity() throws -> RuruTransferIdentity {
         guard let seed = Data(base64Encoded: token) else { throw RuruError.invalidRequest }
@@ -132,6 +138,9 @@ extension AppModel {
             throw error
         }
         ruruSyncStatus = source ? "Waiting for Ruru to grant ownership" : "Waiting for the active Mac to send configuration"
+        // Adoption saves directly, bypassing saveSettings' onboarding refresh.
+        // Complete the handoff only after the passive mode and Keychain write stick.
+        isOnboardingComplete = onboardingCompleted(for: settings)
         await startBot()
     }
 
@@ -326,7 +335,7 @@ extension AppModel {
         ruruSyncStatus = packet.history.hasMore ? "Catching up on history" : "Verified revision \(version.revision)"
     }
 
-    private func ownsRuruSession(_ client: RuruLeaseClient, _ original: RuruLease) -> Bool {
+    func ownsRuruSession(_ client: RuruLeaseClient, _ original: RuruLease) -> Bool {
         guard client === ruruLeaseClient, let current = currentRuruLease,
               let id = original.leaseID, current.leaseID == id else { return false }
         return current.isValid && !meshOwnershipExpired && current.term == original.term

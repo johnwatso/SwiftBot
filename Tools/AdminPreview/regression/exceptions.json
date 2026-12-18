@@ -5,5 +5,12 @@
     "peer": "Standard Activity error row",
     "reason": "Failed commands need a distinct title while retaining the Error label. Other errors keep the standard title colour. The shared row uses the existing failure token.",
     "evidence": "Documentation/WebUI-Audit/remediation/follow-up/activity-1440.webp"
+  },
+  {
+    "match": "css/design-system.css new control class .run-disclosure",
+    "task": "Inspect automation and Sweep outcomes without losing the current run",
+    "peer": "Activity grouped list",
+    "reason": "Execution rows need a 44px touch target, a turning chevron and space for the full outcome when expanded. Feed entries have no inspector.",
+    "evidence": "Documentation/WebUI-Audit/evidence/history/inspector-390.webp"
   }
 ]

@@ -178,6 +178,9 @@ struct AdminWebSwiftMeshPayload: Codable {
         var message: String?
     }
     var ruruPairing: RuruPairing?
+    var ruruManaged: Bool? = nil
+    var canPairBackup: Bool? = nil
+    var syncStatus: String? = nil
 }
 
 /// GET /api/member/replay: a member's own Replay for one of their servers.
@@ -732,7 +735,10 @@ struct AdminWebSweepPayload: Codable {
     let messagesTodayCount: Int
     let suppressedTodayCount: Int
     let summariesThisWeekCount: Int
-    let policies: [SweepPolicy]
+    var policies: [SweepPolicy]
+    var observations: [String: SweepObservation] = [:]
+    var automaticAnalysis = false
+    var pausedGuildIDs: Set<String> = []
     var recentReports: [SweepRunReport]
     var suggestions: [SweepSuggestion]
     let isScanningSuggestions: Bool
@@ -2020,21 +2026,14 @@ struct AdminWebSweepPolicyEnabledPatch: Codable {
 
 struct AdminWebSweepPolicyIDPatch: Codable {
     let policyID: UUID
+    var simulationID: UUID?
+    var confirmChannelID: String?
 }
 
-struct AdminWebSweepPolicyCreatePatch: Codable {
-    let name: String
-    let guildID: String
-    let channelID: String
-    let strategyKind: String
-    let ageHours: Int
-    let keepCount: Int
-    let fromBotsOnly: Bool
-    let scheduleMinutes: Int
-    let maxMessagesPerRun: Int
-    let minMessageAgeMinutes: Int
-    let protectPinned: Bool
-    let protectReacted: Bool
+struct AdminWebSweepScanPatch: Codable {
+    var channelID: String?
+    var automatic: Bool?
+    var cancel: Bool?
 }
 
 struct AdminWebSweepSuggestionIDPatch: Codable {
@@ -2362,14 +2361,12 @@ actor AdminWebServer {
     private var memberAccessUpdater: (@Sendable (Bool) async -> Bool)?
     private var setSweepGlobalPaused: (@Sendable (Bool) async -> Bool)?
     private var updateSweepPolicy: (@Sendable (SweepPolicy) async -> Bool)?
-    private var createSweepPolicy: (@Sendable (AdminWebSweepPolicyCreatePatch) async -> SweepPolicy?)?
     private var deleteSweepPolicy: (@Sendable (UUID) async -> Bool)?
     private var setSweepPolicyEnabled: (@Sendable (UUID, Bool) async -> Bool)?
-    private var runSweepPolicy: (@Sendable (UUID) async -> Bool)?
+    private var runSweepPolicy: (@Sendable (AdminWebSweepPolicyIDPatch) async -> AdminWebSweepRunReportPayload?)?
     private var previewSweepPolicy: (@Sendable (UUID) async -> AdminWebSweepRunReportPayload?)?
     private var previewSweepDraft: (@Sendable (SweepPolicy) async -> AdminWebSweepRunReportPayload?)?
-    private var scanSweepSuggestions: (@Sendable () async -> Bool)?
-    private var applySweepSuggestion: (@Sendable (UUID) async -> Bool)?
+    private var scanSweepSuggestions: (@Sendable (AdminWebSweepScanPatch) async -> Bool)?
     private var dismissSweepSuggestion: (@Sendable (UUID) async -> Bool)?
     private var startBot: (@Sendable () async -> Bool)?
     private var stopBot: (@Sendable () async -> Bool)?
@@ -2390,6 +2387,7 @@ actor AdminWebServer {
     private var sendOperatorTest: (@Sendable () async -> String?)?
     private var setMediaSourceOwner: (@Sendable (String, String) async -> Bool)?
     private var fixMediaGameMatch: (@Sendable (AdminWebMediaGameMatchPatch) async -> Bool)?
+    private var pairBackup: (@Sendable (BackupPairingCommand, String) async -> BackupPairingResult)?
     private var runSwiftMeshAction: (@Sendable (AdminWebSwiftMeshAction) async -> String?)?
     private var communityProvider: (@Sendable (ExpressionViewer, AdminWebExpressionsAction) async throws -> ExpressionCommunity)?
     private var expressionsProvider: (@Sendable (String?) async -> AdminWebExpressionsPayload?)?
@@ -2522,14 +2520,12 @@ actor AdminWebServer {
         sweepProvider: @escaping @Sendable () async -> AdminWebSweepPayload,
         setSweepGlobalPaused: @escaping @Sendable (Bool) async -> Bool,
         updateSweepPolicy: @escaping @Sendable (SweepPolicy) async -> Bool,
-        createSweepPolicy: @escaping @Sendable (AdminWebSweepPolicyCreatePatch) async -> SweepPolicy?,
         deleteSweepPolicy: @escaping @Sendable (UUID) async -> Bool,
         setSweepPolicyEnabled: @escaping @Sendable (UUID, Bool) async -> Bool,
-        runSweepPolicy: @escaping @Sendable (UUID) async -> Bool,
+        runSweepPolicy: @escaping @Sendable (AdminWebSweepPolicyIDPatch) async -> AdminWebSweepRunReportPayload?,
         previewSweepPolicy: @escaping @Sendable (UUID) async -> AdminWebSweepRunReportPayload?,
         previewSweepDraft: @escaping @Sendable (SweepPolicy) async -> AdminWebSweepRunReportPayload?,
-        scanSweepSuggestions: @escaping @Sendable () async -> Bool,
-        applySweepSuggestion: @escaping @Sendable (UUID) async -> Bool,
+        scanSweepSuggestions: @escaping @Sendable (AdminWebSweepScanPatch) async -> Bool,
         dismissSweepSuggestion: @escaping @Sendable (UUID) async -> Bool,
         startBot: @escaping @Sendable () async -> Bool,
         stopBot: @escaping @Sendable () async -> Bool,
@@ -2547,6 +2543,7 @@ actor AdminWebServer {
         sendOperatorTest: (@Sendable () async -> String?)? = nil,
         setMediaSourceOwner: (@Sendable (String, String) async -> Bool)? = nil,
         fixMediaGameMatch: (@Sendable (AdminWebMediaGameMatchPatch) async -> Bool)? = nil,
+        pairBackup: (@Sendable (BackupPairingCommand, String) async -> BackupPairingResult)? = nil,
         runSwiftMeshAction: (@Sendable (AdminWebSwiftMeshAction) async -> String?)? = nil,
         communityProvider: (@Sendable (ExpressionViewer, AdminWebExpressionsAction) async throws -> ExpressionCommunity)? = nil,
         expressionsProvider: (@Sendable (String?) async -> AdminWebExpressionsPayload?)? = nil,
@@ -2640,14 +2637,12 @@ actor AdminWebServer {
         self.memberAccessUpdater = memberAccessUpdater
         self.setSweepGlobalPaused = setSweepGlobalPaused
         self.updateSweepPolicy = updateSweepPolicy
-        self.createSweepPolicy = createSweepPolicy
         self.deleteSweepPolicy = deleteSweepPolicy
         self.setSweepPolicyEnabled = setSweepPolicyEnabled
         self.runSweepPolicy = runSweepPolicy
         self.previewSweepPolicy = previewSweepPolicy
         self.previewSweepDraft = previewSweepDraft
         self.scanSweepSuggestions = scanSweepSuggestions
-        self.applySweepSuggestion = applySweepSuggestion
         self.dismissSweepSuggestion = dismissSweepSuggestion
         self.startBot = startBot
         self.stopBot = stopBot
@@ -2665,6 +2660,7 @@ actor AdminWebServer {
         self.sendOperatorTest = sendOperatorTest
         self.setMediaSourceOwner = setMediaSourceOwner
         self.fixMediaGameMatch = fixMediaGameMatch
+        self.pairBackup = pairBackup
         self.runSwiftMeshAction = runSwiftMeshAction
         self.communityProvider = communityProvider
         self.expressionsProvider = expressionsProvider
@@ -4432,11 +4428,9 @@ actor AdminWebServer {
                 // them, matching /api/analytics and /api/rewind.
                 if session.role != .admin {
                     payload.recentReports = payload.recentReports.map(\.withoutMessageText)
-                    payload.suggestions = payload.suggestions.map { suggestion in
-                        var redacted = suggestion
-                        redacted.projection = suggestion.projection?.withoutMessageText
-                        return redacted
-                    }
+                    payload.suggestions = []
+                    payload.policies = []
+                    payload.observations = [:]
                 }
                 return codableResponse(payload)
             }
@@ -4458,22 +4452,6 @@ actor AdminWebServer {
                 return jsonResponse(["error": "update_failed"], status: "400 Bad Request")
             }
             return jsonResponse(["ok": true])
-        case ("POST", "/api/sweep/policy/create"):
-            guard let session = authenticatedSession(for: request) else {
-                return unauthorizedResponse()
-            }
-            guard requireRole(.admin, session: session) else {
-                return forbiddenResponse()
-            }
-            guard validateCSRF(session: session, request: request) else {
-                return jsonResponse(["error": "csrf_mismatch"], status: "403 Forbidden")
-            }
-            guard let patch = try? decoder.decode(AdminWebSweepPolicyCreatePatch.self, from: request.body),
-                  let policy = await createSweepPolicy?(patch) else {
-                return jsonResponse(["error": "create_failed"], status: "400 Bad Request")
-            }
-            audit(source: "webui", actor: actorLabel(session), action: "sweep.policy.create", detail: policy.name)
-            return codableResponse(policy)
         case ("POST", "/api/sweep/policy/update"):
             guard let session = authenticatedSession(for: request) else {
                 return unauthorizedResponse()
@@ -4488,7 +4466,7 @@ actor AdminWebServer {
                 let patch = try apiDecoder.decode(SweepPolicy.self, from: request.body)
                 try patch.validate()
                 guard await updateSweepPolicy?(patch) == true else {
-                    return jsonResponse(["error": "update_failed"], status: "400 Bad Request")
+                    return jsonResponse(["error": "update_failed", "message": "Rule or recommendation changed. Simulate again before saving."], status: "400 Bad Request")
                 }
                 return jsonResponse(["ok": true])
             } catch {
@@ -4541,10 +4519,10 @@ actor AdminWebServer {
             guard let patch = try? decoder.decode(AdminWebSweepPolicyIDPatch.self, from: request.body) else {
                 return jsonResponse(["error": "invalid_payload"], status: "400 Bad Request")
             }
-            guard await runSweepPolicy?(patch.policyID) == true else {
-                return jsonResponse(["error": "run_failed"], status: "400 Bad Request")
+            guard let result = await runSweepPolicy?(patch) else {
+                return jsonResponse(["error": "run_failed", "message": "Run unavailable. Check pauses, ownership and simulation freshness."], status: "400 Bad Request")
             }
-            return jsonResponse(["ok": true])
+            return codableResponse(result)
         case ("POST", "/api/sweep/policy/preview"):
             guard let session = authenticatedSession(for: request) else {
                 return unauthorizedResponse()
@@ -4589,25 +4567,9 @@ actor AdminWebServer {
             guard validateCSRF(session: session, request: request) else {
                 return jsonResponse(["error": "csrf_mismatch"], status: "403 Forbidden")
             }
-            guard await scanSweepSuggestions?() == true else {
+            guard let patch = try? decoder.decode(AdminWebSweepScanPatch.self, from: request.body),
+                  await scanSweepSuggestions?(patch) == true else {
                 return jsonResponse(["error": "scan_failed"], status: "400 Bad Request")
-            }
-            return jsonResponse(["ok": true])
-        case ("POST", "/api/sweep/suggestions/apply"):
-            guard let session = authenticatedSession(for: request) else {
-                return unauthorizedResponse()
-            }
-            guard requireRole(.admin, session: session) else {
-                return forbiddenResponse()
-            }
-            guard validateCSRF(session: session, request: request) else {
-                return jsonResponse(["error": "csrf_mismatch"], status: "403 Forbidden")
-            }
-            guard let patch = try? decoder.decode(AdminWebSweepSuggestionIDPatch.self, from: request.body) else {
-                return jsonResponse(["error": "invalid_payload"], status: "400 Bad Request")
-            }
-            guard await applySweepSuggestion?(patch.suggestionID) == true else {
-                return jsonResponse(["error": "apply_failed"], status: "400 Bad Request")
             }
             return jsonResponse(["ok": true])
         case ("POST", "/api/sweep/suggestions/dismiss"):
@@ -5249,13 +5211,34 @@ actor AdminWebServer {
             }
             return jsonResponse(["ok": true])
         case ("GET", "/api/swiftmesh"):
-            guard authenticatedSession(for: request) != nil else {
+            guard let session = authenticatedSession(for: request) else {
                 return unauthorizedResponse()
             }
-            guard let payload = await swiftMeshProvider?() else {
+            guard var payload = await swiftMeshProvider?() else {
                 return jsonResponse(["error": "unavailable"], status: "503 Service Unavailable")
             }
+            if session.role != .admin { payload.canPairBackup = false }
             return codableResponse(payload)
+        case ("POST", "/api/swiftmesh/backup"):
+            guard let session = authenticatedSession(for: request) else { return unauthorizedResponse() }
+            guard requireRole(.admin, session: session), validateCSRF(session: session, request: request),
+                  isHTTPSRequest(request) || (Self.isLoopbackPeer(request.peerIP) && !isPublicTunnelRequest(request)) else {
+                return forbiddenResponse()
+            }
+            if let refusal = sensitiveSecretRefusal(session: session, request: request, purpose: "pair a backup Mac") {
+                return refusal
+            }
+            guard request.body.count <= 4096, let input = try? decoder.decode(BackupPairingCommand.self, from: request.body),
+                  ["start", "status", "close"].contains(input.operation) else {
+                return jsonResponse(["error": "invalid_payload"], status: "400 Bad Request")
+            }
+            guard let pairBackup else { return jsonResponse(["error": "unavailable"], status: "503 Service Unavailable") }
+            let result = await pairBackup(input, session.id)
+            if input.operation != "status" {
+                audit(source: "Web Config", actor: actorLabel(session), action: "Backup pairing \(input.operation) · \(result.state)")
+            }
+            return httpResponse(status: "200 OK", body: (try? apiEncoder.encode(result)) ?? Data(),
+                                contentType: "application/json; charset=utf-8", headers: ["Cache-Control": "no-store"])
         case ("POST", "/api/swiftmesh/action"):
             guard let session = authenticatedSession(for: request) else {
                 return unauthorizedResponse()

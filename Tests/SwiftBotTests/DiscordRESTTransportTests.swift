@@ -231,6 +231,49 @@ final class DiscordRESTTransportTests: XCTestCase {
         XCTAssertEqual(remaining, 4)
     }
 
+    func testSweepRejectsWrongGuildAndMapsRawWebhookEngagement() async throws {
+        TransportMockURLProtocol.setHandler { req in
+            XCTAssertEqual(req.httpMethod, "GET")
+            let text = req.url!.path.hasSuffix("/messages") ? """
+            [{"id":"123","channel_id":"10","type":19,"author":{"id":"456","username":"ShipHook"},
+              "content":"<@42>","timestamp":"2026-01-01T00:00:00Z","pinned":true,"webhook_id":"789",
+              "embeds":[{"title":"Game driver release"}],"attachments":[{}],"reactions":[{}],
+              "message_reference":{"message_id":"111"}}]
+            """ : #"{"id":"10","guild_id":"88","type":0}"#
+            return (HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data(text.utf8))
+        }
+        let service = DiscordService(session: makeMockSession())
+        await service.setBotTokenForTesting("test")
+        await service.setOutputAllowed(true)
+        do {
+            try await service.verifySweepChannel("10", guildID: "99")
+            XCTFail("Cross-server target accepted")
+        } catch is ValidationError {}
+        try await service.verifySweepChannel("10", guildID: "88")
+        let messages = try await service.sweepFetchRecentMessages(channelId: "10", limit: 300)
+        let message = try XCTUnwrap(messages.first)
+        XCTAssertEqual(message.webhookID, "789")
+        XCTAssertEqual(message.content, "<@42>")
+        XCTAssertEqual(message.embedTitle, "Game driver release")
+        XCTAssertEqual(message.replyToID, "111")
+        XCTAssertTrue(message.isBot && message.hasEmbeds && message.hasAttachments && message.hasReactions && message.isPinned)
+        XCTAssertNil(message.duplicateTarget)
+    }
+
+    func testSweepStopsIndividualDeletesAtFirstPermissionFailure() async {
+        let attempts = Counter()
+        TransportMockURLProtocol.setHandler { request in
+            let status = attempts.increment() == 1 ? 204 : 403
+            return (HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!, Data())
+        }
+        let service = DiscordService(session: makeMockSession())
+        await service.setBotTokenForTesting("test")
+        await service.setOutputAllowed(true)
+        let count = await service.sweepDeleteMessages(channelId: "10", messageIds: ["1", "2", "3"])
+        XCTAssertEqual(count, 1)
+        XCTAssertEqual(attempts.value, 2)
+    }
+
     func testSweepStopsAfterOwnershipChangesDuringFirstDelete() async {
         let attempts = Counter()
         let firstRequest = expectation(description: "First delete reached transport")

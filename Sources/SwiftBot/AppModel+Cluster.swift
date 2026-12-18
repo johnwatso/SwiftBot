@@ -183,7 +183,7 @@ extension AppModel {
             await flushSettingsToFollowersNow()
             return MeshConfigMutationResponse(applied: true, reason: nil)
         case .sweepUpsertPolicy(let policy):
-            sweepService.upsert(policy)
+            guard sweepService.upsert(policy) else { return .init(applied: false, reason: "Review in Sweep first") }
             await sweepService.flushPersist()
             return MeshConfigMutationResponse(applied: true, reason: nil)
         case .sweepDeletePolicy(let id):
@@ -194,7 +194,7 @@ extension AppModel {
             guard sweepService.policies.contains(where: { $0.id == id }) else {
                 return MeshConfigMutationResponse(applied: false, reason: "No Sweep policy with that id")
             }
-            sweepService.setEnabled(enabled, for: id)
+            guard sweepService.setEnabled(enabled, for: id) else { return .init(applied: false, reason: "Review in Sweep first") }
             await sweepService.flushPersist()
             return MeshConfigMutationResponse(applied: true, reason: nil)
         case .sweepSetGlobalPaused(let paused):

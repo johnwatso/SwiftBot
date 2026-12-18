@@ -1,3 +1,4 @@
+import RuruClient
 import XCTest
 @testable import SwiftBot
 
@@ -169,6 +170,51 @@ final class RuruBackupConnectionTests: XCTestCase {
         return client
     }
 
+    @MainActor
+    func testPrimaryBrokersNodeBoundReplyOnlyForItsSessionAndCurrentLease() async throws {
+        BackupRuruURLProtocol.requests = []
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [BackupRuruURLProtocol.self]
+        let transport = URLSession(configuration: configuration)
+        defer { transport.invalidateAndCancel() }
+        let model = AppModel()
+        model.settings.clusterMode = .standby
+        model.settings.requiredRuruService = "service"
+        model.lastPublishedRole = .leader
+        model.meshLocalNodeID = "owner"
+        let witness = MeshWitnessConfiguration(initialSource: true, endpoint: "https://ruru.example.test",
+                                               clusterID: "service", token: String(repeating: "P", count: 43))
+        model.recordingWitnessConfiguration = witness
+        let config = try XCTUnwrap(witness.toRuruConfiguration(nodeID: "owner", nodeName: "Primary"))
+        let client = RuruLeaseClient(configuration: config, session: transport)
+        model.ruruLeaseClient = client
+        let grant = try await client.acquire()
+        let installed = await model.installRuruLease(grant, generation: model.ruruConnectionGeneration, deadline: grant.deadline)
+        XCTAssertTrue(installed)
+        let local = MeshCredentialEnrollment(nodeID: UUID().uuidString, token: Data(repeating: 4, count: 32).base64EncodedString())
+        let join = try BackupJoin(enrollment: local, name: "Test")
+        let start = BackupPairingCommand(operation: "start", request: join.text, check: BackupJoin.fingerprint(join.text), code: "7KQ4-M2XP")
+        let status = BackupPairingCommand(operation: "status")
+        XCTAssertEqual(model.pairBackup(start, sessionID: "one", transport: transport).state, "waiting")
+        XCTAssertEqual(model.pairBackup(start, sessionID: "one", transport: transport).state, "failed")
+        await model.backupPairing?.task?.value
+        XCTAssertNil(model.pairBackup(status, sessionID: "two").reply)
+        let result = model.pairBackup(status, sessionID: "one")
+        XCTAssertEqual(result.state, "approved")
+        let encoded = String(decoding: try JSONEncoder().encode(result), as: UTF8.self)
+        XCTAssertFalse(encoded.contains(witness.token))
+        XCTAssertFalse(encoded.contains(String(repeating: "Z", count: 43)))
+        let saved = try join.open(XCTUnwrap(result.reply), check: XCTUnwrap(result.check), enrollment: local)
+        XCTAssertEqual(saved.token, String(repeating: "Z", count: 43))
+        XCTAssertEqual(saved.initialSource, false)
+        XCTAssertEqual(model.currentRuruLease, grant)
+        XCTAssertEqual(BackupRuruURLProtocol.requests.map { $0.url!.path }, ["/v1/lease/acquire", "/v1/service/relay", "/v1/pair", "/v1/pair/status"])
+        XCTAssertTrue(BackupRuruURLProtocol.requests.suffix(2).allSatisfy { $0.value(forHTTPHeaderField: "Authorization") == nil })
+        model.ruruConnectionGeneration = UUID()
+        XCTAssertNil(model.pairBackup(status, sessionID: "one").reply)
+        XCTAssertNil(model.backupPairing)
+    }
+
     func testVerifiesServiceTokenWithoutAcquiringOrReleasingOwnership() async {
         let client = await client()
         let verified = await client.verifyServiceConnection()
@@ -216,10 +262,21 @@ private final class BackupRuruURLProtocol: URLProtocol {
         Self.requests.append(request)
         let isService = request.url!.path == "/v1/service"
         let status = isService ? Self.serviceStatus : Self.healthStatus
-        let body: [String: Any] = isService
+        var body: [String: Any] = isService
             ? ["version": 1, "authority": "Ruru", "clusterID": Self.clusterID,
                "capabilities": ["lease": ["version": 1, "enabled": Self.leaseEnabled]]]
             : ["ready": status == 200]
+        switch request.url?.path {
+        case "/v1/lease/acquire":
+            body = ["ownerNodeID": "owner", "term": 4, "leaseSessions": true, "expiresInSeconds": 30]
+        case "/v1/service/relay":
+            body = ["owner": "owner", "term": 4, "keys": [:], "receipts": [:]]
+        case "/v1/pair":
+            body = ["pairingID": "fixture", "transferKeyAccepted": true]
+        case "/v1/pair/status":
+            body = ["status": "approved", "clusterID": Self.clusterID, "token": String(repeating: "Z", count: 43)]
+        default: break
+        }
         let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: "HTTP/1.1", headerFields: nil)!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: try! JSONSerialization.data(withJSONObject: body))

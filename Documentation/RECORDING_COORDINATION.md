@@ -16,27 +16,18 @@ John's existing login and access checks. This uses John's network bandwidth.
 
 ## Setup on each Mac
 
-1. Connect the Primary to a Ruru service through the existing SwiftMesh Ruru
-   settings. On **the Mac being added**, sign into the Primary’s Web Interface
-   and open **SwiftMesh → Pair SwiftBot**. Pairing requires a recent Discord
-   admin sign-in over HTTPS, as before.
-2. Choose **Share this Mac’s recordings** in that WebUI dialog and click
-   **Continue in SwiftBot**. Its choice arrives preselected in the native Join
-   confirmation, or first-launch Paired screen. Review and confirm joining on
-   that Mac. The connection and shared secret are carried automatically; no
-   separate Ruru setup is needed there. Sharing is a local opt-in and defaults
-   off. **Copy Join Code** under **SwiftBot didn’t open?** keeps the same choice
-   and remains a fallback.
+1. Connect the Primary to a managed Ruru service. Follow [backup pairing](RURU_PAIRING_CODE.md#adding-a-backup-through-the-primary) to join a second Mac through the Primary WebUI.
+2. Recording sharing is a separate, local opt-in. On each participating Mac, enable **Share this Mac’s recordings** in native Recordings and save.
 3. Configure each Mac's **own** HTTPS Web Interface address through Internet
    Access and add its local recording folders in native Recordings. The address
    must already reach that Mac. Sharing sends that configured address; it does
    not copy the Primary's address, provision tunnels or change DNS.
-4. SwiftBot automatically requests approval for that website through the inherited
+4. SwiftBot automatically requests approval for that website through that Mac’s
    Ruru connection. Open that service in Ruru **Coordination → Website requests**,
    review the exact origin (for example `https://max.swiftbot.app`), and click
    **Approve**, or **Enable & Approve** if the catalogue is off. Repeat for John's
    website. Approval preserves other allowed origins and the service connection.
-5. On an already-paired Mac, enable **Combine recording libraries through Ruru**
+5. On an already-paired Mac, enable **Share this Mac’s recordings**
    under native **Recordings → Shared Library** and click **Save** to use the same
    request flow. A Primary's settings sync or an older generic settings save
    cannot turn sharing on or off for another Mac.

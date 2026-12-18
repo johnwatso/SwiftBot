@@ -2,14 +2,6 @@ import Foundation
 import SwiftUI
 
 // MARK: - Sweep Models
-//
-// Sweep is SwiftBot's native macOS utility for intelligently tidying Discord
-// channel clutter — compacting repetitive activity, condensing bot chatter,
-// summarising noisy channels. The first cut ships the full model surface, an
-// actor-backed service with JSON persistence and a scheduler tick, and a
-// SwiftMesh-styled dashboard. Discord side-effects are routed through
-// `SweepDispatcher` — by default the dispatcher is a dry-run shim so the UI
-// is fully exercisable without touching real channels.
 
 enum SweepStrategyKind: String, Codable, CaseIterable, Identifiable {
     case compact
@@ -52,21 +44,21 @@ enum SweepStrategyKind: String, Codable, CaseIterable, Identifiable {
     var blurb: String {
         switch self {
         case .compact:
-            return "Deletes messages older than the chosen age from Discord. Toggle “Bots only” to leave human messages untouched."
+            return "Deletes eligible messages past the selected age within the chosen scope."
         case .summarise:
             return "Generates a plain-English digest of matching messages on-device (Apple Intelligence). The digest is attached to the run report — Discord is not touched."
         case .keepLatest:
-            return "Keeps the most recent N posts in the channel. Every older message is deleted from Discord."
+            return "Retains the latest N eligible posts within the selected scope."
         case .deduplicate:
-            return "Deletes duplicate messages from Discord, keeping the freshest copy of each."
+            return "Keeps the latest copy of identical text per source."
         case .archive:
-            return "Archives stale threads in the channel after the chosen quiet period (Discord thread archive — they stay visible but collapsed)."
+            return "Legacy task. Thread archiving is unavailable."
         case .quietChannel:
             return "In-app only. Marks routine bot chatter as muted so SwiftBot’s UI can collapse it. Nothing is sent to Discord and no messages are deleted."
         case .reduceNoise:
-            return "Composite pass: deletes duplicate messages, then deletes bot messages older than the chosen age. Best for high-traffic notification channels."
+            return "Removes exact repeats and expired posts from bots and webhooks only."
         case .clearAll:
-            return "Deletes every message in the channel from Discord. Pinned and reacted messages are kept when the matching safety rails are on; the Swiftbot notice is always kept."
+            return "Manually clears one bounded batch of eligible messages after confirmation."
         }
     }
 
@@ -91,21 +83,21 @@ enum SweepStrategyKind: String, Codable, CaseIterable, Identifiable {
     }
 }
 
-/// A configured strategy on a policy. Strategies are composed in order — for
-/// example, `summarise` followed by `delete` preserves a digest before pruning.
+/// A task runs on the messages left undecided by earlier tasks in this policy.
 struct SweepStrategy: Codable, Hashable, Identifiable, Validatable {
     var id: UUID = UUID()
     var kind: SweepStrategyKind
-    /// Strategy-specific parameter: age in hours used by `.delete`, `.archive`,
-    /// `.deduplicate`, `.compactVoiceSessions`, `.pinSummary`. Ignored for
-    /// `.keepLatest` and `.summarise`.
     var ageHours: Int = 24
     /// Used by `.keepLatest`.
     var keepCount: Int = 1
     /// When true, restrict matching to messages authored by bots.
     var fromBotsOnly: Bool = false
+    var target: SweepTarget?
 
     func validate() throws {
+        guard let target, target.valid, keepCount > 0,
+              ![.compact, .reduceNoise].contains(kind) || ageHours > 0,
+              kind != .archive else { throw ValidationError.invalidValue("Check task, source and message pattern.") }
         if ageHours < 0 || ageHours > 8760 {
             throw ValidationError.outOfRange("ageHours", min: 0, max: 8760)
         }
@@ -336,17 +328,17 @@ struct SweepWeeklyMVPAnnouncement: Codable, Hashable {
 
 struct SweepSafetyRails: Codable, Hashable, Validatable {
     var maxMessagesPerRun: Int = 200
-    /// Legacy flag retained for back-compat with persisted snapshots. New
-    /// rules default to armed; users sanity-check via the Try Run button on
-    /// the editor before saving. Set programmatically only.
     var dryRunOnly: Bool = false
     var minMessageAgeMinutes: Int = 5
     var protectPinned: Bool = true
     var protectReacted: Bool = true
 
     func validate() throws {
-        if maxMessagesPerRun < 1 || maxMessagesPerRun > 1000 {
-            throw ValidationError.outOfRange("maxMessagesPerRun", min: 1, max: 1000)
+        guard protectPinned, protectReacted, minMessageAgeMinutes >= 5 else {
+            throw ValidationError.invalidValue("Protect pins, reactions and the first five minutes.")
+        }
+        if maxMessagesPerRun < 1 || maxMessagesPerRun > SweepPlanner.window {
+            throw ValidationError.outOfRange("maxMessagesPerRun", min: 1, max: Double(SweepPlanner.window))
         }
         if minMessageAgeMinutes < 0 || minMessageAgeMinutes > 43200 { // 30 days
             throw ValidationError.outOfRange("minMessageAgeMinutes", min: 0, max: 43200)
@@ -374,14 +366,27 @@ struct SweepPolicy: Codable, Identifiable, Hashable, Validatable {
     var updatedAt: Date = Date()
     var lastRunAt: Date?
     var nextRunAt: Date?
+    var needsReview: Bool?
+    var suggestionID: UUID?
+    var simulationID: UUID?
+    var revision: UUID?
+
+    var configuration: Self {
+        var copy = self
+        copy.simulationID = nil
+        copy.needsReview = nil
+        copy.lastRunAt = nil
+        copy.nextRunAt = nil
+        copy.createdAt = .distantPast
+        copy.updatedAt = .distantPast
+        return copy
+    }
 
     var strategyChipSummary: String {
         if strategies.isEmpty { return "No strategies" }
         return strategies.map { $0.kind.displayName }.joined(separator: " · ")
     }
 
-    /// A full-channel clear: ignores the per-run cap and fetches deep so a
-    /// single run can empty the channel.
     var isClearAll: Bool {
         strategies.contains { $0.kind == .clearAll }
     }
@@ -389,6 +394,18 @@ struct SweepPolicy: Codable, Identifiable, Hashable, Validatable {
     func validate() throws {
         if name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             throw ValidationError.invalidValue("Policy name cannot be empty")
+        }
+        guard !guildID.isEmpty, !channelID.isEmpty, (1...8).contains(strategies.count) else {
+            throw ValidationError.invalidValue("Choose a server, channel and one to eight tasks.")
+        }
+        switch schedule {
+        case .interval(let m) where !(5...43200).contains(m), .daily(let m) where !(0...23).contains(m):
+            throw ValidationError.invalidValue("Invalid schedule")
+        default: break
+        }
+        if isClearAll && (schedule != .manual || strategies.count != 1 ||
+                          strategies.first?.target != SweepTarget(source: .everyone)) {
+            throw ValidationError.invalidValue("Clear requires a separate manual rule.")
         }
         for strategy in strategies {
             try strategy.validate()
@@ -404,7 +421,7 @@ enum SweepActionKind: String, Codable {
     case summarise
     case pin
     case quiet
-    case skip
+    case skip, outside, deferred
 }
 
 /// How an action is realised. `virtual` actions stay inside SwiftBot (collapsed
@@ -455,7 +472,7 @@ struct SweepAction: Codable, Hashable, Identifiable {
     static func defaultMode(for kind: SweepActionKind) -> SweepActionMode {
         switch kind {
         case .delete, .archive, .pin: return .destructive
-        case .keep, .summarise, .quiet, .skip: return .virtual
+        case .keep, .summarise, .quiet, .skip, .outside, .deferred: return .virtual
         }
     }
 
@@ -469,7 +486,7 @@ struct SweepAction: Codable, Hashable, Identifiable {
             kind: kind,
             mode: mode,
             messageID: message.id,
-            preview: message.content,
+            preview: message.content.isEmpty ? message.embedTitle ?? "" : message.content,
             reason: reason,
             authorName: message.authorName,
             isBot: message.isBot
@@ -494,6 +511,10 @@ struct SweepRunReport: Codable, Identifiable, Hashable {
     /// Every action of the run, counted by what happened and why. `actions`
     /// is only a sample once a run gets large, so previews read this instead.
     var groups: [SweepActionGroup]?
+    var channelID: String?
+    var failed: Int?
+    var revision: UUID?
+
 }
 
 /// Actions that share a kind and reason ("Delete · Older than 48h"), with
@@ -573,9 +594,7 @@ struct SweepSuggestion: Codable, Hashable, Identifiable {
     let proposedStrategy: SweepStrategy
     let proposedSchedule: SweepSchedule
     var createdAt: Date = Date()
-    /// Dry-run report produced by running the proposed strategy against the
-    /// messages we already fetched during the scan. Lets the user preview
-    /// exactly what would happen before tapping Apply.
+    /// Historical estimate for ranking. Always read again before approving a rule.
     var projection: SweepRunReport?
 }
 
@@ -620,6 +639,28 @@ struct SweepSnapshot: Codable {
     /// "channelID|strategyKind" → when it was dismissed. Optional so older
     /// snapshots still decode.
     var dismissedSuggestions: [String: Date]?
+    var observations: [String: SweepObservation]?
+    var automaticAnalysis: Bool?
+    // Older nodes ignore targeting fields. Never expose v2 rules in the
+    // v1 executable array, even if a standby is running an older binary.
+    var scopedPolicies: [SweepPolicy]?
+
+    var restoredPolicies: [SweepPolicy] {
+        if schemaVersion == 2 {
+            return (scopedPolicies ?? []).map { policy in
+                var result = policy
+                if (try? policy.validate()) == nil { result.needsReview = true }
+                return result
+            }
+        }
+        guard schemaVersion == 1 else { return [] }
+        return policies.map { policy in
+            var result = policy
+            result.needsReview = true
+            result.nextRunAt = nil
+            return result
+        }
+    }
 }
 
 actor SweepStore {
@@ -660,18 +701,17 @@ actor SweepStore {
 // MARK: - Dispatcher (Discord transport boundary)
 
 /// `SweepDispatcher` is the seam between Sweep and the existing Discord REST
-/// runtime. The default implementation does nothing — runs are always dry-run
-/// previews. A future wiring pass can supply a real implementation that calls
-/// `DiscordMessageRESTClient` via `DiscordService` and respects cluster-role
-/// gating (only Primary/Standalone may execute).
+/// runtime. Live requests use the original ownership generation for every retry.
 protocol SweepDispatcher: Sendable {
     func canExecute() async -> Bool
+    func generation() async -> UInt64?
+    func verifyChannel(_ channelID: String, guildID: String) async throws
     func fetchRecentMessages(channelID: String, limit: Int) async throws -> [SweepFetchedMessage]
     func deleteMessage(channelID: String, messageID: String) async throws
     /// Delete many messages, returning how many were actually removed. The
     /// live implementation batches via Discord bulk-delete with rate-limit
     /// backoff; the default falls back to sequential single deletes.
-    func deleteMessages(channelID: String, messageIDs: [String]) async -> Int
+    func deleteMessages(channelID: String, messageIDs: [String], generation: UInt64, allowed: @escaping @Sendable () async -> Bool) async -> Int
     /// Post a new embed notice and pin it; returns the new message ID. `guildID`
     /// lets the live dispatcher resolve `:name:` custom-emoji shorthand.
     func postPinnedNotice(
@@ -731,10 +771,12 @@ extension SweepDispatcher {
 
     // Default sequential delete — preserves prior behaviour for dispatchers
     // (e.g. the preview shim) that don't implement bulk deletion.
-    func deleteMessages(channelID: String, messageIDs: [String]) async -> Int {
+    func deleteMessages(channelID: String, messageIDs: [String], generation: UInt64, allowed: @escaping @Sendable () async -> Bool) async -> Int {
         var deleted = 0
         for id in messageIDs {
-            if (try? await deleteMessage(channelID: channelID, messageID: id)) != nil { deleted += 1 }
+            guard await allowed(), await self.generation() == generation else { break }
+            guard (try? await deleteMessage(channelID: channelID, messageID: id)) != nil else { break }
+            deleted += 1
         }
         return deleted
     }
@@ -749,6 +791,13 @@ struct SweepFetchedMessage: Sendable, Hashable {
     let createdAt: Date
     let isPinned: Bool
     let hasReactions: Bool
+    var webhookID: String?
+    var hasAttachments = false
+    var hasEmbeds = false
+    var embedTitle: String?
+    var isReply = false
+    var replyToID: String?
+    var isSpecial = false
 }
 
 /// Live dispatcher: routes Sweep through the real Discord REST runtime via
@@ -756,6 +805,15 @@ struct SweepFetchedMessage: Sendable, Hashable {
 /// reports `true` only when the node is Primary (Standalone/Leader) and the
 /// bot token is loaded.
 struct LiveSweepDispatcher: SweepDispatcher {
+    func generation() async -> UInt64? {
+        guard await isPrimary() else { return nil }
+        return await discord.sweepGeneration()
+    }
+
+    func verifyChannel(_ channelID: String, guildID: String) async throws {
+        try await discord.verifySweepChannel(channelID, guildID: guildID)
+    }
+
     let discord: DiscordService
     let isPrimary: @Sendable () async -> Bool
 
@@ -772,8 +830,8 @@ struct LiveSweepDispatcher: SweepDispatcher {
         try await discord.sweepDeleteMessage(channelId: channelID, messageId: messageID)
     }
 
-    func deleteMessages(channelID: String, messageIDs: [String]) async -> Int {
-        await discord.sweepDeleteMessages(channelId: channelID, messageIds: messageIDs)
+    func deleteMessages(channelID: String, messageIDs: [String], generation: UInt64, allowed: @escaping @Sendable () async -> Bool) async -> Int {
+        await discord.sweepDeleteMessages(channelId: channelID, messageIds: messageIDs, expectedGeneration: generation, allowed: allowed)
     }
 
     func postPinnedNotice(
@@ -869,6 +927,8 @@ struct LiveSweepDispatcher: SweepDispatcher {
 /// Default dispatcher: returns a small synthetic sample so the UI is fully
 /// exercisable, and refuses to execute anything (forces dry-run).
 struct PreviewSweepDispatcher: SweepDispatcher {
+    func generation() async -> UInt64? { nil }
+    func verifyChannel(_ channelID: String, guildID: String) async throws { throw SweepWeeklyMVPTestError.outputUnavailable }
     func canExecute() async -> Bool { false }
 
     func fetchRecentMessages(channelID: String, limit: Int) async throws -> [SweepFetchedMessage] {
@@ -907,138 +967,6 @@ struct PreviewSweepDispatcher: SweepDispatcher {
     }
 }
 
-// MARK: - Suggestion engine
-
-/// Pure-function analyser. Given recent messages from a channel, produce zero
-/// or more `SweepSuggestion`s. Heuristics intentionally err on the side of
-/// proposing few high-confidence suggestions — anything noisy gets dropped.
-enum SweepSuggestionEngine {
-    /// Messages shorter than this are ordinary chat ("lol", "gg") when they
-    /// repeat, not spam, so they don't count as duplicates.
-    static let minimumDuplicateLength = 15
-
-    /// Returns at most one suggestion: the strongest fit for the channel.
-    /// Busy servers have dozens of channels, and a card per pattern per
-    /// channel buried the useful ones.
-    static func analyse(
-        guildID: String,
-        guildName: String,
-        channelID: String,
-        channelName: String,
-        messages: [SweepFetchedMessage]
-    ) -> [SweepSuggestion] {
-        guard messages.count >= 10 else { return [] }
-        var out: [SweepSuggestion] = []
-
-        let botCount = messages.filter(\.isBot).count
-        let botRatio = Double(botCount) / Double(messages.count)
-        let nameHintsBot = channelHintsBot(channelName: channelName)
-
-        // 1. Reduce noise — mostly bot chatter, or a channel whose name (#notifications,
-        // #patchy, #github, etc.) screams "bot dumping ground" even with light volume.
-        let isHighVolumeBot = messages.count >= 30 && botRatio >= 0.6
-        let isPureBotChannel = botRatio >= 0.85 && messages.count >= 15
-        let isNameHintedBot = nameHintsBot && botRatio >= 0.6 && messages.count >= 10
-        if isHighVolumeBot || isPureBotChannel || isNameHintedBot {
-            out.append(SweepSuggestion(
-                guildID: guildID,
-                guildName: guildName,
-                channelID: channelID,
-                channelName: channelName,
-                strategyKind: .reduceNoise,
-                title: "Reduce noise in #\(channelName)",
-                rationale: "\(botCount) of the last \(messages.count) messages are from bots — Sweep can dedupe duplicates and compact older bot posts.",
-                evidenceCount: botCount,
-                confidence: min(1.0, max(0.6, botRatio)),
-                proposedStrategy: SweepStrategy(kind: .reduceNoise, ageHours: 48, fromBotsOnly: true),
-                proposedSchedule: .interval(minutes: 120)
-            ))
-        }
-
-        // 2. Deduplicate — the same substantial message posted again. Short
-        // human replies repeat naturally and aren't counted.
-        var contentCount: [String: Int] = [:]
-        for m in messages {
-            let key = m.content.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            guard key.count >= minimumDuplicateLength || (m.isBot && !key.isEmpty) else { continue }
-            contentCount[key, default: 0] += 1
-        }
-        let duplicateExtras = contentCount.values
-            .filter { $0 > 1 }
-            .map { $0 - 1 }
-            .reduce(0, +)
-        let duplicateShare = Double(duplicateExtras) / Double(messages.count)
-        if duplicateExtras >= 8 && duplicateShare >= 0.1 {
-            out.append(SweepSuggestion(
-                guildID: guildID,
-                guildName: guildName,
-                channelID: channelID,
-                channelName: channelName,
-                strategyKind: .deduplicate,
-                title: "Deduplicate #\(channelName)",
-                rationale: "Found \(duplicateExtras) duplicate messages in the last \(messages.count). Sweep can collapse repeats automatically.",
-                evidenceCount: duplicateExtras,
-                confidence: min(1.0, duplicateShare + 0.3),
-                proposedStrategy: SweepStrategy(kind: .deduplicate, ageHours: 24),
-                proposedSchedule: .interval(minutes: 60)
-            ))
-        }
-
-        // 3. Keep latest — repeating versioned posts from the same bot author
-        let byAuthor = Dictionary(grouping: messages.filter(\.isBot), by: { $0.authorID })
-        for (_, group) in byAuthor.sorted(by: { $0.value.count > $1.value.count }) where group.count >= 4 {
-            let prefix = commonPrefix(of: group.map(\.content))
-            if prefix.count >= 12 {
-                let author = group.first?.authorName ?? "this bot"
-                out.append(SweepSuggestion(
-                    guildID: guildID,
-                    guildName: guildName,
-                    channelID: channelID,
-                    channelName: channelName,
-                    strategyKind: .keepLatest,
-                    title: "Keep latest \(author) post in #\(channelName)",
-                    rationale: "\(group.count) similar posts from \(author) starting with “\(prefix.prefix(40))…”. Sweep can keep only the newest.",
-                    evidenceCount: group.count,
-                    confidence: 0.85,
-                    proposedStrategy: SweepStrategy(kind: .keepLatest, keepCount: 1),
-                    proposedSchedule: .interval(minutes: 180)
-                ))
-                break // one keep-latest suggestion per channel is enough
-            }
-        }
-
-        // Most specific first when tied: keep-latest and dedupe say exactly
-        // what goes; reduce-noise is the broad fallback.
-        return out.max { lhs, rhs in
-            lhs.confidence != rhs.confidence ? lhs.confidence < rhs.confidence : rhs.strategyKind == .keepLatest
-        }.map { [$0] } ?? []
-    }
-
-    private static let botChannelNameHints: [String] = [
-        "bot", "bots", "noti", "notif", "notification", "notifications",
-        "feed", "feeds", "alert", "alerts", "log", "logs", "activity",
-        "patchy", "github", "release", "releases", "ci", "deploy", "deploys",
-        "build", "builds", "voice-log", "audit", "spam"
-    ]
-
-    private static func channelHintsBot(channelName: String) -> Bool {
-        let lower = channelName.lowercased()
-        return botChannelNameHints.contains { lower.contains($0) }
-    }
-
-    private static func commonPrefix(of strings: [String]) -> String {
-        guard let first = strings.first else { return "" }
-        var prefix = first
-        for s in strings.dropFirst() {
-            while !s.hasPrefix(prefix) {
-                prefix = String(prefix.dropLast())
-                if prefix.isEmpty { return "" }
-            }
-        }
-        return prefix.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-}
-
 // MARK: - Service
 
 private enum SweepWeeklyMVPTestError: LocalizedError {
@@ -1052,7 +980,7 @@ private enum SweepWeeklyMVPTestError: LocalizedError {
         case .missingChannel:
             return "Choose a server and channel before sending a test MVP."
         case .outputUnavailable:
-            return "Test announcements can only be sent by the active Primary bot."
+            return "Sweep requires the active Primary bot. Check ownership and connection."
         case .noVoiceActivity:
             return "No voice activity was found for this server in the rolling seven-day window."
         case .emptyMessage:
@@ -1070,19 +998,28 @@ final class SweepService: ObservableObject {
     @Published private(set) var pausedGuildIDs: Set<String> = []
 
     func setScheduledPause(_ paused: Bool, for guildID: String) {
-        if paused { pausedGuildIDs.insert(guildID) }
-        else { pausedGuildIDs.remove(guildID) }
+        if paused { pausedGuildIDs.insert(guildID) } else { pausedGuildIDs.remove(guildID) }
         refreshAggregateState()
         Task { await persist() }
     }
 
     @Published var globalPaused: Bool = false {
-        didSet { if oldValue != globalPaused { Task { await persist() } } }
+        didSet { if oldValue != globalPaused { refreshAggregateState(); Task { await persist() } } }
     }
     @Published private(set) var activePolicyID: UUID?
     @Published private(set) var suggestions: [SweepSuggestion] = []
-    /// Rules that have had a successful Try Run this session (in-memory only).
-    @Published private(set) var previewedPolicyIDs: Set<UUID> = []
+    private struct Simulation {
+        let policy: SweepPolicy
+        let baseline: SweepPolicy?
+        let date: Date
+        let deletions: Set<String>
+    }
+    private var simulations: [UUID: Simulation] = [:]
+    private(set) var observations: [String: SweepObservation] = [:]
+    private(set) var automaticAnalysis = false
+    var scanTargets: (() -> [SweepScanTarget])?
+    private var scanTask: Task<Void, Never>?
+    private var nextAnalysis = Date.distantPast
     @Published private(set) var isScanningSuggestions: Bool = false
     @Published private(set) var lastSuggestionScanAt: Date?
     @Published private(set) var scanProgress: (done: Int, total: Int) = (0, 0)
@@ -1095,15 +1032,16 @@ final class SweepService: ObservableObject {
         "\(channelID)|\(kind.rawValue)"
     }
 
-    private let store = SweepStore()
+    private let store: SweepStore
     private var dispatcher: SweepDispatcher = PreviewSweepDispatcher()
     private var summariser: (@Sendable (String, [String]) async -> String?)?
     private var noticeAnalyticsProvider: (@Sendable (String) async -> [VoiceUserRollingAverage])?
     private var activityLogger: ((SweepRunReport) -> Void)?
     private var tickTask: Task<Void, Never>?
 
-    init() {
-        Task { await self.hydrate() }
+    init(store: SweepStore = SweepStore(), start: Bool = true) {
+        self.store = store
+        if start { Task { await self.hydrate() } }
     }
 
     func setDispatcher(_ dispatcher: SweepDispatcher) {
@@ -1129,14 +1067,16 @@ final class SweepService: ObservableObject {
 
     private func hydrate() async {
         let snapshot = await store.load()
-        self.policies = snapshot.policies
-        self.recentReports = snapshot.recentReports
+        self.policies = snapshot.restoredPolicies
+        automaticAnalysis = snapshot.automaticAnalysis ?? false
+        self.recentReports = snapshot.recentReports.map(\.historyOnly)
+        observations = snapshot.observations ?? [:]
         self.pausedGuildIDs = snapshot.pausedGuildIDs ?? []
         self.globalPaused = snapshot.globalPaused
         // Scans before 2026-10 could leave several cards per channel; keep
         // each channel's first (best-ranked) one.
         var seenChannels = Set<String>()
-        self.suggestions = snapshot.suggestions.filter { seenChannels.insert($0.channelID).inserted }
+        self.suggestions = snapshot.suggestions.filter { $0.proposedStrategy.target?.valid == true && seenChannels.insert($0.channelID).inserted }
         self.lastSuggestionScanAt = snapshot.lastSuggestionScanAt
         self.dismissedSuggestions = snapshot.dismissedSuggestions ?? [:]
         recomputeNextRuns()
@@ -1145,42 +1085,87 @@ final class SweepService: ObservableObject {
 
     private func persist() async {
         let snapshot = SweepSnapshot(
-            schemaVersion: 1,
-            policies: policies,
+            schemaVersion: 2,
+            policies: [],
             globalPaused: globalPaused,
             pausedGuildIDs: pausedGuildIDs,
             recentReports: recentReports,
             suggestions: suggestions,
             lastSuggestionScanAt: lastSuggestionScanAt,
-            dismissedSuggestions: dismissedSuggestions
+            dismissedSuggestions: dismissedSuggestions, observations: observations,
+            automaticAnalysis: automaticAnalysis, scopedPolicies: policies
         )
         await store.save(snapshot)
     }
 
     // MARK: Policy CRUD
 
-    func upsert(_ policy: SweepPolicy) {
-        var updated = policy
+    private func accepts(_ policy: SweepPolicy) -> Bool {
+        guard (try? policy.validate()) != nil,
+              policy.strategies.allSatisfy({ task in
+                  guard let id = task.target?.sourceID else { return true }
+                  return UInt64(id).map { $0 > 0 && String($0) == id } ?? false
+              }),
+              policy.revision == policies.first(where: { $0.id == policy.id })?.revision else { return false }
+        guard let id = policy.suggestionID else { return true }
+        guard let proposal = suggestions.first(where: { $0.id == id }),
+              Date().timeIntervalSince(proposal.createdAt) < 86400,
+              proposal.channelID == policy.channelID, proposal.guildID == policy.guildID,
+              policy.strategies.count == 1, let task = policy.strategies.first,
+              task.target == proposal.proposedStrategy.target,
+              task.fromBotsOnly == proposal.proposedStrategy.fromBotsOnly,
+              task.kind == proposal.strategyKind, task.keepCount >= proposal.proposedStrategy.keepCount else { return false }
+        return true
+    }
+
+    private func consume(_ id: UUID?, for policy: SweepPolicy) -> Set<String>? {
+        guard let id, let sim = simulations.removeValue(forKey: id),
+              sim.policy == policy.configuration, Date().timeIntervalSince(sim.date) < 300,
+              sim.baseline == policies.first(where: { $0.id == policy.id })?.configuration else { return nil }
+        return sim.deletions
+    }
+
+    @discardableResult
+    func upsert(_ policy: SweepPolicy) -> Bool {
+        guard accepts(policy), consume(policy.simulationID, for: policy) != nil else { return false }
+        let previous = policies.first { $0.id == policy.id }
+        let sameChannel = previous?.channelID == policy.channelID && previous?.guildID == policy.guildID
+        var updated = policy.configuration
+        updated.notice?.pinnedMessageID = sameChannel ? previous?.notice?.pinnedMessageID : nil
+        updated.weeklyMVP?.pinnedMessageID = sameChannel ? previous?.weeklyMVP?.pinnedMessageID : nil
+        updated.weeklyMVP?.lastPostedWeekKey = sameChannel ? previous?.weeklyMVP?.lastPostedWeekKey : nil
+        updated.suggestionID = nil
+        updated.revision = UUID()
+        updated.createdAt = previous?.createdAt ?? Date()
         updated.updatedAt = Date()
+        updated.nextRunAt = updated.isEnabled ? updated.schedule.nextFireDate(after: updated.updatedAt) : nil
         if let i = policies.firstIndex(where: { $0.id == updated.id }) {
             policies[i] = updated
         } else {
             policies.append(updated)
         }
-        recomputeNextRuns()
+        suggestions.removeAll { $0.id == policy.suggestionID }
+        refreshAggregateState()
         Task { await persist() }
+        return true
     }
 
     func delete(policyID: UUID) {
         policies.removeAll { $0.id == policyID }
+        refreshAggregateState()
         Task { await persist() }
     }
 
-    func setEnabled(_ enabled: Bool, for policyID: UUID) {
-        guard let i = policies.firstIndex(where: { $0.id == policyID }) else { return }
+    @discardableResult
+    func setEnabled(_ enabled: Bool, for policyID: UUID) -> Bool {
+        guard let i = policies.firstIndex(where: { $0.id == policyID }),
+              !enabled || (policies[i].needsReview != true && policies[i].safety.dryRunOnly) else { return false }
         policies[i].isEnabled = enabled
-        recomputeNextRuns()
+        policies[i].revision = UUID()
+        policies[i].nextRunAt = enabled ? policies[i].schedule.nextFireDate(after: Date()) : nil
+        refreshAggregateState()
         Task { await persist() }
+        return true
     }
 
     // MARK: Mesh sync (Failover ⇄ Primary)
@@ -1191,13 +1176,14 @@ final class SweepService: ObservableObject {
     /// Failover to pull. Run reports / suggestions stay node-local.
     func exportSyncData() -> Data? {
         let snapshot = SweepSnapshot(
-            schemaVersion: 1,
-            policies: policies,
+            schemaVersion: 2,
+            policies: [],
             globalPaused: globalPaused,
             pausedGuildIDs: pausedGuildIDs,
             recentReports: [],
             suggestions: [],
-            lastSuggestionScanAt: nil
+            lastSuggestionScanAt: nil, dismissedSuggestions: dismissedSuggestions,
+            automaticAnalysis: automaticAnalysis, scopedPolicies: policies
         )
         let enc = JSONEncoder()
         enc.dateEncodingStrategy = .iso8601
@@ -1210,7 +1196,11 @@ final class SweepService: ObservableObject {
         let dec = JSONDecoder()
         dec.dateDecodingStrategy = .iso8601
         guard let snapshot = try? dec.decode(SweepSnapshot.self, from: data) else { return }
-        policies = snapshot.policies
+        policies = snapshot.restoredPolicies
+        automaticAnalysis = snapshot.automaticAnalysis ?? false
+        simulations.removeAll()
+        suggestions.removeAll()
+        dismissedSuggestions = snapshot.dismissedSuggestions ?? [:]
         pausedGuildIDs = snapshot.pausedGuildIDs ?? []
         if globalPaused != snapshot.globalPaused {
             globalPaused = snapshot.globalPaused   // didSet persists
@@ -1230,9 +1220,13 @@ final class SweepService: ObservableObject {
     private func recomputeNextRuns() {
         let now = Date()
         for i in policies.indices {
-            policies[i].nextRunAt = policies[i].isEnabled
-                ? policies[i].schedule.nextFireDate(after: now)
-                : nil
+            guard policies[i].isEnabled, policies[i].needsReview != true, policies[i].schedule != .manual else {
+                policies[i].nextRunAt = nil
+                continue
+            }
+            if policies[i].nextRunAt == nil {
+                policies[i].nextRunAt = policies[i].schedule.nextFireDate(after: now)
+            }
         }
         refreshAggregateState()
     }
@@ -1257,7 +1251,7 @@ final class SweepService: ObservableObject {
         return "In \(Int(delta / 86_400))d"
     }
 
-    var enabledPolicyCount: Int { policies.filter { $0.isEnabled }.count }
+    var enabledPolicyCount: Int { policies.filter { $0.isEnabled && $0.needsReview != true }.count }
 
     var messagesTodayCount: Int {
         let dayStart = Calendar.current.startOfDay(for: Date())
@@ -1278,7 +1272,7 @@ final class SweepService: ObservableObject {
         return recentReports
             .filter { $0.startedAt >= weekStart }
             .reduce(0) { acc, report in
-                acc + report.actions.filter { $0.kind == .summarise }.count
+                acc + (report.summary == nil ? 0 : 1)
             }
     }
 
@@ -1297,8 +1291,14 @@ final class SweepService: ObservableObject {
     }
 
     private func tick() async {
-        guard !globalPaused else { return }
+        guard !globalPaused, await dispatcher.canExecute() else { return }
         let now = Date()
+        if automaticAnalysis, now >= nextAnalysis, !isScanningSuggestions, let targets = scanTargets?() {
+            nextAnalysis = now.addingTimeInterval(300)
+            let due = targets.filter { now.timeIntervalSince(observations[$0.channel.id]?.checkedAt ?? .distantPast) >= 86_400 }
+                .sorted { (observations[$0.channel.id]?.checkedAt ?? .distantPast) < (observations[$1.channel.id]?.checkedAt ?? .distantPast) }
+            if !due.isEmpty { startScan(Array(due.prefix(5))) }
+        }
         let due = policies.filter { policy in
             policy.isEnabled && (policy.nextRunAt.map { $0 <= now } ?? false)
         }
@@ -1309,9 +1309,8 @@ final class SweepService: ObservableObject {
     }
 
     private func announceWeeklyMVPs(now: Date) async {
-        for index in policies.indices {
-            let policy = policies[index]
-            guard policy.isEnabled, !pausedGuildIDs.contains(policy.guildID),
+        for policy in policies {
+            guard !globalPaused, policy.isEnabled, !policy.safety.dryRunOnly, !pausedGuildIDs.contains(policy.guildID),
                   let announcement = policy.weeklyMVP,
                   announcement.isDue(at: now),
                   await dispatcher.canExecute() else {
@@ -1325,18 +1324,23 @@ final class SweepService: ObservableObject {
             let content = announcement.rendered(winner: winner)
             guard !content.isEmpty else { continue }
             do {
-                guard try await ensureWeeklyMVPCard(
+                try await dispatcher.verifyChannel(policy.channelID, guildID: policy.guildID)
+                guard !globalPaused, !pausedGuildIDs.contains(policy.guildID), policies.contains(policy),
+                      try await ensureWeeklyMVPCard(
                     announcement,
                     for: policy,
                     content: String(content.prefix(1_900))
                 ) != nil else {
                     continue
                 }
+                guard !globalPaused, !pausedGuildIDs.contains(policy.guildID),
+                      policies.contains(where: { $0.id == policy.id && $0.revision == policy.revision && $0.isEnabled }) else { continue }
                 try await dispatcher.postWeeklyMVP(
                     channelID: policy.channelID,
                     guildID: policy.guildID,
                     content: String(announcement.notification(winner: winner).prefix(1_900))
                 )
+                guard let index = policies.firstIndex(where: { $0.id == policy.id && $0.updatedAt == policy.updatedAt }) else { continue }
                 policies[index].weeklyMVP?.lastPostedWeekKey = announcement.weekKey(for: now)
                 await persist()
             } catch {
@@ -1369,7 +1373,7 @@ final class SweepService: ObservableObject {
             content: content
         )
         guard !newID.isEmpty else { return nil }
-        if let index = policies.firstIndex(where: { $0.id == policy.id }) {
+        if let index = policies.firstIndex(where: { $0.id == policy.id && $0.revision == policy.revision }) {
             policies[index].weeklyMVP?.pinnedMessageID = newID
             await persist()
         }
@@ -1398,6 +1402,7 @@ final class SweepService: ObservableObject {
         guard !content.isEmpty else {
             throw SweepWeeklyMVPTestError.emptyMessage
         }
+        try await dispatcher.verifyChannel(policy.channelID, guildID: policy.guildID)
         try await dispatcher.postWeeklyMVP(
             channelID: policy.channelID,
             guildID: policy.guildID,
@@ -1405,228 +1410,123 @@ final class SweepService: ObservableObject {
         )
     }
 
-    // MARK: Run
+    // MARK: Simulation and execution
+
+    private func announcements(in channel: String) -> Set<String> {
+        Set(policies.filter { $0.channelID == channel }.flatMap {
+            [$0.notice?.pinnedMessageID, $0.weeklyMVP?.pinnedMessageID].compactMap { $0 }
+        })
+    }
+
+    private func current(_ policy: SweepPolicy) -> Bool {
+        !globalPaused && !pausedGuildIDs.contains(policy.guildID) && !Task.isCancelled &&
+        policies.contains { $0.id == policy.id && $0.revision == policy.revision && $0.isEnabled && $0.needsReview != true }
+    }
+
+    private func read(_ policy: SweepPolicy, generation: UInt64) async throws -> [SweepAction] {
+        try await dispatcher.verifyChannel(policy.channelID, guildID: policy.guildID)
+        let messages = try await dispatcher.fetchRecentMessages(channelID: policy.channelID, limit: SweepPlanner.window)
+        guard await dispatcher.generation() == generation else { throw SweepWeeklyMVPTestError.outputUnavailable }
+        return SweepPlanner.plan(policy, messages: messages, now: Date(), announcements: announcements(in: policy.channelID))
+    }
+
+    private func report(_ policy: SweepPolicy, start: Date, plan: [SweepAction], dry: Bool,
+                        executed: Int = 0, error: String? = nil, summary: String? = nil) -> SweepRunReport {
+        let matched = plan.filter { $0.kind == .delete }.count
+        return SweepRunReport(policyID: policy.id, policyName: policy.name, startedAt: start,
+                              durationMS: Int(Date().timeIntervalSince(start) * 1000), scanned: plan.count,
+                              matched: matched, executed: executed, suppressed: plan.filter { $0.kind == .skip }.count,
+                              dryRun: dry, actions: [], error: error, summary: summary, groups: SweepActionGroup.summarise(plan),
+                              channelID: policy.channelID, failed: dry ? 0 : matched - executed, revision: policy.revision)
+    }
 
     @discardableResult
-    func run(policyID: UUID, manual: Bool) async -> SweepRunReport? {
-        guard var policy = policies.first(where: { $0.id == policyID }) else { return nil }
-        if !manual && (globalPaused || pausedGuildIDs.contains(policy.guildID)) { return nil }
-
+    func run(policyID: UUID, manual: Bool, simulationID: UUID? = nil, confirmChannelID: String? = nil) async -> SweepRunReport? {
+        guard activePolicyID == nil, let policy = policies.first(where: { $0.id == policyID }),
+              manual || policy.schedule != .manual,
+              current(policy), accepts(policy), !policy.isClearAll || (manual && confirmChannelID == policy.channelID) else { return nil }
+        let dry = policy.safety.dryRunOnly
+        let expected = manual && !dry ? consume(simulationID, for: policy) : nil
+        guard !manual || dry || expected != nil else { return nil }
         activePolicyID = policyID
         refreshAggregateState()
         defer {
             activePolicyID = nil
             refreshAggregateState()
         }
-
         let start = Date()
+        var plan: [SweepAction] = []
+        var executed = 0
+        var failure: String?
+        var digest: String?
         do {
-            let canExecute = await dispatcher.canExecute()
-            let effectivelyDryRun = policy.safety.dryRunOnly || !canExecute
-
-            // Pin the management notice BEFORE clearing — only on live runs —
-            // so it's in place during the run and protected from deletion by
-            // its ID (which we feed into the planner below).
-            if !effectivelyDryRun, let notice = policy.notice, notice.isEnabled {
-                if let id = await ensureNotice(notice, for: policy), !id.isEmpty {
-                    policy.notice?.pinnedMessageID = id
+            guard let generation = await dispatcher.generation() else { return nil }
+            plan = try await read(policy, generation: generation)
+            let ids = plan.filter { $0.kind == .delete }.map(\.messageID)
+            if !current(policy) || (expected != nil && expected != Set(ids)) {
+                failure = "Rule or candidates changed. Simulate again."
+            } else if !dry {
+                if !ids.isEmpty {
+                    executed = await dispatcher.deleteMessages(channelID: policy.channelID, messageIDs: ids,
+                                                               generation: generation, allowed: { [weak self] in await self?.current(policy) == true })
+                    if executed != ids.count {
+                        failure = "\(ids.count - executed) deletions unconfirmed. Check Manage Messages, pauses and Primary ownership."
+                    }
                 }
-            }
-
-            // A full-channel clear deletes in pages and repeats until the
-            // channel is empty (delete-until-empty); every other task makes a
-            // single bounded pass. The loop stops as soon as a pass deletes
-            // nothing — empty channel, only-protected messages left, dry run,
-            // or a non-clear task — so it can't spin.
-            let isClearLoop = policy.isClearAll
-            let pageLimit = isClearLoop
-                ? SweepService.clearPageSize
-                : max(10, policy.safety.maxMessagesPerRun)
-
-            var scanned = 0
-            var matched = 0
-            var executed = 0
-            var suppressed = 0
-            var representativePlan: [SweepAction] = []
-            var groups: [SweepActionGroup] = []
-            var pass = 0
-
-            while true {
-                pass += 1
-                let messages = try await dispatcher.fetchRecentMessages(
-                    channelID: policy.channelID,
-                    limit: pageLimit
-                )
-                let plan = planActions(for: policy, messages: messages)
-                let toExecute = plan.filter { $0.kind != .skip && $0.kind != .keep }
-                scanned += messages.count
-                matched += toExecute.count
-                suppressed += plan.filter { $0.kind == .skip }.count
-                if representativePlan.isEmpty { representativePlan = plan }
-                groups = SweepActionGroup.merge(groups, with: plan)
-
-                var deletedThisPass = 0
-                if !effectivelyDryRun {
-                    // Batch deletions through the dispatcher, which uses bulk
-                    // delete + rate-limit backoff under the hood.
-                    let deleteIDs = toExecute.filter { $0.kind == .delete }.map(\.messageID)
-                    deletedThisPass = await dispatcher.deleteMessages(
-                        channelID: policy.channelID, messageIDs: deleteIDs)
+                if failure == nil, let notice = policy.notice, notice.isEnabled,
+                   await dispatcher.generation() == generation, current(policy) {
+                    lastError = nil
+                    _ = await ensureNotice(notice, for: policy)
+                    failure = lastError
                 }
-                executed += deletedThisPass
-
-                let moreLikely = messages.count >= pageLimit
-                let shouldContinue = isClearLoop && !effectivelyDryRun
-                    && deletedThisPass > 0 && moreLikely && pass < SweepService.clearMaxPasses
-                if !shouldContinue { break }
+                let lines = plan.filter { $0.kind == .summarise }.map(\.preview)
+                if !lines.isEmpty { digest = await summariser?(policy.channelName, lines) }
             }
-
-            // Build an on-device digest if any actions asked to be summarised.
-            var digest: String?
-            let summariseLines = representativePlan
-                .filter { $0.kind == .summarise }
-                .map(\.preview)
-            if !summariseLines.isEmpty, let summariser {
-                digest = await summariser(policy.channelName, summariseLines)
-            }
-
-            let report = SweepRunReport(
-                policyID: policy.id,
-                policyName: policy.name,
-                startedAt: start,
-                durationMS: Int(Date().timeIntervalSince(start) * 1000),
-                scanned: scanned,
-                matched: matched,
-                executed: executed,
-                suppressed: suppressed,
-                dryRun: effectivelyDryRun,
-                actions: SweepService.sampledActions(representativePlan),
-                error: nil,
-                summary: digest,
-                groups: groups
-            )
-            recordReport(report)
-            markRan(policyID: policy.id, at: start)
-            lastError = nil
-            return report
         } catch {
-            let report = SweepRunReport(
-                policyID: policy.id,
-                policyName: policy.name,
-                startedAt: start,
-                durationMS: Int(Date().timeIntervalSince(start) * 1000),
-                scanned: 0,
-                matched: 0,
-                executed: 0,
-                suppressed: 0,
-                dryRun: true,
-                actions: [],
-                error: error.localizedDescription
-            )
-            recordReport(report)
-            lastError = error.localizedDescription
-            return report
+            failure = Self.describeFetchError(error, channelName: policy.channelName)
         }
+        let result = report(policy, start: start, plan: plan, dry: dry, executed: executed, error: failure, summary: digest)
+        lastError = failure
+        recordReport(result)
+        if current(policy) { markRan(policyID: policy.id, at: Date()) }
+        return result
     }
 
-    /// Dry-run a policy that hasn't been saved yet — used by the editor's
-    /// "Try Run" button.
     func previewDraft(_ policy: SweepPolicy) async -> SweepRunReport? {
-        await runPreview(of: policy)
+        guard accepts(policy), let generation = await dispatcher.generation() else { return nil }
+        let start = Date()
+        let baseline = policies.first { $0.id == policy.id }?.configuration
+        // Notice IDs are owned by the service. A draft must not invent a
+        // protection that would disappear on the first scheduled run.
+        var evaluated = policy
+        let sameChannel = baseline?.channelID == policy.channelID
+        evaluated.notice?.pinnedMessageID = sameChannel ? baseline?.notice?.pinnedMessageID : nil
+        evaluated.weeklyMVP?.pinnedMessageID = sameChannel ? baseline?.weeklyMVP?.pinnedMessageID : nil
+        do {
+            let plan = try await read(evaluated, generation: generation)
+            let preview = report(policy, start: start, plan: plan, dry: true)
+            simulations = simulations.filter { start.timeIntervalSince($0.value.date) < 300 }
+            if simulations.count >= 64, let oldest = simulations.min(by: { $0.value.date < $1.value.date }) {
+                simulations.removeValue(forKey: oldest.key)
+            }
+            simulations[preview.id] = Simulation(policy: policy.configuration, baseline: baseline, date: start,
+                                                 deletions: Set(plan.filter { $0.kind == .delete }.map(\.messageID)))
+            return preview
+        } catch {
+            return report(policy, start: start, plan: [], dry: true,
+                          error: Self.describeFetchError(error, channelName: policy.channelName))
+        }
     }
 
     func preview(policyID: UUID) async -> SweepRunReport? {
-        guard let policy = policies.first(where: { $0.id == policyID }) else { return nil }
-        let report = await runPreview(of: policy)
-        // A successful dry-run "verifies" the rule — used to warn before a live
-        // Run Now on a rule that's never been previewed.
-        if report.error == nil { previewedPolicyIDs.insert(policyID) }
-        return report
+        guard let policy = policies.first(where: { $0.id == policyID }), policy.needsReview != true else { return nil }
+        return await previewDraft(policy)
     }
 
-    /// Whether the user has done a successful Try Run on this rule (this
-    /// session) or it has already run live — i.e. they've seen its effect.
-    func hasBeenVerified(_ policy: SweepPolicy) -> Bool {
-        previewedPolicyIDs.contains(policy.id) || policy.lastRunAt != nil
-    }
-
-    /// Always returns a `SweepRunReport`. On failure (no token, channel not
-    /// accessible, bot offline, etc.) the report carries `error` set and an
-    /// empty action list — so the calling UI can always present something
-    /// rather than appearing to do nothing.
-    private func runPreview(of policy: SweepPolicy) async -> SweepRunReport {
-        let start = Date()
-        let displayName = policy.name.isEmpty ? "Untitled rule" : policy.name
-        guard !policy.channelID.isEmpty else {
-            return SweepRunReport(
-                policyID: policy.id,
-                policyName: displayName,
-                startedAt: start,
-                durationMS: 0,
-                scanned: 0,
-                matched: 0,
-                executed: 0,
-                suppressed: 0,
-                dryRun: true,
-                actions: [],
-                error: "No channel selected for this rule yet.",
-                summary: nil
-            )
-        }
-        do {
-            // Dry-run preview fetches a bounded sample even for a full clear so
-            // Try Run stays responsive; the live run fetches the full depth.
-            let previewLimit = policy.isClearAll
-                ? SweepService.clearPageSize
-                : max(10, policy.safety.maxMessagesPerRun)
-            let messages = try await dispatcher.fetchRecentMessages(
-                channelID: policy.channelID,
-                limit: previewLimit
-            )
-            let plan = planActions(for: policy, messages: messages)
-            let matched = plan.filter { $0.kind != .skip && $0.kind != .keep }.count
-            let suppressed = plan.filter { $0.kind == .skip }.count
-            return SweepRunReport(
-                policyID: policy.id,
-                policyName: displayName,
-                startedAt: start,
-                durationMS: Int(Date().timeIntervalSince(start) * 1000),
-                scanned: messages.count,
-                matched: matched,
-                executed: 0,
-                suppressed: suppressed,
-                dryRun: true,
-                actions: plan,
-                error: nil,
-                summary: nil,
-                groups: SweepActionGroup.summarise(plan)
-            )
-        } catch {
-            return SweepRunReport(
-                policyID: policy.id,
-                policyName: displayName,
-                startedAt: start,
-                durationMS: Int(Date().timeIntervalSince(start) * 1000),
-                scanned: 0,
-                matched: 0,
-                executed: 0,
-                suppressed: 0,
-                dryRun: true,
-                actions: [],
-                error: SweepService.describeFetchError(error, channelName: policy.channelName),
-                summary: nil
-            )
-        }
-    }
-
-    /// Turn the generic `NSError` thrown by `DiscordMessageRESTClient` into a
-    /// message the user can actually act on.
     static func describeFetchError(_ error: Error, channelName: String) -> String {
         let channelLabel = channelName.isEmpty ? "this channel" : "#\(channelName)"
         let ns = error as NSError
         if ns.domain == "DiscordService" {
-            let body = (ns.userInfo["responseBody"] as? String) ?? ""
-            let snippet = String(body.prefix(180)).trimmingCharacters(in: .whitespacesAndNewlines)
             switch ns.code {
             case -2:
                 return "SwiftBot isn’t connected to Discord. Tap Start Bot in the sidebar and try again."
@@ -1639,17 +1539,13 @@ final class SweepService: ObservableObject {
             case 429:
                 return "Rate-limited by Discord (429). Wait a few seconds and try again."
             default:
-                if !snippet.isEmpty {
-                    return "Discord returned \(ns.code) for \(channelLabel): \(snippet)"
-                }
                 return "Discord returned \(ns.code) for \(channelLabel)."
             }
         }
         return ns.localizedDescription
     }
 
-    /// Ensure the policy's pinned notice exists, returning the effective pinned
-    /// message ID (so the run can protect it from the clear that follows).
+    /// Refresh the managed notice after a live run.
     /// Existing notices are edited in-place so schedule/template/analytics
     /// changes show up without posting duplicates. Failures are swallowed — a
     /// notice hiccup never fails the sweep — returning the last known ID.
@@ -1687,7 +1583,7 @@ final class SweepService: ObservableObject {
                 body: body,
                 voiceAverages: averages
             )
-            if !newID.isEmpty, let i = policies.firstIndex(where: { $0.id == policy.id }) {
+            if !newID.isEmpty, let i = policies.firstIndex(where: { $0.id == policy.id && $0.revision == policy.revision }) {
                 policies[i].notice?.pinnedMessageID = newID
                 await persist()
             }
@@ -1706,37 +1602,13 @@ final class SweepService: ObservableObject {
     }
 
     private func recordReport(_ report: SweepRunReport) {
-        recentReports.insert(report, at: 0)
+        recentReports.insert(report.historyOnly, at: 0)
         if recentReports.count > 50 { recentReports = Array(recentReports.prefix(50)) }
         activityLogger?(report)
         Task { await persist() }
     }
 
-    // MARK: Suggestions
-
-    /// Scope of `scanForSuggestions` per call. The scan iterates over every
-    /// uncovered channel; the inter-channel stagger and per-channel message
-    /// cap keep the Discord API request rate low.
-    static let suggestionScanMessageLimit: Int = 300
-    /// Fewest messages a suggested rule must tidy to be shown at all.
-    static let suggestionMinimumImpact: Int = 10
-    static let suggestionScanInterChannelDelayNanos: UInt64 = 1_500_000_000
-
-    /// How many messages a full-channel clear fetches+deletes per pass before
-    /// looping again. Keeps each pass's memory footprint small while the loop
-    /// drains the channel completely.
-    static let clearPageSize: Int = 1_000
-
-    /// Safety bound on clear passes (≈ clearPageSize × this many messages) so a
-    /// pathological channel can never loop unbounded. Far above any real channel.
-    static let clearMaxPasses: Int = 500
-
-    /// A full clear can match thousands of messages; the real counts live on
-    /// the report's dedicated fields, so we persist only a sample of `actions`
-    /// (the activity view shows the first 12 anyway) to keep snapshots small.
-    static func sampledActions(_ actions: [SweepAction]) -> [SweepAction] {
-        actions.count > 60 ? Array(actions.prefix(60)) : actions
-    }
+    // MARK: Read-only channel analysis
 
     struct SweepScanTarget: Sendable, Hashable {
         let guildID: String
@@ -1744,361 +1616,111 @@ final class SweepService: ObservableObject {
         let channel: GuildTextChannel
     }
 
+    func configureAnalysis(_ enabled: Bool) {
+        automaticAnalysis = enabled
+        if !enabled { cancelScan() }
+        nextAnalysis = .distantPast
+        Task { await persist() }
+    }
+
+    func cancelScan() { scanTask?.cancel() }
+
     @discardableResult
-    func scanForSuggestions(targets: [SweepScanTarget]) async -> [SweepSuggestion] {
-        guard !isScanningSuggestions else { return suggestions }
+    func startScan(_ targets: [SweepScanTarget]) -> Bool {
+        guard !isScanningSuggestions, !targets.isEmpty, !globalPaused else { return false }
+        let work = targets.filter { !pausedGuildIDs.contains($0.guildID) }
+        guard !work.isEmpty else { return false }
         isScanningSuggestions = true
+        scanProgress = (0, work.count)
+        scanTask = Task { [weak self] in await self?.scanForSuggestions(targets: work) }
+        return true
+    }
+
+    private func scanForSuggestions(targets: [SweepScanTarget]) async {
         defer {
             isScanningSuggestions = false
-            scanProgress = (0, 0)
+            scanTask = nil
+            if scanProgress.done > 0 { lastSuggestionScanAt = Date() }
+            Task { await persist() }
         }
-
-        // Don't re-propose for a channel that already has an enabled rule.
-        let covered = Set(policies.filter(\.isEnabled).map(\.channelID))
-        let work = targets.filter { !covered.contains($0.channel.id) }
-
-        scanProgress = (0, work.count)
-
-        var fresh: [SweepSuggestion] = []
-        for (index, target) in work.enumerated() {
-            // Inter-channel stagger — skip before the first fetch.
-            if index > 0 {
-                try? await Task.sleep(nanoseconds: Self.suggestionScanInterChannelDelayNanos)
-            }
-
-            let messages: [SweepFetchedMessage]
-            do {
-                // Dispatcher's fetchRecentMessages handles internal pagination
-                // when `limit` exceeds Discord's per-page cap of 100.
-                messages = try await dispatcher.fetchRecentMessages(
-                    channelID: target.channel.id,
-                    limit: Self.suggestionScanMessageLimit
-                )
-            } catch {
-                scanProgress = (index + 1, work.count)
-                continue
-            }
-            let proposals = SweepSuggestionEngine.analyse(
-                guildID: target.guildID,
-                guildName: target.guildName,
-                channelID: target.channel.id,
-                channelName: target.channel.name,
-                messages: messages
-            )
-            for var proposal in proposals {
-                let key = Self.dismissalKey(channelID: proposal.channelID, kind: proposal.strategyKind)
-                if let dismissedAt = dismissedSuggestions[key], Date().timeIntervalSince(dismissedAt) < Self.dismissalLifetime {
-                    continue
-                }
-                let projection = buildProjection(for: proposal, messages: messages)
-                // Only worth a card if the rule would actually tidy a fair
-                // amount today, after the default safety rails.
-                guard projection.matched >= max(Self.suggestionMinimumImpact, projection.scanned / 20) else { continue }
-                proposal.projection = projection
-                fresh.append(proposal)
-            }
-            scanProgress = (index + 1, work.count)
-        }
-
-        // Merge with existing — preserve any prior suggestions whose channel
-        // wasn't in this scan, replace anything that was.
-        let scannedChannelIDs = Set(work.map(\.channel.id))
-        var merged = suggestions.filter { !scannedChannelIDs.contains($0.channelID) }
-        merged.append(contentsOf: fresh)
-        // Biggest clean-up first; the scanner's confidence breaks ties.
-        suggestions = merged.sorted { lhs, rhs in
-            let lhsImpact = lhs.projection?.matched ?? lhs.evidenceCount
-            let rhsImpact = rhs.projection?.matched ?? rhs.evidenceCount
-            return lhsImpact != rhsImpact ? lhsImpact > rhsImpact : lhs.confidence > rhs.confidence
-        }
+        guard let generation = await dispatcher.generation() else { return }
         dismissedSuggestions = dismissedSuggestions.filter { Date().timeIntervalSince($0.value) < Self.dismissalLifetime }
-        lastSuggestionScanAt = Date()
-        Task { await persist() }
-        return suggestions
-    }
-
-    func applySuggestion(_ suggestion: SweepSuggestion) {
-        let name: String
-        switch suggestion.strategyKind {
-        case .reduceNoise: name = "Reduce noise · #\(suggestion.channelName)"
-        case .deduplicate: name = "Dedupe · #\(suggestion.channelName)"
-        case .keepLatest:  name = "Keep latest · #\(suggestion.channelName)"
-        case .compact:     name = "Compact · #\(suggestion.channelName)"
-        case .summarise:   name = "Summarise · #\(suggestion.channelName)"
-        case .archive:     name = "Archive · #\(suggestion.channelName)"
-        case .quietChannel: name = "Quiet · #\(suggestion.channelName)"
-        case .clearAll:    name = "Clear · #\(suggestion.channelName)"
+        for (index, target) in targets.enumerated() {
+            if index > 0 { try? await Task.sleep(for: .milliseconds(1500)) }
+            guard !Task.isCancelled, !globalPaused, await dispatcher.generation() == generation else { return }
+            guard !pausedGuildIDs.contains(target.guildID) else { continue }
+            let channel = target.channel.id
+            var observation = SweepObservation(guildID: target.guildID, channelName: target.channel.name,
+                                               checkedAt: Date(), scanned: 0, bots: 0, webhooks: 0, engaged: 0, rich: 0)
+            var proposals: [SweepSuggestion] = []
+            do {
+                try await dispatcher.verifyChannel(channel, guildID: target.guildID)
+                let messages = try await dispatcher.fetchRecentMessages(channelID: channel, limit: SweepPlanner.window)
+                guard !Task.isCancelled, !globalPaused, await dispatcher.generation() == generation else { return }
+                observation.scanned = messages.count
+                observation.bots = messages.filter(\.isBot).count
+                observation.webhooks = messages.filter { $0.webhookID != nil }.count
+                observation.engaged = messages.filter { $0.hasReactions || $0.isPinned || $0.isReply }.count
+                observation.rich = messages.filter { $0.hasEmbeds || $0.hasAttachments }.count
+                observation.context = SweepObservation.context(for: messages)
+                observation.oldest = messages.map(\.createdAt).min()
+                observation.newest = messages.map(\.createdAt).max()
+                let notices = announcements(in: channel)
+                var covered = Set<String>()
+                var overlap = Set<String>()
+                for policy in policies where policy.isEnabled && policy.channelID == channel && policy.needsReview != true {
+                    let actions = SweepPlanner.plan(policy, messages: messages, now: observation.checkedAt, announcements: notices)
+                    let ids = Set(actions.filter { $0.kind == .delete || $0.kind == .deferred }.map(\.messageID))
+                    overlap.formUnion(covered.intersection(ids))
+                    covered.formUnion(ids)
+                }
+                observation.overlap = overlap.count
+                proposals = SweepSuggestionEngine.analyse(guildID: target.guildID, guildName: target.guildName,
+                                                          channelID: channel, channelName: target.channel.name, messages: messages, now: observation.checkedAt,
+                                                          covered: covered, announcements: notices)
+            } catch {
+                guard !Task.isCancelled else { return }
+                observation.error = Self.describeFetchError(error, channelName: target.channel.name)
+            }
+            suggestions.removeAll { $0.channelID == channel }
+            observations[channel] = observation
+            for proposal in proposals where dismissedSuggestions[proposal.dismissalKey] == nil &&
+                dismissedSuggestions[Self.dismissalKey(channelID: channel, kind: proposal.strategyKind)] == nil {
+                suggestions.append(proposal)
+            }
+            scanProgress.done = index + 1
         }
-        let policy = SweepPolicy(
-            name: name,
-            guildID: suggestion.guildID,
-            guildName: suggestion.guildName,
-            channelID: suggestion.channelID,
-            channelName: suggestion.channelName,
-            strategies: [suggestion.proposedStrategy],
-            schedule: suggestion.proposedSchedule,
-            safety: SweepSafetyRails()
-        )
-        upsert(policy)
-        // A channel only needs one rule. Applying its best match should also
-        // clear the alternate proposals from this scan, rather than leaving
-        // a confusing set of competing actions behind.
-        suggestions.removeAll { $0.channelID == suggestion.channelID }
-        Task { await persist() }
+        suggestions.sort {
+            $0.confidence == $1.confidence ? $0.channelID < $1.channelID : $0.confidence > $1.confidence
+        }
     }
 
-    /// Hides the suggestion, and keeps that channel/strategy out of scans for
-    /// `dismissalLifetime`.
     func dismissSuggestion(_ suggestion: SweepSuggestion) {
         suggestions.removeAll { $0.id == suggestion.id }
-        dismissedSuggestions[Self.dismissalKey(channelID: suggestion.channelID, kind: suggestion.strategyKind)] = Date()
+        dismissedSuggestions[suggestion.dismissalKey] = Date()
         Task { await persist() }
-    }
-
-    /// Run the proposed strategy against the messages we already fetched and
-    /// pack the result into a synthetic `SweepRunReport` (dry-run only).
-    private func buildProjection(
-        for suggestion: SweepSuggestion,
-        messages: [SweepFetchedMessage]
-    ) -> SweepRunReport {
-        let tempPolicy = SweepPolicy(
-            name: suggestion.title,
-            guildID: suggestion.guildID,
-            guildName: suggestion.guildName,
-            channelID: suggestion.channelID,
-            channelName: suggestion.channelName,
-            strategies: [suggestion.proposedStrategy],
-            schedule: suggestion.proposedSchedule,
-            safety: SweepSafetyRails()
-        )
-        let plan = planActions(for: tempPolicy, messages: messages)
-        let matched = plan.filter { $0.kind != .skip && $0.kind != .keep }.count
-        let suppressed = plan.filter { $0.kind == .skip }.count
-        return SweepRunReport(
-            policyID: tempPolicy.id,
-            policyName: tempPolicy.name,
-            startedAt: Date(),
-            durationMS: 0,
-            scanned: messages.count,
-            matched: matched,
-            executed: 0,
-            suppressed: suppressed,
-            dryRun: true,
-            actions: SweepService.sampledActions(plan),
-            error: nil,
-            summary: nil,
-            groups: SweepActionGroup.summarise(plan)
-        )
-    }
-
-    // MARK: Planner
-
-    private func planActions(for policy: SweepPolicy, messages: [SweepFetchedMessage]) -> [SweepAction] {
-        var actions: [SweepAction] = []
-        let now = Date()
-        let minAge = TimeInterval(policy.safety.minMessageAgeMinutes * 60)
-
-        // Safety pass — produce `.skip` entries for protected messages.
-        let protectedAnnouncementIDs = Set([
-            policy.notice?.pinnedMessageID,
-            policy.weeklyMVP?.pinnedMessageID
-        ].compactMap { $0 })
-        var candidates: [SweepFetchedMessage] = []
-        for message in messages {
-            if protectedAnnouncementIDs.contains(message.id) {
-                actions.append(.from(message, kind: .skip, reason: "SwiftBot pinned announcement — protected"))
-                continue
-            }
-            if policy.safety.protectPinned && message.isPinned {
-                actions.append(.from(message, kind: .skip, reason: "Pinned — protected"))
-                continue
-            }
-            if policy.safety.protectReacted && message.hasReactions {
-                actions.append(.from(message, kind: .skip, reason: "Has reactions — protected"))
-                continue
-            }
-            if now.timeIntervalSince(message.createdAt) < minAge {
-                actions.append(.from(message, kind: .skip, reason: "Younger than minimum age"))
-                continue
-            }
-            candidates.append(message)
-        }
-
-        // Strategy pass — order matters; each strategy works against the
-        // remaining candidates after prior strategies consumed messages.
-        var remaining = candidates
-        for strategy in policy.strategies {
-            let (consumed, newRemaining) = apply(strategy: strategy, to: remaining, policy: policy)
-            actions.append(contentsOf: consumed)
-            remaining = newRemaining
-        }
-        // Anything still remaining is implicitly "kept".
-        for message in remaining {
-            actions.append(.from(message, kind: .keep, reason: "No matching strategy"))
-        }
-
-        // Apply per-run cap — except for a full-channel clear, whose whole
-        // purpose is to empty the channel regardless of the cap.
-        let cap = max(1, policy.safety.maxMessagesPerRun)
-        let executable = actions.filter { $0.kind != .skip && $0.kind != .keep }
-        if !policy.isClearAll && executable.count > cap {
-            let trim = executable.count - cap
-            var trimmed = 0
-            var output: [SweepAction] = []
-            for action in actions.reversed() {
-                if trimmed < trim && action.kind != .skip && action.kind != .keep {
-                    output.append(SweepAction(
-                        kind: .skip,
-                        messageID: action.messageID,
-                        preview: action.preview,
-                        reason: "Exceeds per-run cap",
-                        authorName: action.authorName,
-                        isBot: action.isBot
-                    ))
-                    trimmed += 1
-                } else {
-                    output.append(action)
-                }
-            }
-            return output.reversed()
-        }
-        return actions
-    }
-
-    private func apply(
-        strategy: SweepStrategy,
-        to messages: [SweepFetchedMessage],
-        policy: SweepPolicy
-    ) -> (consumed: [SweepAction], remaining: [SweepFetchedMessage]) {
-        let now = Date()
-        let age = TimeInterval(strategy.ageHours * 3_600)
-
-        switch strategy.kind {
-        case .clearAll:
-            // Delete every remaining candidate. Protection (pinned/reacted/min
-            // age/notice) is handled in the safety pass before we get here.
-            let consumed = messages.map {
-                SweepAction.from($0, kind: .delete, reason: "Channel cleared")
-            }
-            return (consumed, [])
-
-        case .compact:
-            var consumed: [SweepAction] = []
-            var remaining: [SweepFetchedMessage] = []
-            for message in messages {
-                let matchesBots = !strategy.fromBotsOnly || message.isBot
-                if matchesBots && now.timeIntervalSince(message.createdAt) >= age {
-                    consumed.append(.from(message, kind: .delete, reason: "Older than \(strategy.ageHours)h"))
-                } else {
-                    remaining.append(message)
-                }
-            }
-            return (consumed, remaining)
-
-        case .keepLatest:
-            let sorted = messages.sorted { $0.createdAt > $1.createdAt }
-            let keepCount = max(1, strategy.keepCount)
-            let kept = Array(sorted.prefix(keepCount))
-            let dropped = sorted.dropFirst(keepCount)
-            var consumed: [SweepAction] = kept.map {
-                .from($0, kind: .keep, reason: "Latest \(keepCount) preserved")
-            }
-            consumed.append(contentsOf: dropped.map {
-                .from($0, kind: .delete, reason: "Superseded by newer post")
-            })
-            return (consumed, [])
-
-        case .deduplicate:
-            var seen: [String: SweepFetchedMessage] = [:]
-            var consumed: [SweepAction] = []
-            var remaining: [SweepFetchedMessage] = []
-            for message in messages.sorted(by: { $0.createdAt > $1.createdAt }) {
-                let key = message.content.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-                if seen[key] != nil {
-                    consumed.append(.from(message, kind: .delete, reason: "Duplicate of newer message"))
-                } else {
-                    seen[key] = message
-                    remaining.append(message)
-                }
-            }
-            return (consumed, remaining)
-
-        case .summarise:
-            let consumed = messages.map {
-                SweepAction.from($0, kind: .summarise, reason: "Captured in summary")
-            }
-            return (consumed, [])
-
-        case .archive:
-            var consumed: [SweepAction] = []
-            var remaining: [SweepFetchedMessage] = []
-            for message in messages {
-                if now.timeIntervalSince(message.createdAt) >= age {
-                    consumed.append(.from(message, kind: .archive, reason: "Archived after \(strategy.ageHours)h"))
-                } else {
-                    remaining.append(message)
-                }
-            }
-            return (consumed, remaining)
-
-        case .quietChannel:
-            // Virtual-only: mark routine bot chatter as quiet so the UI can
-            // collapse it. Discord is not touched.
-            var consumed: [SweepAction] = []
-            var remaining: [SweepFetchedMessage] = []
-            for message in messages {
-                if message.isBot {
-                    consumed.append(.from(message, kind: .quiet, reason: "Routine bot chatter — collapsed in-app"))
-                } else {
-                    remaining.append(message)
-                }
-            }
-            return (consumed, remaining)
-
-        case .reduceNoise:
-            // Composite: dedupe first, then compact stale bot chatter.
-            var seen: [String: SweepFetchedMessage] = [:]
-            var consumed: [SweepAction] = []
-            var afterDedupe: [SweepFetchedMessage] = []
-            for message in messages.sorted(by: { $0.createdAt > $1.createdAt }) {
-                let key = message.content.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-                if seen[key] != nil {
-                    consumed.append(.from(message, kind: .delete, reason: "Duplicate · reduced noise"))
-                } else {
-                    seen[key] = message
-                    afterDedupe.append(message)
-                }
-            }
-            var remaining: [SweepFetchedMessage] = []
-            for message in afterDedupe {
-                if message.isBot && now.timeIntervalSince(message.createdAt) >= age {
-                    consumed.append(.from(message, kind: .delete, reason: "Stale bot chatter · reduced noise"))
-                } else {
-                    remaining.append(message)
-                }
-            }
-            return (consumed, remaining)
-        }
     }
 }
 
-// MARK: - View
-
-// MARK: - State badge
-
-// MARK: - Policy row
-
-// MARK: - Audit row
-
-// MARK: - Activity row
-
-// MARK: - Suggestion row
-
-// MARK: - Form section (macOS 26 / Liquid Glass styling)
-
-// MARK: - Policy editor sheet
-
-// MARK: - Preview sheet
-
-// MARK: - Preview summary (grouped, plain-English)
-
+extension SweepRunReport {
+    /// Keep the requested local digest, but never store raw examples.
+    var historyOnly: SweepRunReport {
+        var result = withoutMessageText
+        result.summary = summary
+        return result
+    }
+    /// Counts and authors only: no message previews, examples or digest.
+    var withoutMessageText: SweepRunReport {
+        SweepRunReport(
+            id: id, policyID: policyID, policyName: policyName, startedAt: startedAt,
+            durationMS: durationMS, scanned: scanned, matched: matched, executed: executed,
+            suppressed: suppressed, dryRun: dryRun, actions: [], error: error,
+            summary: nil,
+            groups: (groups ?? SweepActionGroup.summarise(actions)).map { group in
+                var redacted = group
+                redacted.examples = []
+                return redacted
+            }, channelID: channelID, failed: failed, revision: revision
+        )
+    }
+}

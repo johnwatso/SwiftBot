@@ -208,27 +208,18 @@ extension AppModel {
             sweep.setScheduledPause(false, for: guildID)
             return (true, sweep.globalPaused ? "This server is ready. The bot-wide pause is still active." : "Sweep resumed for this server.")
         case "preview":
-            guard let first = guildPolicies.first(where: { $0.isEnabled }) else {
+            guard let first = guildPolicies.first(where: { $0.isEnabled && $0.needsReview != true }) else {
                 return (false, "No enabled Sweep rules to preview for this server.")
             }
             if let report = await sweep.preview(policyID: first.id) {
-                let matched = report.matched
-                let summary = report.summary.map { "\n\n\($0)" } ?? ""
-                return (true, "Preview · \(first.name): \(report.scanned) scanned, \(matched) would be tidied.\(summary)")
+                if let error = report.error { return (false, error) }
+                return (true, "Simulation · \(first.name) · \(report.scanned) scanned, \(report.matched) candidates, \(report.suppressed) protected. Nothing deleted.")
             }
-            return (false, "Preview failed for \(first.name).")
-        case "run", "":
-            let enabled = guildPolicies.filter(\.isEnabled)
-            guard !enabled.isEmpty else { return (false, "No enabled Sweep rules for this server.") }
-            var total = 0
-            for policy in enabled {
-                if let report = await sweep.run(policyID: policy.id, manual: true) {
-                    total += report.executed
-                }
-            }
-            return (true, "Ran \(enabled.count) rule(s) · \(total) message(s) tidied.")
+            return (false, "Check the rule and Primary connection in Sweep.")
+        case "run":
+            return (false, "Use Run beside the rule in the Sweep WebUI to review the current messages and confirm permanent deletion.")
         case "status":
-            let enabled = guildPolicies.filter(\.isEnabled).count
+            let enabled = guildPolicies.filter { $0.isEnabled && $0.needsReview != true }.count
             let total = guildPolicies.count
             let paused = sweep.globalPaused || sweep.pausedGuildIDs.contains(guildID) ? " (paused)" : ""
             return (true, "Sweep · \(enabled)/\(total) rules enabled in this server\(paused)")

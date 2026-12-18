@@ -4,24 +4,16 @@ SwiftMesh keeps one active Discord bot, a preferred Primary Mac, and a paired Fa
 
 ## Pairing and addresses
 
-For every **new** SwiftMesh deployment, connect the Primary to Ruru first. On
-the backup Mac, open the Primary's WebUI and choose **SwiftMesh → Pair SwiftBot**,
-then **Continue in SwiftBot → Set Up Backup**. This installs the same Ruru service,
-credential enrollment and Primary connection and verifies the first bot sync
-before reporting **Backup ready**. No separate Ruru pairing or Discord token entry
-is needed: the Ruru endpoint, service ID, and bearer token travel only in the
-existing sealed, credential-authorized SwiftMesh response and are saved in the
-backup’s Keychain after sync prerequisites succeed. The backup remains passive
-throughout setup. See
-[the pairing workflow](RURU_PAIRING_CODE.md#adding-a-backup-from-the-primarys-webui).
+For a new deployment, create a managed service on the configured Primary. On the backup Mac select **Join as Backup**. The active Primary's administrator completes the request through **SwiftMesh → Add Backup** in its WebUI. The Ruru operator approves the specific Mac. The remote operator needs neither the Ruru console nor a Discord token. Both nodes still need a network route to the authority. See [the pairing workflow](RURU_PAIRING_CODE.md#adding-a-backup-through-the-primary).
+
+A paired backup opens the read-only console immediately. Verify sync and takeover readiness separately. Each Mac has a unique service credential. An approved backup receives the bot configuration and Discord credentials from the active Mac through encrypted sync.
 
 ### Migrating an existing peer-only pair
 
 Existing peer-only meshes are labelled **legacy peer** and continue to run so
 they can be migrated without a forced outage. Set up one independent Ruru
 service, connect the current Primary through **SwiftMesh → Ruru**, then create
-a fresh Join Code and pair or re-pair the Fail Over so both Macs receive the
-same Ruru connection. Confirm that both nodes report Ruru ready and complete a
+an invitation for the same managed service and enroll the backup under its own identity. Confirm that both nodes report Ruru ready and complete a
 sync before relying on automatic takeover. A legacy mesh can be changed between
 its existing roles, but once returned to Standalone, creating a new mesh requires
 Ruru configuration first.
@@ -31,8 +23,8 @@ they are not additional forms in the backup pairing flow.
 
 1. Configure the preferred Primary normally. Enable its WebUI and public address, for example `https://swiftbot.example.com`.
 2. Configure the backup Mac's WebUI with its own address, for example `https://swiftbot2.example.com`, and a separate Cloudflare tunnel. A backup tunnel carries only that Mac's local services.
-3. Generate a fresh SwiftMesh Join Code on the Primary, then paste it on the Failover. New codes include a unique credential enrollment in addition to the shared mesh transport key. Old codes must be regenerated to enable credential sync.
-4. Keep the code private: a paired Failover is trusted with the Discord bot token, OAuth secret, essential provider credentials, and the credential approval list. Approvals are stored in Keychain. Possessing only the common mesh key does not authorize the credential endpoints.
+3. Use **Add Backup** in the active Primary's WebUI. Protect the request checks and encrypted reply during enrollment.
+4. Verify both identities in the service. The backup keeps its private keys and its own Ruru credential in Keychain. The Primary retains its own local website and OAuth secrets.
 5. Register the OAuth callbacks for both hostnames in the same Discord application. Use each WebUI's displayed callback path; the default is `/auth/discord/callback`. Discord associates the redirect with the registered application URL. [Discord OAuth2 reference](https://docs.discord.com/developers/topics/oauth2).
 6. Confirm a shared-state sync before relying on the Failover. Promotion checks for an imported configuration, loaded automations, a Discord token, and the node's credential approval.
 
@@ -161,7 +153,7 @@ The witness grants one owner per cluster, uses monotonically increasing terms, a
 
 A renewal Ruru doesn't answer (a timeout, a network drop, or its restart quarantine) is retried every two seconds while the local deadline holds. The owner demotes, closing its Discord gateway, only when Ruru refuses the renewal or that deadline passes. A configured Primary, or Ruru's Preferred Primary, with no other Primary to watch keeps trying to acquire a lease every five seconds. That is how it recovers after losing its lease, after starting while Ruru was unreachable, or after Ruru restarts. Ruru arbitrates these attempts, so they never take ownership from another Mac. A Ruru restart, including installing a Ruru update, therefore pauses the bot for about 30–40 seconds rather than forcing a failover.
 
-Both Macs must use the same Ruru service. Each node reports its Ruru fingerprint (cluster ID and endpoint host, never the token) in its mesh health, and a Standby remembers the owner's. A Standby with no Ruru, or a different one, refuses to take over or hand back, and SwiftMesh shows why. New pairings inherit the Primary’s Ruru connection through credential sync; legacy pairs can be re-paired to migrate. Builds from before this check report no fingerprint and are not held to it.
+Both Macs must use the same Ruru service. Each node reports its Ruru fingerprint (cluster ID and endpoint host, never the token) in its mesh health, and a Standby remembers the owner's. A Standby with no Ruru, or a different one, refuses to take over or hand back, and SwiftMesh shows why. Managed backups use their own Ruru pairing and transfer identity. Builds from before this check report no fingerprint and are not held to it.
 
 SwiftBot clears local permission before sending a lease release to Ruru. A late renewal can only update the grant it started with. If the Mac changes witnesses while waiting for a grant, SwiftBot discards the old reply and uses the original connection to return the grant when possible.
 
@@ -173,7 +165,7 @@ The snapshot is an explicit allowlist, with a complete manifest, deletions, a pe
 
 Shared state includes bot behavior, Automations, essential game-provider configuration, voice/community history, command cooldowns, and saved automation executions. Wiki context and conversation records use the existing mesh replication routes. Conversation cursors follow chronological record order; UUIDs are opaque identities, not timestamps. Cursor timestamps supplement the older ID-only cursor format.
 
-The encrypted credential response requires both mesh authentication and an Ed25519 signature from an approved node. Each node keeps its private signing key in Keychain; only that node's Join Code carries it. The authoritative approval list replicates public verification keys, so one node cannot impersonate another after its own approval is revoked. The response includes the Discord bot token, Discord OAuth secret, and essential game-provider tokens. Cloudflare and SwiftMiner credentials are excluded. Revoking a pairing blocks future secret fetches; it cannot erase secrets already copied to another Mac. Remove an untrusted node by rotating the shared transport key and any credentials it previously received.
+The encrypted credential response requires both mesh authentication and an Ed25519 signature from an approved node. Each node keeps its private signing key in Keychain; new managed enrollment sends only public keys in its request. The authoritative approval list replicates public verification keys, so one node cannot impersonate another after its own approval is revoked. The response includes the Discord bot token, Discord OAuth secret, and essential game-provider tokens. Cloudflare and SwiftMiner credentials are excluded. Revoking a pairing blocks future secret fetches; it cannot erase secrets already copied to another Mac. Remove an untrusted node by rotating the shared transport key and any credentials it previously received.
 
 ## Automation and computation recovery
 

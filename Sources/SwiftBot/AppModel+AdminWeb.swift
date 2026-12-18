@@ -1765,7 +1765,7 @@ extension AppModel {
             servers: connectedServers.map { AdminWebSimpleOption(id: $0.key, name: $0.value) }.sorted { $0.name < $1.name },
             textChannelsByServer: availableTextChannelsByServer.mapValues { $0.map { AdminWebSimpleOption(id: $0.id, name: $0.name) } },
             eventErrors: scheduledEventErrors,
-            history: Array(automationLog.filter { entry in rules.contains { $0.id == entry.ruleId } }.reversed().prefix(100))
+            history: Array(automationLog.filter { entry in rules.contains { $0.id == entry.ruleId } }.prefix(100))
         )
     }
 
@@ -2036,9 +2036,7 @@ extension AppModel {
                 }
                 if category == .events { await model.refreshScheduledEvents(force: true) }
                 var payload = await MainActor.run { model.adminWebAutomationsSnapshot(category: category) }
-                let diagnostics = await model.automationService.runDiagnostics()
-                let ids = Set(payload.rules.map(\.id))
-                payload.diagnostics = diagnostics.filter { ids.contains($0.ruleId) }
+                payload.diagnostics = await model.automationService.runDiagnostics(category: category)
                 return payload
             },
             upsertAutomation: { [weak self] rule in
@@ -2517,41 +2515,7 @@ extension AppModel {
             },
             updateSweepPolicy: { [weak self] policy in
                 guard let model = self else { return false }
-                await MainActor.run { model.sweepService.upsert(policy) }
-                return true
-            },
-            createSweepPolicy: { [weak self] patch in
-                guard let model = self else { return nil }
-                return await MainActor.run {
-                    guard let guildName = model.connectedServers[patch.guildID],
-                          let channel = model.availableTextChannelsByServer[patch.guildID]?.first(where: { $0.id == patch.channelID }),
-                          let kind = SweepStrategyKind(rawValue: patch.strategyKind) else { return nil }
-                    let schedule: SweepSchedule = patch.scheduleMinutes > 0
-                        ? .interval(minutes: min(43_200, max(1, patch.scheduleMinutes)))
-                        : .manual
-                    let policy = SweepPolicy(
-                        name: patch.name.trimmingCharacters(in: .whitespacesAndNewlines),
-                        guildID: patch.guildID,
-                        guildName: guildName,
-                        channelID: channel.id,
-                        channelName: channel.name,
-                        strategies: [SweepStrategy(
-                            kind: kind,
-                            ageHours: min(8_760, max(0, patch.ageHours)),
-                            keepCount: min(1_000, max(0, patch.keepCount)),
-                            fromBotsOnly: patch.fromBotsOnly
-                        )],
-                        schedule: schedule,
-                        safety: SweepSafetyRails(
-                            maxMessagesPerRun: min(1_000, max(1, patch.maxMessagesPerRun)),
-                            minMessageAgeMinutes: min(43_200, max(0, patch.minMessageAgeMinutes)),
-                            protectPinned: patch.protectPinned,
-                            protectReacted: patch.protectReacted
-                        )
-                    )
-                    model.sweepService.upsert(policy)
-                    return policy
-                }
+                return await model.sweepService.upsert(policy)
             },
             deleteSweepPolicy: { [weak self] policyID in
                 guard let model = self else { return false }
@@ -2560,13 +2524,12 @@ extension AppModel {
             },
             setSweepPolicyEnabled: { [weak self] policyID, enabled in
                 guard let model = self else { return false }
-                await MainActor.run { model.sweepService.setEnabled(enabled, for: policyID) }
-                return true
+                return await model.sweepService.setEnabled(enabled, for: policyID)
             },
-            runSweepPolicy: { [weak self] policyID in
-                guard let model = self else { return false }
-                _ = await model.sweepService.run(policyID: policyID, manual: true)
-                return true
+            runSweepPolicy: { [weak self] patch in
+                guard let model = self, let report = await model.sweepService.run(policyID: patch.policyID, manual: true,
+                                                                                  simulationID: patch.simulationID, confirmChannelID: patch.confirmChannelID) else { return nil }
+                return AdminWebSweepRunReportPayload(report: report)
             },
             previewSweepPolicy: { [weak self] policyID in
                 guard let model = self, let report = await model.sweepService.preview(policyID: policyID) else { return nil }
@@ -2576,15 +2539,9 @@ extension AppModel {
                 guard let model = self, let report = await model.sweepService.previewDraft(policy) else { return nil }
                 return AdminWebSweepRunReportPayload(report: report)
             },
-            scanSweepSuggestions: { [weak self] in
+            scanSweepSuggestions: { [weak self] patch in
                 guard let model = self else { return false }
-                await model.scanAllSweepSuggestions()
-                return true
-            },
-            applySweepSuggestion: { [weak self] suggestionID in
-                guard let model = self else { return false }
-                await MainActor.run { model.applySweepSuggestion(id: suggestionID) }
-                return true
+                return await model.handleSweepScan(patch)
             },
             dismissSweepSuggestion: { [weak self] suggestionID in
                 guard let model = self else { return false }
@@ -2669,6 +2626,10 @@ extension AppModel {
                     steamAppID: patch.steamAppID,
                     applyToDetected: patch.applyToDetected == true
                 )
+            },
+            pairBackup: { [weak self] command, sessionID in
+                guard let self else { return .failed("Primary unavailable.") }
+                return await self.pairBackup(command, sessionID: sessionID)
             },
             runSwiftMeshAction: { [weak self] action in
                 guard let model = self else { return "unavailable" }
@@ -3928,7 +3889,8 @@ extension AppModel {
                     messagesTodayCount: s.messagesTodayCount,
                     suppressedTodayCount: s.suppressedTodayCount,
                     summariesThisWeekCount: s.summariesThisWeekCount,
-                    policies: s.policies,
+                    policies: s.policies, observations: s.observations, automaticAnalysis: s.automaticAnalysis,
+                    pausedGuildIDs: s.pausedGuildIDs,
                     recentReports: s.recentReports.map(\.webTrimmed),
                     suggestions: s.suggestions.map { suggestion in
                         var trimmed = suggestion
@@ -3954,7 +3916,7 @@ extension AppModel {
             }
 
             @MainActor
-            func scanAllSweepSuggestions() async {
+            func sweepTargets() -> [SweepService.SweepScanTarget] {
                 var targets: [SweepService.SweepScanTarget] = []
                 for (guildID, channels) in self.availableTextChannelsByServer {
                     let guildName = self.connectedServers[guildID] ?? "Server"
@@ -3962,13 +3924,15 @@ extension AppModel {
                         targets.append(.init(guildID: guildID, guildName: guildName, channel: channel))
                     }
                 }
-                await sweepService.scanForSuggestions(targets: targets)
+                return targets.sorted { $0.channel.id < $1.channel.id }
             }
 
             @MainActor
-            func applySweepSuggestion(id: UUID) {
-                guard let suggestion = sweepService.suggestions.first(where: { $0.id == id }) else { return }
-                sweepService.applySuggestion(suggestion)
+            func handleSweepScan(_ patch: AdminWebSweepScanPatch) async -> Bool {
+                if patch.cancel == true { sweepService.cancelScan(); return true }
+                if let automatic = patch.automatic { sweepService.configureAnalysis(automatic); return true }
+                guard await service.sweepGeneration() != nil else { return false }
+                return sweepService.startScan(sweepTargets().filter { patch.channelID == nil || $0.channel.id == patch.channelID })
             }
 
             @MainActor
@@ -4734,22 +4698,7 @@ extension SweepRunReport {
             id: id, policyID: policyID, policyName: policyName, startedAt: startedAt,
             durationMS: durationMS, scanned: scanned, matched: matched, executed: executed,
             suppressed: suppressed, dryRun: dryRun, actions: [], error: error,
-            summary: summary, groups: groups ?? SweepActionGroup.summarise(actions)
-        )
-    }
-
-    /// Counts and authors only: no message previews, examples or digest.
-    var withoutMessageText: SweepRunReport {
-        SweepRunReport(
-            id: id, policyID: policyID, policyName: policyName, startedAt: startedAt,
-            durationMS: durationMS, scanned: scanned, matched: matched, executed: executed,
-            suppressed: suppressed, dryRun: dryRun, actions: [], error: error,
-            summary: nil,
-            groups: (groups ?? SweepActionGroup.summarise(actions)).map { group in
-                var redacted = group
-                redacted.examples = []
-                return redacted
-            }
+            summary: summary, groups: groups ?? SweepActionGroup.summarise(actions), channelID: channelID, failed: failed, revision: revision
         )
     }
 }

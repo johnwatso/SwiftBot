@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import RuruClient
 
@@ -80,7 +81,10 @@ extension AppModel {
             nodes: nodes,
             iconOptions: SwiftMeshNodeIconCatalog.all.map { .init(symbol: $0.symbol, label: $0.label) },
             witness: await adminWebSwiftMeshWitness(),
-            ruruPairing: ruruWebPairing
+            ruruPairing: ruruWebPairing,
+            ruruManaged: settings.requiredRuruService != nil,
+            canPairBackup: canPairBackup,
+            syncStatus: settings.requiredRuruService == nil ? nil : ruruSyncStatus
         )
     }
 
@@ -206,5 +210,209 @@ extension AppModel {
             self.logs.append(result.state == "connected" ? "Ruru connected from the Web UI." : "Ruru pairing from the Web UI failed: \(result.message ?? "")")
         }
         return nil
+    }
+}
+
+// A new Mac supplies its public transfer identity and a disposable reply key.
+// No public enrollment listener or shared cluster password is needed.
+struct BackupJoin {
+    struct Request: Codable, Sendable {
+        let nodeID: String
+        let name: String
+        let transferKey: Data
+        let replyKey: Data
+
+        static func decode(_ text: String, check: String) throws -> Self {
+            guard text.utf8.count <= 2048, text.hasPrefix("SBJ1."),
+                  BackupJoin.fingerprint(text) == check.uppercased(),
+                  let data = Data(base64Encoded: String(text.dropFirst(5))),
+                  let request = try? JSONDecoder().decode(Self.self, from: data),
+                  UUID(uuidString: request.nodeID) != nil,
+                  !request.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  request.name.utf8.count <= 128, request.name.rangeOfCharacter(from: .controlCharacters) == nil,
+                  request.transferKey.count == 32, request.replyKey.count == 32,
+                  request.transferKey != request.replyKey else { throw RuruError.invalidRequest }
+            // Reject unusable public keys before consuming a code or asking for approval.
+            for raw in [request.transferKey, request.replyKey] {
+                let peer = try Curve25519.KeyAgreement.PublicKey(rawRepresentation: raw)
+                _ = try Curve25519.KeyAgreement.PrivateKey().sharedSecretFromKeyAgreement(with: peer)
+            }
+            return request
+        }
+    }
+
+    let text: String
+    private let key = Curve25519.KeyAgreement.PrivateKey()
+    private let deadline: ContinuousClock.Instant
+    private let request: Request
+
+    init(enrollment: MeshCredentialEnrollment, name: String, now: ContinuousClock.Instant = .now) throws {
+        deadline = now + .seconds(900)
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        request = Request(nodeID: enrollment.nodeID, name: trimmed.isEmpty ? "SwiftBot" : trimmed,
+                          transferKey: try enrollment.transferIdentity().publicKey, replyKey: key.publicKey.rawRepresentation)
+        text = "SBJ1." + (try JSONEncoder().encode(request)).base64EncodedString()
+    }
+
+    static func fingerprint(_ text: String) -> String {
+        SHA256.hash(data: Data(text.utf8)).prefix(5).map { String(format: "%02X", $0) }.joined()
+    }
+
+    private static func shared(_ local: Curve25519.KeyAgreement.PrivateKey, _ remote: Data, _ text: String) throws -> SymmetricKey {
+        let peer = try Curve25519.KeyAgreement.PublicKey(rawRepresentation: remote)
+        let secret = try local.sharedSecretFromKeyAgreement(with: peer)
+        return secret.hkdfDerivedSymmetricKey(
+            using: SHA256.self, salt: Data("SwiftBot/backup-reply/v1".utf8), sharedInfo: Data(text.utf8), outputByteCount: 32
+        )
+    }
+
+    static func seal(_ connection: MeshWitnessConfiguration, request: Request, text: String) throws -> String {
+        guard connection.isValid, connection.initialSource == false else { throw RuruError.invalidRequest }
+        let sender = Curve25519.KeyAgreement.PrivateKey()
+        let secret = try shared(sender, request.replyKey, text)
+        let box = try ChaChaPoly.seal(JSONEncoder().encode(connection), using: secret)
+        return "SBR1." + (sender.publicKey.rawRepresentation + box.combined).base64EncodedString()
+    }
+
+    func open(_ reply: String, check: String, enrollment: MeshCredentialEnrollment,
+              now: ContinuousClock.Instant = .now) throws -> MeshWitnessConfiguration {
+        guard now < deadline, reply.utf8.count <= 8192, reply.hasPrefix("SBR1."),
+              Self.fingerprint(reply) == check.uppercased(),
+              enrollment.nodeID == request.nodeID,
+              try enrollment.transferIdentity().publicKey == request.transferKey,
+              let data = Data(base64Encoded: String(reply.dropFirst(5))), data.count > 60 else {
+            throw RuruError.invalidRequest
+        }
+        let secret = try Self.shared(key, data.prefix(32), text)
+        let clear = try ChaChaPoly.open(.init(combined: data.dropFirst(32)), using: secret)
+        let connection = try JSONDecoder().decode(MeshWitnessConfiguration.self, from: clear)
+        guard connection.initialSource == false, connection.isValid,
+              URL(string: connection.endpoint)?.scheme == "https" else { throw RuruError.invalidRequest }
+        return connection
+    }
+}
+
+struct BackupPairingCommand: Decodable, Sendable {
+    let operation: String
+    var request: String?
+    var check: String?
+    var code: String?
+}
+
+struct BackupPairingResult: Codable, Sendable {
+    let state: String
+    var message: String?
+    var verification: String?
+    var reply: String?
+    var check: String?
+
+    static func failed(_ message: String) -> Self { .init(state: "failed", message: message) }
+}
+
+@MainActor
+final class BackupPairingSession {
+    let sessionID: String
+    let lease: RuruLease
+    let generation: UUID
+    var result = BackupPairingResult(state: "waiting")
+    var task: Task<Void, Never>?
+    var expiry: Task<Void, Never>?
+
+    init(sessionID: String, lease: RuruLease, generation: UUID) {
+        self.sessionID = sessionID
+        self.lease = lease
+        self.generation = generation
+    }
+
+    func cancel() {
+        task?.cancel()
+        expiry?.cancel()
+        result = .init(state: "closed")
+    }
+}
+
+extension AppModel {
+    var canPairBackup: Bool {
+        settings.requiredRuruService != nil && runtimeClusterMode == .leader &&
+        !isFailoverManagedNode && meshHasValidLocalLease && currentRuruLease?.isValid == true &&
+        currentRuruLease?.isSessionBound == true &&
+        currentRuruLease?.ownerNodeID == meshLocalNodeID && !ruruSyncState.switching &&
+        ruruSyncState.transferTo == nil && recordingWitnessConfiguration.initialSource != nil &&
+        URL(string: recordingWitnessConfiguration.endpoint)?.scheme == "https"
+    }
+
+    func closeBackupPairing() {
+        backupPairing?.cancel()
+        backupPairing = nil
+    }
+
+    private func isCurrent(_ pairing: BackupPairingSession) -> Bool {
+        guard backupPairing === pairing, canPairBackup, let client = ruruLeaseClient else { return false }
+        return pairing.generation == ruruConnectionGeneration && ownsRuruSession(client, pairing.lease)
+    }
+
+    func pairBackup(_ command: BackupPairingCommand, sessionID: String,
+                    transport: URLSession = RuruLeaseClient.defaultSession) -> BackupPairingResult {
+        if let current = backupPairing, !isCurrent(current) { closeBackupPairing() }
+        guard canPairBackup, let lease = currentRuruLease, let client = ruruLeaseClient,
+              let clusterID = settings.requiredRuruService, clusterID == recordingWitnessConfiguration.clusterID,
+              let endpoint = URL(string: recordingWitnessConfiguration.endpoint) else {
+            return .failed("Open the active Primary with a valid Ruru lease and HTTPS authority.")
+        }
+        if let current = backupPairing {
+            guard current.sessionID == sessionID else { return .failed("Another administrator is pairing a backup.") }
+            if command.operation == "close" {
+                closeBackupPairing()
+                return .init(state: "closed")
+            }
+            guard command.operation == "status" else { return .failed("Finish or cancel the existing request first.") }
+            return current.result
+        }
+        if command.operation == "status" { return .init(state: "idle") }
+        if command.operation == "close" { return .init(state: "closed") }
+        guard command.operation == "start", let text = command.request, let check = command.check,
+              let request = try? BackupJoin.Request.decode(text, check: check),
+              request.nodeID.caseInsensitiveCompare(meshLocalNodeID) != .orderedSame else {
+            return .failed("Check the request and matching verification number on the backup Mac.")
+        }
+        guard let rawCode = command.code, let code = RuruPairing.normalizedCode(rawCode) else {
+            return .failed("Enter the eight-character code for this service in Ruru.")
+        }
+        let pairing = BackupPairingSession(sessionID: sessionID, lease: lease, generation: ruruConnectionGeneration)
+        backupPairing = pairing
+        pairing.expiry = Task { [weak self, weak pairing] in
+            do { try await Task.sleep(for: .seconds(600)) } catch { return }
+            guard let self, let pairing, self.backupPairing === pairing else { return }
+            self.closeBackupPairing()
+        }
+        pairing.task = Task { [weak self, weak pairing] in
+            guard let self, let pairing else { return }
+            do {
+                let directory = try await client.relayDirectory(lease: lease)
+                guard self.isCurrent(pairing), directory.owner == self.meshLocalNodeID, directory.term == lease.term,
+                      directory.keys[request.nodeID] == nil, !directory.keys.values.contains(request.transferKey) else {
+                    pairing.result = .failed("Check ownership and existing pairings in Ruru. An existing node cannot be replaced here.")
+                    return
+                }
+                let config = try await RuruPairing.request(
+                    endpoint: endpoint, code: code, nodeID: request.nodeID,
+                    nodeName: request.name, transferKey: request.transferKey, session: transport
+                ) { verification in
+                    await MainActor.run { pairing.result.verification = verification }
+                }
+                try Task.checkCancellation()
+                guard self.isCurrent(pairing), config.clusterID == clusterID,
+                      config.nodeID == request.nodeID, config.endpoint == endpoint else { throw RuruError.ownershipLost }
+                let connection = MeshWitnessConfiguration(initialSource: false, endpoint: endpoint.absoluteString,
+                                                          clusterID: clusterID, token: config.token)
+                let reply = try BackupJoin.seal(connection, request: request, text: text)
+                pairing.result = .init(state: "approved", reply: reply, check: BackupJoin.fingerprint(reply))
+                self.logs.append("SwiftMesh prepared an encrypted backup reply after Ruru approval.")
+            } catch {
+                guard !Task.isCancelled else { return }
+                pairing.result = .failed("Could not complete pairing. Check the service, approval and lease in Ruru before retrying with a new code.")
+            }
+        }
+        return pairing.result
     }
 }

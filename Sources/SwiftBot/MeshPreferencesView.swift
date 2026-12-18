@@ -7,7 +7,7 @@ struct MeshPreferencesView: View {
             MeshWitnessPreferencesSection()
 
             Section("Running on multiple Macs") {
-                Text("Create a service on the configured Mac. On a second Mac, choose Join Service and approve encrypted sync in Ruru. Both Macs connect out to the same authority.")
+                Text("Create a managed service on the configured Mac. On the new Mac, choose Join as Backup. In the active Primary’s WebUI, open SwiftMesh → Add Backup to handle pairing and approval.")
                 Text("Use Ruru to choose priority, switch Macs, or stop the service everywhere. Without a valid lease a managed Mac stays passive.")
             }
         }

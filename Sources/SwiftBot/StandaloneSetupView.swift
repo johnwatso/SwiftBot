@@ -16,6 +16,7 @@ struct StandaloneSetupView: View {
     @State private var changeLogin = false
     @State private var showPassword = false
     @State private var showRuruSetup = false
+    @State private var showBackupJoin = false
     @State private var ruruConfigured = false
     @State private var configuringCloudflare = false
     @State private var cloudflare = SetupCloudflareDraft()
@@ -56,12 +57,17 @@ struct StandaloneSetupView: View {
             if !isRerun {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Using multiple Macs?").font(.headline)
-                    Text("Keep this Mac standalone or join a service managed by Ruru.")
+                    Text("Joining an existing bot? Pair through the Primary’s WebUI without entering a Discord token.")
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
-                    Button(ruruConfigured ? "Manage Ruru…" : "Manage with Ruru…", action: openSwiftMesh)
-                        .buttonStyle(.link)
-                        .disabled(isBusy || app.isFailoverManagedNode)
+                    if ruruConfigured {
+                        Button("Manage Ruru…", action: openSwiftMesh)
+                            .buttonStyle(.link)
+                            .disabled(isBusy || app.isFailoverManagedNode)
+                    } else {
+                        Button("Join as Backup…") { showBackupJoin = true }
+                            .disabled(isBusy || app.isFailoverManagedNode || ScreenshotDemo.isEnabled)
+                    }
                 }
             }
         } content: {
@@ -134,11 +140,12 @@ struct StandaloneSetupView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             if step == .server && awaitingInvite && activity == nil { checkServer() }
         }
+        .sheet(isPresented: $showBackupJoin) { BackupJoinSheet() }
         .sheet(isPresented: $showRuruSetup) {
             MeshWitnessEditor(configuration: MeshWitnessSettingsStore.load(), nodeID: app.meshLocalNodeID,
                               nodeName: app.settings.clusterNodeName) { saved in
                 ruruConfigured = saved.isConfigured
-                if !ScreenshotDemo.isEnabled { Task { await app.configureMeshRecovery() } }
+                if saved.initialSource == nil && !ScreenshotDemo.isEnabled { Task { await app.configureMeshRecovery() } }
             }
         }
     }

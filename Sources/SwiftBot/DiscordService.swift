@@ -940,6 +940,22 @@ actor DiscordService {
 
     // MARK: Sweep helpers
 
+    func sweepGeneration() -> UInt64? {
+        guard outputAllowed, botToken?.isEmpty == false else { return nil }
+        return try? writePermit.capture()
+    }
+
+    func verifySweepChannel(_ channelID: String, guildID: String) async throws {
+        guard let token = botToken, outputAllowed, UInt64(channelID) != nil, UInt64(guildID) != nil else {
+            throw NSError(domain: "DiscordService", code: -2)
+        }
+        let channel = try await fetchChannel(channelId: channelID, token: token)
+        guard channel["id"] == .string(channelID), channel["guild_id"] == .string(guildID),
+              case .int(let type) = channel["type"], [0, 2, 5, 13].contains(type) else {
+            throw ValidationError.invalidValue("Channel does not belong to the selected server or is unsupported.")
+        }
+    }
+
     /// Sweep entry point — fetch recent messages, using the cached bot token.
     /// Read-only; not gated by `outputAllowed`.
     ///
@@ -954,6 +970,7 @@ actor DiscordService {
         var collected: [[String: DiscordJSON]] = []
         var before: String? = nil
         while collected.count < target {
+            try Task.checkCancellation()
             let pageLimit = min(100, target - collected.count)
             let page = try await messageRESTClient.fetchRecentMessages(
                 channelId: channelId,
@@ -972,9 +989,14 @@ actor DiscordService {
             // Stop early if Discord returned less than a full page.
             if page.count < pageLimit { break }
             // Inter-page stagger to stay polite with the API.
-            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            if collected.count < target { try await Task.sleep(nanoseconds: 1_500_000_000) }
         }
-        return collected.compactMap { self.mapSweepMessage(from: $0) }
+        return try collected.map { raw in
+            guard raw["channel_id"] == .string(channelId), let message = mapSweepMessage(from: raw) else {
+                throw ValidationError.invalidValue("Incomplete Discord message metadata. No cleanup attempted.")
+            }
+            return message
+        }
     }
 
     /// Sweep entry point — delete a message using the cached bot token.
@@ -992,12 +1014,14 @@ actor DiscordService {
     /// Honours 429 `retry_after` with bounded retries. Returns the number of
     /// messages actually deleted. Gated by `outputAllowed`.
     @discardableResult
-    func sweepDeleteMessages(channelId: String, messageIds: [String]) async -> Int {
+    func sweepDeleteMessages(channelId: String, messageIds: [String], expectedGeneration: UInt64? = nil,
+                             allowed: @escaping @Sendable () async -> Bool = { true }) async -> Int {
         guard outputAllowed, let token = botToken, !token.isEmpty, !messageIds.isEmpty else { return 0 }
 
         guard let generation = try? writePermit.capture() else { return 0 }
         let canSend: @Sendable () async -> Bool = {
-            await self.canContinueSweep(generation: generation, token: token)
+            guard expectedGeneration == nil || generation == expectedGeneration, await allowed() else { return false }
+            return await self.canContinueSweep(generation: generation, token: token)
         }
 
         // Snowflake age cutoff. Use a margin below Discord's hard 14-day bulk
@@ -1019,14 +1043,16 @@ actor DiscordService {
         // Recent → bulk-delete in chunks of 100. A lone message can't use
         // bulk-delete (needs ≥2), so delete it individually.
         for chunk in stride(from: 0, to: recent.count, by: 100).map({ Array(recent[$0..<min($0 + 100, recent.count)]) }) {
-            guard canContinueSweep(generation: generation, token: token) else { return deleted }
+            guard await canSend() else { return deleted }
             if chunk.count == 1 {
-                if await deleteIndividually(channelId: channelId, messageId: chunk[0], token: token, canSend: canSend) { deleted += 1 }
+                guard await deleteIndividually(channelId: channelId, messageId: chunk[0], token: token, canSend: canSend) else { return deleted }
+                deleted += 1
             } else {
                 let ok = await withRateLimitRetry {
                     try await self.messageRESTClient.bulkDeleteMessages(channelId: channelId, messageIds: chunk, token: token, canSend: canSend)
                 }
-                if ok { deleted += chunk.count }
+                guard ok else { return deleted }
+                deleted += chunk.count
             }
         }
 
@@ -1034,8 +1060,9 @@ actor DiscordService {
         // per-message-delete bucket is the strictest one Discord hands out, and
         // the limiter follows its real headers instead of a fixed guess.
         for id in old {
-            guard canContinueSweep(generation: generation, token: token) else { return deleted }
-            if await deleteIndividually(channelId: channelId, messageId: id, token: token, canSend: canSend) { deleted += 1 }
+            guard await canSend() else { return deleted }
+            guard await deleteIndividually(channelId: channelId, messageId: id, token: token, canSend: canSend) else { return deleted }
+            deleted += 1
         }
 
         return deleted
@@ -1054,7 +1081,7 @@ actor DiscordService {
 
     /// Run a throwing REST call, retrying on HTTP 429 after the server's
     /// `retry_after`. Returns `true` on success, `false` once retries are
-    /// exhausted or a non-429 error is hit (caller continues with the rest).
+    /// exhausted or a non-429 error is hit. A failed attempt stops this run.
     private func withRateLimitRetry(maxAttempts: Int = 5, _ work: () async throws -> Void) async -> Bool {
         var attempt = 0
         while attempt < maxAttempts {
@@ -1315,26 +1342,20 @@ actor DiscordService {
     }
 
     private func mapSweepMessage(from raw: [String: DiscordJSON]) -> SweepFetchedMessage? {
-        guard case let .string(id)? = raw["id"] else { return nil }
-        let content: String = {
-            if case let .string(value)? = raw["content"] { return value }
-            return ""
-        }()
-        let createdAt: Date = {
-            if case let .string(stamp)? = raw["timestamp"],
-               let parsed = Self.parseSweepTimestamp(stamp) {
-                return parsed
-            }
-            return Date()
-        }()
-        let isPinned: Bool = {
-            if case let .bool(value)? = raw["pinned"] { return value }
-            return false
-        }()
-        let hasReactions: Bool = {
-            if case .array(let arr)? = raw["reactions"], !arr.isEmpty { return true }
-            return false
-        }()
+        guard case .string(let id) = raw["id"], UInt64(id) != nil,
+              case .string(let content) = raw["content"],
+              case .string(let stamp) = raw["timestamp"], let createdAt = Self.parseSweepTimestamp(stamp),
+              case .bool(let isPinned) = raw["pinned"],
+              case .array(let attachments) = raw["attachments"],
+              case .array(let embeds) = raw["embeds"],
+              case .int(let type) = raw["type"] else { return nil }
+        let hasReactions: Bool
+        if let rawReactions = raw["reactions"] {
+            guard case .array(let reactions) = rawReactions else { return nil }
+            hasReactions = !reactions.isEmpty
+        } else {
+            hasReactions = false
+        }
         var authorID = ""
         var authorName = ""
         var isBot = false
@@ -1345,23 +1366,25 @@ actor DiscordService {
         }
         // Webhook posts (feeds, integrations) count as bot posts, so Sweep's
         // "bots only" option covers them whatever the author flag says.
-        if case .string? = raw["webhook_id"] { isBot = true }
-
-        return SweepFetchedMessage(
-            id: id,
-            authorID: authorID,
-            authorName: authorName,
-            isBot: isBot,
-            content: Self.humanizeContent(
-                content,
-                mentionNames: Self.mentionNames(from: raw),
-                channelNames: channelNamesByID,
-                roleNames: roleNamesByID
-            ),
-            createdAt: createdAt,
-            isPinned: isPinned,
-            hasReactions: hasReactions
-        )
+        guard UInt64(authorID) != nil else { return nil }
+        var webhook: String?
+        if let hook = raw["webhook_id"] {
+            guard case .string(let value) = hook, UInt64(value) != nil else { return nil }
+            webhook = value
+            isBot = true
+        }
+        var parent: String?
+        if case .object(let reference) = raw["message_reference"], case .string(let value) = reference["message_id"] {
+            parent = value
+        }
+        var title: String?
+        if case .object(let embed) = embeds.first, case .string(let text) = embed["title"] { title = text }
+        return SweepFetchedMessage(id: id, authorID: authorID, authorName: authorName, isBot: isBot,
+                                   content: content, createdAt: createdAt, isPinned: isPinned, hasReactions: hasReactions,
+                                   webhookID: webhook, hasAttachments: !attachments.isEmpty, hasEmbeds: !embeds.isEmpty, embedTitle: title,
+                                   isReply: type == 19 || raw["message_reference"] != nil, replyToID: parent,
+                                   isSpecial: type != 0 || raw["thread"] != nil || raw["poll"] != nil ||
+                                       (raw["components"] ?? .array([])) != .array([]) || (raw["sticker_items"] ?? .array([])) != .array([]))
     }
 
     /// Build a user-mention map (id → display name) from a message's `mentions`

@@ -123,18 +123,11 @@
       chips.querySelector('[data-activity-all]').textContent = activityFilters.size === ACTIVITY_FILTERS.length ? 'Deselect all' : 'Reset filters';
 
       const visible = visibleActivityEntries();
-      const dayLabel = (d) => {
-        const date = new Date(d);
-        const yesterday = new Date(Date.now() - 86400000).toDateString();
-        if (date.toDateString() === today) return 'Today';
-        if (date.toDateString() === yesterday) return 'Yesterday';
-        return date.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' });
-      };
       const groups = [];
       visible.forEach(e => {
         const key = new Date(e.time).toDateString();
         let g = groups.find(x => x.key === key);
-        if (!g) { g = { key, label: dayLabel(e.time), items: [] }; groups.push(g); }
+        if (!g) { g = { key, label: activityDayLabel(new Date(e.time)), items: [] }; groups.push(g); }
         g.items.push(e);
       });
       const row = (e) => {

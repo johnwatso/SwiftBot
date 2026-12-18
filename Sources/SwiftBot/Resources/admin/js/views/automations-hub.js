@@ -411,13 +411,11 @@ function renderRulesOverview(data) {
   if (!top) return;
   const rules = data.rules || [];
   const enabled = rules.filter(r => r.enabled);
-  const disabledCount = rules.length - enabled.length;
-  const diagTimes = (data.diagnostics || []).map(d => d.updatedAt).filter(Boolean).map(t => new Date(t).getTime()).filter(Number.isFinite);
-  const latestMs = diagTimes.length ? Math.max(...diagTimes) : null;
+  const runs = automationRuns(data);
+  const latest = Math.max(0, ...runs.map(r => Date.parse(r.updatedAt) || 0));
   top.innerHTML =
-    ubStatusCell(`${enabled.length} of ${rules.length} rules on`, disabledCount ? `${disabledCount} disabled` : (rules.length ? 'All custom rules enabled' : 'No custom rules yet'), enabled.length ? 'healthy' : 'neutral') +
-    ubStatusCell(`${rules.length} custom ${rules.length === 1 ? 'rule' : 'rules'}`, 'Message, voice and scheduled triggers') +
-    ubStatusCell(latestMs ? escapeHTML(formatShortDateTime(new Date(latestMs))) : 'No runs yet', latestMs ? 'Latest rule execution' : 'Runs appear after rules trigger');
+    ubStatusCell(`${enabled.length} of ${rules.length} enabled`, '', enabled.length ? 'healthy' : 'neutral') +
+    ubStatusCell(latest ? 'Last run ' + escapeHTML(relativeTime(new Date(latest))) : 'No runs yet');
   const refreshRules = () => { renderAutomationRules('automation', rules, data.templates); refreshIcons(); };
   const search = document.getElementById('rulesSearch');
   const state = document.getElementById('rulesRuleState');
@@ -1600,13 +1598,100 @@ function automationTimingSummary(rule, data) {
   }
   return AUTO_TRIGGER_LABELS[trigger.kind] || trigger.kind || 'Trigger';
 }
+// The journal owns execution history. Its cooldown is also mirrored to the
+// analytics log with an unrelated UUID. Never join on rule name or proximity.
+function automationRuns(data) {
+  const runs = data.diagnostics || [];
+  const journalSkips = runs.some(r => r.skipReason === 'cooldown' || r.errors?.includes('Skipped: cooldown'));
+  const legacy = (data.history || []).filter(r => r.status?.startsWith('Skipped') &&
+    !(journalSkips && r.status === 'Skipped: cooldown')).map(r => ({
+    id: 'log-' + r.id, ruleName:r.ruleName, ruleId:r.ruleId, updatedAt:r.timestamp, status:'Skipped',
+    skipReason:r.status === 'Skipped: cooldown' ? 'cooldown' : null, reason:r.status
+  }));
+  return runs.concat(legacy);
+}
+
+function automationHistoryRecord(category, data, run) {
+  const rule = data.rules?.find(item => item.id === run.ruleId);
+  const guild = data.servers?.find(item => item.id === run.guildId);
+  const context = data.serverContext;
+  const channels = data.textChannelsByServer?.[run.guildId] || context?.textChannels || [];
+  const channel = id => channels.find(c => c.id === id) || context?.voiceChannels?.find(c => c.id === id);
+  const source = channel(run.channelId);
+  const status = run.status;
+  const traces = run.traces || [];
+  const errors = status === 'Skipped' ? [] : (run.errors || []).map(runDiagnosticText);
+  const steps = [];
+  if (run.triggerKind) steps.push({ name:'Trigger', detail:AUTO_TRIGGER_LABELS[run.triggerKind] || run.triggerKind, status:'Success' });
+  const conditions = {all:'All conditions matched', any:'At least one condition matched', none:'No conditions matched'};
+  if (run.matchedFilterLogic) steps.push({name:'Conditions', detail:conditions[run.matchedFilterLogic], status:'Success'});
+  const results = {
+    addRole:'Role assigned', removeRole:'Role removed', timeout:'Member timed out', removeTimeout:'Timeout removed',
+    ban:'Member banned', kick:'Member kicked', moveVoice:'Member moved', delete:'Message deleted', react:'Reaction added',
+    logged:'Log entry written', webhook:'Webhook called', directMessage:'Direct message step completed',
+    matched:'Conditions matched', unmatched:'Conditions did not match', selected:'Branch selected',
+    inactive:'Branch inactive', noAction:'No action taken'
+  };
+  const refused = traces.some(t => t.kind === 'sendMessage' && t.responseStatus === 403);
+  const actions = [];
+  for (const trace of traces) {
+    const name = AUTO_STEP_LABELS[trace.kind] || trace.kind;
+    const destination = channel(trace.destinationId);
+    let detail = results[trace.outcome];
+    if (trace.outcome === 'sent') detail = destination ? 'Message sent to #' + destination.name : 'Message sent';
+    const branch = ['branch','otherwise','endBranch'].includes(trace.kind);
+    const failed = trace.outcome === 'failed' || (!trace.outcome && !trace.executed && run.errors?.includes(trace.detail));
+    // Older control-flow markers were always executed, even for the idle arm.
+    const inactive = !trace.outcome && branch && ['Otherwise skipped','Skipped: parent branch inactive'].includes(trace.detail);
+    const skipped = inactive || ['inactive','noAction'].includes(trace.outcome) || (!failed && trace.executed === false);
+    if (detail && !branch && !skipped && !failed) actions.push(detail);
+    const waiting = status === 'Waiting' && trace === traces.at(-1) && trace.kind === 'delay';
+    steps.push({name, detail:failed ? 'Failed' : detail || runDiagnosticText(trace.detail) || (skipped ? 'Skipped' : 'Completed'),
+      status:failed ? 'Failed' : skipped ? 'Skipped' : waiting ? 'Waiting' : 'Success'});
+  }
+  if (run.pendingKind) steps.push({name:AUTO_STEP_LABELS[run.pendingKind] || run.pendingKind,
+    detail:status === 'Needs review' ? 'Result unconfirmed' : 'In progress', status});
+  const completed = traces.filter(t => t.executed && t.outcome !== 'inactive' && t.outcome !== 'noAction').length;
+  const outcome = ({
+    Success:actions.length === 1 ? actions[0] : actions.length > 1 ? actions.length + ' actions completed'
+      : completed ? completed + (completed === 1 ? ' step completed' : ' steps completed') :
+      traces.length ? 'No actions taken' : 'Run completed',
+    Failed:refused ? 'Discord refused the message' : errors[0] || 'Run failed',
+    Skipped:run.skipReason === 'cooldown' || run.errors?.includes('Skipped: cooldown') ? 'Cooldown active' : runDiagnosticText(run.reason) || 'Rule skipped',
+    Waiting:run.wakeAt ? 'Scheduled for ' + formatShortDateTime(run.wakeAt) : 'Waiting for the next step',
+    Running:run.pendingKind ? AUTO_STEP_LABELS[run.pendingKind] : 'Execution in progress',
+    'Needs review':'Action result unconfirmed'
+  })[status] || 'Outcome unavailable';
+  const facts = [
+    ['Server', guild?.name], ['Channel', source && '#' + source.name],
+    ['Current rule', rule ? (rule.name !== run.ruleName ? rule.name : '') : run.ruleId ? 'No longer available' : '']
+  ];
+  const diagnostic = {
+    ruleId:run.ruleId, updatedAt:run.updatedAt, status, trigger:run.triggerKind, skipReason:run.skipReason,
+    matchedFilterLogic:run.matchedFilterLogic, durationMS:run.durationMS, wakeAt:run.wakeAt, pending:run.pendingKind,
+    steps:traces.map(t => ({kind:t.kind, executed:t.executed, outcome:t.outcome,
+      responseStatus:t.responseStatus, detail:runDiagnosticText(t.detail)})), errors
+  };
+  return {
+    key:run.id, title:run.ruleName || rule?.name || 'Untitled rule', timestamp:run.updatedAt, timeLabel:'Updated',
+    durationMS:run.durationMS, status, outcome, facts, steps, diagnostic,
+    guidance:status === 'Needs review' ? 'Check Discord before taking further action. SwiftBot held this run to avoid repeating an action.'
+      : refused ? 'Check that SwiftBot can view the destination and send messages there.'
+      : errors.slice(status === 'Failed' ? 1 : 0).join(' '),
+    actions:rule ? [{label:'Edit rule', perform:() => {
+      const current = automationData[category]?.rules.find(item => item.id === run.ruleId);
+      if (current) openAutomationEditor(structuredClone(current), category, false);
+      else setMessage('This rule is no longer available.', 'error');
+    }}] : []
+  };
+}
+
 function renderAutomationHistory(category,data) {
-  const host=document.getElementById(category==='events'?'eventsHistory':category==='moderation'?'moderationHistory':'automationHistory');if(!host)return;
-  const records=data.diagnostics||[];
-  const emptyCopy = category === 'events'
-    ? 'No scheduled announcements have run yet. Add an announcement to a server event above to schedule one.'
-    : category === 'moderation'
-      ? 'No rule execution traces yet. Live enforcement actions appear under Recent moderation activity below.'
-      : 'No runs yet. Runs appear here after a rule triggers, or test one with Simulate in the editor.';
-  host.innerHTML=`<section class="ub-group page-section"><div class="ub-group-head"><h2>Recent runs</h2></div><div class="ub-list glass">${records.map(r=>`<details class="ub-row run-details"><summary title="${escapeHTML(new Date(r.updatedAt).toLocaleString())}">${escapeHTML(r.ruleName)} · ${escapeHTML(r.status)} · ${escapeHTML(formatShortDateTime(r.updatedAt))}</summary><div class="run-content">${(r.traces||[]).map((t,i)=>`<p>${i+1}. ${escapeHTML(AUTO_STEP_LABELS[t.kind]||t.kind)}: ${escapeHTML(t.detail)}</p>`).join('')}${(r.errors||[]).map(e=>`<p class="rw-warn">${escapeHTML(e)}</p>`).join('')}</div></details>`).join('')||`<div class="placeholder">${emptyCopy}</div>`}</div>${(data.history||[]).filter(r=>r.status.startsWith('Skipped')).slice(0,10).map(r=>`<p class="ub-help">${escapeHTML(r.ruleName)}: ${escapeHTML(r.status)}</p>`).join('')}</section>`;
+  const host = document.getElementById(category + 'History');
+  if (!host) return;
+  const empty = category === 'events' ? 'Scheduled announcements will appear here.'
+    : category === 'moderation' ? 'Moderation runs will appear here. Enforcement events are listed below.'
+    : 'No runs yet. Results appear here when a rule triggers.';
+  renderRunHistory(host, {title:'Recent runs', empty, section:true,
+    records:automationRuns(data).map(run => automationHistoryRecord(category,data,run))});
 }

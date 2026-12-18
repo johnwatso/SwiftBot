@@ -131,6 +131,14 @@ its automatic preferred-primary scheduling trigger is still outstanding.
   - Source modules handle vendor-specific parsing/networking while keeping `UpdateChecker` + `VersionStore` generic.
   - Patchy runtime uses UpdateEngine outputs (`embedJSON`) as Discord payload source of truth.
 
+### 8. Sweep channel housekeeping
+
+[The Sweep guide](SWEEP.md) covers matching, review, activation and migration. `Services/SweepPlanning.swift` owns immutable message matching, source-specific recommendations and deterministic plans. The local analyser uses observations only as context. `SweepService` owns the scheduler, the read-only scan queue, short-lived simulation approvals, history and the versioned store. A successful simulation binds a single-use ID to the complete configuration, its saved revision and planned deletion IDs. The editor cannot activate a changed draft with that ID. Manual live execution repeats the read and checks the candidate set. Scheduled work uses the last approved configuration and computes a new plan each time.
+
+`AppModel+AdminWeb` supplies scan targets and bridges admin requests. The editor uses draft preview and policy update for both creation and edits. The old shortcut creation and direct suggestion application endpoints are retired. The live dispatcher verifies the Discord server and channel, captures the output grant before reading, and checks the same grant, rule revision and pauses through deletion and rate-limit retries. An accepted Discord write cannot be recalled. The service keeps unconfirmed counts separate from successful deletions.
+
+`Sweep/sweep-policies.json` version 2 contains `scopedPolicies`. A v1 import blocks cleanup pending review. SwiftMesh retains its existing dedicated pull channel. Simulation approvals never cross machines.
+
 ## Data Flow
 
 ### Gateway Event Flow

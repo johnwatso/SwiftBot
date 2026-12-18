@@ -676,6 +676,11 @@ enum Automations {
         let kind: StepKind
         let executed: Bool
         let detail: String
+        // Optional wire values keep existing journals and simulations readable.
+        // Unknown outcomes can be ignored by older peers during a rolling upgrade.
+        var outcome: String?
+        var destinationId: String?
+        var responseStatus: Int?
     }
 
     struct SimulationResult: Codable, Sendable, Hashable {

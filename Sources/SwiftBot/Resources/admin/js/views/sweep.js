@@ -3,7 +3,7 @@
 
     async function loadSweep() {
       return readWithNotice('sweepRulesList', 'Sweep rules', async () => {
-        sweepData = await SwiftBotAPI.getJSON('/api/sweep', { channel: 'sweep' });
+        sweepData = await SwiftBotAPI.getJSON('/api/sweep', { channel: 'sweep', timeoutMs: 15000 });
         return sweepData;
       }, { hasData: () => !!sweepData, rerender: () => { if (currentView === 'sweep') renderSweepView(); } });
     }
@@ -12,14 +12,14 @@
     // Rules list, suggestions, recent runs, and one editor for new and
     // existing rules (the server's update call inserts unknown IDs).
     const SWEEP_KINDS = {
-      compact: { label: 'Trim old messages', icon: 'scissors', params: ['age', 'bots'], blurb: 'Deletes messages older than the chosen age. Turn on “Bots only” to leave people’s messages alone.' },
-      reduceNoise: { label: 'Clean a noisy channel', icon: 'activity', params: ['age'], blurb: 'Deletes duplicates, then bot messages older than the chosen age. Best for busy notification channels.' },
-      keepLatest: { label: 'Keep only the newest', icon: 'list-ordered', params: ['keep'], blurb: 'Keeps the most recent posts and deletes everything older.' },
-      deduplicate: { label: 'Remove duplicates', icon: 'copy', params: ['age'], blurb: 'Deletes repeated messages, keeping the freshest copy of each.' },
+      compact: { label: 'Trim old messages', icon: 'scissors', params: ['age'], blurb: 'Deletes messages older than the chosen age. Choose a source below.' },
+      reduceNoise: { label: 'Expire and deduplicate bot posts', icon: 'activity', params: ['age'], blurb: 'Only bots and webhooks. Removes repeats and all matching posts older than the limit.' },
+      keepLatest: { label: 'Keep only the newest', icon: 'list-ordered', params: ['keep'], blurb: 'Keeps the newest eligible matches across the selected scope. Older matches are permanently deleted.' },
+      deduplicate: { label: 'Remove duplicates', icon: 'copy', params: [], blurb: 'Same source and identical text only. Keeps the newest copy and skips short conversation.' },
       archive: { label: 'Archive quiet threads', icon: 'archive', params: ['age'], blurb: 'Archives threads that have been quiet for the chosen time. They stay visible but collapsed.' },
       summarise: { label: 'AI digest', icon: 'sparkles', params: [], blurb: 'Writes an on-device digest of matching messages into the run report. Discord isn’t touched.' },
       quietChannel: { label: 'Mute bot chatter (in-app)', icon: 'bell-off', params: [], blurb: 'Marks routine bot chatter as muted in SwiftBot’s own views. Nothing changes in Discord.' },
-      clearAll: { label: 'Clear the whole channel', icon: 'trash-2', params: [], blurb: 'Deletes every message in the channel. Pinned and reacted messages are kept when those protections are on.' }
+      clearAll: { label: 'Clear temporary channel', icon: 'trash-2', params: [], blurb: 'Manual only. Deletes eligible messages in one bounded batch. Repeat after review if needed.' }
     };
 
     const SWEEP_ACTIONS = {
@@ -40,173 +40,172 @@
       return 'Manual only';
     }
 
-    function sweepTaskSummary(policy) {
-      return (policy.strategies || []).map(s => SWEEP_KINDS[s.kind]?.label || s.kind).join(' + ') || 'No task';
+    let sweepSection = 'channels';
+    let sweepBusy = false;
+    SwiftBotLifecycle.registerView('sweep', {
+      activate() {
+        if (sweepData) { renderSweepView(); loadSweep(); }
+        SwiftBotLifecycle.setViewInterval('sweep', async () => {
+          if (!sweepData?.isScanningSuggestions || sweepBusy) return;
+          sweepBusy = true;
+          try { await loadSweep(); } finally { sweepBusy = false; }
+        }, 3000);
+      }
+    });
+
+    function sweepCount(report, kind) {
+      return sweepReportGroups(report).filter(g => g.kind === kind).reduce((n, g) => n + g.count, 0);
     }
-
-    // Biggest clean-ups come first (the server ranks them); the rest wait
-    // behind "Show more" so a busy server doesn't get a wall of cards.
-    const SWEEP_SUGGESTION_LIMIT = 4;
-
-    let sweepShowAllSuggestions = false;
-
+    function sweepIsStale(item) {
+      const time = Date.parse(item.createdAt || item.checkedAt);
+      return !Number.isFinite(time) || Date.now() - time >= 86400000;
+    }
+    function sweepPlural(n, noun) {
+      return `${n} ${noun}${n === 1 ? '' : 's'}`;
+    }
+    function sweepResult(report) {
+      if (!report) return 'Never run';
+      const action = report.dryRun ? sweepPlural(sweepCount(report,'delete'),'candidate') : `${report.executed} deleted`;
+      const deferred = sweepCount(report, 'deferred');
+      return [action, report.error ? 'Check run' : '', deferred ? `${deferred} deferred` : '', relativeTime(report.startedAt)].filter(Boolean).join(' · ');
+    }
+    function sweepScope(s) {
+      const target = s.target;
+      if (!target) return 'Review source';
+      const source = ({everyone: 'Everyone', bots: 'Bots and webhooks', webhook: 'Webhook', author: s.fromBotsOnly ? 'Bot' : 'Author'})[target.source];
+      const match = target.pattern === 'numbered' ? `“${target.value}” + digits` : target.pattern === 'prefix' ? `Starts with “${target.value}”` : target.pattern === 'exact' ? 'One exact text' : '';
+      return [source + (target.sourceID ? ' ' + target.sourceID : ''), match].filter(Boolean).join(' · ');
+    }
+    function sweepMode(p) {
+      if (p.needsReview) return 'Review required';
+      if (!p.isEnabled) return 'Paused';
+      if (sweepData.globalPaused || sweepData.pausedGuildIDs?.includes(p.guildID)) return 'Paused';
+      return p.safety.dryRunOnly ? 'Simulation' : p.schedule.manual ? 'Manual only' : 'Scheduled';
+    }
+    function sweepRow(icon, title, detail, status, attr, extra = '', tone = 'info') {
+      return `<button class="ub-item-main" type="button" ${attr}>
+        <span class="ub-item-icon" style="--brand:var(--status-${tone});"><i class="lucide" data-lucide="${icon}"></i></span>
+        <span class="ub-item-text"><span class="ub-item-title">${escapeHTML(title)}</span>
+          <span class="ub-item-sub sweep-wrap">${escapeHTML(detail)}</span></span>
+        ${status ? `<span class="ub-item-status"><span class="ops-dot" data-state="${tone === 'degraded' ? 'warning' : tone === 'failed' ? 'error' : tone}"></span><span class="ub-item-status-text">${escapeHTML(status)}</span></span>` : ''}
+        <i class="lucide ub-item-chevron" data-lucide="chevron-right"></i>
+      </button>${extra}`;
+    }
+    function sweepGroup(title, rows, empty) {
+      return `<section class="ub-group"><div class="ub-group-head"><h2>${title} · ${rows.length}</h2></div>
+        ${rows.length ? `<div class="ub-list glass">${rows.join('')}</div>` : `<div class="ub-empty glass">${empty}</div>`}</section>`;
+    }
+    function sweepFacts(o) {
+      if (!o) return 'Not scanned';
+      if (o.error) return o.error;
+      if (!o.scanned) return 'No visible messages returned';
+      const type = o.context || (!o.bots ? 'Conversation' : o.bots === o.scanned ? 'Automated' : 'Mixed activity');
+      return `${type} · ${o.scanned - o.bots} human · ${o.bots - o.webhooks} bot · ${o.webhooks} webhook · ${o.engaged} engaged · ${o.rich} with media or embeds`;
+    }
+    async function sweepWrite(button, url, body, fallback) {
+      if (button.disabled) return;
+      button.disabled = true;
+      try {
+        await postJSON('/api/sweep/' + url, body);
+        await loadSweep();
+      } catch (error) { setMessage(error.message || fallback, 'error'); }
+      finally { button.disabled = false; }
+    }
     function renderSweepView() {
       if (!sweepData) return;
-      const metrics = document.getElementById('sweepMetrics');
-      const suggestionsNode = document.getElementById('sweepSuggestions');
-      const rulesList = document.getElementById('sweepRulesList');
-      const auditList = document.getElementById('sweepAuditList');
-      const pauseButton = document.getElementById('sweepPauseAll');
-      const newButton = document.getElementById('sweepNewRule');
-      if (!metrics || !suggestionsNode || !rulesList || !auditList || !pauseButton || !newButton) return;
-
-      pauseButton.innerHTML = sweepData.globalPaused
-        ? '<i class="lucide" data-lucide="play"></i> Resume'
-        : '<i class="lucide" data-lucide="pause"></i> Pause All';
-      pauseButton.onclick = async () => {
-        await postJSON('/api/sweep/pause', { paused: !sweepData.globalPaused });
-        await loadSweep();
-      };
-      newButton.onclick = () => openSweepNewRule();
-
-      metrics.innerHTML = [
-        ubStatusCell(escapeHTML(sweepData.state), sweepData.globalPaused ? 'Paused by an admin' : `${sweepData.enabledPolicyCount} of ${sweepData.totalPolicyCount} rules on`,
-          sweepData.globalPaused ? 'warning' : toneToState(sweepData.stateTone)),
-        ubStatusCell(escapeHTML(sweepData.nextRunDescription || 'No run scheduled'), 'Across all rules'),
-        ubStatusCell(`${sweepData.messagesTodayCount} tidied today`, `${sweepData.suppressedTodayCount || 0} protected`)
+      const { policies = [], recentReports = [], observations = {}, suggestions = [], globalPaused, isScanningSuggestions: scanning } = sweepData;
+      const fresh = suggestions.filter(s => s.proposedStrategy?.target && !sweepIsStale(s));
+      const latest = p => recentReports.find(r => r.policyID === p.id && (!r.revision || r.revision === p.revision));
+      const issues = policies.filter(p => p.needsReview || latest(p)?.error);
+      const failed = Object.values(observations).filter(o => o.error).length;
+      const pause = document.getElementById('sweepPauseAll');
+      pause.innerHTML = globalPaused ? '<i class="lucide" data-lucide="play"></i> Resume' : '<i class="lucide" data-lucide="pause"></i> Pause All';
+      pause.onclick = () => sweepWrite(pause, 'pause', {paused: !globalPaused}, 'Could not change Sweep pause.');
+      document.getElementById('sweepNewRule').onclick = openSweepNewRule;
+      const scan = document.getElementById('sweepScan');
+      scan.disabled = globalPaused && !scanning;
+      scan.textContent = scanning ? `Cancel · ${sweepData.scanProgressDone}/${sweepData.scanProgressTotal}` : 'Scan channels';
+      scan.onclick = () => sweepWrite(scan, 'suggestions/scan', scanning ? {cancel:true} : {}, 'Scan failed.');
+      const state = globalPaused ? 'Paused' : issues.length || failed ? 'Needs attention' : policies.length ? sweepData.state : 'Not configured';
+      document.getElementById('sweepMetrics').innerHTML = [
+        ubStatusCell(escapeHTML(state), [issues.length && sweepPlural(issues.length, 'rule issue'), failed && sweepPlural(failed,'failed scan')].filter(Boolean).join(' · ') || (scanning ? 'Checking channels' : sweepData.lastSuggestionScanAt ? 'Scanned ' + escapeHTML(relativeTime(sweepData.lastSuggestionScanAt)) : 'Never scanned'), globalPaused || issues.length || failed ? 'warning' : 'healthy'),
+        ubStatusCell(sweepPlural(new Set(policies.map(p => p.channelID)).size, 'managed channel'), escapeHTML(sweepData.nextRunDescription)),
+        ubStatusCell(`${sweepData.messagesTodayCount} deleted today`, sweepPlural(fresh.length, 'recommendation'))
       ].join('');
-
-      // Suggestions: always shown, so scanning is discoverable.
-      const suggestions = sweepData.suggestions || [];
-      const scanning = !!sweepData.isScanningSuggestions;
-      const scanLabel = scanning
-        ? `Scanning ${sweepData.scanProgressDone || 0} of ${sweepData.scanProgressTotal || '…'}`
-        : (sweepData.lastSuggestionScanAt ? `Last scan ${relativeTime(sweepData.lastSuggestionScanAt)}` : 'Never scanned');
-      // Suggestions aren't rescanned on their own, so after a couple of weeks
-      // their counts describe channels as they were, not as they are.
-      const scanAgeDays = (Date.now() - (Date.parse(sweepData.lastSuggestionScanAt || '') || Date.now())) / 86400000;
-      const suggestionsStale = !scanning && suggestions.length > 0 && scanAgeDays > 14;
-      suggestionsNode.innerHTML = `
-        <section class="ub-group">
-          <div class="ub-group-head">
-            <h2>Suggestions · ${escapeHTML(scanLabel)}</h2>
-            <button id="sweepScan" class="secondary-action" type="button" ${scanning ? 'disabled' : ''}><i class="lucide" data-lucide="sparkles"></i> Scan channels</button>
-          </div>
-          ${suggestionsStale ? `
-          <div class="ub-notice glass" style="--notice:var(--status-degraded);"><i class="lucide" data-lucide="history"></i>
-            <span><strong>These suggestions are from ${escapeHTML(relativeTime(sweepData.lastSuggestionScanAt))}.</strong><br>The channels have probably changed since. Scan again before applying one.</span>
-          </div>` : ''}
-          ${suggestions.length ? `<div class="sweep-suggestions">${suggestions.slice(0, sweepShowAllSuggestions ? suggestions.length : SWEEP_SUGGESTION_LIMIT).map(s => {
-            const kind = SWEEP_KINDS[s.strategyKind] || {};
-            const report = s.projection;
-            // The dry run already ran during the scan, so show what it found
-            // rather than the scanner's rough confidence score.
-            const impact = report
-              ? `${suggestionsStale ? 'At last scan: would tidy' : 'Would tidy'} ${report.matched} of ${report.scanned} messages${report.suppressed ? ` · ${report.suppressed} protected` : ''}`
-              : `${s.evidenceCount} matching ${s.evidenceCount === 1 ? 'message' : 'messages'}`;
-            return `
-            <div class="sweep-suggestion glass" data-suggestion-id="${escapeHTML(s.id)}">
-              <div class="sweep-suggestion-head">
-                <span class="ub-item-icon" style="--brand:#8b5cf6;"><i class="lucide" data-lucide="${kind.icon || 'sparkles'}"></i></span>
-                <div class="sweep-suggestion-text">
-                  <div class="ub-item-title sweep-wrap">${escapeHTML(s.title)}</div>
-                  <div class="ub-item-sub sweep-wrap">${escapeHTML(s.rationale)}</div>
-                </div>
-              </div>
-              <div class="sweep-suggestion-facts">
-                <span class="sweep-fact is-impact"><i class="lucide" data-lucide="${report ? 'eraser' : 'search'}"></i>${escapeHTML(impact)}</span>
-                <span class="sweep-fact"><i class="lucide" data-lucide="hash"></i>${escapeHTML(s.channelName)}</span>
-                <span class="sweep-fact"><i class="lucide" data-lucide="clock"></i>${escapeHTML(sweepScheduleLabel(s.proposedSchedule))}</span>
-              </div>
-              <div class="sweep-suggestion-actions">
-                <button class="tertiary-action" type="button" data-suggestion-dismiss>Dismiss</button>
-                ${report ? '<button class="mini-btn" type="button" data-suggestion-preview><i class="lucide" data-lucide="eye"></i> Preview</button>' : ''}
-                <button class="mini-btn" type="button" data-suggestion-review>Review</button>
-              </div>
-            </div>`;
-          }).join('')}</div>
-          ${suggestions.length > SWEEP_SUGGESTION_LIMIT ? `<div class="wiki-actions"><button id="sweepMoreSuggestions" class="cmd-row-link" type="button">${sweepShowAllSuggestions ? 'Show fewer' : `Show ${suggestions.length - SWEEP_SUGGESTION_LIMIT} more`}</button></div>` : ''}`
-          : `<div class="placeholder">${scanning ? 'Looking for channels that could use a tidy…' : 'No suggestions right now. Scan to look for noisy or duplicate-heavy channels.'}</div>`}
-        </section>`;
-      suggestionsNode.querySelector('#sweepMoreSuggestions')?.addEventListener('click', () => {
-        sweepShowAllSuggestions = !sweepShowAllSuggestions;
-        renderSweepView();
+      document.querySelectorAll('[data-sweep-section]').forEach(btn => {
+        const selected = btn.dataset.sweepSection === sweepSection;
+        btn.setAttribute('aria-pressed', String(selected));
+        btn.classList.toggle('active', selected);
+        btn.onclick = () => { sweepSection = btn.dataset.sweepSection; renderSweepView(); };
       });
-      suggestionsNode.querySelector('#sweepScan')?.addEventListener('click', async (e) => {
-        e.currentTarget.disabled = true;
-        try { await postJSON('/api/sweep/suggestions/scan', {}); } catch (error) { setMessage(error.message || 'Scan failed.', 'error'); }
-        await loadSweep();
+      const rules = document.getElementById('sweepRulesList');
+      const ideas = document.getElementById('sweepSuggestions');
+      const history = document.getElementById('sweepAuditList');
+      rules.classList.toggle('hidden', sweepSection !== 'channels');
+      ideas.classList.toggle('hidden', sweepSection === 'history');
+      history.classList.toggle('hidden', sweepSection !== 'history');
+      rules.innerHTML = sweepGroup('Managed rules', policies.map(p => {
+        const mode = sweepMode(p);
+        const canRun = ['Manual only','Scheduled','Simulation'].includes(mode);
+        const manual = p.schedule.manual;
+        const last = latest(p);
+        const detail = [p.guildName, p.name, manual ? (mode === 'Manual only' ? '' : 'Manual') : sweepScheduleLabel(p.schedule), sweepResult(last)].filter(Boolean);
+        const run = manual ? `<button type="button" class="mini-btn" data-sweep-run="${escapeHTML(p.id)}" ${canRun ? '' : 'disabled'}><i class="lucide" data-lucide="play"></i> Run</button>`
+          : canRun ? `<button type="button" class="mini-btn" data-sweep-pause>Pause</button>` : '';
+        const tone = last?.error || p.needsReview ? 'degraded' : !canRun ? 'neutral' : 'info';
+        return `<div class="ub-item" data-policy-id="${escapeHTML(p.id)}">${sweepRow(SWEEP_KINDS[p.strategies[0]?.kind]?.icon || 'layers', '#' + p.channelName, detail.join(' · '), mode, 'data-policy-edit', run, tone)}</div>`;
+      }), '<strong>No Sweep rules yet</strong><div class="ub-empty-sub">Scan for repeated messages or start with New Rule. Scans never delete messages.</div>');
+      rules.querySelectorAll('[data-policy-id]').forEach(row => {
+        row.querySelector('[data-policy-edit]').onclick = () => openSweepPolicyEditor(row.dataset.policyId);
+        const run = row.querySelector('[data-sweep-run]');
+        if (run) run.onclick = () => runSweepPolicy(row.dataset.policyId, run);
+        const pauseRule = row.querySelector('[data-sweep-pause]');
+        if (pauseRule) pauseRule.onclick = () => sweepWrite(pauseRule, 'policy/toggle', {policyID:row.dataset.policyId,enabled:false}, 'Could not pause this rule.');
       });
-      suggestionsNode.querySelectorAll('[data-suggestion-id]').forEach(card => {
-        const id = card.dataset.suggestionId;
-        card.querySelector('[data-suggestion-preview]')?.addEventListener('click', () => showSweepReportById(id, true));
-        card.querySelector('[data-suggestion-review]')?.addEventListener('click', () => reviewSweepSuggestion(id));
-        card.querySelector('[data-suggestion-dismiss]')?.addEventListener('click', () => dismissSweepSuggestion(id));
+      const records = Object.entries(observations);
+      if (sweepSection === 'analysis') {
+        const entries = records.sort(([,a],[,b]) => Number(!!b.error) - Number(!!a.error) || b.checkedAt.localeCompare(a.checkedAt));
+        ideas.innerHTML = sweepGroup('Channel scans', entries.map(([id,o]) => {
+          const status = o.error ? 'Scan failed' : sweepIsStale(o) ? 'Stale' : o.overlap ? `${o.overlap} overlapping targets` : fresh.some(s => s.channelID === id) ? 'Recommendation' : 'No recommendation';
+          return `<div class="ub-item">${sweepRow('hash', '#' + o.channelName, sweepFacts(o) + ' · ' + relativeTime(o.checkedAt), status, `data-observation="${escapeHTML(id)}"`, '', o.error ? 'failed' : 'info')}</div>`;
+        }), scanning ? 'Scanning channels…' : 'No scans available. Choose Scan channels to check recent activity.');
+        ideas.insertAdjacentHTML('afterbegin', `<div class="ub-list glass">${switchRow('sweepAutomatic','Daily analysis','Read up to 300 messages per channel on the Primary. Runs in small batches and never deletes messages.',sweepData.automaticAnalysis)}</div>`);
+        document.getElementById('sweepAutomatic').onchange = e => {
+          const input = e.currentTarget;
+          saveSwitch(input, () => postJSON('/api/sweep/suggestions/scan', {automatic: input.checked}), loadSweep);
+        };
+        ideas.querySelectorAll('[data-observation]').forEach(row => row.onclick = () => showSweepChannel(row.dataset.observation));
+      } else {
+        const stale = suggestions.length - fresh.length || (records.length && records.every(([,o]) => sweepIsStale(o)));
+        const message = scanning ? 'Scanning recent activity…' : stale ? 'Previous scans have expired. Scan again for current recommendations.' : !records.length ? 'Scan channels to look for exact repeats and recurring status updates.' : failed ? 'Some scans failed. See Analysis for details.' : 'No recurring clutter found in the latest scans.';
+        ideas.innerHTML = sweepGroup('Recommendations', fresh.map(s =>
+          `<div class="ub-item" data-suggestion-id="${escapeHTML(s.id)}">${sweepRow('sparkles', '#' + s.channelName + ' · ' + s.title,
+            `${s.evidenceCount} observed · ${s.projection?.matched ?? 0} candidates at scan · ${relativeTime(s.createdAt)}`, 'Review', 'data-suggestion-review')}</div>`), message);
+        ideas.querySelectorAll('[data-suggestion-id]').forEach(row => row.querySelector('button').onclick = () => reviewSweepSuggestion(row.dataset.suggestionId));
+      }
+      if (sweepSection === 'history') renderRunHistory(history, {
+        title:'Run history', empty:'Scheduled and manual runs will appear here.',
+        records:recentReports.map(sweepHistoryRecord)
       });
-
-      // Rules
-      const policies = sweepData.policies || [];
-      rulesList.innerHTML = policies.length ? `
-        <section class="ub-group">
-          <div class="ub-group-head"><h2>Rules · ${policies.filter(p => p.isEnabled).length} of ${policies.length} on</h2></div>
-          <div class="ub-list glass">
-            ${policies.map(p => {
-              const kind = SWEEP_KINDS[p.strategies?.[0]?.kind] || {};
-              const latestReport = (sweepData.recentReports || []).find(r => r.policyID === p.id);
-              const lastRunTime = p.lastRunAt || latestReport?.startedAt || null;
-              const lastRun = latestReport?.error
-                ? `last run failed ${lastRunTime ? relativeTime(lastRunTime) : ''}`.trim()
-                : (lastRunTime ? `ran ${relativeTime(lastRunTime)}` : 'never run');
-              return `
-                <div class="ub-item${p.isEnabled ? '' : ' is-off'}" data-policy-id="${escapeHTML(p.id)}">
-                  <button class="ub-item-main" type="button" data-policy-edit>
-                    <span class="ub-item-icon" style="--brand:${p.strategies?.some(s => s.kind === 'clearAll') ? '#ef4444' : '#0a84ff'};"><i class="lucide" data-lucide="${kind.icon || 'layers'}"></i></span>
-                    <span class="ub-item-text">
-                      <span class="ub-item-title">${escapeHTML(p.name)}${p.safety?.dryRunOnly ? ' <span class="badge">Dry run</span>' : ''}</span>
-                      <span class="ub-item-sub">#${escapeHTML(p.channelName)} · ${escapeHTML(sweepTaskSummary(p))} · ${escapeHTML(sweepScheduleLabel(p.schedule))} · ${escapeHTML(lastRun)}</span>
-                    </span>
-                    <i class="lucide ub-item-chevron" data-lucide="chevron-right"></i>
-                  </button>
-                  <label class="switch" title="${p.isEnabled ? 'On' : 'Off'}">
-                    <input class="sweep-policy-enabled" type="checkbox" ${p.isEnabled ? 'checked' : ''} aria-label="Rule on">
-                    <span class="switch-track"><span class="switch-knob"></span></span>
-                  </label>
-                </div>`;
-            }).join('')}
-          </div>
-        </section>`
-        : `<div class="ub-empty glass">
-             <div class="ub-empty-title">No Sweep rules yet</div>
-             <div class="ub-empty-sub">Rules keep busy channels tidy on a schedule — trimming old bot posts, removing duplicates or keeping only the newest messages. Scan for suggestions or use <strong>New Rule</strong>.</div>
-           </div>`;
-      rulesList.querySelectorAll('[data-policy-id]').forEach(row => {
-        const id = row.dataset.policyId;
-        row.querySelector('[data-policy-edit]')?.addEventListener('click', () => openSweepPolicyEditor(id));
-        row.querySelector('.sweep-policy-enabled')?.addEventListener('change', e => toggleSweepPolicy(id, e.target.checked));
-      });
-
-      // Recent runs
-      const reports = (sweepData.recentReports || []).slice(0, 10);
-      auditList.innerHTML = `
-        <section class="ub-group">
-          <div class="ub-group-head"><h2>Recent runs</h2></div>
-          ${reports.length ? `<div class="ub-list glass">${reports.map(r => `
-            <div class="ub-item">
-              <button class="ub-item-main" type="button" data-report-id="${escapeHTML(r.id)}">
-                <span class="ub-item-icon" style="--brand:var(--status-${r.error ? 'failed' : (r.dryRun ? 'neutral' : 'healthy')});"><i class="lucide" data-lucide="${r.error ? 'triangle-alert' : (r.dryRun ? 'eye' : 'check')}"></i></span>
-                <span class="ub-item-text">
-                  <span class="ub-item-title">${escapeHTML(r.policyName)}${r.dryRun ? ' <span class="badge">Dry run</span>' : ''}</span>
-                  <span class="ub-item-sub">${r.error ? escapeHTML(r.error) : `${r.dryRun ? r.matched : r.executed} tidied · ${r.suppressed} protected · ${r.scanned} scanned`}</span>
-                </span>
-                <span class="ub-item-time-only">${timeAgoHTML(r.startedAt)}</span>
-                <i class="lucide ub-item-chevron" data-lucide="chevron-right"></i>
-              </button>
-            </div>`).join('')}</div>`
-          : '<div class="placeholder">Runs appear here after a rule runs or you try one.</div>'}
-        </section>`;
-      auditList.querySelectorAll('[data-report-id]').forEach(btn => btn.addEventListener('click', () => showSweepReportById(btn.dataset.reportId)));
-
       refreshIcons();
+    }
+
+    function showSweepChannel(id) {
+      const o = sweepData.observations[id];
+      const suggestion = sweepData.suggestions.find(s => s.channelID === id && !sweepIsStale(s));
+      const rules = sweepData.policies.filter(p => p.channelID === id);
+      const reports = sweepData.recentReports.filter(r => r.channelID === id || rules.some(p => p.id === r.policyID));
+      showModal('#' + o.channelName, `<p>${escapeHTML(sweepFacts(o))}</p>
+        <p>Checked ${escapeHTML(formatTime(o.checkedAt))}${o.newest ? ' · Last post ' + escapeHTML(relativeTime(o.newest)) : ''}</p>
+        ${o.overlap ? `<p>${o.overlap} messages matched multiple rules. Review their scopes together.</p>` : ''}
+        ${rules.map(p => `<button class="secondary-action" type="button" data-edit-rule="${escapeHTML(p.id)}">${escapeHTML(p.name)} · ${escapeHTML(sweepMode(p))}</button>`).join('')}
+        ${reports.slice(0,3).map(r => `<p>${escapeHTML(r.policyName)} · ${escapeHTML(sweepResult(r))}</p>`).join('')}
+        ${suggestion ? `<p>${escapeHTML(suggestion.rationale)}</p>` : ''}`,
+        `<button class="secondary-action" data-action="hideModal">Close</button><button class="secondary-action" id="sweepRescan">Rescan channel</button>
+        ${suggestion ? '<button class="primary-action" id="sweepReview">Review</button>' : ''}`);
+      document.querySelectorAll('[data-edit-rule]').forEach(b => b.onclick = () => openSweepPolicyEditor(b.dataset.editRule));
+      document.getElementById('sweepRescan').onclick = e => commitEditor(e.currentTarget, () => postJSON('/api/sweep/suggestions/scan', {channelID:id}), loadSweep);
+      if (suggestion) document.getElementById('sweepReview').onclick = () => reviewSweepSuggestion(suggestion.id);
     }
 
     async function toggleSweepPolicy(id, enabled) {
@@ -219,9 +218,9 @@
       const now = isoDateNoMillis();
       return {
         id: autoNewID(), name: '', guildID, guildName: '', channelID: '', channelName: '',
-        strategies: [{ id: autoNewID(), kind: 'reduceNoise', ageHours: 48, keepCount: 1, fromBotsOnly: true }],
+        strategies: [{ id: autoNewID(), kind: 'deduplicate', ageHours: 48, keepCount: 1, fromBotsOnly: true }],
         schedule: { interval: { minutes: 60 } },
-        safety: { maxMessagesPerRun: 200, dryRunOnly: false, minMessageAgeMinutes: 5, protectPinned: true, protectReacted: true },
+        safety: { maxMessagesPerRun: 200, dryRunOnly: true, minMessageAgeMinutes: 5, protectPinned: true, protectReacted: true },
         notice: { isEnabled: false, template: ':swiftbird: Swiftbot is managing this channel — it is cleared {time} {frequency}.', showVoiceAverages: false, pinnedMessageID: null },
         weeklyMVP: { isEnabled: false, weekday: 2, hour: 20, template: "🏆 This week's MVP is {winner} with {duration} this week!", lastPostedWeekKey: null, pinnedMessageID: null },
         isEnabled: true, createdAt: now, updatedAt: now, lastRunAt: null, nextRunAt: null
@@ -231,48 +230,21 @@
     // Starting points for New Rule. Each fills in tasks and a schedule; the
     // channel is always picked in the editor. `bots` covers webhooks too.
     const SWEEP_TEMPLATE_GROUPS = [
-      { title: 'Bots, webhooks & feeds', items: [
-        { id: 'trim-webhooks', title: 'Trim webhook & bot posts', sub: 'Delete bot and webhook posts older than a day. People’s messages stay.', icon: 'webhook', tint: '#0a84ff',
-          tasks: [{ kind: 'compact', ageHours: 24, fromBotsOnly: true }], schedule: { interval: { minutes: 60 } } },
-        { id: 'notification-channel', title: 'Clean a notification channel', sub: 'Remove repeats, then bot posts older than two days.', icon: 'bell-ring', tint: '#0a84ff',
-          tasks: [{ kind: 'reduceNoise', ageHours: 48 }], schedule: { interval: { minutes: 120 } } },
-        { id: 'latest-feed-post', title: 'Keep only the latest post', sub: 'For status or patch-note feeds where only the newest matters.', icon: 'list-ordered', tint: '#0a84ff',
-          tasks: [{ kind: 'keepLatest', keepCount: 1 }], schedule: { interval: { minutes: 180 } } },
-        { id: 'feed-repeats', title: 'Remove repeated feed posts', sub: 'Delete duplicate announcements, keeping the freshest copy.', icon: 'copy', tint: '#0a84ff',
-          tasks: [{ kind: 'deduplicate', ageHours: 24 }], schedule: { interval: { minutes: 60 } } },
-        { id: 'weekly-bot-clearout', title: 'Weekly bot clear-out', sub: 'Every night, delete bot and webhook posts older than a week.', icon: 'bot', tint: '#0a84ff',
-          tasks: [{ kind: 'compact', ageHours: 168, fromBotsOnly: true }], schedule: { daily: { hour: 4 } } }
-      ] },
-      { title: 'Chat channels', items: [
-        { id: 'reposted-links', title: 'Remove reposted links', sub: 'Delete messages that repeat something posted in the last week.', icon: 'link', tint: '#30d158',
-          tasks: [{ kind: 'deduplicate', ageHours: 168 }], schedule: { interval: { minutes: 120 } } },
-        { id: 'rolling-week', title: 'Keep a rolling week', sub: 'Every night, delete messages older than seven days.', icon: 'calendar-days', tint: '#30d158',
-          tasks: [{ kind: 'compact', ageHours: 168, fromBotsOnly: false }], schedule: { daily: { hour: 4 } } },
-        { id: 'rolling-month', title: 'Keep a rolling month', sub: 'Every night, delete messages older than 30 days.', icon: 'calendar', tint: '#30d158',
-          tasks: [{ kind: 'compact', ageHours: 720, fromBotsOnly: false }], schedule: { daily: { hour: 4 } } },
-        { id: 'last-50', title: 'Keep the last 50 messages', sub: 'Hourly, delete everything older than the newest 50.', icon: 'message-square', tint: '#30d158',
-          tasks: [{ kind: 'keepLatest', keepCount: 50 }], schedule: { interval: { minutes: 60 } } }
-      ] },
-      { title: 'Temporary channels', items: [
-        { id: 'bot-commands', title: 'Bot command channel', sub: 'Every 30 minutes, delete anything older than an hour.', icon: 'terminal', tint: '#ff9f0a',
-          tasks: [{ kind: 'compact', ageHours: 1, fromBotsOnly: false }], schedule: { interval: { minutes: 30 } } },
-        { id: 'looking-for-group', title: 'Looking-for-group posts', sub: 'Clear LFG posts once they’re six hours old.', icon: 'users', tint: '#ff9f0a',
-          tasks: [{ kind: 'compact', ageHours: 6, fromBotsOnly: false }], schedule: { interval: { minutes: 30 } } },
-        { id: 'nightly-reset', title: 'Nightly reset', sub: 'Clear the whole channel at 5am. Pinned and reacted messages are kept.', icon: 'rotate-ccw', tint: '#ff453a',
-          tasks: [{ kind: 'clearAll' }], schedule: { daily: { hour: 5 } } }
-      ] },
-      { title: 'Threads & digests', items: [
-        { id: 'archive-threads', title: 'Archive quiet threads', sub: 'Collapse threads nobody has posted in for three days.', icon: 'archive', tint: '#bf5af2',
-          tasks: [{ kind: 'archive', ageHours: 72 }], schedule: { daily: { hour: 4 } } },
-        { id: 'daily-digest', title: 'Daily AI digest', sub: 'Write an on-device summary into the run report. Discord isn’t touched.', icon: 'sparkles', tint: '#bf5af2',
-          tasks: [{ kind: 'summarise' }], schedule: { daily: { hour: 9 } } }
-      ] }
+      { title:'Routine housekeeping', items:[
+        {id:'repeats', title:'Repeated notifications', sub:'Keep one copy per bot or webhook and exact text.', icon:'copy', tasks:[{kind:'deduplicate',fromBotsOnly:true}], schedule:{daily:{hour:4}}},
+        {id:'status', title:'Rolling status', sub:'Keep the latest updates from one chosen source.', icon:'list-ordered', tasks:[{kind:'keepLatest',fromBotsOnly:true,target:{source:'author',pattern:'any'}}], schedule:{interval:{minutes:180}}},
+        {id:'trim', title:'Expire old bot posts', sub:'Keep one week of bot and webhook activity.', icon:'clock', tasks:[{kind:'compact',ageHours:168,fromBotsOnly:true}],schedule:{daily:{hour:4}}},
+        {id:'digest', title:'Daily digest', sub:'Summarise on this Mac with Apple Intelligence.',icon:'sparkles', tasks:[{kind:'summarise'}], schedule:{daily:{hour:9}}}
+      ]},
+      {title:'Temporary channels only', items:[
+        {id:'clear',title:'Clear a batch',sub:'Manual confirmation every time. Protections and limits still apply.',icon:'trash-2',tasks:[{kind:'clearAll'}],schedule:{manual:{}}}
+      ]}
     ];
 
     function openSweepNewRule() {
       const tile = (t) => `
         <button class="ub-tile" type="button" data-sweep-template="${escapeHTML(t.id)}">
-          <span class="ub-item-icon" style="--brand:${t.tint};"><i class="lucide" data-lucide="${t.icon}"></i></span>
+          <span class="ub-item-icon" style="--brand:var(--status-${t.id === 'clear' ? 'failed' : 'info'});"><i class="lucide" data-lucide="${t.icon}"></i></span>
           <span class="ub-tile-text"><span class="ub-tile-title">${escapeHTML(t.title)}</span><span class="ub-tile-sub">${escapeHTML(t.sub)}</span></span>
         </button>`;
       showModal('New Sweep rule', `
@@ -280,12 +252,12 @@
           <h3><i class="lucide" data-lucide="layout-grid"></i> Start from</h3>
           <div class="ub-tile-grid">
             <button class="ub-tile" type="button" data-sweep-template="">
-              <span class="ub-item-icon" style="--brand:#8e8e93;"><i class="lucide" data-lucide="plus"></i></span>
+              <span class="ub-item-icon" style="--brand:var(--status-neutral);"><i class="lucide" data-lucide="plus"></i></span>
               <span class="ub-tile-text"><span class="ub-tile-title">Blank rule</span><span class="ub-tile-sub">Choose tasks and a schedule yourself</span></span>
             </button>
           </div>
           ${SWEEP_TEMPLATE_GROUPS.map(g => `<div class="ub-tile-group-title">${escapeHTML(g.title)}</div><div class="ub-tile-grid">${g.items.map(tile).join('')}</div>`).join('')}
-          <div class="ub-help">Every template can be changed before it’s created, and <strong>Try run</strong> shows what it would delete first.</div>
+          <div class="ub-help">New rules start in simulation mode. Review a fresh sample before saving.</div>
         </div>
       `, '<button class="secondary-action" type="button" data-action="hideModal">Cancel</button>', { wide: true });
       document.querySelectorAll('#modalBody [data-sweep-template]').forEach(btn => btn.addEventListener('click', () => {
@@ -300,7 +272,7 @@
       refreshIcons();
     }
 
-    // `resumeDraft` reopens the editor with unsaved edits (after a Try run).
+    // `resumeDraft` reopens the editor with unsaved edits (after a Simulate).
     function openSweepPolicyEditor(policyID, resumeDraft = null) {
       const existing = policyID ? sweepData?.policies?.find(item => item.id === policyID) : null;
       if (policyID && !existing) {
@@ -311,16 +283,31 @@
       const draft = resumeDraft || (existing ? structuredClone(existing) : newSweepPolicyDraft());
       draft.notice = draft.notice || newSweepPolicyDraft().notice;
       draft.weeklyMVP = draft.weeklyMVP || newSweepPolicyDraft().weeklyMVP;
+      const proposal = sweepData.suggestions?.find(s => s.id === draft.suggestionID);
+      if (draft.suggestionID && !proposal) return setMessage('This recommendation has changed. Check Analysis.', 'error');
+      if (draft.needsReview && !resumeDraft) {
+        draft.safety.dryRunOnly = true;
+        if (draft.strategies.some(s => s.kind === 'clearAll')) draft.schedule = {manual:{}};
+      }
+      draft.safety.protectPinned = draft.safety.protectReacted = true;
+      draft.safety.minMessageAgeMinutes = Math.max(5, draft.safety.minMessageAgeMinutes);
+      draft.safety.maxMessagesPerRun = Math.min(300, draft.safety.maxMessagesPerRun);
+      for (const task of draft.strategies) {
+        if (!task.target) task.target = {source: task.fromBotsOnly || task.kind === 'reduceNoise' ? 'bots' : 'everyone',pattern:'any'};
+        if (task.kind === 'clearAll') task.target = {source:'everyone',pattern:'any'};
+        if (draft.needsReview && !resumeDraft && task.kind === 'keepLatest') task.target = {source:'',pattern:'any'};
+      }
       const footer = `
         <div class="modal-footer-start">
-          <button id="sweepEditorTry" class="secondary-action" type="button" title="Preview what this rule would do, without changing anything"><i class="lucide" data-lucide="eye"></i> Try run</button>
+          <button id="sweepEditorTry" class="secondary-action" type="button" title="Check current messages without saving"><i class="lucide" data-lucide="eye"></i> Simulate</button>
+          ${proposal ? '<button id="sweepDismiss" class="tertiary-action" type="button">Dismiss for 30 days</button>' : ''}
           ${isNew ? '' : `
-            <button id="sweepEditorRun" class="secondary-action" type="button" title="Run this rule now"><i class="lucide" data-lucide="play"></i> Run now</button>
+            <button id="sweepEditorRun" class="secondary-action" type="button" title="Run the saved configuration"><i class="lucide" data-lucide="play"></i> Run saved</button>
             <button id="sweepEditorDelete" class="secondary-action is-destructive" type="button"><i class="lucide" data-lucide="trash-2"></i> Delete</button>`}
         </div>
         <span id="sweepEditorHint" class="modal-hint"></span>
         <button class="secondary-action" type="button" data-action="hideModal">Cancel</button>
-        <button id="sweepEditorSave" class="primary-action" type="button">${isNew ? 'Create Rule' : 'Save'}</button>`;
+        <button id="sweepEditorSave" class="primary-action" type="button">Review &amp; save</button>`;
       if (isNew) {
         showModal('New Sweep Rule', '<div id="sweepEditorBody"></div>', footer, { wide: true });
       } else {
@@ -334,22 +321,47 @@
         const channel = [...(sweepData.textChannelsByServer?.[draft.guildID] || []), ...(sweepData.voiceChannelsByServer?.[draft.guildID] || [])]
           .find(c => c.id === draft.channelID);
         return {
-          ...draft,
+          ...draft, __extrasOpen: undefined, needsReview: undefined,
           name: draft.name.trim() || `Tidy #${channel?.name || 'channel'}`,
           guildName: server?.name || draft.guildName,
           channelName: channel?.name || draft.channelName,
-          updatedAt: isoDateNoMillis()
+          updatedAt: draft.updatedAt
         };
       };
-      document.getElementById('sweepEditorTry')?.addEventListener('click', async event => {
+      const simulate = async button => {
         const payload = finalize();
         if (sweepEditorIssue(draft)) return;
         let report;
-        const show = await commitEditor(event.currentTarget, async () => {
-          report = await postJSON('/api/sweep/draft/preview', payload);
+        const saving = button.id === 'sweepEditorSave';
+        const show = await commitEditor(button, async () => {
+          const response = await postJSON('/api/sweep/draft/preview', payload);
+          report = response.report || response;
+          if (report.error) throw new Error(report.error);
+          if (!report.dryRun || !Number.isInteger(report.scanned)) throw new Error('No simulation returned.');
         });
-        if (show) showSweepReport(report, { channelName: payload.channelName, onBack: () => openSweepPolicyEditor(isNew ? null : draft.id, draft) });
-      });
+        if (!show) return;
+        showSweepReport(report, {
+          channelName:payload.channelName,
+          draft: payload,
+          onBack: () => openSweepPolicyEditor(policyID, draft),
+          onSave: saving ? async event => {
+            const control = event.currentTarget;
+            const live = payload.isEnabled && !payload.safety.dryRunOnly;
+            if (live && !(await confirmDialog({
+              title: 'Activate live rule?',
+              message: `${payload.guildName} · #${payload.channelName} · ${sweepScheduleLabel(payload.schedule)}. ${payload.schedule.manual ? 'Manual runs require confirmation.' : 'Scheduled runs permanently delete matching messages without another prompt.'} Up to ${payload.safety.maxMessagesPerRun} per run. This simulation found ${report.matched} candidates. Future counts may differ.${payload.weeklyMVP?.isEnabled ? ' Weekly MVP will post automatically.' : ''}`,
+              confirmLabel:'Activate', destructive:true
+            }))) return;
+            await commitEditor(control, () => postJSON('/api/sweep/policy/update', {...payload, simulationID:report.id}), loadSweep);
+          } : null
+        });
+      };
+      for (const id of ['sweepEditorTry','sweepEditorSave']) {
+        document.getElementById(id).onclick = e => simulate(e.currentTarget);
+      }
+      document.getElementById('sweepDismiss')?.addEventListener('click', e =>
+        commitEditor(e.currentTarget, () => postJSON('/api/sweep/suggestions/dismiss', {suggestionID:draft.suggestionID}), loadSweep));
+
       // Delegated: the MVP section is re-rendered as the draft changes.
       document.getElementById('sweepEditorBody')?.addEventListener('click', async (e) => {
         const button = e.target.closest('#seMVPTest');
@@ -364,34 +376,31 @@
         }
         button.disabled = false;
       });
-      document.getElementById('sweepEditorRun')?.addEventListener('click', async () => {
-        if (!(await confirmDialog({ title: `Run “${existing.name}” now?`, message: 'This acts on Discord immediately.', confirmLabel: 'Run now' }))) return;
-        await runSweepPolicy(existing.id);
-        hideModal();
-      });
-      bindEditorDelete('sweepEditorDelete', { title: `Delete “${existing.name}”?`, message: 'This can’t be undone.' },
+      const run = document.getElementById('sweepEditorRun');
+      if (run) {
+        run.disabled = !['Manual only','Scheduled','Simulation'].includes(sweepMode(existing));
+        run.onclick = () => runSweepPolicy(existing.id, run);
+      }
+      if (existing) bindEditorDelete('sweepEditorDelete', { title: `Delete “${existing.name}”?`, message: 'This can’t be undone.' },
         () => postJSON('/api/sweep/policy/delete', { policyID: existing.id }), () => {
           sweepData.policies = sweepData.policies.filter(item => item.id !== existing.id);
           if (currentView === 'sweep') renderSweepView();
           return loadSweep();
         });
-      document.getElementById('sweepEditorSave')?.addEventListener('click', e => {
-        readSweepEditorInto(draft);
-        if (sweepEditorIssue(draft)) return;
-        const saved = finalize();
-        const suggestionChannel = saved.fromSuggestionChannelID;
-        delete saved.fromSuggestionChannelID;
-        commitEditor(e.currentTarget, () => postJSON('/api/sweep/policy/update', saved), async () => {
-          if (suggestionChannel) await clearSweepSuggestionsForChannel(suggestionChannel);
-          await loadSweep();
-        });
-      });
     }
 
     function sweepEditorIssue(draft) {
       if (!draft.guildID) return 'Choose a server.';
       if (!draft.channelID) return 'Choose a channel to tidy.';
       if (!(draft.strategies || []).length) return 'Add at least one task.';
+      if (document.querySelector('#sweepEditorBody input[type="number"]:invalid')) return 'Check the numeric limits.';
+      for (const task of draft.strategies) {
+        if (!task.target.source) return 'Choose which messages this task should manage.';
+        if (['author','webhook'].includes(task.target.source) && !/^\d{1,20}$/.test(task.target.sourceID || '')) return 'Enter the Discord source ID.';
+        if (task.target.pattern !== 'any' && !task.target.value?.trim()) return 'Enter the required pattern.';
+        if (task.kind === 'archive') return 'Thread archiving is unavailable. Choose another task.';
+      }
+      if (draft.strategies.some(s => s.kind === 'clearAll') && (!draft.schedule.manual || draft.strategies.length > 1)) return 'Use a separate manual rule to clear a channel.';
       if (draft.schedule?.interval && !(Number(draft.schedule.interval.minutes) >= 5)) return 'Run at most every 5 minutes.';
       if (draft.weeklyMVP?.isEnabled && !String(draft.weeklyMVP.template || '').includes('{winner}')) return 'The MVP message needs the {winner} placeholder.';
       return '';
@@ -411,30 +420,47 @@
     function renderSweepEditor(draft) {
       const root = document.getElementById('sweepEditorBody');
       if (!root) return;
-      const rerender = () => { readSweepEditorInto(draft); renderSweepEditor(draft); };
-      const number = (id, value, min, max, unit) => `<div class="patchy-interval"><input id="${id}" aria-label="${({ seInterval: 'Every', seMax: 'Max per run', seMinAge: 'Skip newer than' })[id]} (${unit})" class="field-input" type="number" min="${min}" max="${max}" value="${escapeHTML(String(value))}"><span>${unit}</span></div>`;
+      const rerender = event => {
+        const control = event.currentTarget;
+        const selector = control.id ? '#' + control.id : control.name ? 'input[name="seScheduleKind"]:checked' : `.se-task-kind[data-index="${control.dataset.index}"]`;
+        readSweepEditorInto(draft);
+        renderSweepEditor(draft);
+        root.querySelector(selector)?.focus({preventScroll:true});
+      };
+      const number = (id, value, min, max, unit) => `<div class="patchy-interval"><input id="${id}" aria-label="${({ seInterval: 'Every', seMax: 'Max per run', seMinAge: 'Skip newer than' })[id] || (id.startsWith('seKeep') ? 'Keep' : 'Older than')} (${unit})" class="field-input" type="number" min="${min}" max="${max}" value="${escapeHTML(String(value))}" required><span>${unit}</span></div>`;
 
       const servers = sweepData.servers || [];
       const channels = sweepData.textChannelsByServer?.[draft.guildID] || [];
       const voiceChannels = sweepData.voiceChannelsByServer?.[draft.guildID] || [];
       const scheduleKind = draft.schedule?.interval ? 'interval' : (draft.schedule?.daily ? 'daily' : 'manual');
 
+      const proposal = sweepData.suggestions?.find(s => s.id === draft.suggestionID);
+      const clear = draft.strategies.some(s => s.kind === 'clearAll');
       const tasks = (draft.strategies || []).map((strategy, i) => {
         const kind = SWEEP_KINDS[strategy.kind] || SWEEP_KINDS.compact;
+        const t = strategy.target;
+        const locked = !!draft.suggestionID || ['exact','numbered'].includes(t.pattern);
+        if (draft.suggestionID) {
+          return editorRow('Matches', `<span class="sweep-wrap">${escapeHTML(sweepScope(strategy))}</span>`)
+            + (strategy.kind === 'keepLatest' ? editorRow('Keep', number('seKeep0',strategy.keepCount,1,300,'newest'),'seKeep0') : '');
+        }
+        const scope = locked ? `<p class="sweep-wrap">${escapeHTML(sweepScope(strategy))}</p>` : strategy.kind === 'clearAll' ? '' :
+          editorRow('Source', `<select id="seSource${i}" class="field-select se-source">${!t.source ? '<option value="" selected>Choose a source</option>' : ''}${Object.entries({bots:'Bots and webhooks',author:'One author',webhook:'One webhook',everyone:'Everyone, including people'}).filter(([v]) => strategy.kind !== 'reduceNoise' || v !== 'everyone').map(([v,label]) => `<option value="${v}" ${v === t.source ? 'selected' : ''}>${label}</option>`).join('')}</select>`, 'seSource'+i)
+          + (['author','webhook'].includes(t.source) ? editorRow('Discord ID', `<input id="seID${i}" inputmode="numeric" class="field-input" value="${escapeHTML(t.sourceID || '')}">`,'seID'+i) : '')
+          + editorRow('Message', `<select id="seMatch${i}" class="field-select se-match"><option value="any">Any eligible text</option><option value="prefix" ${t.pattern === 'prefix' ? 'selected' : ''}>Starts with</option></select>`,'seMatch'+i)
+          + (t.pattern === 'prefix' ? editorRow('Exact prefix', `<input id="sePrefix${i}" maxlength="160" class="field-input" value="${escapeHTML(t.value || '')}">`,'sePrefix'+i) : '');
         return `
           <div class="sweep-task" data-task-index="${i}">
             <div class="sweep-task-head">
-              <span class="ub-item-icon" style="--brand:${strategy.kind === 'clearAll' ? '#ef4444' : '#0a84ff'};"><i class="lucide" data-lucide="${kind.icon}"></i></span>
-              <select aria-label="Task ${i + 1} type" class="field-select se-task-kind" data-index="${i}">${Object.entries(SWEEP_KINDS).map(([value, k]) => `<option value="${value}" ${value === strategy.kind ? 'selected' : ''}>${k.label}</option>`).join('')}</select>
+              <span class="ub-item-icon" style="--brand:${strategy.kind === 'clearAll' ? 'var(--status-failed)' : 'var(--status-info)'};"><i class="lucide" data-lucide="${kind.icon}"></i></span>
+              <select ${locked ? 'disabled' : ''} aria-label="Task ${i + 1} type" class="field-select se-task-kind" data-index="${i}">${Object.entries(SWEEP_KINDS).filter(([v]) => !['clearAll','archive','quietChannel'].includes(v) || v === strategy.kind).map(([value, k]) => `<option value="${value}" ${value === strategy.kind ? 'selected' : ''}>${k.label}</option>`).join('')}</select>
               ${(draft.strategies || []).length > 1 ? `<button class="icon-btn we-remove" type="button" data-remove-task="${i}" aria-label="Remove task"><i class="lucide" data-lucide="x"></i></button>` : ''}
             </div>
-            <div class="ub-help">${kind.blurb}</div>
+            <div class="ub-help">${kind.blurb}</div>${scope}
             <div class="sweep-task-params">
-              ${kind.params.includes('age') ? `<label class="sweep-param">Older than ${number(`seAge${i}`, strategy.ageHours, 1, 720, 'hours')}</label>` : ''}
-              ${kind.params.includes('keep') ? `<label class="sweep-param">Keep ${number(`seKeep${i}`, strategy.keepCount, 1, 20, 'newest')}</label>` : ''}
-              ${kind.params.includes('bots') ? `<label class="patchy-role-chip"><input type="checkbox" id="seBots${i}" ${strategy.fromBotsOnly ? 'checked' : ''}><span>Bots only</span></label>` : ''}
+              ${kind.params.includes('age') ? `<label class="sweep-param">Older than ${number(`seAge${i}`, strategy.ageHours, 1, 8760, 'hours')}</label>` : ''}
+              ${kind.params.includes('keep') ? `<label class="sweep-param">Keep ${number(`seKeep${i}`, strategy.keepCount, 1, 1000, 'newest')}</label>` : ''}
             </div>
-            ${strategy.kind === 'clearAll' ? '<div class="ac-note patchy-dup-note"><i class="lucide" data-lucide="triangle-alert"></i> Deletes every message on each run. Try a run first.</div>' : ''}
           </div>`;
       }).join('');
 
@@ -442,26 +468,32 @@
       const notice = draft.notice;
       const mvp = draft.weeklyMVP;
 
+      const nameRow = editorRow('Rule name', `<input id="seName" class="field-input" value="${escapeHTML(draft.name)}" placeholder="Defaults to “Tidy #channel”">`, 'seName');
+      const previous = sweepData.recentReports.filter(r => r.policyID === draft.id && (!r.revision || r.revision === draft.revision)).slice(0,3);
+      const observation = sweepData.observations?.[draft.channelID];
       root.innerHTML = `
-        ${editorSection('hash', 'Channel',
+        ${proposal ? `<p class="sweep-wrap"><strong>${escapeHTML(proposal.title)}</strong> · ${escapeHTML(relativeTime(proposal.createdAt))}<br>${escapeHTML(proposal.rationale)}</p>` : ''}
+        ${draft.needsReview ? '<p class="inline-result">Legacy rule on hold. Verify the source and retention. Simulation mode is selected for review.</p>' : ''}
+        ${observation ? `<p class="ub-help">${escapeHTML(sweepFacts(observation))} · ${sweepIsStale(observation) ? 'Stale scan' : escapeHTML(relativeTime(observation.checkedAt))}</p>` : ''}
+        ${previous.length ? `<p class="ub-help">${previous.length === 3 && previous.every(r => !r.matched && !r.error) ? 'No candidates in three runs. ' : ''}Last run · ${escapeHTML(sweepResult(previous[0]))} ${escapeHTML(previous[0].error || '')} ${draft.nextRunAt && !draft.schedule.manual ? ' · Next ' + escapeHTML(formatTime(draft.nextRunAt)) : ''}</p>` : ''}
+        ${proposal ? editorSection('hash', escapeHTML(draft.guildName + ' · #' + draft.channelName), nameRow + tasks) : editorSection('hash', 'Channel',
           editorRow('Server', `<select id="seGuild" aria-label="Server" class="field-select">${servers.map(s => `<option value="${escapeHTML(s.id)}" ${s.id === draft.guildID ? 'selected' : ''}>${escapeHTML(s.name)}</option>`).join('')}</select>`)
           + editorRow('Channel', `<select id="seChannel" class="field-select" data-channel-picker><option value="">Select a channel</option>${
               voiceChannels.length ? `<optgroup label="Text channels">` : ''}${channels.map(c => `<option value="${escapeHTML(c.id)}" ${c.id === draft.channelID ? 'selected' : ''}>#${escapeHTML(c.name)}</option>`).join('')}${
               voiceChannels.length ? `</optgroup><optgroup label="Voice channel chats">${voiceChannels.map(c => `<option value="${escapeHTML(c.id)}" ${c.id === draft.channelID ? 'selected' : ''}>🔊 ${escapeHTML(c.name)}</option>`).join('')}</optgroup>` : ''}</select>`)
-          + editorRow('Rule name', `<input id="seName" class="field-input" value="${escapeHTML(draft.name)}" placeholder="Defaults to “Tidy #channel”">`))}
-        ${editorSection('list-checks', 'Tasks', `${tasks}<div class="wiki-actions"><button id="seAddTask" class="secondary-action" type="button"><i class="lucide" data-lucide="plus"></i> Add task</button></div>`)}
+          + nameRow)
+          + editorSection('list-checks', 'Tasks', tasks + (clear ? '' : `<div class="wiki-actions"><button id="seAddTask" ${draft.strategies.length >= 8 ? 'disabled' : ''} class="secondary-action" type="button"><i class="lucide" data-lucide="plus"></i> Add task</button></div>`))}
         ${editorSection('calendar-clock', 'Schedule',
           `<div class="segmented sweep-segment" role="radiogroup">${['manual', 'interval', 'daily'].map(k => `
-            <label class="sweep-segment-option"><input type="radio" name="seScheduleKind" value="${k}" ${k === scheduleKind ? 'checked' : ''}><span>${({ manual: 'Manual', interval: 'Repeat', daily: 'Daily' })[k]}</span></label>`).join('')}</div>`
+            <label class="sweep-segment-option"><input type="radio" name="seScheduleKind" ${clear ? 'disabled' : ''} value="${k}" ${k === scheduleKind ? 'checked' : ''}><span>${({ manual: 'Manual', interval: 'Repeat', daily: 'Daily' })[k]}</span></label>`).join('')}</div>`
           + (scheduleKind === 'interval' ? editorRow('Every', number('seInterval', draft.schedule.interval.minutes, 5, 43200, 'minutes')) : '')
           + (scheduleKind === 'daily' ? editorRow('At', `<select id="seDailyHour" class="field-select prefs-control">${hourOptions(Number(draft.schedule.daily.hour) || 0)}</select>`) : '')
-          + (scheduleKind === 'manual' ? '<div class="ub-help">Only runs when you press Run now.</div>' : ''))}
+          + (scheduleKind === 'manual' ? '<div class="ub-help">Use Run beside the rule to start a manual run.</div>' : ''))}
         ${editorSection('shield-check', 'Safety',
-          editorToggle('sePinned', draft.safety.protectPinned, 'Protect pinned messages', '')
-          + editorToggle('seReacted', draft.safety.protectReacted, 'Protect messages with reactions', '')
-          + editorToggle('seDryRun', draft.safety.dryRunOnly, 'Dry run only', 'Report what would happen without touching Discord.')
-          + editorRow('Max per run', number('seMax', draft.safety.maxMessagesPerRun, 1, 1000, 'messages'))
-          + editorRow('Skip newer than', number('seMinAge', draft.safety.minMessageAgeMinutes, 0, 43200, 'minutes')))}
+          editorToggle('seDryRun', draft.safety.dryRunOnly, 'Simulation only', 'Record counts without deleting messages or posting notices and MVPs.')
+          + '<p class="ub-help">Checks the latest 300 messages. Always protects pins, reactions, replies, visible parent messages, files, embeds and managed announcements.</p>'
+          + editorRow('Max per run', number('seMax', draft.safety.maxMessagesPerRun, 1, 300, 'messages'))
+          + editorRow('Skip newer than', number('seMinAge', draft.safety.minMessageAgeMinutes, 5, 43200, 'minutes')))}
         <details class="automation-editor-section wiki-advanced" ${notice.isEnabled || mvp.isEnabled || draft.__extrasOpen ? 'open' : ''}>
           <summary><i class="lucide" data-lucide="pin"></i> Channel notice &amp; weekly MVP</summary>
           ${editorToggle('seNotice', notice.isEnabled, 'Pin a managed-channel notice', 'Posted and kept up to date after each live run. The notice is never deleted by this rule.')}
@@ -478,13 +510,16 @@
       const mutate = (change) => () => { readSweepEditorInto(draft); change(); renderSweepEditor(draft); };
       document.getElementById('seGuild')?.addEventListener('change', mutate(() => { draft.channelID = ''; }));
       document.getElementById('seAddTask')?.addEventListener('click', mutate(() => {
-        draft.strategies.push({ id: autoNewID(), kind: 'compact', ageHours: 24, keepCount: 1, fromBotsOnly: false });
+        draft.strategies.push({ id: autoNewID(), kind: 'compact', ageHours: 24, keepCount: 1, fromBotsOnly: true, target:{source:'bots',pattern:'any'} });
       }));
       root.querySelectorAll('[data-remove-task]').forEach(btn => btn.addEventListener('click', mutate(() => draft.strategies.splice(Number(btn.dataset.removeTask), 1))));
-      root.querySelectorAll('.se-task-kind, input[name="seScheduleKind"], #seNotice, #seMVP').forEach(el => el.addEventListener('change', rerender));
+      root.querySelectorAll('.se-task-kind, .se-source, .se-match, input[name="seScheduleKind"], #seNotice, #seMVP').forEach(el => el.addEventListener('change', rerender));
       root.querySelector('.wiki-advanced')?.addEventListener('toggle', e => { draft.__extrasOpen = e.target.open; });
-      root.addEventListener('input', () => updateSweepEditorValidity(draft));
-      root.addEventListener('change', () => updateSweepEditorValidity(draft));
+      root.oninput = root.onchange = () => {
+        const run = document.getElementById('sweepEditorRun');
+        if (run) run.disabled = true;
+        updateSweepEditorValidity(draft);
+      };
       updateSweepEditorValidity(draft);
       refreshIcons();
     }
@@ -500,16 +535,23 @@
         const strategy = draft.strategies[i];
         if (!strategy) return;
         strategy.kind = select.value;
-        strategy.ageHours = Math.min(720, Math.max(1, num(`seAge${i}`, strategy.ageHours)));
-        strategy.keepCount = Math.min(20, Math.max(1, num(`seKeep${i}`, strategy.keepCount)));
-        if (el(`seBots${i}`)) strategy.fromBotsOnly = el(`seBots${i}`).checked;
+        strategy.ageHours = Math.min(8760, Math.max(1, num(`seAge${i}`, strategy.ageHours)));
+        strategy.keepCount = Math.min(1000, Math.max(1, num(`seKeep${i}`, strategy.keepCount)));
+        if (el(`seSource${i}`)) {
+          const source = el(`seSource${i}`).value;
+          const pattern = el(`seMatch${i}`).value;
+          const prior = strategy.target;
+          strategy.target = {source, pattern};
+          if (['author','webhook'].includes(source)) strategy.target.sourceID = source === prior.source ? el(`seID${i}`)?.value.trim() || '' : '';
+          if (pattern === 'prefix') strategy.target.value = el(`sePrefix${i}`)?.value || '';
+          strategy.fromBotsOnly = source === 'bots' || strategy.kind === 'reduceNoise' || (source === 'author' && prior.source === source && strategy.fromBotsOnly);
+        }
       });
+      if (draft.suggestionID && el('seKeep0')) draft.strategies[0].keepCount = num('seKeep0',1);
       const kind = document.querySelector('input[name="seScheduleKind"]:checked')?.value;
       if (kind === 'manual') draft.schedule = { manual: {} };
       if (kind === 'interval') draft.schedule = { interval: { minutes: num('seInterval', draft.schedule?.interval?.minutes || 60) } };
       if (kind === 'daily') draft.schedule = { daily: { hour: num('seDailyHour', draft.schedule?.daily?.hour ?? 4) } };
-      if (el('sePinned')) draft.safety.protectPinned = el('sePinned').checked;
-      if (el('seReacted')) draft.safety.protectReacted = el('seReacted').checked;
       if (el('seDryRun')) draft.safety.dryRunOnly = el('seDryRun').checked;
       draft.safety.maxMessagesPerRun = Math.min(1000, Math.max(1, num('seMax', draft.safety.maxMessagesPerRun)));
       draft.safety.minMessageAgeMinutes = Math.min(43200, Math.max(0, num('seMinAge', draft.safety.minMessageAgeMinutes)));
@@ -523,38 +565,83 @@
       if (el('seEnabled')) draft.isEnabled = el('seEnabled').checked;
     }
 
-    async function runSweepPolicy(id) {
-      await postJSON('/api/sweep/policy/run', { policyID: id });
-      setMessage('Sweep started.', 'success');
-      await loadSweep();
+    async function runSweepPolicy(id, button) {
+      const policy = sweepData.policies.find(p => p.id === id);
+      if (!policy || !button || button.disabled) return;
+      button.disabled = true;
+      try {
+        const body = { policyID: id };
+        if (!policy.safety.dryRunOnly) {
+          const response = await postJSON('/api/sweep/policy/preview', body);
+          const report = response.report || response;
+          if (!button.isConnected || currentView !== 'sweep') return;
+          if (report.error || !report.id || report.policyID !== id || report.revision !== policy.revision) throw new Error(report.error || 'Simulation unavailable.');
+          const clear = policy.strategies.some(s => s.kind === 'clearAll');
+          const target = policy.strategies.map(sweepScope).join(' / ');
+          const message = `${policy.guildName} · #${policy.channelName} · ${policy.name}\n${target}\n${report.scanned} scanned · ${report.suppressed} protected · ${sweepCount(report,'deferred')} deferred. Permanently delete ${report.matched} messages now? This cannot be undone.${policy.notice?.isEnabled ? ' The managed notice will also be updated.' : ''}`;
+          if (!(await confirmDialog({title: clear ? 'Clear this temporary channel?' : 'Run saved rule?', message, confirmLabel: report.matched ? `Delete ${report.matched}` : 'Run', destructive:true }))) return;
+          body.simulationID = report.id;
+          if (clear) body.confirmChannelID = policy.channelID;
+        }
+        const response = await postJSON('/api/sweep/policy/run', body);
+        const report = response.report || response;
+        if (button.closest('#modalOverlay.active')) hideModal();
+        await loadSweep();
+        setMessage(report.error || (report.dryRun ? `Simulation complete · ${report.matched} candidates. Nothing deleted.` : `${report.executed} messages deleted.`), report.error ? 'error' : 'success');
+      } catch (error) { setMessage(error.message || 'Could not run this rule. Check the Primary and permissions.', 'error'); }
+      finally { button.disabled = false; }
     }
-
     async function previewSweepPolicy(id) {
       try {
-        // The endpoint returns the SweepRunReport itself.
-        showSweepReport(await postJSON('/api/sweep/policy/preview', { policyID: id }));
-      } catch (error) {
-        setMessage(error.message || 'Try run failed. The bot may be offline.', 'error');
-      }
+        const response = await postJSON('/api/sweep/policy/preview', { policyID:id });
+        showSweepReport(response.report || response);
+      } catch (error) { setMessage(error.message || 'Simulation unavailable.', 'error'); }
+    }
+    function showSweepReportById(id) {
+      const report = sweepData.recentReports.find(r => r.id === id);
+      if (report) showSweepReport(report);
     }
 
-    function showSweepReportById(id, isSuggestion = false) {
-      if (isSuggestion) {
-        const suggestion = (sweepData.suggestions || []).find(s => s.id === id);
-        if (suggestion?.projection) showSweepReport(suggestion.projection, { channelName: suggestion.channelName, title: `Preview — ${suggestion.title}` });
-      } else {
-        const report = (sweepData.recentReports || []).find(r => r.id === id);
-        if (report) showSweepReport(report);
-      }
+    function sweepHistoryRecord(report) {
+      const policy = sweepData.policies.find(p => p.id === report.policyID);
+      const server = report.channelID && [
+        ...Object.entries(sweepData.textChannelsByServer || {}),
+        ...Object.entries(sweepData.voiceChannelsByServer || {})
+      ].find(([,channels]) => channels.some(c => c.id === report.channelID));
+      const channel = server && server[1].find(c => c.id === report.channelID);
+      const guild = server && sweepData.servers?.find(g => g.id === server[0]);
+      const error = runDiagnosticText(report.error);
+      const status = error || report.failed > 0 ? 'Failed' : 'Success';
+      const mode = report.dryRun ? 'Simulation' : 'Live';
+      const outcome = error || (report.failed > 0 ? sweepPlural(report.failed,'deletion') + ' unconfirmed'
+        : report.matched === 0 && report.executed === 0 ? 'No deletion candidates'
+        : report.dryRun ? (Number.isInteger(report.matched) ? sweepPlural(report.matched,'deletion candidate') : 'Simulation complete')
+        : Number.isInteger(report.executed) ? sweepPlural(report.executed,'message') + ' deleted' : 'Counts unavailable');
+      const facts = [['Server',guild?.name], ['Channel',channel && '#' + channel.name],
+        ['Current rule',policy ? (policy.name === report.policyName ? '' : policy.name) : 'No longer available'],
+        ['Scanned',report.scanned],
+        ['Protected',report.suppressed], ['Candidates',report.matched],
+        ['Deleted',report.dryRun ? null : report.executed], ['Unconfirmed',report.failed || null],
+        ['Deferred',report.groups ? sweepCount(report,'deferred') : null]];
+      const {id,policyID,revision,startedAt,durationMS,scanned,matched,suppressed,executed,failed,dryRun} = report;
+      return {
+        key:id, bindRow:button => { button.dataset.reportId = id; }, title:report.policyName || 'Sweep rule', subtitle:mode,
+        status, outcome, timestamp:startedAt, timeLabel:'Started', durationMS, facts,
+        diagnostic:{id,policyID,revision,startedAt,durationMS,scanned,matched,suppressed,executed,failed,dryRun,error},
+        actions:[{label:'View report', perform:() => showSweepReport(report)},
+          ...(policy ? [{label:'Edit rule', perform:() => {
+            if (sweepData.policies.some(p => p.id === policyID)) openSweepPolicyEditor(policyID);
+            else setMessage('This rule is no longer available.', 'error');
+          }}] : [])]
+      };
     }
 
-    // Older reports only carry `actions`; group those the way the server does.
     function sweepReportGroups(report) {
       if (report.groups) return report.groups;
       const byKey = new Map();
       for (const a of report.actions || []) {
         const key = `${a.kind}|${a.reason}`;
-        if (!byKey.has(key)) byKey.set(key, { kind: a.kind, reason: a.reason, count: 0, botCount: 0, authorCounts: {}, examples: [] });
+        if (!byKey.has(key)) byKey.set(key, { kind: a.kind, reason: a.reason, count: 0, botCount: 0, authorCounts: Object.create(null), examples: [] });
         const g = byKey.get(key);
         g.count += 1;
         if (a.isBot) g.botCount += 1;
@@ -567,32 +654,18 @@
       })).sort((x, y) => y.count - x.count);
     }
 
-    const SWEEP_ACTION_VERBS = {
-      delete: ['Delete', 'Deleted'], archive: ['Archive', 'Archived'], summarise: ['Summarise', 'Summarised'],
-      pin: ['Pin', 'Pinned'], quiet: ['Collapse', 'Collapsed'], keep: ['Keep', 'Kept'], skip: ['Protect', 'Protected']
-    };
-
-    // One row per kind + reason ("Delete 120 · Older than 48h"), with who
-    // posted them and a few examples behind a disclosure — never a list of
-    // every message.
     function showSweepReport(report, options = {}) {
       if (!report) return;
-      const tidied = report.dryRun ? report.matched : report.executed;
-      const groups = sweepReportGroups(report);
-      const changes = groups.filter(g => !['skip', 'keep'].includes(g.kind));
-      const protectedGroups = groups.filter(g => g.kind === 'skip');
-      const kept = groups.filter(g => g.kind === 'keep').reduce((n, g) => n + g.count, 0);
+      const order = ['delete','keep','skip','deferred','outside'];
+      const groups = [...sweepReportGroups(report)].sort((a,b) => order.indexOf(a.kind) - order.indexOf(b.kind));
+      const draft = options.draft;
+      const channel = options.channelName || sweepData.policies.find(p =>
+        p.id === report.policyID && (!report.channelID || report.channelID === p.channelID))?.channelName;
+      const headline = report.dryRun ? `${sweepPlural(draft ? report.matched : sweepCount(report,'delete'), 'deletion candidate')} · No messages deleted` : `${report.executed} deleted · ${report.failed || 0} unconfirmed`;
       const plural = (n, word) => `${n.toLocaleString()} ${word}${n === 1 ? '' : 's'}`;
-      const channelName = options.channelName || (sweepData?.policies || []).find(p => p.id === report.policyID)?.channelName;
-      const channel = channelName ? ` in #${escapeHTML(channelName)}` : '';
-      const headline = report.error
-        ? 'The run stopped before taking any action.'
-        : (tidied
-          ? `${report.dryRun ? 'Would tidy' : 'Tidied'} ${plural(tidied, 'message')} of the ${report.scanned.toLocaleString()} checked${channel}.`
-          : `Nothing ${report.dryRun ? 'would be' : 'was'} touched — the ${report.scanned.toLocaleString()} checked messages all stay.`);
       const groupRow = (g) => {
         const meta = SWEEP_ACTIONS[g.kind] || { icon: 'circle', state: 'neutral' };
-        const verb = (SWEEP_ACTION_VERBS[g.kind] || [g.kind, g.kind])[report.dryRun ? 0 : 1];
+        const verb = ({delete:'Eligible for deletion',skip:'Protected',keep:'Retained',outside:'Outside scope',deferred:'Deferred'})[g.kind] || g.kind;
         const soleAuthor = g.authors?.length === 1 && g.authors[0].count === g.count;
         const who = g.authors?.length
           ? `${g.botCount === g.count ? 'All from bots' : (g.botCount ? `${g.botCount} from bots` : 'From people')} · ${soleAuthor
@@ -605,7 +678,7 @@
             <div class="sweep-group-head">
               <span class="ops-chip" data-state="${meta.state}"><i class="lucide" data-lucide="${meta.icon}"></i></span>
               <div class="sweep-group-text">
-                <div class="ub-item-title">${escapeHTML(verb)} ${plural(g.count, 'message')}</div>
+                <div class="ub-item-title">${escapeHTML(verb)} · ${plural(g.count, 'message')}</div>
                 <div class="ub-item-sub">${escapeHTML(g.reason)}${who ? ` · ${who}` : ''}</div>
               </div>
             </div>
@@ -617,17 +690,19 @@
         <p class="sweep-report-headline">${headline}</p>
         ${report.error ? `<div class="ac-note patchy-dup-note sweep-report-error"><i class="lucide" data-lucide="triangle-alert"></i> ${escapeHTML(report.error)}</div>` : ''}
         ${report.summary ? `<div class="automation-editor-section sweep-report-section"><h3><i class="lucide" data-lucide="sparkles"></i> Digest</h3><div class="sweep-wrap sweep-report-digest">${escapeHTML(report.summary)}</div></div>` : ''}
-        ${changes.length ? `<div class="ub-group-head sweep-report-section"><h2>${report.dryRun ? 'What would change' : 'What changed'}</h2></div><div class="ub-list glass sweep-groups">${changes.map(groupRow).join('')}</div>` : ''}
-        ${protectedGroups.length ? `<div class="ub-group-head sweep-report-section"><h2>Protected</h2></div><div class="ub-list glass sweep-groups">${protectedGroups.map(groupRow).join('')}</div>` : ''}
-        ${kept ? `<p class="ub-help sweep-report-kept">${plural(kept, 'other message')} ${report.dryRun ? 'would be' : 'were'} left alone.</p>` : ''}
+        <p class="ub-help">${channel ? '#' + escapeHTML(channel) + ' · ' : ''}${report.scanned} scanned · ${report.suppressed} protected · ${sweepCount(report,'deferred')} deferred</p>
+        ${draft ? `<p class="sweep-wrap">${escapeHTML(draft.guildName)} · ${escapeHTML(sweepScheduleLabel(draft.schedule))} · ${draft.safety.dryRunOnly ? 'Simulation only' : 'Live'}<br>${draft.strategies.map(s => escapeHTML(sweepScope(s))).join('<br>')}</p>` : ''}
+        <div class="ub-list glass sweep-groups">${groups.map(groupRow).join('')}</div>
+        ${draft ? '<p class="ub-help">This sample expires in five minutes. Future runs check the channel again.</p>' : ''}
       `;
-      const title = options.title || `${report.dryRun ? 'Try run' : 'Run'} — ${report.policyName}`;
+      const title = `${report.dryRun ? 'Simulation' : 'Live run'} · ${report.policyName}`;
       showModal(title, body, `
         <span class="modal-hint sweep-report-time">${report.startedAt ? escapeHTML(formatTime(report.startedAt)) : ''}</span>
-        ${options.onBack ? '<button id="sweepReportBack" class="secondary-action" type="button"><i class="lucide" data-lucide="chevron-left"></i> Back to rule</button>' : ''}
-        <button class="primary-action" type="button" data-action="hideModal">Done</button>
+        ${options.onBack ? '<button id="sweepReportBack" class="secondary-action" type="button">Back to rule</button>' : ''}
+        ${options.onSave ? `<button class="primary-action" type="button" id="sweepConfirmSave">${!draft.isEnabled ? 'Save inactive' : draft.safety.dryRunOnly ? 'Save simulation' : 'Activate live rule'}</button>` : options.onBack ? '' : '<button class="primary-action" type="button" data-action="hideModal">Done</button>'}
       `, { wide: true });
       document.getElementById('sweepReportBack')?.addEventListener('click', options.onBack);
+      document.getElementById('sweepConfirmSave')?.addEventListener('click', options.onSave);
       refreshIcons();
     }
 
@@ -645,19 +720,15 @@
       if (!suggestion) return;
       const draft = newSweepPolicyDraft();
       Object.assign(draft, {
-        name: `${SWEEP_KINDS[suggestion.strategyKind]?.label || 'Tidy'} · #${suggestion.channelName}`,
+        name: suggestion.title,
         guildID: suggestion.guildID, guildName: suggestion.guildName,
         channelID: suggestion.channelID, channelName: suggestion.channelName,
         strategies: [{ ...structuredClone(suggestion.proposedStrategy), id: autoNewID() }],
         schedule: structuredClone(suggestion.proposedSchedule)
       });
-      draft.fromSuggestionChannelID = suggestion.channelID;
+      if (sweepIsStale(suggestion) || !suggestion.proposedStrategy.target) return setMessage('Rescan this channel first.', 'error');
+      draft.suggestionID = suggestion.id;
       openSweepPolicyEditor(null, draft);
-    }
-
-    async function clearSweepSuggestionsForChannel(channelID) {
-      const ids = (sweepData.suggestions || []).filter(s => s.channelID === channelID).map(s => s.id);
-      await Promise.all(ids.map(id => postJSON('/api/sweep/suggestions/dismiss', { suggestionID: id }).catch(() => {})));
     }
 
     async function dismissSweepSuggestion(id) {

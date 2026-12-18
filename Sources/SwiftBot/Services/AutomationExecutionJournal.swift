@@ -17,6 +17,9 @@ struct AutomationExecutionCheckpoint: Codable, Sendable {
     var admitted: Bool?
     var branchStack: [AutomationBranchFrame]?
     var traces: [Automations.StepTrace]?
+    var startedAt: Date?
+    var skipReason: String?
+    var matchedFilterLogic: Automations.FilterLogic?
     var updatedAt = Date()
 }
 
@@ -149,4 +152,12 @@ struct AutomationRunDiagnostic: Codable, Sendable {
     let status: String
     let traces: [Automations.StepTrace]
     let errors: [String]
+    var skipReason: String?
+    var matchedFilterLogic: Automations.FilterLogic?
+    var triggerKind: Automations.TriggerKind?
+    var guildId: String?
+    var channelId: String?
+    var durationMS: Int?
+    var wakeAt: Date?
+    var pendingKind: Automations.StepKind?
 }

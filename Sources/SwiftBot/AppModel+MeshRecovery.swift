@@ -82,6 +82,7 @@ extension AppModel {
             meshLocalNodeID = enrollment.nodeID
             let sameConnection = witness == previousWitness && enrollment.nodeID == previousNodeID && ruruLeaseClient != nil
             if !sameConnection {
+                closeBackupPairing()
                 ruruSyncTask?.cancel()
                 ruruSyncTask = nil
                 ruruSyncState = RuruSyncState()
@@ -146,6 +147,7 @@ extension AppModel {
                 await updateMeshOwnershipDeadline(nil)
             }
         } catch {
+            closeBackupPairing()
             ruruConnectionGeneration = UUID()
             currentRuruLease = nil
             ruruLeaseClient = nil
@@ -325,6 +327,7 @@ extension AppModel {
     func installRuruLease(_ lease: RuruLease?, generation: UUID, deadline: ContinuousClock.Instant?,
                           replacing previous: RuruLease? = nil) async -> Bool {
         guard generation == ruruConnectionGeneration, previous == nil || currentRuruLease == previous else { return false }
+        if lease == nil { closeBackupPairing() }
         currentRuruLease = lease
         await updateMeshOwnershipDeadline(deadline)
         return generation == ruruConnectionGeneration && currentRuruLease == lease
@@ -334,6 +337,7 @@ extension AppModel {
     /// the retired grant, and the remote release has no local state left to clear.
     func retireRuruLease(term: Int, generation: UUID) async -> RuruLease? {
         guard generation == ruruConnectionGeneration, let lease = currentRuruLease, lease.term == Int64(term) else { return nil }
+        closeBackupPairing()
         currentRuruLease = nil
         await updateMeshOwnershipDeadline(.now)
         await service.setOutputAllowed(false)
@@ -541,6 +545,7 @@ extension AppModel {
     /// stopped Primary's settings as "managed by the Primary node". Output is
     /// already closed here, and Start acquires ownership again before enabling it.
     func meshDidStop() async {
+        closeBackupPairing()
         ruruSyncTask?.cancel()
         ruruSyncTask = nil
         meshWitnessHealthTask?.cancel()
@@ -558,6 +563,7 @@ extension AppModel {
     }
 
     func meshDidDemote() async {
+        closeBackupPairing()
         meshWritesPaused = true
         await service.setOutputAllowed(false)
         await service.drainDiscordWrites()

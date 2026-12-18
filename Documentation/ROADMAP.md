@@ -9,6 +9,24 @@
 
 ## Recent Engineering Log
 
+### 2026-12-19 — Execution history
+
+- Added [shared run history](WEBUI_DESIGN.md#execution-history) to Rules, Moderation, Events and Sweep with journal outcomes, local dates, filters, paused updates and read-only diagnostics. The main Activity feed shares date labels. Working tree only.
+
+### 2026-12-19 — Scoped Sweep housekeeping
+
+- Implemented [Sweep channel review](SWEEP.md), source-specific local recommendations, opt-in daily analysis, bounded simulations, direct manual Run, pause-aware execution and redacted history. Legacy cleanup must be reviewed. No release or deployment.
+- [ ] Evaluate incremental reads using an edit-aware cursor and bounded rechecks of reactions, pins and reply relationships. Keep destructive planning on fresh reads. Measure high-volume channels where older posts fall outside the 300-message sample.
+- [ ] Investigate opt-in embed templates and linked command responses using stable Discord metadata. Require evidence that product boundaries and human follow-ups stay protected before proposing deletion.
+- [ ] Track compact daily outcome totals beyond the 50-run history and distinguish overlapping coverage from intentional redundancy across rule revisions. Evaluate a per-type mute with an undo surface.
+- [ ] Exercise mixed-version upgrade and Primary handover on an isolated two-Mac test cluster, including scan cancellation, clock changes and scheduler catch-up. Confirm deployment parity before enabling live cleanup.
+
+### 2026-12-18 — Primary-brokered backup setup
+
+- Added [Join as Backup](RURU_PAIRING_CODE.md#adding-a-backup-through-the-primary) on the backup and Add Backup in the active Primary WebUI. The Ruru operator still approves each node. No change to the authority, renewal policy or ownership checks.
+- A saved managed standby exits onboarding immediately and can resume sync on launch with Auto Start enabled, even before receiving the bot token. Both consoles explain the lease-expiry behaviour. Removed the rejected Stay as Primary selection.
+- Validated with local Xcode tests, simulated Ruru responses, isolated storage, Chromium and WebKit. Reviewed the native sheet and WebUI at desktop and phone widths. No live pairing, Discord cutover, release or deployment.
+
 ### 2026-12-18 — Managed recovery confirmation
 
 - Connected active Gateway acknowledgements to the [Ruru recovery observer](SWIFTMESH_RELIABILITY.md#application-confirmed-recovery-in-managed-mode). The existing failover settings, output gates and lease lifecycle are unchanged.
@@ -1471,6 +1489,10 @@ All implemented types live in `Sources/SwiftBot/Services/SwiftMinerDMEmbedBuilde
 ---
 
 ## Session log
+
+### 2026-12-19 — SwiftBird menu bar icon
+
+- Working tree on base `ff11bf27` uses SwiftBird’s app icon layers for the menu bar, with transparent eyes and beak so the face stays visible in light and dark appearances.
 
 ### 2026-12-16 — Apple Intelligence conversations
 

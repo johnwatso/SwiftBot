@@ -525,6 +525,32 @@ final class AdminWebServerAuthTests: XCTestCase {
                               clusterMode: configuredMode, runtimeState: "idle", isFailoverManagedNode: managed)
     }
 
+    func testBackupPairingRequiresWritableAdminAndCSRF() async throws {
+        let server = AdminWebServer()
+        let admin = await server.testSeedSession(expiresIn: 86_400)
+        let stale = await server.testSeedSession()
+        let viewer = await server.testSeedSession(expiresIn: 86_400, viewerRole: true)
+        let member = await server.testSeedSession(memberRole: true)
+        let path = "/api/swiftmesh/backup"
+        for operation in ["start", "status", "close"] {
+            let body = try JSONEncoder().encode(["operation": operation])
+            let cases: [(String?, String?, Int)] = [
+                (nil, nil, 401), (member.id, member.csrf, 403), (viewer.id, viewer.csrf, 403),
+                (admin.id, "invalid", 403), (stale.id, stale.csrf, 401), (admin.id, admin.csrf, 503)
+            ]
+            for (id, csrf, expected) in cases {
+                let request = makeRequest(method: "POST", path: path, cookie: id, csrf: csrf, body: body)
+                let response = await server.testProcessRequest(request, peerIP: "127.0.0.1")
+                XCTAssertEqual(statusCode(from: response), expected)
+            }
+        }
+        await server.testSetStatusProvider { Self.nodeStatus(managed: true) }
+        let request = makeRequest(method: "POST", path: path, cookie: admin.id, csrf: admin.csrf,
+                                  body: try JSONEncoder().encode(["operation": "start"]))
+        let locked = await server.testProcessRequest(request, peerIP: "127.0.0.1")
+        XCTAssertEqual(statusCode(from: locked), 409)
+    }
+
     func testStandbyHomepageReplacesDashboardForEverySessionAndKeepsMediaServing() async throws {
         let server = AdminWebServer()
         await server.testSetStatusProvider { Self.nodeStatus(managed: true) }

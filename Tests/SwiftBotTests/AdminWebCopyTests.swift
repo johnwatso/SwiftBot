@@ -328,6 +328,8 @@ final class AdminWebCopyTests: XCTestCase {
             ("member", "admin/js/views", "/js/views/member.js"),
             ("welcome", "admin/js/views", "/js/views/welcome.js")
         ]
+        // The inspector is imported on demand, outside the cold Overview budget.
+        XCTAssertNotNil(Bundle.main.url(forResource: "activity-history", withExtension: "js", subdirectory: "admin/js/components"))
         let linkedScripts = html.matches(of: /<script\s+src="(\/js\/[^"]+\.js)"/).map { String($0.1) }
         XCTAssertEqual(linkedScripts.sorted(), expectedJS.map { $0.2 }.sorted(),
                        "Every linked WebUI script needs exactly one bundled resource check")
@@ -410,6 +412,7 @@ final class AdminWebCopyTests: XCTestCase {
             ("/js/utils.js", "application/javascript; charset=utf-8"),
             ("/js/status.js", "application/javascript; charset=utf-8"),
             ("/js/components/dialogs.js", "application/javascript; charset=utf-8"),
+            ("/js/components/activity-history.js", "application/javascript; charset=utf-8"),
             ("/js/components/feature-icons.js", "application/javascript; charset=utf-8"),
             ("/js/components/palette.js", "application/javascript; charset=utf-8"),
             ("/js/views/automations-hub.js", "application/javascript; charset=utf-8"),

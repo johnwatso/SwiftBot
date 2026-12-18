@@ -299,6 +299,7 @@
 		CE9EFD6A31AEBFC3FCFCC037 /* PowerSourceMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9F1FACC7932F4E9DC63A776C /* PowerSourceMonitor.swift */; };
 		D02524D99AF40637E1B41DE7 /* SystemDetailsSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5CCD9A6567E45B31295EB8B3 /* SystemDetailsSection.swift */; };
 		D0BD0C4A6BCCA656A7DAD7C0 /* DiscordAIServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8628E15DC3B8851771756598 /* DiscordAIServiceTests.swift */; };
+		4794583D51A9E826543AA791 /* SweepPlanning.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9ED4A275FB2FFBCAC91B1874 /* SweepPlanning.swift */; };
 		D269722CFD7C900DA20391E6 /* SweepService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7880F5B8180E070166397ACD /* SweepService.swift */; };
 		D28247A5224312A0E701C5B8 /* PlaylistImportService.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4155A5B46BE9627288D4C5E /* PlaylistImportService.swift */; };
 		D30DB2FE3DD38F94A4AC624D /* SwiftMinerDMEmbedBuilders.swift in Sources */ = {isa = PBXBuildFile; fileRef = EDD694DB2603BFF235153B63 /* SwiftMinerDMEmbedBuilders.swift */; };
@@ -579,6 +580,7 @@
 		70753648882B0C7C34F403FF /* DiscordRateLimiter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiscordRateLimiter.swift; sourceTree = "<group>"; };
 		76ACAC822C262D849FDCBFBD /* SweepWeeklyMVPAnnouncementTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SweepWeeklyMVPAnnouncementTests.swift; sourceTree = "<group>"; };
 		784B544B18654D4116A18494 /* KokoroSpeech.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KokoroSpeech.swift; sourceTree = "<group>"; };
+		9ED4A275FB2FFBCAC91B1874 /* SweepPlanning.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SweepPlanning.swift; sourceTree = "<group>"; };
 		7880F5B8180E070166397ACD /* SweepService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SweepService.swift; sourceTree = "<group>"; };
 		789B619823AB812FDADACBE9 /* MeshJobs.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeshJobs.swift; sourceTree = "<group>"; };
 		78C1AB0E1ED82D0D481F2F30 /* VoiceSessionStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceSessionStore.swift; sourceTree = "<group>"; };
@@ -999,6 +1001,7 @@
 				FDF7965037E2858D09DF8327 /* RewindStore.swift */,
 				31FE5AFD1E2C9156E81C57C9 /* RTPPacketBuilder.swift */,
 				17611E019528073B6208EB1A /* ShortcutIntelligenceBridge.swift */,
+				9ED4A275FB2FFBCAC91B1874 /* SweepPlanning.swift */,
 				7880F5B8180E070166397ACD /* SweepService.swift */,
 				4A9401C5D7AEBC1D25DC541C /* SwiftBotRecovery.swift */,
 				D6D5B1293EB5A245701B5F04 /* SwiftMinerClient.swift */,
@@ -1645,6 +1648,7 @@
 				A40BF3CD0DCE1F1C0373B068 /* SlashCommandGroup.swift in Sources */,
 				48C38A29C2BCAC703FBE9ECE /* StandaloneSetupView.swift in Sources */,
 				346894C9B18502F12472EDBE /* SteamService.swift in Sources */,
+				4794583D51A9E826543AA791 /* SweepPlanning.swift in Sources */,
 				D269722CFD7C900DA20391E6 /* SweepService.swift in Sources */,
 				DA2877F7CC2FF7B338372ABD /* SwiftBotApp.swift in Sources */,
 				AB21D86400D3BBDFB0EE35CE /* SwiftBotRecovery.swift in Sources */,

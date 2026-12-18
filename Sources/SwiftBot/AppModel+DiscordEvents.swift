@@ -365,7 +365,6 @@ extension AppModel {
         let channelNames = flattenedChannelNames()
         let roleNames = flattenedRoleNames()
         await service.setNameCaches(channels: channelNames, roles: roleNames)
-        maybeStartFirstSweepScan()
         // Channel lists just refreshed: a startup auto-connect waiting on the
         // configured channel can fire now instead of on a polling timer.
         attemptVoiceAutoConnect()
@@ -409,28 +408,6 @@ extension AppModel {
             let guildName = connectedServers[trimmedGuildID] ?? trimmedGuildID
             logs.append("Welcome Flow: invite refresh unavailable for \(guildName): \(error.localizedDescription)")
             return false
-        }
-    }
-
-    /// Kick off a one-time retroactive Sweep suggestion scan the first time
-    /// channels are available. Subsequent scans are user-initiated.
-    private func maybeStartFirstSweepScan() {
-        guard sweepService.lastSuggestionScanAt == nil else { return }
-        guard !availableTextChannelsByServer.isEmpty else { return }
-
-        var targets: [SweepService.SweepScanTarget] = []
-        for (guildID, channels) in availableTextChannelsByServer {
-            let guildName = connectedServers[guildID] ?? "Server"
-            for channel in channels {
-                targets.append(.init(guildID: guildID, guildName: guildName, channel: channel))
-            }
-        }
-        guard !targets.isEmpty else { return }
-
-        Task { [weak self] in
-            // Small delay so the gateway/cache settles before we hit the REST API.
-            try? await Task.sleep(nanoseconds: 3_000_000_000)
-            await self?.sweepService.scanForSuggestions(targets: targets)
         }
     }
 

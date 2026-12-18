@@ -15,7 +15,25 @@ the address and the code, such as `ruru.example.com 7KQ4-M2XP`
 the operator when a server requests pairing, and shows **Approve** and
 **Reject** on the service page and in Connection Details.
 
-## In SwiftBot
+## Adding a backup through the Primary
+
+The Primary must be running a managed SwiftBot service with an active, session-bound lease. Both Macs need HTTPS access to the same Ruru address. Only the operator needs access to the Ruru console.
+
+1. On the new Mac choose **Join as Backup** during setup or in SwiftMesh settings. Keep that window open. Copy its request to the operator and verify the ten-character request check against the one shown on that Mac.
+2. In the active Primary’s WebUI, sign in as an administrator within the last 15 minutes and open **SwiftMesh → Add Backup**. Paste the request, type the check from the backup and enter a fresh eight-character pairing code from the existing service in Ruru.
+3. Choose **Request Pairing**. Match the expected Mac and the verification number shown by the Primary with the pending request in Ruru before approving. Reject unexpected requests. Never replace an existing node to approve an unfamiliar Mac.
+4. On the new Mac paste the encrypted reply, enter the reply check from the trusted Primary WebUI and confirm replacement of this Mac’s shared settings and bot credentials. Verify the check through a trusted channel independent of any untrusted clipboard or message relay. Keep both devices under operator control.
+5. After joining, clear the request in the Primary WebUI. Check **Overview** on the backup for verified sync and review readiness in Ruru. The backup leaves onboarding as soon as the managed configuration is saved. The active Mac sends the Discord credentials through the existing encrypted checkpoint flow. A pending sync is insufficient for takeover.
+
+The backup generates a disposable X25519 reply key. Only the public half, public transfer key, node ID and display name travel in the request. The Primary uses its configured endpoint and the existing RuruClient pairing protocol. It handles the new node credential transiently, checks the service and seals the reply with X25519, HKDF-SHA256 and ChaChaPoly bound to the request. The browser receives ciphertext. Neither the Primary’s token nor the Discord token is part of the reply. The backup checks its own enrollment, the operator-supplied reply check and the authority’s live transfer directory before saving a standby connection in Keychain.
+
+The admin-only POST route `/api/swiftmesh/backup` requires a recent administrator sign-in, a writable session and CSRF checks over HTTPS or local loopback. It supports `start`, `status` and `close`. Only one request is held in memory, bound to the initiating session, connection and current lease. Reopen the dialog in that session within ten minutes to resume. The local request expires after 15 minutes or when the backup closes its window. Clearing or stopping the request cannot revoke an approval already issued by Ruru. If a reply was lost, review pending requests and revoke any unused pairing in Ruru before retrying.
+
+## Ruru outages
+
+The active Primary retries renewal while its existing lease remains valid. When permission expires it must stop output. A standby requires an explicit grant before activating. The old Stay as Primary preference is retired. Automatic return, priority and automatic failover in Ruru govern selection while the authority is available. They cannot extend a local deadline. If only one Mac loses connectivity, the authority may still be able to select a different Mac.
+
+## Direct setup and recovery
 
 SwiftMesh → Ruru → **Set Up Ruru…**:
 
@@ -43,22 +61,4 @@ only the pasted line; the token Ruru releases goes straight to this Mac's
 Keychain and never reaches the browser. The WebUI only makes a first
 connection: changing or disconnecting Ruru stays in the native app.
 
-**Advanced** keeps manual entry of the endpoint, cluster ID and bearer token.
-Each Mac must pair with Ruru itself: a node-bound token belongs only to the Mac
-for which Ruru issued it. Credential sync no longer sends or saves a Ruru
-connection. If an older Primary sends one for a different configured authority,
-credential sync stops. A backup that already inherited a Primary's token keeps
-it until that Mac is paired again.
-
-## Backup enrollment status
-
-The former Primary WebUI Join Code flow was removed in the SwiftMesh
-simplification. Pairing both Macs with Ruru does not discover the Primary,
-approve SwiftMesh credential access, or complete initial configuration sync.
-A complete Ruru-led enrollment flow remains to be implemented and validated
-on two Macs. Existing peer-only deployments are not protected against network
-partitions by Ruru.
-
-Lease grants of 10–300 seconds are accepted, matching Ruru's per-service lease
-lengths. New SwiftBot services use 300 seconds; existing services retain their
-configured duration.
+**Advanced** keeps manual entry of the endpoint, cluster ID and bearer token. Each Mac has a distinct node-bound credential. A legacy peer credential sync must never install another Mac’s Ruru token. Use the Primary workflow above for new managed backups. Direct pairing remains available in settings for initial service setup and recovery.

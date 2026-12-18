@@ -602,7 +602,7 @@
     .dc-chat strong { color: #f2f3f5; }
 
     /* ---- Sweep ---- */
-    .sweep-suggestions { display: grid; gap: 10px; }
+
     #appShell .ub-row-link .ub-row-text { flex: 1 1 0; min-width: 0; }
     #appShell .ub-row-link .ub-row-value { flex: 0 0 auto; max-width: 45%; }
     .access-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
@@ -893,17 +893,8 @@
     #modalOverlay .ac-combo > svg { left: 12px; width: 14px; height: 14px; z-index: 1; }
     .ac-enabled-row { margin: 4px 0 0; padding: 14px 16px; border-radius: 14px; background: var(--ub-fill); border: 1px solid var(--ub-stroke); }
     @media (max-width: 600px) { .ac-behaviour-grid { grid-template-columns: 1fr; } }
-    #appShell .sweep-suggestion { display: grid; gap: 12px; padding: var(--list-inset); }
-    .sweep-suggestion-head { display: flex; align-items: flex-start; gap: 12px; }
-    .sweep-suggestion-text { flex: 1; min-width: 0; display: grid; gap: 4px; }
-    .sweep-suggestion-facts { display: flex; flex-wrap: wrap; gap: 6px; padding-left: 48px; }
-    .sweep-fact {
-      display: inline-flex; align-items: center; gap: 5px; padding: 3px 10px; border-radius: 999px;
-      font-size: 12px; color: var(--muted); background: var(--ub-fill); border: 1px solid var(--ub-stroke);
-    }
-    .sweep-fact svg { width: 13px; height: 13px; }
-    .sweep-fact.is-impact { color: var(--text); font-weight: 600; }
-    .sweep-suggestion-actions { display: flex; align-items: center; gap: 8px; justify-content: flex-end; }
+    #sweepSuggestions:not(.hidden) { display: grid; gap: var(--page-region-gap); }
+    #sweepView .ub-item-sub { white-space: normal; overflow-wrap: anywhere; }
     .sweep-wrap { white-space: normal; }
     .sweep-task { padding: 12px; border-radius: 12px; background: var(--ub-fill); margin-bottom: 10px; }
     .sweep-task-head { display: flex; align-items: center; gap: 10px; }
@@ -915,9 +906,7 @@
     .sweep-segment-option input { position: absolute; opacity: 0; pointer-events: none; }
     .sweep-segment-option input:focus-visible + span { outline: 2px solid var(--ub-focus); }
     .sweep-inline { display: flex; gap: 8px; }
-    @media (max-width: 640px) {
-      .sweep-suggestion-facts { padding-left: 0; }
-    }
+
 
     /* Empty and placeholder states read as quiet, centered notes. */
     #appShell .placeholder {
@@ -2093,8 +2082,13 @@
     .auto-embed-preview { padding: 14px; border-left: 4px solid var(--embed-color); }
     .auto-checking { color: var(--muted); }
     .event-description { cursor: default; }
-    .run-details { display: block; }
-    .run-content { padding-top: var(--space-3); }
+    /* Keep the standard search field and rule filter together in tablet split view. */
+    @media (min-width: 540px) and (max-width: 720px) {
+      #automationsRulesPanel > .page-filters { display: grid; grid-template-columns: minmax(0,360px) auto; justify-content: start; }
+    }
+    #rulesTop .ub-status-health { flex: none; min-width: 0; }
+    #rulesTop .ub-status-health:last-child { margin-inline-start: auto; color: var(--muted); }
+    #rulesTop .ub-status-health:last-child .ub-status-title { font-weight: 400; font-size: 13px; }
     .wiki-instructions { padding-top: var(--space-2); }
     .ub-editor-stats.is-pair { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .auto-ai-help-row [data-lucide="message-square"] { color: var(--feature-message-square); }

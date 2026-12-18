@@ -198,7 +198,7 @@ final class AppModel: ObservableObject {
     /// Date after which another Test Connection is allowed (10s UI rate limit).
     @Published var testConnectionCooldownUntil: Date?
 
-    /// `true` once a valid token has been confirmed — gates the main dashboard.
+    /// A configured managed standby can open the console before its first credential sync.
     @Published var isOnboardingComplete: Bool = false
 
     /// False until saved settings have loaded; the dashboard waits for it.
@@ -326,6 +326,7 @@ final class AppModel: ObservableObject {
     /// Ruru pairing started from the WebUI; it waits for approval in Ruru.
     @Published var ruruWebPairing: AdminWebSwiftMeshPayload.RuruPairing?
     var ruruWebPairingTask: Task<Void, Never>?
+    var backupPairing: BackupPairingSession?
     /// Ruru's Preferred Primary, polled every 5 s while witness-backed SwiftMesh runs.
     @Published var meshPrimaryPreference = MeshPrimaryPreference()
     var meshPrimaryPreferenceTracker = MeshPrimaryPreferenceTracker()
@@ -576,8 +577,8 @@ final class AppModel: ObservableObject {
         return URL(string: "https://cdn.discordapp.com/embed/avatars/\(index).png")
     }
 
-    private func onboardingCompleted(for settings: BotSettings) -> Bool {
-        if settings.requiredRuruService != nil && settings.clusterMode == .standby { return true }
+    func onboardingCompleted(for settings: BotSettings) -> Bool {
+        if settings.isManagedStandby { return true }
         switch settings.launchMode {
         case .standaloneBot:
             return !settings.token.isEmpty
@@ -619,6 +620,7 @@ final class AppModel: ObservableObject {
         // Wire Sweep to the real Discord runtime. The dispatcher self-gates via
         // canExecute() so it stays a no-op on non-Primary nodes.
         let discord = self.service
+        self.sweepService.scanTargets = { [weak self] in self?.sweepTargets() ?? [] }
         self.sweepService.setDispatcher(
             LiveSweepDispatcher(
                 discord: discord,
@@ -649,7 +651,7 @@ final class AppModel: ObservableObject {
             if let err = report.error {
                 prefix = "[ERR]"
                 level = "error"
-                body = "Sweep failed · \(report.policyName) · #\(channel): \(err)"
+                body = "Sweep stopped · \(report.executed) deleted · \(report.policyName) · #\(channel): \(err)"
             } else if report.executed == 0 && report.matched == 0 {
                 prefix = "[INFO]"
                 level = "info"
@@ -657,11 +659,11 @@ final class AppModel: ObservableObject {
             } else if report.dryRun {
                 prefix = "[INFO]"
                 level = "info"
-                body = "Sweep dry-run · \(report.policyName) · #\(channel): would tidy \(report.matched), \(report.suppressed) protected"
+                body = "Sweep dry-run · \(report.policyName) · #\(channel): would delete \(report.matched), \(report.suppressed) protected"
             } else {
                 prefix = "[INFO]"
                 level = "info"
-                body = "Sweep tidied \(report.executed) in #\(channel) · \(report.policyName) (\(report.suppressed) protected)"
+                body = "Sweep deleted \(report.executed) in #\(channel) · \(report.policyName) (\(report.suppressed) protected)"
             }
             // Activity log (the Activity tab reads from logs.lines)
             self.logs.append("\(prefix) \(body)")
@@ -671,7 +673,7 @@ final class AppModel: ObservableObject {
 
             // Emit a moderation audit only when a non-dry-run deleted something —
             // dry-runs and idle scans are noise.
-            if !report.dryRun && report.executed > 0 && report.error == nil {
+            if !report.dryRun && report.executed > 0 {
                 let stats = self.communityStatsStore
                 Task { await stats.recordFeatureUse("sweep", count: report.executed) }
                 self.recordAudit(
@@ -1037,7 +1039,7 @@ final class AppModel: ObservableObject {
             configurePatchyMonitoring()
             configureGameTrackingMonitoring()
             configureReplayDrops()
-            if settings.autoStart, !settings.token.isEmpty {
+            if settings.autoStart, !settings.token.isEmpty || settings.isManagedStandby {
                 await startBot()
             }
         }
