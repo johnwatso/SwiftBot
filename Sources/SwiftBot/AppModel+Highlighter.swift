@@ -52,8 +52,8 @@ struct HighlighterSettings: Codable, Equatable {
         if syncReplies == true {
             definitions.append(["type": 1, "name": HighlighterReplyBridge.commandName, "default_member_permissions": "8",
                 "description": "Check or control Highlighter",
-                "options": HighlighterReplyBridge.Action.allCases.map { action in
-                    ["type": 1, "name": action.rawValue, "description": action.description] as [String: Any]
+                "options": HighlighterReplyBridge.Action.slashActions.map { action in
+                    ["type": 1, "name": action.rawValue, "description": action.description, "options": action.options] as [String: Any]
                 }])
         }
         return definitions
@@ -279,38 +279,159 @@ enum HighlighterReplyBridge {
     static let commandName = "highlighter"
 
     enum Action: String, CaseIterable {
-        case status, scan, reel
+        case status, scan, targets, recordings, coach, sample, reel, job, post, delivery, estimate, approve, decline
 
+        static var slashActions: [Self] { allCases.filter { $0 != .approve && $0 != .decline } }
         var description: String {
             switch self {
             case .status: "Show the server and job queue status"
             case .scan: "Scan Highlighter’s watched folders"
-            case .reel: "Build a reel for the latest finished session"
+            case .targets: "List the parent and connected task servers"
+            case .recordings: "Find analyzed recordings for coaching"
+            case .coach: "Queue on-device coaching for selected recordings or dates"
+            case .sample: "Render an on-device review of a short clip"
+            case .reel: "Build a reel from a date range or completed session"
+            case .job: "Inspect a coaching or reel job"
+            case .post: "Review and confirm posting a finished reel"
+            case .delivery: "Inspect a Discord delivery"
+            case .estimate: "Estimate external coaching usage without contacting the model"
+            case .approve: "Approve the selected external coaching estimate"
+            case .decline: "Decline the selected estimate"
+            }
+        }
+        var options: [[String: Any]] {
+            func option(_ name: String, _ description: String, required: Bool = false) -> [String: Any] {
+                ["type": 3, "name": name, "description": description, "required": required]
+            }
+            let server = option("server", "Parent or name of a paired child server")
+            let dates = [option("day", "First recording date YYYY-MM-DD"), option("through", "Last recording date YYYY-MM-DD"), option("timezone", "IANA time zone, for example Pacific/Auckland")]
+            switch self {
+            case .targets: return []
+            case .status, .scan: return [server]
+            case .recordings: return dates + [server]
+            case .coach: return dates + [option("recordings", "Comma-separated recording IDs from /highlighter recordings"), server]
+            case .sample: return [option("recording", "Recording ID from /highlighter recordings", required: true), option("start", "Start time in seconds", required: true), option("end", "End time in seconds", required: true), server]
+            case .reel: return dates + [option("cadence", "daily, weekly, monthly or rankedSeason"), server]
+            case .job: return [option("id", "Job ID", required: true), server]
+            case .post: return [option("id", "Finished reel job ID", required: true)]
+            case .delivery: return [option("id", "Discord delivery ID", required: true)]
+            case .estimate: return dates + [option("reviews", "Comma-separated completed coaching job IDs"), option("model", "Optional Codex model ID"), ["type": 5, "name": "visual", "description": "Include three stills from a completed clip review", "required": false], server]
+            case .approve, .decline: return []
             }
         }
     }
 
-    static func controlRequest(_ action: Action, settings: HighlighterSettings, key: String) throws -> URLRequest {
+    struct Selection: Encodable {
+        struct Range: Encodable { let start: Double; let end: Double }
+        var targetID: UUID?
+        var recordingIDs: [UUID]?
+        var day: String?
+        var throughDay: String?
+        var timeZone: String?
+        var cadence: String?
+        var jobID: UUID?
+        var deliveryID: String?
+        var confirm: Bool?
+        var reviewIDs: [UUID]?
+        var quoteID: UUID?
+        var model: String?
+        var range: Range?
+        var visual: Bool?
+    }
+
+    struct TaskReply: Decodable {
+        struct Target: Decodable { let id: UUID?; let name: String }
+        struct Recording: Decodable { let id: UUID; let title: String; let player: String }
+        struct Job: Decodable { let id: UUID; let type: String; let state: String; let progress: Double; let error: String? }
+        struct Estimate: Decodable { let quoteID: UUID; let estimatedInputTokens: Int; let estimatedOutputTokens: Int; let cliAvailable: Bool; let visualFrameCount: Int? }
+        let message: String?
+        let reason: String?
+        let targets: [Target]?
+        let recordings: [Recording]?
+        let jobs: [Job]?
+        let reviewSummary: String?
+        let deliveryID: String?
+        let deliveryState: String?
+        let estimate: Estimate?
+    }
+
+    static func controlRequest(_ action: Action, settings: HighlighterSettings, key: String, selection: Selection? = nil) throws -> URLRequest {
+        struct Body: Encodable { let action: String; let guildID: String; let channelID: String; let selection: Selection? }
         guard settings.configured, validKey(key), let base = settings.replyURL else { throw URLError(.badURL) }
         var request = URLRequest(url: base.deletingLastPathComponent().appendingPathComponent("control"))
         request.httpMethod = "POST"
         request.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONEncoder().encode(["action": action.rawValue, "guildID": settings.guildID,
-                                                     "channelID": settings.channelID])
+        request.httpBody = try JSONEncoder().encode(Body(action: action.rawValue, guildID: settings.guildID, channelID: settings.channelID, selection: selection))
         return request
     }
 
-    static func control(_ action: Action, settings: HighlighterSettings, key: String) async throws -> (accepted: Bool, message: String) {
-        struct Reply: Decodable { let message: String?; let reason: String? }
-        let (data, response) = try await controlSession.data(for: controlRequest(action, settings: settings, key: key))
-        guard let http = response as? HTTPURLResponse, data.count <= 8192 else { throw URLError(.badServerResponse) }
-        if http.statusCode == 401 { return (false, "Highlighter rejected the pairing. Replace the key in SwiftBot’s Highlighter integration.") }
-        if http.statusCode == 404 { return (false, "Update Highlighter to a version that supports Discord commands.") }
-        let reply = try JSONDecoder().decode(Reply.self, from: data)
-        if http.statusCode == 200, let message = reply.message { return (true, String(message.prefix(350))) }
-        if http.statusCode == 409, let reason = reply.reason { return (false, String(reason.prefix(350))) }
+    static func task(_ action: Action, settings: HighlighterSettings, key: String, selection: Selection? = nil) async throws -> (accepted: Bool, reply: TaskReply?, message: String) {
+        let (data, response) = try await controlSession.data(for: controlRequest(action, settings: settings, key: key, selection: selection))
+        guard let http = response as? HTTPURLResponse, data.count <= 64 * 1024 else { throw URLError(.badServerResponse) }
+        if http.statusCode == 401 { return (false, nil, "Highlighter rejected the pairing. Replace the key in SwiftBot’s Highlighter integration.") }
+        let reply = try JSONDecoder().decode(TaskReply.self, from: data)
+        if http.statusCode == 200, let message = reply.message { return (true, reply, String(message.prefix(500))) }
+        if let reason = reply.reason { return (false, nil, String(reason.prefix(500))) }
+        if http.statusCode == 404 { return (false, nil, "Update Highlighter to a version that supports this Discord command.") }
         throw URLError(.badServerResponse)
+    }
+
+    static func control(_ action: Action, settings: HighlighterSettings, key: String) async throws -> (accepted: Bool, message: String) {
+        let result = try await task(action, settings: settings, key: key)
+        return (result.accepted, result.message)
+    }
+
+    static let taskPrefix = "hl-task:"
+    static func taskButton(_ action: Action, target: UUID?, id: UUID, label: String, style: Int = 2) -> [String: Any] {
+        ["type": 2, "style": style, "label": label, "custom_id": "\(taskPrefix)\(action.rawValue):\(target?.uuidString ?? "local"):\(id.uuidString)"]
+    }
+    static func parseTaskButton(_ value: String) -> (Action, Selection)? {
+        let parts = value.split(separator: ":")
+        guard parts.count == 4, parts[0] == "hl-task", let action = Action(rawValue: String(parts[1])),
+              [.job, .post, .approve, .decline, .delivery].contains(action), let id = UUID(uuidString: String(parts[3])) else { return nil }
+        let target = parts[2] == "local" ? nil : UUID(uuidString: String(parts[2]))
+        guard target != nil || parts[2] == "local" else { return nil }
+        var selection = Selection(targetID: target)
+        if action == .approve || action == .decline { selection.quoteID = id }
+        else { selection.jobID = id }
+        if action == .post || action == .approve { selection.confirm = true }
+        return (action, selection)
+    }
+
+    static func payload(message: String, reply: TaskReply?, target: UUID?, selection: Selection) -> [String: Any] {
+        var lines = [message]
+        var buttons: [[String: Any]] = []
+        for item in reply?.targets ?? [] { lines.append("• \(item.name)" + (item.id.map { " · \($0.uuidString)" } ?? " · default")) }
+        for recording in reply?.recordings?.prefix(12) ?? [] { lines.append("• \(recording.title.prefix(64)) · \(recording.id.uuidString)") }
+        for job in reply?.jobs?.prefix(10) ?? [] {
+            let percent = Int(max(0, min(1, job.progress)) * 100)
+            lines.append("• \(job.type) · \(job.state) \(percent)% · `\(job.id.uuidString)`")
+            if let error = job.error { lines.append(String(error.prefix(180))) }
+            if buttons.count < 5, job.state == "queued" || job.state == "running" {
+                buttons.append(taskButton(.job, target: target, id: job.id, label: "Refresh \(job.id.uuidString.prefix(6))"))
+            }
+            if buttons.count < 5, target == nil, job.state == "completed", ["dailyMontage", "highlightReel"].contains(job.type) {
+                buttons.append(taskButton(.post, target: nil, id: job.id, label: "Confirm post \(job.id.uuidString.prefix(6))", style: 3))
+            }
+        }
+        if let summary = reply?.reviewSummary { lines.append(summary) }
+        if let estimate = reply?.estimate {
+            lines.append("Approx. \(estimate.estimatedInputTokens) input + \(estimate.estimatedOutputTokens) output tokens. Subscription percentage unavailable.")
+            if let count = estimate.visualFrameCount {
+                lines.append("Approval sends \(count) gameplay stills and their HUD evidence.")
+            } else { lines.append("Approval sends text evidence.") }
+            if estimate.cliAvailable { buttons.append(taskButton(.approve, target: target, id: estimate.quoteID, label: "Approve usage", style: 3)) }
+            else { lines.append("Codex CLI is unavailable on the selected Mac.") }
+            buttons.append(taskButton(.decline, target: target, id: estimate.quoteID, label: "Decline", style: 4))
+        }
+        if let id = reply?.deliveryID { lines.append("Delivery: `\(id)`") }
+        if reply?.deliveryState == "queued" || reply?.deliveryState == "sending", let job = selection.jobID {
+            buttons.append(taskButton(.delivery, target: nil, id: job, label: "Check delivery"))
+        }
+        var payload: [String: Any] = ["content": String(lines.joined(separator: "\n").prefix(1950)), "allowed_mentions": ["parse": [String]()]]
+        payload["components"] = buttons.isEmpty ? [] : [["type": 1, "components": Array(buttons.prefix(5))]]
+        return payload
     }
 
     struct Reply: Encodable {
@@ -576,17 +697,72 @@ extension AppModel {
                     "content": "Pair Highlighter in SwiftBot’s Integrations settings first."]])
                 return
             }
-            guard case let .array(options)? = event.data["options"],
-                  case let .object(option)? = options.first,
-                  case let .string(name)? = option["name"],
-                  let action = HighlighterReplyBridge.Action(rawValue: name), let appID = botUserId else { return }
-            try await respond(["type": 5, "data": ["flags": 64]])
+            let action: HighlighterReplyBridge.Action
+            var selection = HighlighterReplyBridge.Selection()
+            var requestedServer: String?
+            let component = event.interactionType == 3
+            if component {
+                guard case let .string(raw)? = event.data["custom_id"], let parsed = HighlighterReplyBridge.parseTaskButton(raw) else { return }
+                (action, selection) = parsed
+            } else {
+                guard case let .array(options)? = event.data["options"], case let .object(option)? = options.first,
+                      case let .string(name)? = option["name"], let parsed = HighlighterReplyBridge.Action(rawValue: name) else { return }
+                action = parsed
+                var values: [String: String] = [:]
+                if case let .array(fields)? = option["options"] {
+                    for case let .object(field) in fields {
+                        guard case let .string(name)? = field["name"] else { continue }
+                        if case let .string(value)? = field["value"] { values[name] = value }
+                        if name == "visual", case let .bool(value)? = field["value"] { selection.visual = value }
+                    }
+                }
+                requestedServer = values["server"]
+                selection.day = values["day"]; selection.throughDay = values["through"]; selection.timeZone = values["timezone"]
+                selection.cadence = values["cadence"]; selection.model = values["model"]
+                func identifiers(_ value: String?) -> [UUID]? {
+                    guard let value else { return nil }
+                    let parts = value.split(separator: ",", omittingEmptySubsequences: false)
+                    let ids = parts.compactMap { UUID(uuidString: $0.trimmingCharacters(in: .whitespaces)) }
+                    return ids.count == parts.count && !ids.isEmpty ? ids : nil
+                }
+                selection.recordingIDs = identifiers(values["recordings"])
+                selection.reviewIDs = identifiers(values["reviews"])
+                if (values["recordings"] != nil && selection.recordingIDs == nil) || (values["reviews"] != nil && selection.reviewIDs == nil) {
+                    try await respond(["type": 4, "data": ["flags": 64, "content": "Enter valid comma-separated recording or review UUIDs."]])
+                    return
+                }
+                if action == .sample {
+                    guard let recording = values["recording"].flatMap(UUID.init(uuidString:)),
+                          let start = values["start"].flatMap(Double.init), let end = values["end"].flatMap(Double.init),
+                          start.isFinite, end.isFinite, start >= 0, (2...20).contains(end - start) else {
+                        try await respond(["type": 4, "data": ["flags": 64, "content": "Choose a recording ID and a clip range of 2–20 seconds."]])
+                        return
+                    }
+                    selection.recordingIDs = [recording]
+                    selection.range = .init(start: start, end: end)
+                }
+                if action == .delivery { selection.deliveryID = values["id"] }
+                else { selection.jobID = values["id"].flatMap(UUID.init(uuidString:)) }
+            }
+            guard let appID = botUserId else { return }
+            if component { try await respond(["type": 6]) }
+            else { try await respond(["type": 5, "data": ["flags": 64]]) }
             guard shouldProcessPrimaryGatewayActions, config == highlighter.settings else { return }
-            let content: String
-            do { content = try await HighlighterReplyBridge.control(action, settings: config, key: key).message }
-            catch { content = "Highlighter couldn’t complete the request. Check the paired server and its Activity page." }
-            guard shouldProcessPrimaryGatewayActions else { return }
-            let payload: [String: Any] = ["content": content, "allowed_mentions": ["parse": [String]()]]
+            var payload: [String: Any]
+            do {
+                if let requestedServer, !["parent", "local", "this server"].contains(requestedServer.lowercased()) {
+                    let list = try await HighlighterReplyBridge.task(.targets, settings: config, key: key)
+                    let matches = list.reply?.targets?.filter { $0.name.caseInsensitiveCompare(requestedServer) == .orderedSame || $0.id?.uuidString.caseInsensitiveCompare(requestedServer) == .orderedSame } ?? []
+                    guard matches.count == 1 else { throw URLError(.badURL) }
+                    selection.targetID = matches.first?.id
+                }
+                guard shouldProcessPrimaryGatewayActions, config == highlighter.settings, HighlighterReplyBridge.key(for: config) == key else { return }
+                // A slash post request first inspects the finished job; only its explicit component confirms delivery.
+                let requested = action == .post && !component ? .job : action
+                let result = try await HighlighterReplyBridge.task(requested, settings: config, key: key, selection: selection)
+                payload = HighlighterReplyBridge.payload(message: result.message, reply: result.reply, target: selection.targetID, selection: selection)
+            } catch { payload = ["content": "Highlighter couldn’t complete the request. Check the paired server, target name and Activity page.", "components": [], "allowed_mentions": ["parse": [String]()]] }
+            guard shouldProcessPrimaryGatewayActions, config == highlighter.settings else { return }
             try await service.editOriginalInteractionResponse(applicationID: appID, interactionToken: event.interactionToken,
                                                               payloadData: JSONSerialization.data(withJSONObject: payload))
         } catch {

@@ -553,6 +553,10 @@ extension AppModel {
             }
         case 3:
             let customID = slashCustomID(in: event.data)
+            if customID.hasPrefix(HighlighterReplyBridge.taskPrefix) {
+                await handleHighlighterControl(event)
+                return
+            }
             if customID == SwiftMinerDMEmbedBuilders.linkWarningDismissCustomID ||
                 customID == SwiftMinerDMEmbedBuilders.linkWarningDismissTestCustomID {
                 await handleSwiftMinerLinkWarningDismissButton(

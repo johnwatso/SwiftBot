@@ -1743,3 +1743,7 @@ The platform should eventually achieve:
 - User authorized build/version bump and stable publication through ShipHook Developer. Prepared 2.0.1 (2026121120), regenerated Xcode settings with no unrelated drift, and curated release notes including Ruru beta and the unresolved Apple Passwords notification. Sparkle validation passes with the expected prior-release feed warning; bundled cloudflared is current (2026.12.0). ShipHook will generate the release feed and versioned HTML from the published artifact.
 
 - Release preflight: Debug app build and all 1,027 tests passed after updating legacy mesh/wiki test helpers for encrypted response bodies; production crypto unchanged. Built Info.plist verified 2.0.1 / 2026121120 with unchanged Sparkle feed/key. Live feed remains 2.0 / 2026121111 pending ShipHook publication.
+
+### Highlighter coaching and task controls
+
+- Added paired task target selection, date-scoped coaching and reel commands, short coaching clip previews, private progress, explicit post confirmation and external coaching usage approval with image-scope disclosure.

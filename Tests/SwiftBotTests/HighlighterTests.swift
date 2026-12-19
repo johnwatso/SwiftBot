@@ -198,7 +198,7 @@ final class HighlighterTests: XCTestCase {
         config.replyServer = "https://highlighter.example.test"
         let command = try XCTUnwrap(config.command(for: "10", commandsEnabled: true).first { $0["name"] as? String == "highlighter" })
         XCTAssertEqual(command["default_member_permissions"] as? String, "8")
-        XCTAssertEqual((command["options"] as? [[String: Any]])?.compactMap { $0["name"] as? String }, ["status", "scan", "reel"])
+        XCTAssertEqual((command["options"] as? [[String: Any]])?.compactMap { $0["name"] as? String }, ["status", "scan", "targets", "recordings", "coach", "sample", "reel", "job", "post", "delivery", "estimate"])
         XCTAssertTrue(config.command(for: "11", commandsEnabled: true).isEmpty)
         func event(guild: String, channel: String) -> GatewayInteractionCreateEvent {
             .init(interactionID: "fixture", interactionToken: "fixture", interactionType: 2,
@@ -216,6 +216,36 @@ final class HighlighterTests: XCTestCase {
         XCTAssertEqual(body, ["action": "scan", "guildID": "10", "channelID": "20"])
         config.replyServer = "http://192.168.1.20:8798"
         XCTAssertThrowsError(try HighlighterReplyBridge.controlRequest(.scan, settings: config, key: key))
+    }
+
+    func testHighlighterVisualEstimateDisclosesScopeAndSampleRequest() throws {
+        var config = settings
+        config.syncReplies = true
+        config.replyServer = "https://highlighter.example.test"
+        let recording = UUID()
+        let selection = HighlighterReplyBridge.Selection(recordingIDs: [recording], range: .init(start: 6, end: 18))
+        let request = try HighlighterReplyBridge.controlRequest(.sample, settings: config, key: "hl_bot_" + String(repeating: "a", count: 64), selection: selection)
+        let body = try XCTUnwrap(try JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any])
+        let selected = try XCTUnwrap(body["selection"] as? [String: Any])
+        XCTAssertEqual(selected["recordingIDs"] as? [String], [recording.uuidString])
+        XCTAssertEqual(selected["range"] as? [String: Double], ["start": 6, "end": 18])
+        let estimate = HighlighterReplyBridge.TaskReply.Estimate(quoteID: UUID(), estimatedInputTokens: 13000, estimatedOutputTokens: 800, cliAvailable: true, visualFrameCount: 3)
+        let reply = HighlighterReplyBridge.TaskReply(message: "Estimate", reason: nil, targets: nil, recordings: nil, jobs: nil, reviewSummary: nil, deliveryID: nil, deliveryState: nil, estimate: estimate)
+        let payload = HighlighterReplyBridge.payload(message: "Estimate", reply: reply, target: nil, selection: .init())
+        XCTAssertTrue((payload["content"] as? String)?.contains("3 gameplay stills") == true)
+    }
+
+    func testHighlighterTaskButtonsCarryTargetAndExplicitConfirmation() throws {
+        let target = UUID(), quote = UUID()
+        let button = HighlighterReplyBridge.taskButton(.approve, target: target, id: quote, label: "Approve")
+        let id = try XCTUnwrap(button["custom_id"] as? String)
+        XCTAssertLessThanOrEqual(id.count, 100)
+        let (action, selection) = try XCTUnwrap(HighlighterReplyBridge.parseTaskButton(id))
+        XCTAssertEqual(action, .approve)
+        XCTAssertEqual(selection.targetID, target)
+        XCTAssertEqual(selection.quoteID, quote)
+        XCTAssertEqual(selection.confirm, true)
+        XCTAssertNil(HighlighterReplyBridge.parseTaskButton("hl-task:approve:unknown:" + quote.uuidString))
     }
 
     func testReplyScanIncludesOnlyDirectRepliesToConfirmedPosts() throws {
