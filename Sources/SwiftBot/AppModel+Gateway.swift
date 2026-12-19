@@ -553,7 +553,7 @@ extension AppModel {
             }
         case 3:
             let customID = slashCustomID(in: event.data)
-            if customID.hasPrefix(HighlighterReplyBridge.taskPrefix) {
+            if customID.hasPrefix(HighlighterReplyBridge.taskPrefix) || customID.hasPrefix(HighlighterReplyBridge.menuPrefix) {
                 await handleHighlighterControl(event)
                 return
             }

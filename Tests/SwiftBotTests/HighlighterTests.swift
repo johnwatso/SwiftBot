@@ -198,7 +198,7 @@ final class HighlighterTests: XCTestCase {
         config.replyServer = "https://highlighter.example.test"
         let command = try XCTUnwrap(config.command(for: "10", commandsEnabled: true).first { $0["name"] as? String == "highlighter" })
         XCTAssertEqual(command["default_member_permissions"] as? String, "8")
-        XCTAssertEqual((command["options"] as? [[String: Any]])?.compactMap { $0["name"] as? String }, ["status", "scan", "targets", "recordings", "coach", "sample", "reel", "job", "post", "delivery", "estimate"])
+        XCTAssertEqual((command["options"] as? [[String: Any]])?.compactMap { $0["name"] as? String }, ["menu", "status", "scan", "targets", "recordings", "coach", "sample", "reel", "job", "post", "delivery", "estimate"])
         XCTAssertTrue(config.command(for: "11", commandsEnabled: true).isEmpty)
         func event(guild: String, channel: String) -> GatewayInteractionCreateEvent {
             .init(interactionID: "fixture", interactionToken: "fixture", interactionType: 2,
@@ -263,6 +263,115 @@ final class HighlighterTests: XCTestCase {
         XCTAssertTrue(messages[3].contains("paired Discord server"))
     }
 
+    func testInteractiveCoachingSelectionRefreshAndConfirmedPostInPairedChannel() async throws {
+        let sessionConfig = URLSessionConfiguration.ephemeral
+        sessionConfig.protocolClasses = [HighlighterMenuFixture.self]
+        let session = URLSession(configuration: sessionConfig)
+        defer {
+            session.invalidateAndCancel()
+            HighlighterMenuFixture.requests.withLock { $0.removeAll() }
+            KeychainHelper.delete(account: "highlighter-reply-key")
+        }
+        let app = AppModel(discordRESTSession: session)
+        app.highlighterControlSession = session
+        app.settings.token = "fixture"
+        app.settings.commandsEnabled = true
+        app.settings.slashCommandsEnabled = true
+        app.botUserId = "55"
+        app.lastPublishedRole = .standalone
+        var config = settings
+        config.syncReplies = true
+        config.replyServer = "https://highlighter-menu.example.test"
+        let key = "hl_bot_" + String(repeating: "a", count: 64)
+        XCTAssertTrue(HighlighterReplyBridge.save(key, for: config))
+        app.highlighter.configure(config)
+        await app.service.setOutputAllowed(true)
+        func event(_ data: [String: DiscordJSON], type: Int = 3, owner: String = "40") -> GatewayInteractionCreateEvent {
+            .init(interactionID: "50", interactionToken: "fixture", interactionType: type,
+                  commandName: type == 2 ? "highlighter" : nil, data: data,
+                  rawMap: ["guild_id": .string("10"), "channel_id": .string("21"),
+                           "member": .object(["permissions": .string("8"), "user": .object(["id": .string(owner)])])])
+        }
+        func edits() throws -> [[String: Any]] {
+            try HighlighterMenuFixture.requests.withLock { $0 }.filter { $0.method == "PATCH" }.map {
+                try XCTUnwrap(try JSONSerialization.jsonObject(with: $0.body) as? [String: Any])
+            }
+        }
+        func components(_ payload: [String: Any]) throws -> [[String: Any]] {
+            try XCTUnwrap(payload["components"] as? [[String: Any]]).flatMap { $0["components"] as? [[String: Any]] ?? [] }
+        }
+        func click(_ id: String, value: String? = nil, owner: String = "40") async {
+            var fields: [String: DiscordJSON] = ["custom_id": .string(id)]
+            if let value { fields["values"] = .array([.string(value)]) }
+            await app.handleInteractionCreate(event(fields, owner: owner))
+        }
+        func latestComponent(_ label: String? = nil) throws -> [String: Any] {
+            let payload = try XCTUnwrap(edits().last)
+            return try XCTUnwrap(components(payload).first { item in label.map { name in (item["label"] as? String)?.contains(name) == true } ?? (item["type"] as? Int == 3) })
+        }
+        func id(_ component: [String: Any]) throws -> String { try XCTUnwrap(component["custom_id"] as? String) }
+
+        await app.handleInteractionCreate(event(["options": .array([.object(["name": .string("coach")])])], type: 2))
+        let target = try latestComponent()
+        let targetOptions = try XCTUnwrap(target["options"] as? [[String: Any]])
+        XCTAssertEqual(targetOptions.map { $0["label"] as? String }, ["Parent", "John"])
+        await click(try id(target), value: HighlighterMenuFixture.child.uuidString, owner: "41")
+        XCTAssertEqual(try edits().count, 1)
+        await click(try id(target), value: HighlighterMenuFixture.child.uuidString)
+        let recordings = try latestComponent()
+        let recordingOptions = try XCTUnwrap(recordings["options"] as? [[String: Any]])
+        XCTAssertEqual(recordingOptions.first?["label"] as? String, "Point Break · 19 Dec")
+        XCTAssertTrue((recordingOptions.first?["description"] as? String)?.contains("John") == true)
+        XCTAssertFalse((recordingOptions.first?["label"] as? String)?.contains(HighlighterMenuFixture.recording.uuidString) == true)
+        await click(try id(recordings), value: HighlighterMenuFixture.recording.uuidString)
+        let refresh = try latestComponent("Refresh")
+        await click(try id(refresh))
+        let preview = try XCTUnwrap(edits().last)
+        XCTAssertTrue((preview["embeds"] as? [[String: Any]])?.first?["description"] as? String == "Synthetic practice priority")
+        let confirm = try latestComponent("Confirm post review")
+        let before = HighlighterMenuFixture.requests.withLock { $0 }
+        XCTAssertFalse(before.contains { $0.path == "/api/v10/channels/20/messages" })
+        await click(try id(confirm))
+        let requests = HighlighterMenuFixture.requests.withLock { $0 }
+        let submitted = try requests.filter { $0.host == "highlighter-menu.example.test" }.map {
+            try XCTUnwrap(try JSONSerialization.jsonObject(with: $0.body) as? [String: Any])
+        }
+        XCTAssertEqual(submitted.compactMap { $0["action"] as? String }, ["targets", "recordings", "coach", "job", "shareReview"])
+        XCTAssertEqual((submitted[2]["selection"] as? [String: Any])?["recordingIDs"] as? [String], [HighlighterMenuFixture.recording.uuidString])
+        XCTAssertEqual((submitted.last?["selection"] as? [String: Any])?["confirm"] as? Bool, true)
+        XCTAssertEqual(submitted.last?["channelID"] as? String, "20")
+        XCTAssertEqual((submitted.last?["selection"] as? [String: Any])?["targetID"] as? String, HighlighterMenuFixture.child.uuidString)
+        let posted = try XCTUnwrap(requests.first { $0.path == "/api/v10/channels/20/messages" })
+        let publicBody = try XCTUnwrap(try JSONSerialization.jsonObject(with: posted.body) as? [String: Any])
+        XCTAssertEqual((publicBody["embeds"] as? [[String: Any]])?.first?["description"] as? String, "Synthetic practice priority")
+        XCTAssertEqual(publicBody["enforce_nonce"] as? Bool, true)
+        XCTAssertFalse(requests.contains { $0.path == "/api/v10/channels/21/messages" })
+        XCTAssertTrue((try edits().last?["content"] as? String)?.contains("posted in <#20>") == true)
+
+        HighlighterMenuFixture.requests.withLock { $0.removeAll() }
+        await app.handleInteractionCreate(event(["options": .array([.object(["name": .string("post"), "options": .array([
+            .object(["name": .string("server"), "value": .string("parent")])
+        ])])])], type: 2))
+        let finished = try latestComponent()
+        let finishedOptions = try XCTUnwrap(finished["options"] as? [[String: Any]])
+        XCTAssertEqual(finishedOptions.first?["label"] as? String, "Monaco cashout defence")
+        await click(try id(finished), value: HighlighterMenuFixture.reel.uuidString)
+        let reelConfirmation = try latestComponent("Confirm post reel")
+        let links = try components(XCTUnwrap(edits().last))
+        XCTAssertTrue(links.contains { ($0["label"] as? String) == "Open in Highlighter" &&
+            ($0["url"] as? String)?.contains("#highlights?recording=") == true })
+        let prior = HighlighterMenuFixture.requests.withLock { $0 }.filter { $0.host == "highlighter-menu.example.test" }
+        XCTAssertEqual(prior.count, 2)
+        await click(try id(reelConfirmation))
+        let sent = try HighlighterMenuFixture.requests.withLock { $0 }.filter { $0.host == "highlighter-menu.example.test" }.map {
+            try XCTUnwrap(try JSONSerialization.jsonObject(with: $0.body) as? [String: Any])
+        }
+        XCTAssertEqual(sent.compactMap { $0["action"] as? String }, ["catalog", "job", "post"])
+        XCTAssertEqual((sent.last?["selection"] as? [String: Any])?["confirm"] as? Bool, true)
+        XCTAssertEqual((sent.last?["selection"] as? [String: Any])?["jobID"] as? String, HighlighterMenuFixture.reel.uuidString)
+        _ = try latestComponent("Check delivery")
+    }
+
     func testHighlighterVisualEstimateDisclosesScopeAndSampleRequest() throws {
         var config = settings
         config.syncReplies = true
@@ -275,7 +384,7 @@ final class HighlighterTests: XCTestCase {
         XCTAssertEqual(selected["recordingIDs"] as? [String], [recording.uuidString])
         XCTAssertEqual(selected["range"] as? [String: Double], ["start": 6, "end": 18])
         let estimate = HighlighterReplyBridge.TaskReply.Estimate(quoteID: UUID(), estimatedInputTokens: 13000, estimatedOutputTokens: 800, cliAvailable: true, visualFrameCount: 3)
-        let reply = HighlighterReplyBridge.TaskReply(message: "Estimate", reason: nil, targets: nil, recordings: nil, jobs: nil, reviewSummary: nil, deliveryID: nil, deliveryState: nil, estimate: estimate)
+        let reply = HighlighterReplyBridge.TaskReply(message: "Estimate", reason: nil, targets: nil, recordings: nil, jobs: nil, reviewSummary: nil, deliveryID: nil, deliveryState: nil, estimate: estimate, nextPage: nil, reviewPost: nil)
         let payload = HighlighterReplyBridge.payload(message: "Estimate", reply: reply, target: nil, selection: .init())
         XCTAssertTrue((payload["content"] as? String)?.contains("3 gameplay stills") == true)
     }
@@ -531,6 +640,79 @@ private final class QuoteDiscordFixture: URLProtocol {
         }
         let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: data)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
+}
+
+
+private final class HighlighterMenuFixture: URLProtocol {
+    struct Request: Sendable {
+        let host: String
+        let path: String
+        let method: String
+        let body: Data
+    }
+    static let requests = Mutex<[Request]>([])
+    static let child = UUID(uuidString: "00000000-0000-0000-0000-000000000001")!
+    static let recording = UUID(uuidString: "00000000-0000-0000-0000-000000000002")!
+    static let review = UUID(uuidString: "00000000-0000-0000-0000-000000000003")!
+    static let reel = UUID(uuidString: "00000000-0000-0000-0000-000000000004")!
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        var body = request.httpBody ?? Data()
+        if let stream = request.httpBodyStream {
+            stream.open()
+            defer { stream.close() }
+            var buffer = [UInt8](repeating: 0, count: 4096)
+            while stream.hasBytesAvailable {
+                let count = stream.read(&buffer, maxLength: buffer.count)
+                guard count > 0 else { break }
+                body.append(buffer, count: count)
+            }
+        }
+        let host = request.url?.host ?? ""
+        let path = request.url?.path ?? ""
+        Self.requests.withLock { $0.append(.init(host: host, path: path, method: request.httpMethod ?? "", body: body)) }
+        var response: [String: Any] = [:]
+        if host == "highlighter-menu.example.test" {
+            let command = (try? JSONSerialization.jsonObject(with: body) as? [String: Any]) ?? [:]
+            let queued: [String: Any] = ["id": Self.review.uuidString, "type": "coachingReview", "state": "queued", "progress": 0, "title": "Point Break · 19 Dec", "player": "John"]
+            var completed = queued
+            completed["state"] = "completed"; completed["progress"] = 1; completed["publishable"] = true
+            let reviewPost = ["title": "John · Coaching review", "body": "Synthetic practice priority"]
+            let reel: [String: Any] = ["id": Self.reel.uuidString, "type": "highlightReel", "state": "completed", "progress": 1,
+                                       "title": "Monaco cashout defence", "publishable": true, "recordingID": Self.recording.uuidString]
+            let selection = command["selection"] as? [String: Any]
+            switch command["action"] as? String {
+            case "targets":
+                response = ["message": "Choose a server", "targets": [["name": "Parent"], ["id": Self.child.uuidString, "name": "John"]]]
+            case "recordings":
+                response = ["message": "1 recording", "recordings": [["id": Self.recording.uuidString, "title": "Point Break · 19 Dec", "player": "John", "recordedAt": "2026-12-19T09:00:00Z"]]]
+            case "coach":
+                response = ["message": "Review queued", "jobs": [queued]]
+            case "catalog":
+                response = ["message": "1 item ready to share", "jobs": [reel]]
+            case "job":
+                if selection?["jobID"] as? String == Self.reel.uuidString {
+                    response = ["message": "Highlight ready", "jobs": [reel]]
+                } else {
+                    response = ["message": "Review completed", "jobs": [completed], "reviewPost": reviewPost]
+                }
+            case "post":
+                response = ["message": "Discord delivery queued", "deliveryState": "queued"]
+            case "shareReview":
+                response = ["message": "Coaching review ready to post", "reviewPost": reviewPost]
+            default: XCTFail("Unexpected Highlighter command")
+            }
+        } else if path == "/api/v10/channels/20/messages" {
+            response = ["id": "123"]
+        }
+        let data = (try? JSONSerialization.data(withJSONObject: response)) ?? Data()
+        let answer = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
+        client?.urlProtocol(self, didReceive: answer, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: data)
         client?.urlProtocolDidFinishLoading(self)
     }

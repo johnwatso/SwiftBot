@@ -471,6 +471,8 @@ final class AppModel: ObservableObject {
     var adminWebCertificateRenewalConfiguration: AdminWebCertificateRenewalConfiguration?
     @Published var highlighter = AppModel.isRunningUnderXCTest || ScreenshotDemo.isEnabled
         ? HighlighterState() : HighlighterState.load()
+    var highlighterPickers: [UUID: HighlighterReplyBridge.Picker] = [:]
+    var highlighterControlSession: URLSession?
     @Published var highlighterChecked = false
     @Published var highlighterIssue: String?
     @Published var highlighterReplyIssue: String?

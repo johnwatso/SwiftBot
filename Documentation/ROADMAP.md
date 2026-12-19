@@ -1749,3 +1749,5 @@ The platform should eventually achieve:
 - Added paired task target selection, date-scoped coaching and reel commands, short coaching clip previews, private progress, explicit post confirmation and external coaching usage approval with image-scope disclosure.
 
 - Fixed Highlighter slash-command access for administrators in other channels of the paired Discord server. Kept posting and feedback bound to the configured channel and distinguish permission, pairing and server-scope errors.
+
+- Added private Discord action, task-server, recording and output pickers with pagination, selectable coaching and external-review workflows, named progress cards, review previews and confirmed sharing to the configured channel.
