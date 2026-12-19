@@ -9,6 +9,10 @@
 
 ## Recent Engineering Log
 
+### 2026-12-20 — WebUI Commands
+
+- Added the paired server’s `/highlighter` command and searchable subcommands, with an independent switch and setup guidance. Verified catalogue coverage against Discord registration requests in a local fixture. Working tree based on `a95914c7`.
+
 ### 2026-12-19 — Web sign-in
 
 - Restored the SwiftBot 2.2.3 sign-in card and Aurora wallpaper from `v2.2.3`. Saved wallpapers still take precedence and signed-in pages keep their current appearance.

@@ -232,7 +232,7 @@ extension AppModel {
     /// Slash names that enabled automation rules own, in rule order. Built-in
     /// and Lookup commands keep their names; a colliding rule is not registered.
     func automationSlashCommandNames() -> [String] {
-        var taken = Set(builtInSlashCommandDefinitions().compactMap { $0["name"] as? String })
+        var taken = builtInSlashCommandNames()
         for entry in wikiCommands() {
             taken.insert(discordSlashSafeWikiCommandName(entry.command.trigger))
         }

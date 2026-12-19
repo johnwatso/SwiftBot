@@ -14,7 +14,7 @@
       cluster: 'network', debug: 'stethoscope', notifystatus: 'bell-ring', setchannel: 'hash', ignorechannel: 'volume-x',
       weekly: 'calendar-clock', image: 'image', music: 'music', playlist: 'list-music', miner: 'pickaxe', compare: 'columns-2',
       meta: 'crown', steam: 'gamepad-2', timestamp: 'clock', announce: 'megaphone', randomteams: 'users', rewind: 'history',
-      sweep: 'layers', replay: 'clapperboard'
+      sweep: 'layers', replay: 'clapperboard', highlighter: 'film'
     };
     const COMMAND_GROUPS = [
       ['General', '#0a84ff', 'settings-2'],
@@ -61,9 +61,10 @@
         if (!toggle.disabled) toggle.checked = master;
         top.querySelector('#cmdMaster-desc').textContent = summary;
       }
-      const search = commandsSearchText.trim().toLowerCase();
+      const search = commandsSearchText.trim().toLowerCase().replace(/^\/\s*/, '');
       const matches = items.filter(item => !search
         || item.name.toLowerCase().includes(search)
+        || item.subcommands?.some(action => `${item.name} ${action}`.toLowerCase().includes(search))
         || (item.description || '').toLowerCase().includes(search)
         || (item.aliases || []).some(a => a.toLowerCase().includes(search)));
       const knownGroups = COMMAND_GROUPS.map(g => g[0]);
@@ -83,13 +84,14 @@
             <span class="ub-item-icon" style="--brand:${group.color};"><i class="lucide" data-lucide="${COMMAND_ICONS[item.name] || group.icon}"></i></span>
             <span class="ub-item-text">
               <span class="ub-item-title"><span class="cmd-name">${item.surface === 'prefix' ? '!' : '/'}${escapeHTML(item.name)}</span>${commandOptionChips(item.usage)}${item.adminOnly ? '<span class="badge">Admin</span>' : ''}</span>
-              <span class="ub-item-sub">${escapeHTML(item.description || '')}${item.aliases?.length ? ` · also ${escapeHTML(item.aliases.join(', '))}` : ''}</span>
+              <span class="ub-item-sub">${escapeHTML(item.unavailableReason || item.description || '')}${item.aliases?.length ? ` · also ${escapeHTML(item.aliases.join(', '))}` : ''}</span>
+              ${item.subcommands?.length ? `<span class="ub-item-sub">${escapeHTML(item.subcommands.join(' · '))}</span>` : ''}
               ${item.name === 'music' ? musicLink('is-below') : ''}
             </span>
           </div>
           ${item.name === 'music' ? musicLink('is-side') : ''}
           <label class="switch" title="${item.enabled ? 'On' : 'Off'}">
-            <input data-command-name="${escapeHTML(item.name)}" data-command-surface="${escapeHTML(String(item.surface || '').toLowerCase())}" type="checkbox" ${item.enabled ? 'checked' : ''} ${master ? '' : 'disabled'} aria-label="Enable ${escapeHTML(item.name)}">
+            <input data-command-name="${escapeHTML(item.name)}" data-command-surface="${escapeHTML(String(item.surface || '').toLowerCase())}" type="checkbox" ${item.enabled ? 'checked' : ''} ${master && !item.unavailableReason ? '' : 'disabled'} aria-label="Enable ${escapeHTML(item.name)}">
             <span class="switch-track"><span class="switch-knob"></span></span>
           </label>
         </div>`;

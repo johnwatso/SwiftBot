@@ -25,6 +25,9 @@ extension AppModel {
 
     func setCommandEnabled(name: String, surface: String, enabled: Bool) {
         let key = commandKey(name: name, surface: surface)
+        if key == commandKey(name: HighlighterReplyBridge.commandName, surface: "slash") {
+            lastSlashGuildRegistrationAt[highlighter.settings.guildID] = nil
+        }
         if enabled {
             settings.disabledCommandKeys.remove(key)
         } else {

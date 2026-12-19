@@ -45,22 +45,18 @@ struct HighlighterSettings: Codable, Equatable {
         return URL(string: "http://\(host):\(port)/api/v1/jobs")
     }
 
-    func command(for guild: String, commandsEnabled: Bool) -> [[String: Any]] {
+    var controlConfigured: Bool { configured && syncReplies == true }
+
+    func command(for guild: String, commandsEnabled: Bool, controlEnabled: Bool = true) -> [[String: Any]] {
         guard configured, commandsEnabled, guild == guildID else { return [] }
         var definitions: [[String: Any]] = []
         if quotes { definitions.append(["type": 3, "name": HighlighterQuote.command, "default_member_permissions": "8"]) }
-        if syncReplies == true {
-            definitions.append(["type": 1, "name": HighlighterReplyBridge.commandName, "default_member_permissions": "8",
-                "description": "Check or control Highlighter",
-                "options": HighlighterReplyBridge.Action.slashActions.map { action in
-                    ["type": 1, "name": action.rawValue, "description": action.description, "options": action.options] as [String: Any]
-                }])
-        }
+        if controlConfigured && controlEnabled { definitions.append(HighlighterReplyBridge.slashCommandDefinition) }
         return definitions
     }
 
     func allowsControl(in event: GatewayInteractionCreateEvent) -> Bool {
-        configured && syncReplies == true && event.rawMap["guild_id"] == .string(guildID)
+        controlConfigured && event.rawMap["guild_id"] == .string(guildID)
     }
 
     func allowsQuote(in event: GatewayInteractionCreateEvent) -> Bool {
@@ -276,6 +272,15 @@ enum HighlighterReplyBridge {
     private static let session = OutboundURLValidator.makeNoRedirectSession(timeoutInterval: 8)
     private static let controlSession = OutboundURLValidator.makeNoRedirectSession(timeoutInterval: 30)
     static let commandName = "highlighter"
+
+    // Shared by the WebUI catalogue and the paired guild's Discord registration.
+    static var slashCommandDefinition: [String: Any] {
+        ["type": 1, "name": commandName, "default_member_permissions": "8",
+         "description": "Check or control Highlighter",
+         "options": Action.slashActions.map { action in
+             ["type": 1, "name": action.rawValue, "description": action.description, "options": action.options] as [String: Any]
+         }]
+    }
 
     enum Action: String, CaseIterable {
         case menu, status, scan, targets, recordings, coach, sample, reel, job, post, delivery, estimate, approve, decline, catalog, shareReview, compare
@@ -1008,7 +1013,11 @@ extension AppModel {
                 try await reject("Slash commands are disabled in SwiftBot’s settings.")
                 return
             }
-            guard config.configured, config.syncReplies == true else {
+            guard isCommandEnabled(name: HighlighterReplyBridge.commandName, surface: "slash") else {
+                try await reject("The /highlighter command is disabled in SwiftBot’s Commands settings.")
+                return
+            }
+            guard config.controlConfigured else {
                 try await reject("Enable Highlighter reply sync and commands in SwiftBot’s Integrations settings.")
                 return
             }

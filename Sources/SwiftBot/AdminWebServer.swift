@@ -1499,6 +1499,8 @@ struct AdminWebCommandCatalogItem: Codable {
     let aliases: [String]
     let adminOnly: Bool
     let enabled: Bool
+    let subcommands: [String]?
+    let unavailableReason: String?
 }
 
 struct AdminWebMusicLinkWatchPayload: Codable {

@@ -192,6 +192,77 @@ final class HighlighterTests: XCTestCase {
         XCTAssertNil(HighlighterReplyBridge.key(for: config))
     }
 
+    func testWebCommandCatalogCoversSlashRegistrationsWithoutMessageActions() async throws {
+        let sessionConfig = URLSessionConfiguration.ephemeral
+        sessionConfig.protocolClasses = [QuoteDiscordFixture.self]
+        let session = URLSession(configuration: sessionConfig)
+        defer {
+            session.invalidateAndCancel()
+            QuoteDiscordFixture.requests.withLock { $0.removeAll() }
+        }
+        let app = AppModel(discordRESTSession: session)
+        app.settings = BotSettings()
+        app.settings.token = "fixture"
+        app.botUserId = "55"
+        app.connectedServers = ["10": "Paired", "11": "Other"]
+        app.lastPublishedRole = .standalone
+        await app.service.setOutputAllowed(true)
+        func registrations() throws -> [[[String: Any]]] {
+            let requests = QuoteDiscordFixture.requests.withLock { bodies in
+                defer { bodies.removeAll() }
+                return bodies
+            }
+            return try requests.map { try XCTUnwrap(JSONSerialization.jsonObject(with: $0) as? [[String: Any]]) }
+        }
+        app.automationStore.setRulesForTesting(["highlighter", "daily-quote"].map { name in
+            Automations.Rule(id: name, name: name, trigger: .init(kind: .slashCommand, commandName: name), steps: [])
+        })
+        app.highlighter.configure(settings)
+        func control() throws -> AdminWebCommandCatalogItem {
+            let items = app.adminWebCommandCatalogSnapshot().items.filter { $0.name == "highlighter" }
+            XCTAssertEqual(items.count, 1)
+            return try XCTUnwrap(items.first)
+        }
+        XCTAssertEqual(app.automationSlashCommandNames(), ["daily-quote"])
+        XCTAssertFalse(try control().enabled)
+        XCTAssertNotNil(try control().unavailableReason)
+
+        var config = settings
+        config.syncReplies = true
+        app.highlighter.configure(config)
+        let items = app.adminWebCommandCatalogSnapshot().items
+        await app.registerSlashCommandsIfNeeded()
+        let requests = try registrations()
+        XCTAssertEqual(requests.count, 3)
+        let registered = requests.prefix(2).flatMap { $0 } // Global and paired server
+        XCTAssertFalse(requests.last?.contains { $0["name"] as? String == "highlighter" } ?? true)
+        let slashNames = registered.filter { $0["type"] as? Int == 1 }.compactMap { $0["name"] as? String }
+        XCTAssertEqual(items.map(\.name).sorted(), slashNames.sorted())
+        XCTAssertFalse(items.contains { $0.name == HighlighterQuote.command })
+        XCTAssertTrue(items.contains { $0.name == "replay" && $0.usage == "/replay [period:<value>] [dms:<value>]" })
+        let item = try control()
+        XCTAssertTrue(item.enabled)
+        XCTAssertNil(item.unavailableReason)
+        XCTAssertTrue(item.adminOnly)
+        XCTAssertEqual(item.category, "Infrastructure")
+        XCTAssertEqual(item.usage, "/highlighter")
+        XCTAssertEqual(item.subcommands, HighlighterReplyBridge.Action.slashActions.map(\.rawValue))
+
+        app.setCommandEnabled(name: item.name, surface: item.surface, enabled: false)
+        XCTAssertFalse(try control().enabled)
+        XCTAssertNil(try control().unavailableReason)
+        await app.registerSlashCommandsIfNeeded()
+        let updates = try registrations()
+        XCTAssertEqual(updates.count, 1, "Only the paired server needs to refresh")
+        let remaining = try XCTUnwrap(updates.first).compactMap { $0["name"] as? String }
+        XCTAssertTrue(remaining.contains(HighlighterQuote.command))
+        XCTAssertFalse(remaining.contains("highlighter"))
+        app.setCommandEnabled(name: item.name, surface: item.surface, enabled: true)
+        app.settings.slashCommandsEnabled = false
+        XCTAssertTrue(try control().enabled, "The master switch preserves individual preferences")
+        XCTAssertFalse(app.adminWebCommandCatalogSnapshot().slashCommandsEnabled)
+    }
+
     func testControlsAreGuildScopedAndUseThePairedAddress() throws {
         var config = settings
         config.syncReplies = true
@@ -248,10 +319,12 @@ final class HighlighterTests: XCTestCase {
         await app.handleInteractionCreate(event(guild: "10", channel: "21", permissions: "8"))
         await app.handleInteractionCreate(event(guild: "10", channel: "21", permissions: "0"))
         await app.handleInteractionCreate(event(guild: "11", channel: "21", permissions: "8"))
+        app.setCommandEnabled(name: "highlighter", surface: "slash", enabled: false)
+        await app.handleInteractionCreate(event(guild: "10", channel: "21", permissions: "8"))
         let responses = try QuoteDiscordFixture.requests.withLock { $0 }.map { body in
             try XCTUnwrap(try JSONSerialization.jsonObject(with: body) as? [String: Any])
         }
-        XCTAssertEqual(responses.count, 4)
+        XCTAssertEqual(responses.count, 5)
         let messages = try responses.map { response in
             let data = try XCTUnwrap(response["data"] as? [String: Any])
             XCTAssertEqual(data["flags"] as? Int, 64)
@@ -261,6 +334,7 @@ final class HighlighterTests: XCTestCase {
         XCTAssertTrue(messages[1].contains("Pair Highlighter"))
         XCTAssertTrue(messages[2].contains("Administrator permission"))
         XCTAssertTrue(messages[3].contains("paired Discord server"))
+        XCTAssertTrue(messages[4].contains("/highlighter command is disabled"))
     }
 
     func testInteractiveCoachingSelectionRefreshAndConfirmedPostInPairedChannel() async throws {

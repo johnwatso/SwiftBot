@@ -398,7 +398,7 @@ const commands = {
   commandsEnabled: true,
   prefixCommandsEnabled: true,
   slashCommandsEnabled: true,
-  // Mirrors allSlashCommandDefinitions() + SlashCommandGroup in the app.
+  // Mirrors the built-in, server-scoped and Lookup commands in the WebUI catalogue.
   items: [
     ['help', '/help [command:<value>]', 'Show help for SwiftBot', 'General'],
     ['ping', '/ping', 'Check if bot is alive', 'General'],
@@ -413,14 +413,20 @@ const commands = {
     ['playlist', '/playlist url:<value>', 'Import a playlist URL into a thread with per-track links', 'Utilities & AI'],
     ['timestamp', '/timestamp time:<value>', 'Convert a natural-language time into a Discord timestamp', 'Utilities & AI'],
     ['announce', '/announce action:<value>', 'Control your configured Announcer voice channel', 'Utilities & AI'],
-    ['rewind', '/rewind phrase:<value>', 'Count how often a word or phrase has been used', 'Utilities & AI'],
-    ['finals', '/finals query:<value>', 'Search THE FINALS wiki', 'Utilities & AI'],
+    ['rewind', '/rewind query:<value>', 'Count how often a word or phrase has been used', 'Utilities & AI'],
+    ['replay', '/replay [period:<value>] [dms:<value>]', 'Your Replay: your messages and voice time on this server', 'Utilities & AI'],
+    ['lookup', '/lookup query:<value> [vs:<value>]', 'Search the game you or your voice channel are playing', 'Utilities & AI'],
+    ['finals', '/finals query:<value> [vs:<value>]', 'Search THE FINALS wiki', 'Utilities & AI'],
     ['debug', '/debug', 'Admin diagnostics', 'Moderation', { adminOnly: true }],
     ['notifystatus', '/notifystatus', 'Show notification config status', 'Moderation'],
-    ['setchannel', '/setchannel', 'Set this channel as notifications channel', 'Moderation'],
-    ['ignorechannel', '/ignorechannel action:<value> [channel:<value>]', 'Manage ignored voice channels', 'Moderation'],
-    ['sweep', '/sweep action:<value>', 'Run, preview, or pause Sweep rules', 'Moderation'],
+    ['setchannel', '/setchannel', 'Set this channel as notifications channel', 'Moderation', { adminOnly: true }],
+    ['ignorechannel', '/ignorechannel action:<value> [channel:<value>]', 'Manage ignored voice channels', 'Moderation', { adminOnly: true }],
+    ['sweep', '/sweep [action:<value>]', 'Run, preview, or pause Sweep rules', 'Moderation', { adminOnly: true }],
     ['cluster', '/cluster [action:<value>]', 'Cluster status/probe/test', 'Infrastructure'],
+    ['highlighter', '/highlighter', 'Manage coaching and reels in the paired server.', 'Infrastructure', {
+      adminOnly: true, enabled: false, unavailableReason: 'Open Highlighter in Integrations and turn on Sync direct replies.',
+      subcommands: ['menu', 'status', 'scan', 'targets', 'recordings', 'coach', 'sample', 'reel', 'job', 'post', 'delivery', 'estimate']
+    }],
     ['miner', '/miner [action:<value>]', 'Check or set up your SwiftMiner drops miner', 'Infrastructure', { enabled: false }],
     ['compare', '/compare first:<value> second:<value>', 'Compare two THE FINALS weapons', 'Gaming'],
     ['meta', '/meta', 'Fetch current THE FINALS meta from Skycoach', 'Gaming'],

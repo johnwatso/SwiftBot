@@ -37,7 +37,7 @@ enum SlashCommandGroup: String, CaseIterable {
             return .general
         case "debug", "ignorechannel", "setchannel", "notifystatus", "sweep":
             return .moderation
-        case "cluster", "miner":
+        case "cluster", "miner", "highlighter":
             return .infrastructure
         case "compare", "meta", "steam":
             return .gaming

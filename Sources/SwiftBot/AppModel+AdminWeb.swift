@@ -1265,60 +1265,41 @@ extension AppModel {
     }
 
     func adminWebCommandCatalogSnapshot() -> AdminWebCommandCatalogPayload {
-        struct VisualCommand {
-            let id: String
-            let name: String
-            let usage: String
-            let description: String
-            let category: String
-            let surface: String
-            let aliases: [String]
-            let adminOnly: Bool
-        }
-
-        let slashCommands = allSlashCommandDefinitions().compactMap { raw -> VisualCommand? in
+        // Include server-scoped slash commands even when their integration needs setup.
+        // Message context actions (such as Export to Highlighter) are separate.
+        let definitions = allSlashCommandDefinitions() + [HighlighterReplyBridge.slashCommandDefinition]
+        let items = definitions.compactMap { raw -> AdminWebCommandCatalogItem? in
             guard let name = raw["name"] as? String else { return nil }
-            let description = (raw["description"] as? String) ?? "No description"
             let options = (raw["options"] as? [[String: Any]]) ?? []
-            let usageSuffix = options.compactMap { option in
-                guard let optionName = option["name"] as? String else { return nil }
+            let subcommands = options.compactMap { option in
+                option["type"] as? Int == 1 ? option["name"] as? String : nil
+            }
+            let usageSuffix = options.compactMap { option -> String? in
+                guard option["type"] as? Int != 1, let optionName = option["name"] as? String else { return nil }
                 let required = (option["required"] as? Bool) ?? false
                 return required ? " \(optionName):<value>" : " [\(optionName):<value>]"
             }.joined()
-            return VisualCommand(
+            let isHighlighter = name == HighlighterReplyBridge.commandName
+            let needsSetup = isHighlighter && !highlighter.settings.controlConfigured
+            let description = (raw["description"] as? String) ?? "No description"
+            return AdminWebCommandCatalogItem(
                 id: "slash-\(name)",
                 name: name,
                 usage: "/\(name)\(usageSuffix)",
-                description: description,
+                description: isHighlighter ? "Manage coaching and reels in the paired server." : description,
                 category: SlashCommandGroup.forCommand(name).rawValue,
-                surface: "slash",
+                surface: "Slash",
                 aliases: [],
-                adminOnly: name == "debug"
+                adminOnly: name == "debug" || raw["default_member_permissions"] as? String == "8",
+                enabled: !needsSetup && isCommandEnabled(name: name, surface: "slash"),
+                subcommands: subcommands.isEmpty ? nil : subcommands,
+                unavailableReason: needsSetup ? "Open Highlighter in Integrations and turn on Sync direct replies." : nil
             )
-        }
-        let commands = slashCommands
-
-        let items = commands.sorted { lhs, rhs in
-            if lhs.surface != rhs.surface {
-                return lhs.surface < rhs.surface
-            }
+        }.sorted { lhs, rhs in
             if lhs.category != rhs.category {
                 return lhs.category.localizedCaseInsensitiveCompare(rhs.category) == .orderedAscending
             }
             return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
-        }
-        .map { command in
-            AdminWebCommandCatalogItem(
-                id: command.id,
-                name: command.name,
-                usage: command.usage,
-                description: command.description,
-                category: command.category,
-                surface: command.surface.capitalized,
-                aliases: command.aliases,
-                adminOnly: command.adminOnly,
-                enabled: isCommandEnabled(name: command.name, surface: command.surface)
-            )
         }
 
         return AdminWebCommandCatalogPayload(

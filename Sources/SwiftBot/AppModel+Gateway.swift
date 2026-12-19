@@ -1529,7 +1529,10 @@ extension AppModel {
             }
             do {
                 nonisolated(unsafe) let guildCommands = guildOnlyCommands
-                    + highlighter.settings.command(for: guildId, commandsEnabled: slashEnabled)
+                    + highlighter.settings.command(
+                        for: guildId, commandsEnabled: slashEnabled,
+                        controlEnabled: isCommandEnabled(name: HighlighterReplyBridge.commandName, surface: "slash")
+                    )
                 try await service.registerGuildApplicationCommands(
                     applicationID: appID,
                     guildID: guildId,

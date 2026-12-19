@@ -15,6 +15,50 @@ async function overrideRead(p, path, change) {
 
 for (const engine of [undefined, webkit]) {
   const browser = engine ? 'WebKit' : 'Chromium';
+  test('Commands finds slash names and Highlighter subcommands with one scoped switch ' + browser, async t => {
+    const { open } = await fixture(t, { engine });
+    const p = await open(320);
+    await p.goto('/#commands');
+    const search = p.locator('#commandsSearch');
+    const row = p.locator('#commandsCatalog .ub-item').filter({ hasText: '/highlighter' });
+    const toggle = row.getByRole('checkbox', { name: 'Enable highlighter' });
+    await toggle.waitFor({ state: 'attached' });
+    assert.ok(await toggle.isDisabled());
+    assert.ok(!(await toggle.isChecked()));
+    assert.match(await row.innerText(), /Sync direct replies/);
+    assert.equal(await row.locator('.badge').innerText(), 'Admin');
+    assert.equal(await row.locator('.cmd-opt').count(), 0);
+    assert.equal(await row.locator('svg').count(), 1);
+    assert.equal(await row.evaluate(el => el.scrollWidth <= el.clientWidth), true);
+    await search.pressSequentially('/Highlighter coach');
+    assert.ok(await p.locator('#commandsSearch:focus').count());
+    assert.deepEqual(await p.locator('.cmd-name').allTextContents(), ['/highlighter']);
+    assert.match(await row.innerText(), /menu .* coach .* estimate/);
+    await search.fill('/replay');
+    assert.deepEqual(await p.locator('.cmd-name').allTextContents(), ['/replay']);
+    assert.equal(await p.locator('.cmd-opt.is-optional').count(), 2);
+    assert.equal(p.writes.length, 0);
+
+    await overrideRead(p, '/api/commands', data => {
+      const item = data.items.find(item => item.name === 'highlighter');
+      delete item.unavailableReason;
+      item.enabled = true;
+    });
+    await p.setViewportSize({ width: 1440, height: 940 });
+    await p.reload();
+    await p.waitForSelector('[data-command-name="highlighter"]:enabled', { state: 'attached' });
+    await search.fill('/highlighter menu');
+    p.writeStatus = 503;
+    await toggle.focus();
+    await p.keyboard.press('Space');
+    await p.waitForSelector('#saveStatusPill[data-state=error]');
+    assert.ok(await toggle.isChecked());
+    assert.ok(await toggle.isEnabled());
+    assert.equal(p.writes.length, 1);
+    assert.equal(new URL(p.writes[0].url()).pathname, '/api/commands/toggle');
+    assert.deepEqual(p.writes[0].postDataJSON(), { name: 'highlighter', surface: 'slash', enabled: false });
+  });
+
   test('Session check survives a slow start and retries verification without replaying login ' + browser, async t => {
     const { open } = await fixture(t, { engine });
     const p = await open(390);
