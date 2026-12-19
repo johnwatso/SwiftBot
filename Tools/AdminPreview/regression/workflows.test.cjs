@@ -15,6 +15,230 @@ async function overrideRead(p, path, change) {
 
 for (const engine of [undefined, webkit]) {
   const browser = engine ? 'WebKit' : 'Chromium';
+  test('Session check survives a slow start and retries verification without replaying login ' + browser, async t => {
+    const { open } = await fixture(t, { engine });
+    const p = await open(390);
+    let release, reads = 0;
+    const first = new Promise(resolve => { release = resolve; });
+    let finish;
+    const second = new Promise(resolve => { finish = resolve; });
+    await p.route('**/api/me', async r => {
+      switch (++reads) {
+        case 1: await first; return r.fulfill({ status: 401, json: {} });
+        case 2: await second; return r.fulfill({ status: 503, json: {} });
+        case 3: return r.fulfill({ status: 401, json: {} });
+        default: return r.fallback();
+      }
+    });
+    await p.route('**/api/auth/options', r => r.fulfill({ json: { localEnabled: true } }));
+    await p.goto('/#commands');
+    const checking = '#authGreeting:has-text("Checking your session")';
+    await p.waitForSelector(checking);
+    assert.equal(await p.locator('#authScreen :is(button,a,input):visible').count(), 0);
+    release();
+    await p.fill('#localAuthUsername', 'preview');
+    await p.fill('#localAuthPassword', 'fixture');
+    await p.click('#localAuthSubmit');
+    await p.waitForSelector(checking);
+    finish();
+    await p.waitForSelector('#authRetrySession:focus');
+    assert.match(await p.innerText('#authGreeting'), /connection/);
+    await p.keyboard.press('Enter');
+    await p.waitForSelector('#authGreeting:has-text("confirm your sign-in")');
+    await p.click('#authRetrySession');
+    await p.waitForSelector('#cmdMaster');
+    assert.equal(reads, 4);
+    assert.equal(new URL(p.url()).hash, '#commands');
+    assert.deepEqual(p.writes.map(r => new URL(r.url()).pathname), ['/auth/local/login']);
+  });
+
+  test('Sign-in retry returns focus to available methods or member guidance ' + browser, async t => {
+    const { open } = await fixture(t, { engine });
+    const p = await open(390);
+    let options, failed;
+    await p.route('**/api/me', r => r.fulfill({ status: 401, json: {} }));
+    await p.route('**/api/auth/options', r => r.fulfill(failed ? { status: 503, json: {} } : { json: options }));
+    for (const [methods, focus] of [[{ discordEnabled: true }, 'discordAuthButton'],
+      [{ localEnabled: true }, 'localAuthUsername'], [{ discordEnabled: false }, 'authNotice']]) {
+      failed = true;
+      await p.goto('/');
+      const retry = p.locator('#authFeedbackReadNotice button');
+      await retry.waitFor();
+      assert.ok((await retry.boundingBox()).height >= 44);
+      failed = false;
+      options = methods;
+      await retry.press('Enter');
+      await p.waitForSelector('#' + focus + ':focus');
+    }
+    assert.doesNotMatch(await p.innerText('#authGreeting'), /Sign in to continue/);
+    assert.match(await p.innerText('#authNotice'), /server admin/);
+    assert.equal(p.writes.length, 0);
+  });
+
+  test('Local sign-in fits landscape and respects the server wait across Back ' + browser, async t => {
+    const { open } = await fixture(t, { engine });
+    const p = await open(390, 'dark');
+    await p.setViewportSize({ width: 844, height: 390 });
+    await p.route('**/api/me', r => r.fulfill({ status: 401, json: {} }));
+    await p.route('**/api/auth/options', r => r.fulfill({ json: { botOnline: true, localEnabled: true, discordEnabled: true } }));
+    let posts = 0;
+    await p.route('**/auth/local/login', r => {
+      posts++;
+      return r.fulfill({ status: 429, json: { error: 'rate_limited', retryAfterSeconds: 2 } });
+    });
+    await p.goto('/');
+    await p.click('#authShowPassword');
+    const back = await p.locator('#authBack').boundingBox();
+    assert.ok(back.y + back.height <= 390);
+    await p.fill('#localAuthUsername', 'preview');
+    await p.fill('#localAuthPassword', 'fixture');
+    await p.keyboard.press('Enter');
+    await p.waitForSelector('#authFeedback:has-text("Wait until")');
+    assert.ok(await p.isDisabled('#localAuthSubmit'));
+    await p.keyboard.press('Enter');
+    await p.keyboard.press('Escape');
+    await p.click('#authShowPassword');
+    assert.ok(await p.isDisabled('#localAuthSubmit'));
+    await p.waitForSelector('#localAuthSubmit:enabled');
+    assert.equal(posts, 1);
+  });
+
+  test('Passkey preparation distinguishes a service error from a lost finish response ' + browser, async t => {
+    const { open } = await fixture(t, { engine });
+    const p = await open(390);
+    await p.addInitScript(() => {
+      Object.defineProperty(window, 'PublicKeyCredential', { value: class {} });
+      Object.defineProperty(navigator, 'credentials', { value: {
+        async get() {
+          const bytes = new Uint8Array([1, 2, 3]).buffer;
+          return { id: 'fixture', rawId: bytes, type: 'public-key', response: { clientDataJSON: bytes } };
+        }
+      } });
+    });
+    let release, attempts = 0, finishes = 0;
+    const gate = new Promise(resolve => { release = resolve; });
+    await p.route('**/api/me', r => r.fulfill({ status: 401, json: {} }));
+    await p.route('**/api/auth/options', r => r.fulfill({ json: { localEnabled: true, passkeysEnabled: true } }));
+    await p.route('**/auth/passkeys/login/options', async r => {
+      await gate;
+      if (++attempts === 1) return r.fulfill({ status: 503, json: {} });
+      return r.fulfill({ json: { ceremony: 'fixture', publicKey: { challenge: 'YQ' } } });
+    });
+    await p.route('**/auth/passkeys/login/finish', r => { finishes++; return r.abort(); });
+    await p.goto('/');
+    await p.click('#passkeyAuthButton');
+    await p.waitForSelector('#authFeedback:has-text("Preparing")');
+    release();
+    await p.waitForSelector('#authFeedback.error');
+    assert.match(await p.innerText('#authFeedback'), /local admin/);
+    assert.doesNotMatch(await p.innerText('#authFeedback'), /HTTP|Discord/);
+    await p.click('#passkeyAuthButton');
+    await p.waitForSelector('#authRetrySession:focus');
+    await p.click('#authBack');
+    await p.waitForSelector('#passkeyAuthButton:focus');
+    assert.equal(attempts, 2);
+    assert.equal(finishes, 1);
+  });
+
+  test('Sign-in waits for confirmed methods and handles long names on a phone ' + browser, async t => {
+    const { open } = await fixture(t, { engine });
+    const p = await open(320);
+    const methods = '#authScreen :is(a, button, input):visible';
+    let release;
+    const pending = new Promise(resolve => { release = resolve; });
+    let reads = 0;
+    await p.route('**/api/me', r => r.fulfill({ status: 401, json: {} }));
+    await p.route('**/api/auth/options', async r => {
+      await pending;
+      if (++reads === 1) return r.fulfill({ status: 503, json: {} });
+      return r.fulfill({ json: { localEnabled: true, botName: 'W'.repeat(32) } });
+    });
+    await p.goto('/#activity');
+    await p.waitForSelector('#authFeedbackReadNotice:has-text("Loading")');
+    assert.equal(await p.locator(methods).count(), 0);
+    release();
+    await p.waitForSelector('#authFeedbackReadNotice button');
+    assert.deepEqual(await p.locator(methods).allTextContents(), ['Retry']);
+    await p.click('#authFeedbackReadNotice button');
+    await p.waitForSelector('#localAuthUsername');
+    assert.equal(await p.isVisible('#authBack'), false);
+    assert.equal(await p.isVisible('#discordAuthButton'), false);
+    for (const width of [320, 390]) {
+      await p.setViewportSize({ width, height: 568 });
+      assert.ok(await p.locator('#authScreen').evaluate(el => el.scrollWidth === el.clientWidth));
+      assert.equal(await p.innerText('#authBotName'), 'W'.repeat(32));
+    }
+    assert.equal(reads, 2);
+    assert.equal(p.writes.length, 0);
+  });
+
+  test('Local admin sign-in validates, keeps errors visible and returns to options ' + browser, async t => {
+    const { open } = await fixture(t, { engine });
+    const p = await open(320, 'dark');
+    await p.setViewportSize({ width: 320, height: 568 });
+    await p.route('**/api/me', r => r.fulfill({ status: 401, json: {} }));
+    await p.route('**/api/auth/options', r => r.fulfill({ json: { localEnabled: true, discordEnabled: true, botOnline: true } }));
+    await p.goto('/#commands');
+    const opener = p.locator('#authShowPassword');
+    await opener.waitFor();
+    assert.ok((await opener.boundingBox()).height >= 44);
+    await opener.tap();
+    assert.equal(await p.isVisible('#discordAuthButton'), false);
+    for (const [id, value] of [['localAuthUsername', 'preview'], ['localAuthPassword', 'fixture']]) {
+      await p.keyboard.press('Enter');
+      await p.waitForSelector('#' + id + ':focus[aria-invalid=true][aria-describedby=authFeedback]');
+      await p.keyboard.type(value);
+      assert.equal(await p.innerText('#authFeedback'), '');
+    }
+    assert.equal(p.writes.length, 0);
+    p.writeStatus = 401;
+    await p.tap('#localAuthSubmit');
+    await p.waitForSelector('#authFeedback:has-text("don’t match")');
+    await p.waitForSelector('#localAuthPassword:focus');
+    const error = await p.locator('#authFeedback').boundingBox();
+    assert.ok(error.y >= 0 && error.y + error.height <= 568);
+    p.writeStatus = 429;
+    await p.keyboard.press('Enter');
+    await p.waitForSelector('#authFeedback:has-text("Wait")');
+    await p.keyboard.press('Escape');
+    await p.waitForSelector('#authShowPassword:focus');
+    assert.equal(await p.inputValue('#localAuthPassword'), '');
+    assert.equal(await p.inputValue('#localAuthUsername'), 'preview');
+    assert.equal(await p.innerText('#authFeedback'), '');
+    await p.keyboard.press('Enter');
+    await p.click('#authBack');
+    assert.ok(await p.isVisible('#discordAuthButton'));
+    assert.equal(new URL(p.url()).hash, '#commands');
+    assert.equal(p.writes.length, 2);
+  });
+
+  test('Cancelled passkey offers recovery without suggesting unavailable Discord ' + browser, async t => {
+    const { open } = await fixture(t, { engine });
+    const p = await open(390);
+    await p.addInitScript(() => {
+      Object.defineProperty(window, 'PublicKeyCredential', { value: class {} });
+      Object.defineProperty(navigator, 'credentials', { value: {
+        async get() { throw new DOMException('Cancelled', 'NotAllowedError'); }
+      } });
+    });
+    await p.route('**/api/auth/options', r => r.fulfill({ json: { localEnabled: true, passkeysEnabled: true } }));
+    await p.route('**/auth/passkeys/login/options', r => r.fulfill({ json: { publicKey: { challenge: 'YQ' } } }));
+    await p.goto('/');
+    await p.click('#mobileLogout');
+    await p.waitForSelector('#passkeyAuthButton');
+    assert.equal(await p.innerText('#authGreeting'), 'Sign in to continue.');
+    await p.click('#passkeyAuthButton');
+    await p.waitForSelector('#authFeedback:has-text("cancelled")');
+    assert.doesNotMatch(await p.innerText('#authFeedback'), /Discord/);
+    await p.waitForSelector('#passkeyAuthButton:focus');
+    await p.click('#authShowPassword');
+    assert.equal(await p.innerText('#authFeedback'), '');
+    assert.equal(await p.isVisible('#passkeyAuthButton'), false);
+    await p.click('#authBack');
+    assert.ok(await p.isVisible('#passkeyAuthButton'));
+    assert.equal(p.writes.length, 1);
+  });
+
   test('Patchy keeps the GitHub branch draft but only requires it for commits ' + browser, async t => {
     const { open } = await fixture(t, { engine });
     const p = await open(engine ? 390 : 1440);
@@ -1482,7 +1706,7 @@ for (const engine of [undefined, webkit]) {
     await p.click('#exprListen');
     await p.fill('#exprImportName', 'Doorbell');
     assert.match(await p.innerText('#exprBoardPreview'), /Doorbell/);
-    // Switching preview mode to Original must still export Edited audio.
+    // Raw playback must still export Edited audio.
     await p.click('#exprModeOriginal');
     assert.equal(await p.getAttribute('#exprModeOriginal', 'aria-pressed'), 'true');
     p.writeStatus = 409;
@@ -3190,6 +3414,114 @@ function makeWav(name, durationSec, generator) {
 
 for (const engine of [undefined, webkit]) {
   const browser = engine ? 'WebKit' : 'Chromium';
+  test('Sound editor saves exactly the typed interval and moves it intact ' + browser, async t => {
+    const {open} = await fixture(t, {engine});
+    const p = await open(390, 'dark');
+    await p.goto('/#expressions');
+    await p.click('#expr-soundboard');
+    assert.match(await p.innerText('.expr-used'), /3 of 24 used/);
+    assert.match(await p.locator('[data-edit-sound]').first().innerText(), /Name & volume/);
+    await p.selectOption('#exprScopeJump', 'vault');
+    await p.click('[data-edit-sound]');
+    await p.click('#exprRevision');
+    await p.waitForSelector('#exprWave');
+    assert.equal(await p.innerText('#exprImportSave'), 'Save new version');
+    assert.match(await p.innerText('#exprDestination'), /Live sounds stay unchanged/);
+    await p.keyboard.press('Escape');
+    await p.click('#exprUpload');
+    const clip = makeWav('long.wav', 60, time => time >= 2 && time < 4 ? 0.4 : -0.4);
+    await p.setInputFiles('#exprImportFile', clip);
+    await p.waitForSelector('#exprWave');
+    assert.match(await p.innerText('#modalSubtitle'), /Preview server/);
+    assert.match(await p.innerText('#exprDestination'), /private.*Preview server/);
+    assert.equal(await p.innerText('#exprPublish'), 'Add to server');
+    assert.ok((await p.locator('#exprImportVol').boundingBox()).height >= 24);
+    const bounds = () => Promise.all(['#exprStartInput', '#exprEndInput'].map(id => p.inputValue(id)));
+    await p.focus('#exprMove');
+    await p.keyboard.press('End');
+    assert.deepEqual(await bounds(), ['54.80', '60.00']);
+    await p.keyboard.press('Shift+ArrowLeft');
+    assert.deepEqual(await bounds(), ['54.70', '59.90']);
+    await p.click('#exprTrimReset');
+    const rect = await p.locator('#exprWave').boundingBox();
+    const x = rect.x + 8 + (rect.width - 16) * 2.6 / 60;
+    await p.mouse.move(x, rect.y + 50);
+    await p.mouse.down();
+    await p.mouse.move(x + 60, rect.y + 50, {steps: 4});
+    await p.mouse.up();
+    const [start, end] = (await bounds()).map(Number);
+    assert.ok(start > 0 && Math.abs(end - start - 5.2) < 0.01);
+    await p.click('#exprTrimReset');
+    const enter = async (id, value) => {
+      await p.fill(id, value);
+      await p.keyboard.press('Enter');
+      assert.equal(await p.evaluate(() => document.activeElement.id), id.slice(1));
+    };
+    await enter('#exprStartInput', '23.00');
+    assert.match(await p.innerText('#exprTrimNotice'), /Start unchanged/);
+    await enter('#exprStartInput', '1,75');
+    assert.equal(await p.inputValue('#exprStartInput'), '1.75');
+    await enter('#exprStartInput', '2.00');
+    await enter('#exprEndInput', '4.00');
+    assert.deepEqual(await bounds(), ['2.00', '4.00']);
+    assert.equal(await p.innerText('#exprTime'), '0.00 / 2.00 s');
+    await p.focus('#exprModeEdited');
+    await p.keyboard.press('ArrowLeft');
+    assert.equal(await p.locator('#exprPreviewMode [tabindex="0"]').count(), 1);
+    assert.equal(await p.getAttribute('#exprModeOriginal', 'aria-pressed'), 'true');
+    await p.click('#exprBoardPreview');
+    assert.equal(await p.getAttribute('#exprModeEdited', 'aria-pressed'), 'true');
+    await p.click('#exprImportSave');
+    await p.waitForSelector('#modalOverlay.active', {state:'detached'});
+    const pcm = Buffer.from(p.writes.at(-1).postDataJSON().mediaBase64, 'base64');
+    assert.equal(pcm.length, 2 * 48000 * 2);
+    assert.ok(pcm.readInt16LE(0) > 0 && pcm.readInt16LE(pcm.length - 2) > 0);
+  });
+
+  test('Sound editor guards replacement, skip and pending input without false discards ' + browser, async t => {
+    const {open} = await fixture(t, {engine});
+    const p = await open(390);
+    await p.goto('/#expressions');
+    await p.click('#expr-soundboard');
+    const first = makeWav('first.wav', 2, () => 0.2);
+    const second = makeWav('second.wav', 1, () => 0.1);
+    await p.click('#exprUpload');
+    await p.setInputFiles('#exprImportFile', [first, second]);
+    await p.waitForSelector('#exprWave');
+    await p.fill('#exprVolText', '65');
+    await p.keyboard.press('Escape');
+    await p.click('#confirmCancel');
+    assert.equal(await p.inputValue('#exprImportVol'), '65');
+    await p.fill('#exprImportName', 'Keep this');
+    const drop = bytes => p.locator('#exprDrop').evaluate((el, bytes) => {
+      const dataTransfer = new DataTransfer();
+      if (bytes) dataTransfer.items.add(new File([new Uint8Array(bytes)], 'new.wav', {type:'audio/wav'}));
+      else dataTransfer.setData('text/plain', 'just text');
+      el.dispatchEvent(new DragEvent('drop', {dataTransfer, bubbles:true, cancelable:true}));
+    }, bytes);
+    await drop(null);
+    assert.equal(await p.inputValue('#exprImportName'), 'Keep this');
+    await drop([1,2,3]);
+    await p.waitForSelector('#editorError');
+    assert.equal(await p.inputValue('#exprImportName'), 'Keep this');
+    await drop(Array.from(makeWav('tiny.wav', 0.1, () => 0).buffer));
+    await p.click('#confirmCancel');
+    assert.equal(await p.inputValue('#exprImportName'), 'Keep this');
+    await p.click('#exprSkip');
+    await p.click('#confirmCancel');
+    assert.equal(await p.inputValue('#exprImportName'), 'Keep this');
+    await p.click('#exprSkip');
+    await p.click('#confirmOK');
+    await p.waitForSelector('#exprWave');
+    assert.equal(await p.inputValue('#exprImportName'), 'second');
+    await p.fill('#exprStartInput', '0.3');
+    await p.keyboard.press('Tab');
+    await p.click('#exprTrimReset');
+    await p.keyboard.press('Escape');
+    assert.equal(await p.isVisible('#modalOverlay'), false);
+    assert.equal(p.writes.length, 0);
+  });
+
   test('Sound editor handles audio edge cases, Smart Trim, emoji picker and controls ' + browser, async t => {
     const { open } = await fixture(t, { engine });
     const p = await open(engine ? 390 : 1440, engine ? 'dark' : 'light');
@@ -3204,7 +3536,15 @@ for (const engine of [undefined, webkit]) {
     assert.equal(await p.inputValue('#exprEndInput'), '0.20');
     await p.click('#exprFade');
     await p.selectOption('#exprFadeMs', '500');
+    assert.match(await p.innerText('#exprFadeLimit'), /100 ms per side/);
     await p.click('#exprEmojiTrigger');
+    await p.fill('#exprEmojiCustom', 'é');
+    assert.equal(await p.getAttribute('#exprEmojiCustom', 'aria-invalid'), 'true');
+    assert.equal(await p.inputValue('#exprImportEmoji'), '');
+    await p.fill('#exprEmojiCustom', '👨‍👩‍👧‍👦');
+    assert.equal(await p.inputValue('#exprImportEmoji'), '👨‍👩‍👧‍👦');
+    await p.fill('#exprEmojiCustom', '');
+    assert.equal(await p.inputValue('#exprImportEmoji'), '');
     await p.click('[data-pick-emoji="🔥"]');
     assert.equal(await p.inputValue('#exprImportEmoji'), '🔥');
     assert.match(await p.innerText('#exprBoardPreview'), /🔥/);

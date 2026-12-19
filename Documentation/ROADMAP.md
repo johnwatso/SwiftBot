@@ -9,6 +9,18 @@
 
 ## Recent Engineering Log
 
+### 2026-12-19 — Web sign-in
+
+- Restored the SwiftBot 2.2.3 sign-in card and Aurora wallpaper from `v2.2.3`. Saved wallpapers still take precedence and signed-in pages keep their current appearance.
+- Sign-in now waits for available methods. Local admins can return to the options without leaving a password behind. Improved field validation, feedback and keyboard focus, increased contrast across saved accents and reduced icon density on small screens.
+- Added session verification and recovery for delayed or interrupted sign-ins. Retry checks the session without sending credentials again. The server reports when password sign-in can resume. The same card now fits short landscape screens and the floating icons fade near the controls.
+
+### 2026-12-19 — Expressions library and sound editing
+
+- Addressed the 20 findings from the Expressions review. The full waveform stays visible while **Move selection** shifts both boundaries together. Entering Start and End preserves the intended interval. Tests check the first and last samples as well as the duration of a saved clip.
+- [Sound editing](EXPRESSIONS.md#edit-a-sound) distinguishes raw playback, the final edit, private Vault versions and publishing to the selected server. Dropping an unreadable replacement preserves the draft. Skip and replacement ask before discarding edits. Phone layouts keep previews and pending submissions in reach.
+- Passed 298 browser and performance tests, 18 WebUI contract tests and 11 Xcode AdminWebCopyTests. A separate reflow run timed out loading Preferences during concurrent testing and passed in isolation. Checked Chromium and WebKit from 320 to 1440px, compared light and dark screenshots and measured at least 8.17:1 search placeholder contrast in the sampled layouts. Local fixtures intercepted writes. Live Discord publication, physical touch devices, screen readers and subjective listening remain unverified.
+
 ### 2026-12-19 — Astra WebUI refinement
 
 - Refined Aurora and grouped collections across the shipped WebUI. Sweep and Activity share a responsive inspector. Recent runs and moderation use the same event hierarchy. Expressions keeps its toolbar in place across asset types. See the [route review, comparisons and verification](WebUI-Audit/ASTRA.md) and [layout guidance](WEBUI_DESIGN.md#choosing-the-right-layout). Working tree based on `1d72dbe8`.

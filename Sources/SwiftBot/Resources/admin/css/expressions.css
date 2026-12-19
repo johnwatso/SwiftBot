@@ -54,6 +54,7 @@
   font-variant-numeric: tabular-nums;
 }
 .expr-cap-meta strong { color: var(--text); font-weight: 600; }
+.expr-used { font-size: 11.5px; color: var(--muted); }
 .expr-bar-track {
   height: 5px;
   border-radius: 999px;
@@ -100,6 +101,17 @@
 .expr-main { min-width: 0; }
 .expr-main .page-filters-stack { grid-template-columns: minmax(0, 1fr); }
 .expr-main .tab-strip { flex-wrap: nowrap; }
+.expr-scopes {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-2);
+}
+.expr-scope-jump { display: none; }
+@container (max-width: 720px) {
+  .expr-scope-jump { display: grid; grid-template-columns: 120px; }
+  .expr-scope-jump > select { min-width: 0; width: 100%; }
+}
 .expr-destinations {
   padding-block: var(--space-1);
   margin-block: calc(-1 * var(--space-1));
@@ -109,6 +121,10 @@
 }
 .expr-main .tab-strip > button { flex-shrink: 0; }
 .expr-main .page-toolbar { gap: var(--space-2); }
+.expr-tools input::placeholder {
+  color: color-mix(in srgb, var(--text) 40%, var(--muted));
+  opacity: 1;
+}
 .expr-tools .segmented { margin-inline-start: auto; flex: none; }
 /* The live tracking note and slot guidance occupy the same line. Let
    longer connection failures wrap instead of clipping a channel name. */
@@ -568,6 +584,29 @@
 @container (max-width: 480px) {
   .expr-main .expr-recommend-text { display: none; }
   .expr-destinations { scrollbar-width: none; }
+  /* Leave two whole destinations alongside the picker on small phones. */
+  .expr-destinations .tab-strip { display: flex; }
+  .expr-destinations [data-subtab="server"] { flex-basis: calc((100% - var(--space-1)) * .57); justify-content: center; }
+  .expr-destinations [data-subtab="vault"] { flex-basis: calc((100% - var(--space-1)) * .43); justify-content: center; }
+  .expr-scope-count { display: none; }
+  .expr-main .expr-overview { gap: var(--space-1); padding: var(--space-2); margin-bottom: var(--space-2); }
+  .expr-overview .expr-cap-bars { gap: var(--space-2); }
+  .expr-overview .expr-cap-row { gap: 1px; }
+  .expr-overview .expr-library-head { flex-wrap: nowrap; }
+  .expr-overview .expr-note strong { font-size: 12px; }
+  .expr-main .expr-gallery:not(.is-list) .expr-stage {
+    grid-template-areas: 'select preview options' 'type preview options';
+    grid-template-columns: minmax(44px, auto) minmax(0, 1fr) auto;
+    gap: var(--space-1);
+    padding-block: var(--space-2);
+  }
+  .expr-gallery:not(.is-list) .expr-media { min-height: 60px; }
+  .expr-gallery:not(.is-list) .expr-art { width: 60px; height: 60px; }
+  .expr-stage .expr-audio { gap: var(--space-1); max-width: 100%; min-width: 0; }
+  .expr-stage .expr-audio .expr-waveform { min-width: 0; }
+  .expr-stage .expr-waveform { gap: 2px; }
+  .expr-stage .expr-wave-bar { width: 3px; }
+  .expr-main .expr-result-heading { gap: var(--space-1); }
   .expr-main .page-filters-stack { gap: var(--space-2); }
   .expr-main #exprResults { gap: var(--space-2); }
   .expr-main .expr-selection { gap: var(--space-1); }
@@ -597,9 +636,10 @@
 @container (max-width: 340px) {
   .expr-main .page-toolbar :is([data-dest], #exprCardInsights) svg, .expr-tools .expr-filters-text { display: none; }
   .expr-main .expr-overview .expr-library-head { gap: var(--space-1); }
-  .expr-main .expr-overview .expr-note { flex: 1; }
-  .expr-main .expr-overview .expr-bulk-actions { gap: var(--space-1); }
-  .expr-main .expr-result-heading .ub-group-head { flex-basis: 100%; }
+  .expr-main .expr-overview .expr-note { flex: 1; min-width: 0; }
+  .expr-main .expr-overview .expr-bulk-actions { gap: var(--space-1); flex-wrap: nowrap; }
+  .expr-main .expr-bot-label, .expr-destinations svg { display: none; }
+  .expr-row .expr-location { overflow-wrap: anywhere; }
   .expr-main .expr-name-line { max-width: 100%; }
 }
 
@@ -613,7 +653,51 @@
 .expr-rename-list { grid-template-columns: minmax(0, 1fr); }
 .expr-rename-card { grid-template-columns: minmax(0, 1fr); }
 
-/* ---- Redesigned Sound Editor (token-only, zero drift) ---- */
+@media (max-width: 520px) {
+  #expressionsView .expr-main { gap: var(--space-2); }
+  .expr-main .page-filters-stack { margin-bottom: var(--space-2); }
+}
+
+@media (max-width: 365px) {
+  .expr-se-head-actions svg { display: none; }
+}
+
+/* Sound editor */
+.expr-se-move:not(.hidden) {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  flex-wrap: wrap;
+}
+.expr-se-move, .expr-se-help, #exprTrimNotice, #exprEmojiError {
+  font-size: 13px;
+  color: var(--dlg-text-2);
+}
+.expr-se-move .expr-se-slider { flex: 1 1 110px; }
+.expr-se-help summary { cursor: pointer; min-height: 24px; line-height: 24px; width: fit-content; }
+#exprTrimNotice:empty, #exprEmojiError:empty { display: none; }
+#exprEmojiError { color: var(--danger-ink); }
+.expr-se-help p { line-height: 1.45; }
+.expr-se-emoji-pop { max-height: calc(100dvh - 16px); overflow: auto; }
+.expr-sound-modal #modalSubtitle { overflow-wrap: anywhere; }
+.expr-sound-modal #modalFooter { flex-wrap: wrap; }
+.expr-sound-modal #modalFooter .expr-se-dest {
+  margin: 0 auto 0 0;
+  flex: 1 1 220px;
+  min-width: 0;
+  color: var(--dlg-text-2);
+}
+#exprFadeLimit { grid-column: 2 / -1; }
+#exprFadeLimit:empty { display: none; }
+@media (max-height: 830px) and (min-width: 641px) {
+  .expr-se-section .expr-se-wave { height: 126px; }
+}
+@media (max-width: 640px) {
+  .expr-sound-modal #modalFooter .expr-se-dest { flex-basis: 100%; }
+  .expr-se .expr-se-transport-left { gap: 5px; }
+  .expr-se .expr-se-transport-left .expr-se-sep { display: none; }
+}
+
 .expr-se-drop {
   display: grid;
   gap: 14px;
@@ -812,7 +896,7 @@
 
 .expr-se-section {
   display: grid;
-  gap: 10px;
+  gap: 6px;
   min-width: 0;
 }
 .expr-se-divider {
@@ -979,6 +1063,7 @@
   color: var(--dlg-text);
 }
 .expr-se-slider {
+  min-height: 28px;
   width: 100%;
   min-width: 0;
   margin: 0;
@@ -1039,7 +1124,7 @@
     height: 132px;
   }
   .expr-se-transport {
-    gap: 10px;
+    gap: 8px;
   }
   .expr-se-transport-right {
     width: 100%;

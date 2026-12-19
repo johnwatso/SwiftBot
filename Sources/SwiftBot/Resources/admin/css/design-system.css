@@ -361,6 +361,19 @@
               border-color var(--duration-fast) var(--ease-standard);
 }
 
+/* Sign-in fields sit on the translucent wallpaper card. */
+#authScreen .signin-field input {
+  height: 44px;
+  width: 100%;
+  padding: 0 12px;
+  border-radius: 12px;
+  font-size: 16px;
+  color: var(--home-text);
+  background: var(--home-tile-bg);
+  border-color: color-mix(in srgb, var(--home-text) 58%, transparent);
+}
+#authScreen .signin-field input[aria-invalid] { border-color: var(--status-failed-on-tint); }
+
 select:not([multiple], [size]) {
   appearance: none;
   -webkit-appearance: none;

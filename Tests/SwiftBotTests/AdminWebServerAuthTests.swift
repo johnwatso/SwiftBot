@@ -830,6 +830,24 @@ final class AdminWebServerAuthTests: XCTestCase {
         XCTAssertEqual(statusCode(from: response), 200)
     }
 
+    func testLocalLoginReportsRemainingWaitWithoutExtendingLockout() async throws {
+        let server = AdminWebServer()
+        await server.testConfigureSignIn(localPassword: "fixture-pass", devFeatures: false)
+        let peer = "192.168.1.20"
+        _ = await server.testRegisterFailedLogins(count: 5, peerIP: peer, username: "admin")
+        let request = rawRequest("POST", "/auth/local/login", host: "192.168.1.5:38888", body: passwordBody)
+        var previous = 900
+        for _ in 0..<2 {
+            let response = await server.testProcessRequest(request, peerIP: peer)
+            XCTAssertEqual(statusCode(from: response), 429)
+            let payload = try JSONSerialization.jsonObject(with: Data(bodyString(from: response).utf8)) as? [String: Any]
+            let wait = try XCTUnwrap(payload?["retryAfterSeconds"] as? Int)
+            XCTAssertTrue((1...previous).contains(wait))
+            XCTAssertTrue(String(decoding: response, as: UTF8.self).contains("Retry-After: \(wait)\r\n"))
+            previous = wait
+        }
+    }
+
     func testAuthOptionsExposeLocalPasswordSignInOutsideDebug() async throws {
         let server = AdminWebServer()
         await server.testConfigureSignIn(localPassword: "fixture-pass", devFeatures: false)

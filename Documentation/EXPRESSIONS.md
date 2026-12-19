@@ -4,7 +4,7 @@ Open **Discord → Expressions** in the admin WebUI. Pick the destination server
 
 ## Find and preview
 
-Choose **Emojis** or **Soundboard**. The space indicators show free slots on the selected server. **Archived** opens the Vault with only items missing from that server. Clear the filter to see all saved copies.
+Choose **Emojis** or **Soundboard**. Each space indicator shows used slots and the number still free on the selected server. On narrow screens swipe the tabs or open **More** to reach Collections, Submissions and Discover. When submissions await review, the menu shows the pending count. **Archived** opens the Vault with only items missing from that server. Clear the filter to see all saved copies.
 
 - Search by name or paste an emoji like `:party_parrot:`. Combine **Filters** to find, for example, animated emojis without a backup. **Show SwiftBot** includes bot-managed items.
 - Choose **Try in chat** to compare the visible emojis in one sample message and as reactions. The arrows keep your text in place. The message stays in the browser. Sound previews play locally too.
@@ -35,9 +35,16 @@ While the server or Vault sound library is visible, the browser checks the local
 
 Pick **Upload emoji** or **Upload sound**, or drop files on the matching library. **Save to Vault** stores a private admin copy. **Add to server** saves the copy first, then publishes it to the selected server. If Discord refuses, check the Vault before uploading again. A full library offers **Swap in**. Review the outgoing item before confirming.
 
-- For sound, use audio or video your browser can decode, up to 64 MB per source file. On longer clips, **Find loudest 5.2s** selects the interval with the most audio energy. **Reset trim** returns to the beginning. Drag the selection edges or use the Start and End sliders. Preview plays the selection with the current gain, optional peak normalisation and fades. Only the selected audio leaves the browser. SwiftBot encodes up to 5.2 seconds as mono audio in a stereo Ogg Opus file. The optional icon takes one Unicode emoji.
+- For sound, use audio or video your browser can decode, up to 64 MB per source file. The optional icon accepts one Unicode emoji. Only the selected audio leaves the browser. SwiftBot encodes up to 5.2 seconds as mono audio in a stereo Ogg Opus file.
 - For images, zoom and drag the crop or use the position sliders. Check the message and reaction previews. **Reset crop** restores the centred framing. Background removal keys out colours close to the top left pixel. Use GIF for animation. The preview shows the first frame. SwiftBot accepts GIFs up to 740 KB and 180 frames, with a 4096-pixel side limit and a 50-million-pixel total decode limit. It reduces dimensions as needed to fit 256 KB.
 - Select up to 100 files. Review each in turn, skip a file or choose **Save remaining to Vault**. The batch keeps the current edit, then uses centre crops or the first 5.2 seconds of each remaining file. A batch never publishes directly. It stops on refusal and keeps the accepted items.
+
+### Edit a sound
+
+1. **Choose the interval.** Drag the waveform edges or enter **Start** and **End** in seconds. A comma or a point works as the decimal separator. Enter applies the value. Up and Down step by 0.01 seconds, or 0.1 with Shift. If a change would exceed 5.2 seconds, the other boundary moves and the editor explains the change.
+2. **Move without resizing.** The full timeline stays visible. Drag the selection or use **Move selection** below the waveform when the clip covers only part of the source. Arrow keys move it by 0.01 seconds, or 0.1 with Shift. **Smart Trim** skips quiet edges and favours sustained sound over isolated spikes. **Reset** restores the first 5.2 seconds or the whole shorter clip, keeping the name, emoji and audio adjustments.
+3. **Compare playback.** Focus the waveform and press Space to play or pause. Left and Right seek within the selection. Option or Alt with Left or Right adjusts the end. **Raw** plays the selection without adjustments. **Edited** includes volume, optional peak normalisation and fades. Each fade is limited to half the selection. **Final soundboard preview** plays the edited clip from its start. Saving always uses the edit.
+4. **Check the destination.** The footer names the server. **Save to Vault** keeps a private copy for admins. **Add to server** also publishes it on Discord. If you skip or replace a sound after editing it, confirm before discarding the changes. Dropping a file the browser cannot decode leaves your draft intact.
 
 ## Let members submit and vote
 
@@ -49,7 +56,7 @@ Admins can edit a submission in **Review**, then approve it to the Vault. Turn o
 
 ## Manage the Vault
 
-- Open **Sound versions** from a saved clip’s menu. **Edit as new version** keeps the earlier clip. Add an older version back or review a swap to replace a live version.
+- **Name & volume** changes a live sound on Discord. To trim it, open **Versions** on its Vault copy and choose **Edit as new version**. **Save new version** keeps the earlier clip and leaves the live sound unchanged. Add an older version back or review a swap to replace a live version.
 - **Consolidate duplicates** compares exact stored bytes and merges favourites and collection membership into the selected copy. Review the listed names. The retained item’s settings win. Linked backups, protected files, scheduled items and saved revisions cannot be removed by consolidation.
 - **Suggestions & activity** can pair an infrequently used item with a previously popular Vault item. Rotation requires review.
 - Back up the collection’s live items first. **Collections → Manage pack** exports the current expression type as a SwiftBot JSON pack and imports into an existing collection. Use packs of up to 100 items and 72 MB. Treat exports as copies of the media.

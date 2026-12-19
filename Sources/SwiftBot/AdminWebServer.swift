@@ -5842,10 +5842,14 @@ actor AdminWebServer {
 
         let peerKey = rateLimitClientKey(request)
         let attemptKey = "\(peerKey)|\(username.lowercased())"
-        if isBucketLocked(localLoginAttempts[attemptKey] ?? RateLimitBucket())
-            || isBucketLocked(localLoginIPAttempts[peerKey] ?? RateLimitBucket()) {
+        // The next attempt must clear both limits. Only disclose the combined wait.
+        let now = Date()
+        if let until = [localLoginAttempts[attemptKey]?.lockedUntil, localLoginIPAttempts[peerKey]?.lockedUntil]
+            .compactMap({ $0 }).max(), until > now {
+            let seconds = Int(ceil(until.timeIntervalSince(now)))
             audit(source: "Web Auth", actor: "local:\(username)", action: "Login blocked", detail: "Rate limit lockout · \(peerKey)", level: "warning")
-            return jsonResponse(["error": "rate_limited"], status: "429 Too Many Requests")
+            return jsonResponse(["error": "rate_limited", "retryAfterSeconds": seconds],
+                                status: "429 Too Many Requests", headers: ["Retry-After": String(seconds)])
         }
 
         let expectedUsername = config.localAuthUsername.trimmingCharacters(in: .whitespacesAndNewlines)

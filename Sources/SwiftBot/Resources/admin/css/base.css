@@ -22,14 +22,16 @@
 
     @keyframes float-up {
       0% { transform: translate3d(0, 14vh, 0) rotate(0deg); opacity: 0; }
-      12% { opacity: 0.78; }
-      84% { opacity: 0.78; }
+      12% { opacity: 0.58; }
+      84% { opacity: 0.58; }
       100% { transform: translate3d(0, -126vh, 0) rotate(360deg); opacity: 0; }
     }
 
     .bg-symbols {
       position: absolute;
       inset: 0;
+      /* Let the artwork fade as it passes the edges of the sign-in card. */
+      mask-image: radial-gradient(ellipse 390px 420px at center, transparent 32%, #000 100%);
       overflow: hidden;
       pointer-events: none;
       color: var(--bg-symbols-color, rgba(255, 255, 255, 0.55));
@@ -46,6 +48,11 @@
       animation: float-up var(--float-duration) linear var(--float-delay) infinite;
       pointer-events: none;
     }
+
+    /* Keep the same animation nodes across resizes, with fewer on small screens. */
+    @media (max-width: 1024px) { .bg-symbols span:nth-child(n + 81) { display: none; } }
+    @media (max-width: 600px) { .bg-symbols span:nth-child(n + 39) { display: none; } }
+    @media (max-height: 580px) { .bg-symbols span:nth-child(n + 25) { display: none; } }
 
     .bg-symbols svg {
       width: 100%;
@@ -379,20 +386,27 @@
     }
 
     /* ---- Sign-in ---- */
+    /* Keep the 2.2.3 Aurora colours on sign-in. A saved wallpaper still
+       takes precedence through the inline --home-wallpaper on the root. */
+    :root:is([data-static-auth="true"], :has(#authScreen:not(.hidden))) {
+      --home-wallpaper: var(--signin-aurora);
+    }
     .signin-shell {
       position: fixed; inset: 0; z-index: 5; overflow-y: auto;
-      display: grid; place-items: center; padding: 24px 16px;
+      display: grid; grid-template-columns: minmax(0, 1fr); place-items: center; padding: 24px 16px;
       background: var(--home-wallpaper); background-color: var(--home-wallpaper-base);
+      --muted: var(--signin-muted);
+      --text-sm: 12.5px;
     }
     .signin-shell.hidden { display: none; }
     .signin-backdrop { position: fixed; inset: 0; overflow: hidden; pointer-events: none; }
     .signin-card {
-      position: relative; z-index: 2; width: 100%; max-width: 380px;
+      position: relative; z-index: 2; width: 100%; min-width: 0; max-width: 380px; overflow-wrap: anywhere;
       display: flex; flex-direction: column; align-items: stretch; text-align: center;
-      padding: 30px 26px 22px; border-radius: var(--dialog-radius);
+      padding: 30px 26px 22px; border-radius: 28px;
       background: var(--home-tile-bg); border: 1px solid var(--home-tile-stroke);
       backdrop-filter: blur(28px) saturate(160%); -webkit-backdrop-filter: blur(28px) saturate(160%);
-      box-shadow: 0 12px 40px -12px rgba(0, 0, 0, 0.24);
+      box-shadow: 0 30px 80px -30px rgba(0, 0, 0, 0.45);
       color: var(--home-text);
       animation: signin-in 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) both;
     }
@@ -400,7 +414,7 @@
     .signin-avatar-wrap { align-self: center; margin-bottom: 14px; }
     .signin-logo {
       width: 96px; height: 72px; object-fit: contain; display: block;
-      filter: drop-shadow(0 10px 18px rgba(30, 30, 70, 0.28));
+      filter: drop-shadow(0 10px 18px rgba(30, 30, 70, 0.28)) var(--signin-logo-shadow,);
     }
     .signin-logo.hidden, .signin-avatar.hidden { display: none; }
     .signin-avatar { width: 84px; height: 84px; border-radius: 50%; }
@@ -430,11 +444,13 @@
     }
     .signin-discord { background: #5865f2; color: #fff; text-decoration: none; box-shadow: 0 10px 24px -10px rgba(88, 101, 242, 0.75); }
     .signin-discord:hover { background: #4f5bdb; }
-    .signin-passkey { appearance: none; border: 1px solid var(--home-tile-stroke); background: var(--home-tile-bg); color: var(--home-text); margin-top: 12px; cursor: pointer; }
+    .signin-passkey { appearance: none; border: 1px solid var(--home-tile-stroke); background: var(--home-tile-bg); color: var(--home-text); cursor: pointer; }
+    .signin-discord:not(.hidden) + .signin-passkey { margin-top: 12px; }
     .signin-passkey:hover { background: color-mix(in srgb, var(--home-text) 10%, var(--home-tile-bg)); }
     .signin-passkey:disabled { opacity: 0.6; cursor: wait; }
     .signin-discord:active, .signin-passkey:active { transform: scale(0.98); }
-    .signin-discord:focus-visible, .signin-passkey:focus-visible, .signin-submit:focus-visible, .signin-link:focus-visible { outline: 3px solid color-mix(in srgb, #5865f2 55%, transparent); outline-offset: 2px; }
+    #authScreen :focus-visible { outline: 3px solid var(--home-text); outline-offset: 2px; }
+    .signin-discord[inert] { opacity: 0.6; }
     .signin-discord svg, .signin-passkey svg { width: 22px; height: 22px; flex: 0 0 auto; }
     .signin-passkey svg { transition: color 0.15s ease; }
     .signin-passkey:not(:disabled):hover svg, .signin-passkey:focus-visible svg { color: #ec4899; }
@@ -442,31 +458,68 @@
     .signin-discord.is-loading svg { animation: ai-pulse 1s ease-in-out infinite; }
     .signin-discord.hidden, .signin-passkey.hidden { display: none; }
     .signin-link {
-      appearance: none; border: 0; background: none; margin: 14px auto 0; padding: 4px 8px; border-radius: 8px;
+      appearance: none; border: 0; background: none; margin: 6px auto 0; min-height: 44px; padding: 4px 12px; border-radius: 8px;
       font: inherit; font-size: 13.5px; font-weight: 550; color: var(--home-text-soft); cursor: pointer;
     }
     .signin-link:hover { color: var(--home-text); }
     .signin-link:disabled { opacity: 0.6; cursor: default; }
     .signin-link.hidden { display: none; }
-    .signin-form { display: grid; gap: 10px; margin-top: 16px; text-align: left; }
+    .signin-card:has(.signin-link:not(.hidden)) { padding-bottom: 12px; }
+    .signin-form { display: grid; gap: 10px; text-align: left; }
     .signin-form.hidden { display: none; }
-    .signin-discord:not(.hidden) ~ .signin-form { padding-top: 16px; border-top: 1px solid var(--home-tile-stroke); }
     .signin-field { display: grid; gap: 5px; }
     .signin-field span { font-size: 12px; font-weight: 600; color: var(--home-text-soft); padding-left: 2px; }
-    #authScreen .signin-field input {
-      height: 44px; border-radius: 12px; font-size: 14.5px; padding: 0 12px; width: 100%;
-      color: var(--home-text); background: var(--home-tile-bg); border: 1px solid var(--home-tile-stroke);
-    }
-    #authScreen .signin-field input:focus { outline: none; border-color: color-mix(in srgb, var(--accent, #2563eb) 60%, transparent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent, #2563eb) 22%, transparent); }
     .signin-submit {
       appearance: none; height: 46px; margin-top: 4px; border: 0; border-radius: 12px; cursor: pointer;
       font: inherit; font-size: 15px; font-weight: 650; color: #fff;
-      background: linear-gradient(180deg, color-mix(in srgb, var(--accent, #2563eb) 88%, #fff), var(--accent, #2563eb));
+      /* Keep white text legible with bright saved accents. */
+      --signin-action: oklch(from var(--accent, #2563eb) min(l, 0.52) min(c, 0.19) h);
+      background: var(--signin-action);
     }
     .signin-submit:disabled { opacity: 0.6; cursor: default; }
     #authScreen .auth-feedback { font-size: 13px; margin-top: 12px; min-height: 0; }
     #authScreen .auth-feedback:empty { display: none; }
-    #authScreen .auth-feedback.error { color: var(--status-failed); }
+    #authScreen .auth-feedback.error {
+      color: var(--status-failed-on-tint); background: var(--dlg-bg); line-height: 1.4;
+      padding: 8px 10px; border-radius: 10px; scroll-margin-block: 12px;
+    }
+    #authFeedbackReadNotice {
+      display: grid; gap: 10px; margin: 0; padding: 0;
+      grid-template-rows: auto; grid-auto-rows: minmax(44px, auto);
+      color: var(--home-text); font-size: 13px;
+    }
+    @media (max-height: 580px) {
+      .signin-shell { padding-block: 10px; }
+      .signin-card { padding-top: 16px; }
+      .signin-logo { width: 64px; height: 48px; }
+      .signin-avatar-wrap { margin-bottom: 6px; }
+      .signin-greeting { margin: 8px 0 12px; }
+    }
+    @media (orientation: landscape) and (max-height: 460px) and (min-width: 560px) {
+      .signin-card:has(.signin-form:not(.hidden)) {
+        display: grid;
+        grid-template-columns: auto minmax(0, 1fr) auto;
+        align-items: center;
+        column-gap: 10px;
+        padding-block: 10px;
+        > :is(.signin-greeting, .signin-notice, .signin-form, .auth-feedback, .signin-link) { grid-column: 1 / -1; }
+        .signin-avatar-wrap, .signin-status { margin: 0; }
+        .signin-logo { width: 48px; height: 36px; }
+        .signin-title { font-size: 22px; }
+        .signin-form { gap: 6px; }
+        .signin-greeting { margin: 6px 0 8px; }
+      }
+    }
+    @media (min-width: 560px) and (max-height: 365px) {
+      .signin-shell { padding-block: 4px; }
+      .signin-card:has(.signin-form:not(.hidden)) {
+        max-width: 480px;
+        padding-block: 8px;
+        .signin-logo { width: 40px; height: 30px; }
+        .signin-form { gap: 4px; }
+        .signin-link { margin-top: 0; }
+      }
+    }
 
     .auth-feedback {
       min-height: 18px;
@@ -1972,6 +2025,19 @@
        feature tiles, and the ⌘K command palette.
        ============================================================ */
     :root {
+      --signin-muted: rgba(255, 255, 255, 0.62);
+      --signin-aurora:
+        radial-gradient(60% 55% at 12% 18%, rgba(72, 146, 255, 0.42) 0%, transparent 70%),
+        radial-gradient(50% 50% at 88% 12%, rgba(166, 92, 255, 0.34) 0%, transparent 70%),
+        radial-gradient(55% 60% at 80% 88%, rgba(255, 120, 150, 0.24) 0%, transparent 70%),
+        radial-gradient(50% 55% at 18% 92%, rgba(40, 200, 190, 0.24) 0%, transparent 70%),
+        linear-gradient(160deg, #0b1330 0%, #140c2b 55%, #0a0a14 100%);
+      --signin-aurora-light:
+        radial-gradient(60% 55% at 12% 18%, rgba(120, 180, 255, 0.60) 0%, transparent 70%),
+        radial-gradient(50% 50% at 88% 12%, rgba(205, 160, 255, 0.55) 0%, transparent 70%),
+        radial-gradient(55% 60% at 80% 88%, rgba(255, 180, 196, 0.50) 0%, transparent 70%),
+        radial-gradient(50% 55% at 18% 92%, rgba(140, 230, 215, 0.50) 0%, transparent 70%),
+        linear-gradient(160deg, #e9eefc 0%, #f3ecfb 55%, #f7f3f5 100%);
       --home-wallpaper:
         radial-gradient(60% 55% at 12% 18%, rgba(72, 146, 255, 0.30) 0%, transparent 70%),
         radial-gradient(50% 50% at 88% 12%, rgba(166, 92, 255, 0.25) 0%, transparent 70%),
@@ -1988,6 +2054,9 @@
       --home-palette-bg: rgba(24, 26, 38, 0.82);
     }
     :root[data-theme="light"] {
+      --signin-muted: rgba(0, 0, 0, 0.62);
+      --signin-aurora: var(--signin-aurora-light);
+      --signin-logo-shadow: drop-shadow(0 2px 3px rgba(30, 30, 70, 0.36));
       --home-wallpaper:
         radial-gradient(60% 55% at 12% 18%, rgba(136, 198, 255, 0.42) 0%, transparent 70%),
         radial-gradient(50% 50% at 88% 12%, rgba(209, 170, 255, 0.39) 0%, transparent 70%),
@@ -2005,6 +2074,9 @@
     }
     @media (prefers-color-scheme: light) {
       :root:not([data-theme]) {
+        --signin-muted: rgba(0, 0, 0, 0.62);
+        --signin-aurora: var(--signin-aurora-light);
+        --signin-logo-shadow: drop-shadow(0 2px 3px rgba(30, 30, 70, 0.36));
         --home-wallpaper:
           radial-gradient(60% 55% at 12% 18%, rgba(136, 198, 255, 0.42) 0%, transparent 70%),
           radial-gradient(50% 50% at 88% 12%, rgba(209, 170, 255, 0.39) 0%, transparent 70%),

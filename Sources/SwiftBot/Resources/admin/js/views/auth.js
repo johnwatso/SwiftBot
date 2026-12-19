@@ -1,6 +1,8 @@
     let csrfToken = null;
     let currentUser = null;
-    let authOptions = { discordEnabled: true, localEnabled: false };
+    let authOptions = { ready: false };
+    let passwordWait = null;
+    const signInTimeoutMs = 10000;
     function defaultDiscordAvatar(userID) {
       try {
         const mod = Number(BigInt(userID) % 6n);
@@ -31,40 +33,61 @@
       document.getElementById('appShell').classList.toggle('active', surface === 'admin');
       document.getElementById('memberHome').classList.toggle('hidden', surface !== 'member');
       document.getElementById('authScreen').classList.toggle('hidden', surface !== 'auth');
-      if (surface === 'auth') populateAuthSymbols();
-      else document.getElementById('bgSymbols').replaceChildren();
+      if (surface === 'auth') {
+        if (!document.getElementById('bgSymbols').childElementCount) populateAuthSymbols();
+      } else {
+        document.getElementById('bgSymbols').replaceChildren();
+        clearPasswordWait();
+      }
       refreshIcons();
     }
 
-    function showAuthScreen() {
+    function showAuthScreen(restoreFocus = false) {
       const localFile = location.protocol === 'file:';
       loadUserPrefs();
       applyUserPrefs();
+      authOptions = { ready: localFile, discordEnabled: localFile };
+      document.getElementById('authRetrySession').classList.add('hidden');
       setAuthFeedback();
       document.getElementById('localAuthForm').reset();
       document.getElementById('authShowPassword').setAttribute('aria-expanded', 'false');
       if (localFile) document.getElementById('authBotAvatar').src = '../SwiftBird3.png';
       showSurface('auth');
       applyAuthOptions();
-      if (!localFile) refreshSignInOptions();
+      if (!localFile) refreshSignInOptions(restoreFocus);
     }
 
-    async function refreshSignInOptions() {
+    async function refreshSignInOptions(restoreFocus = false) {
       const host = document.getElementById('authFeedback');
-      readNotice(host);
+      readNotice(host, 'sign-in options');
       try {
         await loadAuthOptions();
+        readNotice(host);
+        if (restoreFocus && document.activeElement === document.body && !currentUser) {
+          const first = document.querySelector('#authScreen :is(a, button, input):not(.hidden, .hidden *, :disabled)');
+          (first || document.getElementById('authNotice')).focus();
+        }
       } catch (error) {
         if (currentUser || error.stale) return;
-        readNotice(host, 'sign-in options', { retry: refreshSignInOptions });
+        const notice = readNotice(host, 'sign-in options', { retry: () => refreshSignInOptions(true) });
+        if (restoreFocus && document.activeElement === document.body) notice.querySelector('button').focus();
       }
     }
 
-    function setAuthFeedback(message = '', kind = '') {
+    function setAuthFeedback(message = '', kind = '', field) {
       const node = document.getElementById('authFeedback');
       if (!node) return;
+      const invalid = document.querySelector('#localAuthForm [aria-invalid]');
+      invalid?.removeAttribute('aria-invalid');
+      invalid?.removeAttribute('aria-describedby');
       node.textContent = message;
       node.className = `auth-feedback${kind ? ` ${kind}` : ''}`;
+      if (field) {
+        field.setAttribute('aria-invalid', 'true');
+        field.setAttribute('aria-describedby', node.id);
+        field.focus();
+      }
+      if (kind === 'error') node.scrollIntoView({ block: 'nearest' });
     }
 
     // Who signed in last on this browser, so the sign-in page can greet
@@ -94,16 +117,17 @@
       const host = window.location.hostname;
       const isLocal = host === 'localhost' || host === '127.0.0.1' || host.endsWith('.local') || /^(\d{1,3}\.){3}\d{1,3}$/.test(host);
       const localAllowed = authOptions.localEnabled && isLocal;
-      const discord = !!authOptions.discordEnabled;
+      const discordEnabled = !!authOptions.discordEnabled;
       const passkeys = !!(authOptions.passkeysEnabled && window.isSecureContext && window.PublicKeyCredential);
-      document.getElementById('passkeyAuthButton')?.classList.toggle('hidden', !passkeys);
-
-      // Discord is the main way in; with both on, the password form waits
-      // behind a link. With only one, it's simply shown.
-      if (discordButton) discordButton.classList.toggle('hidden', !discord);
-      const formOpen = localAllowed && (!discord || showPassword?.getAttribute('aria-expanded') === 'true');
-      localForm?.classList.toggle('hidden', !formOpen);
-      showPassword?.classList.toggle('hidden', !(discord && localAllowed) || formOpen);
+      const alternatives = discordEnabled || passkeys;
+      const formOpen = localAllowed && (!alternatives || showPassword.getAttribute('aria-expanded') === 'true');
+      const discord = discordEnabled && !formOpen;
+      discordButton.classList.toggle('hidden', !discord);
+      document.getElementById('passkeyAuthButton').classList.toggle('hidden', !passkeys || formOpen);
+      localForm.classList.toggle('hidden', !formOpen);
+      showPassword.classList.toggle('hidden', !localAllowed || formOpen);
+      document.getElementById('authBack').classList.toggle('hidden', !formOpen || !alternatives);
+      if (formOpen) updatePasswordWait();
 
       const botName = (authOptions.botName || getCachedBotName?.() || 'SwiftBot').trim() || 'SwiftBot';
       const nameNode = document.getElementById('authBotName');
@@ -131,11 +155,13 @@
 
       const last = lastSignedInUser();
       const greeting = document.getElementById('authGreeting');
-      if (greeting) greeting.textContent = last?.name ? `Welcome back, ${last.name}.` : `Sign in to manage ${botName}.`;
+      greeting.textContent = formOpen ? 'Use the local admin account set up on the SwiftBot Mac.'
+        : last?.name && !last.signedOut ? `Welcome back, ${last.name}.` : 'Sign in to continue.';
 
       let message = '';
-      if (!discord && !localAllowed && !passkeys) {
-        message = 'Sign-in isn’t available from here. Open SwiftBot on its Mac to set it up.';
+      if (authOptions.ready && !alternatives && !localAllowed) {
+        greeting.textContent = 'Sign-in isn’t available from here.';
+        message = 'Ask your server admin for the sign-in address. If you run this bot, check sign-in settings in SwiftBot on the Mac.';
       } else if (sessionEndedMidUse || (last && !last.signedOut && last.expiresAt && new Date(last.expiresAt) < new Date())) {
         message = 'Your session ended. Sign in again to pick up where you left off.';
       }
@@ -146,11 +172,31 @@
     }
 
     document.getElementById('authShowPassword')?.addEventListener('click', (e) => {
+      setAuthFeedback();
       e.currentTarget.setAttribute('aria-expanded', 'true');
       applyAuthOptions();
       document.getElementById('localAuthUsername')?.focus();
     });
+    function closeLocalSignIn() {
+      const back = document.getElementById('authBack');
+      if (back.disabled || back.classList.contains('hidden')) return;
+      if (!document.getElementById('authRetrySession').classList.contains('hidden')) {
+        showAuthScreen(true);
+        return;
+      }
+      const opener = document.getElementById('authShowPassword');
+      document.getElementById('localAuthPassword').value = '';
+      setAuthFeedback();
+      opener.setAttribute('aria-expanded', 'false');
+      applyAuthOptions();
+      opener.focus();
+    }
+    document.getElementById('authBack').addEventListener('click', closeLocalSignIn);
+    document.getElementById('authScreen').addEventListener('keydown', event => {
+      if (event.key === 'Escape' && !event.isComposing) closeLocalSignIn();
+    });
     document.getElementById('discordAuthButton')?.addEventListener('click', (e) => {
+      setAuthFeedback();
       const button = e.currentTarget;
       try { if (viewFromHash()) sessionStorage.setItem(returnViewKey, viewFromHash()); } catch {}
       button.classList.add('is-loading');
@@ -193,10 +239,53 @@
       } catch { return ''; }
     }
 
+    function showSessionCheck(message, failed = false) {
+      const retry = document.getElementById('authRetrySession');
+      authOptions = { ready: false, botName: authOptions.botName };
+      document.getElementById('localAuthPassword').value = '';
+      setAuthFeedback();
+      if (document.getElementById('authScreen').classList.contains('hidden')) showSurface('auth');
+      applyAuthOptions();
+      document.getElementById('authGreeting').textContent = message;
+      document.getElementById('authNotice').classList.add('hidden');
+      retry.classList.toggle('hidden', !failed);
+      document.getElementById('authBack').classList.toggle('hidden', !failed);
+      if (failed) retry.focus();
+    }
+
+    // A retry only reads the session. Never repeat a password or passkey submission.
+    async function checkWebSession({ verify = false, retry = false } = {}) {
+      const session = currentUser;
+      const checking = () => showSessionCheck('Checking your session…');
+      let pending;
+      if (verify || retry) checking();
+      else if (!session) pending = SwiftBotLifecycle.setViewTimeout(null, checking, 150);
+      try {
+        return await loadMe();
+      } catch (error) {
+        if (session) {
+          if (currentUser !== session) return null;
+          if (error.status === 401) endSession(true);
+          else throw error;
+          return null;
+        }
+        if (error.status === 401 && !verify) {
+          showAuthScreen(retry);
+          return null;
+        }
+        showSessionCheck(error.status === 401
+          ? 'We couldn’t confirm your sign-in. Check again or choose another sign-in method.'
+          : 'Your session is temporarily unavailable. Check your connection and try again.', true);
+        document.getElementById('authRetrySession').onclick = () => bootstrap({ verify, retry: true });
+        return null;
+      } finally {
+        if (pending) SwiftBotLifecycle.cancelViewTimer(null, pending);
+      }
+    }
+
     async function loadMe() {
-      const response = await SwiftBotAPI.request('/api/me');
-      if (!response.ok) return null;
-      const data = await response.json();
+      const data = await SwiftBotAPI.getJSON('/api/me', { timeoutMs: signInTimeoutMs });
+      if (!data?.id) throw new Error('Couldn’t confirm the current session.');
       sessionEndedMidUse = false;
       csrfToken = data.csrfToken;
       currentUser = data;
@@ -209,12 +298,16 @@
     }
 
     async function loadAuthOptions() {
-      const data = await SwiftBotAPI.getJSON('/api/auth/options', { channel: 'auth-options' });
-      authOptions.discordEnabled = !!data.discordEnabled;
-      authOptions.localEnabled = !!data.localEnabled;
-      authOptions.passkeysEnabled = !!data.passkeysEnabled;
-      authOptions.botName = data.botName || '';
-      authOptions.botOnline = typeof data.botOnline === 'boolean' ? data.botOnline : undefined;
+      const data = await SwiftBotAPI.getJSON('/api/auth/options', { channel: 'auth-options', timeoutMs: signInTimeoutMs });
+      if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('Invalid sign-in options.');
+      authOptions = {
+        ready: true,
+        discordEnabled: data.discordEnabled === true,
+        localEnabled: data.localEnabled === true,
+        passkeysEnabled: data.passkeysEnabled === true,
+        botName: typeof data.botName === 'string' ? data.botName : '',
+        botOnline: data.botOnline
+      };
       applyAuthOptions();
     }
 
@@ -228,11 +321,13 @@
     async function passkeyRequest(path, body) {
       const response = await SwiftBotAPI.request('/auth/passkeys/' + path, {
         method: body === undefined ? 'GET' : 'POST',
+        signal: path.startsWith('login/') ? AbortSignal.timeout(signInTimeoutMs) : undefined,
         headers: { 'Content-Type': 'application/json', 'X-Admin-CSRF': csrfToken || '' },
         body: body === undefined ? undefined : JSON.stringify(body)
       });
       const { payload } = await SwiftBotAPI.parseResponseBody(response);
       if (!response.ok) {
+        if (path.startsWith('login/')) throw new Error('Passkey sign-in failed.');
         if (payload?.message) throw new Error(payload.message);
         if (response.status === 404) throw new Error('Passkeys aren’t available on this server.');
         throw new Error(`Couldn’t complete the passkey request (HTTP ${response.status}).`);
@@ -257,21 +352,50 @@
       for (const field of ['allowCredentials', 'excludeCredentials']) {
         if (options.publicKey[field]) options.publicKey[field].forEach(c => c.id = passkeyDecode(c.id));
       }
-      const credential = await navigator.credentials[register ? 'create' : 'get']({ publicKey: options.publicKey });
+      if (!register) setAuthFeedback('Choose your passkey…');
+      const credential = await navigator.credentials[register ? 'create' : 'get']({
+        publicKey: options.publicKey,
+        signal: register ? undefined : AbortSignal.timeout(60000)
+      });
       if (!credential) throw new Error('No passkey was selected.');
-      return passkeyRequest(kind + '/finish', { ceremony: options.ceremony, credential: serializePasskey(credential) });
+      if (!register) setAuthFeedback('Signing in…');
+      const finish = passkeyRequest(kind + '/finish', { ceremony: options.ceremony, credential: serializePasskey(credential) });
+      return register ? finish : verifySignIn(finish);
     }
+
+    async function verifySignIn(submission) {
+      // A dropped response can still have set the session cookie. Check it before
+      // offering another attempt, just as we do for an acknowledged submission.
+      try {
+        await submission;
+      } catch (error) {
+        if (!(error instanceof TypeError) && error.name !== 'TimeoutError' && error.name !== 'AbortError') throw error;
+      }
+      await bootstrap({ verify: true });
+    }
+
     document.getElementById('passkeyAuthButton')?.addEventListener('click', async (event) => {
       const button = event.currentTarget;
+      const discord = document.getElementById('discordAuthButton');
+      const password = document.getElementById('authShowPassword');
+      discord.inert = true;
+      password.disabled = true;
       button.disabled = true;
-      setAuthFeedback('Choose your passkey…');
+      setAuthFeedback('Preparing passkey sign-in…');
       try {
         await runPasskeyCeremony(false);
-        setAuthFeedback('');
-        await bootstrap();
       } catch (error) {
-        setAuthFeedback(error.name === 'NotAllowedError' ? 'Passkey sign-in was cancelled. You can try again or continue with Discord.' : error.message, 'error');
-      } finally { button.disabled = false; }
+        const recovery = !discord.classList.contains('hidden') ? 'Try again or continue with Discord.'
+          : !password.classList.contains('hidden') ? 'Try again or use local admin sign-in.' : 'Try again in a moment.';
+        const message = error.name === 'NotAllowedError' ? 'Passkey sign-in was cancelled. Try again when you’re ready.'
+          : `Passkey sign-in is unavailable right now. ${recovery}`;
+        setAuthFeedback(message, 'error');
+      } finally {
+        button.disabled = false;
+        password.disabled = false;
+        discord.inert = false;
+        if (!currentUser && document.activeElement === document.body) button.focus({ preventScroll: true });
+      }
     });
     function openPasskeyPreferences() {
       showModal('Passkeys', `
@@ -345,54 +469,85 @@
       }
     }
 
+    function clearPasswordWait() {
+      if (!passwordWait) return;
+      SwiftBotLifecycle.cancelViewTimer(null, passwordWait.timer);
+      passwordWait = null;
+      if (!document.getElementById('localAuthUsername').readOnly) document.getElementById('localAuthSubmit').disabled = false;
+    }
+
+    function updatePasswordWait() {
+      if (!passwordWait) return;
+      const username = document.getElementById('localAuthUsername');
+      const blocked = username.value.trim().toLowerCase() === passwordWait.username;
+      document.getElementById('localAuthSubmit').disabled = blocked;
+      if (blocked) setAuthFeedback(passwordWait.message, 'error');
+    }
+
+    function startPasswordWait(username, seconds) {
+      clearPasswordWait();
+      const when = new Date(Date.now() + seconds * 1000).toLocaleTimeString();
+      const alternative = document.getElementById('authBack').classList.contains('hidden') ? ' to try again' : ' or use another sign-in method';
+      passwordWait = {
+        username: username.toLowerCase(),
+        message: `Too many attempts. Wait until ${when}${alternative}.`,
+        timer: SwiftBotLifecycle.setViewTimeout(null, () => {
+          const feedback = document.getElementById('authFeedback');
+          if (feedback.textContent === passwordWait.message) setAuthFeedback('You can try signing in again.');
+          clearPasswordWait();
+        }, seconds * 1000)
+      };
+    }
+
     async function loginLocal(event) {
-      event?.preventDefault?.();
-      const username = document.getElementById('localAuthUsername')?.value?.trim() || '';
-      const password = document.getElementById('localAuthPassword')?.value || '';
-      if (!username || !password) {
-        setAuthFeedback('Enter the username and password.', 'error');
-        return;
-      }
-
+      event.preventDefault();
       const submit = document.getElementById('localAuthSubmit');
-      if (submit?.disabled) return;
-      if (submit) submit.disabled = true;
+      if (submit.disabled) return;
+      const username = document.getElementById('localAuthUsername');
+      const password = document.getElementById('localAuthPassword');
+      if (!username.value.trim()) return setAuthFeedback('Enter the username for your local account.', 'error', username);
+      if (!password.value.trim()) return setAuthFeedback('Enter your password.', 'error', password);
+
+      const back = document.getElementById('authBack');
+      back.disabled = submit.disabled = true;
+      username.readOnly = password.readOnly = true;
       setAuthFeedback('Signing in…');
-
       try {
-        const response = await SwiftBotAPI.request('/auth/local/login', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json'
-          },
-          body: JSON.stringify({ username, password })
-        });
-
-        const payload = await response.json().catch(() => ({}));
-        if (!response.ok) {
-          if (response.status === 401) {
-            throw new Error('That username and password don’t match.');
-          }
-          if (response.status === 403 && payload.error === 'local_auth_disabled') {
-            throw new Error('Password sign-in is turned off.');
-          }
-          if (response.status === 403 && payload.error === 'local_auth_local_only') {
-            throw new Error('Password sign-in only works on this Mac’s network. Continue with Discord instead.');
-          }
-          throw new Error('Local sign-in failed.');
-        }
-
-        document.getElementById('localAuthPassword').value = '';
-        setAuthFeedback('');
-        await bootstrap();
+        await verifySignIn(SwiftBotAPI.postJSON('/auth/local/login', {
+          username: username.value.trim(), password: password.value
+        }, { signal: AbortSignal.timeout(signInTimeoutMs) }));
       } catch (error) {
-        setAuthFeedback(error.message || 'Local sign-in failed.', 'error');
+        let message = 'Couldn’t sign in. Try again later.';
+        if (error.status === 401) {
+          message = 'That username and password don’t match.';
+          if (document.activeElement === document.body) password.focus({ preventScroll: true });
+        } else if (error.status === 403 && error.code === 'local_auth_disabled') {
+          message = 'Password sign-in is turned off.';
+        } else if (error.status === 403 && error.code === 'local_auth_local_only') {
+          message = 'Connect to the same network as the SwiftBot Mac to use a password.';
+        } else if (error.status === 429) {
+          const seconds = error.payload?.retryAfterSeconds;
+          if (Number.isInteger(seconds) && seconds > 0 && seconds <= 86400) {
+            startPasswordWait(username.value.trim(), seconds);
+            return;
+          }
+          message = 'Too many attempts. Wait before trying again.';
+          if (!back.classList.contains('hidden')) message += ' You can also use another sign-in method.';
+        }
+        setAuthFeedback(message, 'error');
       } finally {
-        if (submit) submit.disabled = false;
+        username.readOnly = password.readOnly = false;
+        back.disabled = submit.disabled = false;
+        updatePasswordWait();
       }
     }
 
-    document.getElementById('localAuthForm')?.addEventListener('submit', loginLocal);
+    document.getElementById('localAuthForm').addEventListener('submit', loginLocal);
+    document.getElementById('localAuthForm').addEventListener('input', event => {
+      const invalid = event.currentTarget.querySelector('[aria-invalid]');
+      if (!invalid || (event.target === invalid && invalid.value.trim())) setAuthFeedback();
+      updatePasswordWait();
+    });
 
     let signingOut = false;
     async function logout(event) {
@@ -455,7 +610,9 @@
         'RefreshCw', 'Download', 'Clock', 'Wrench', 'Server', 'Cpu', 'Lock'
       ].map(name => lucide.icons[name]).filter(Boolean);
       const symbols = document.createDocumentFragment();
-      const count = 170;
+      const count = 132;
+      // Distribute even the first few symbols across the screen on phones.
+      const offset = Math.random();
       for (let i = 0; i < count; i++) {
         const wrap = document.createElement('span');
         const duration = 30 + Math.random() * 40;
@@ -465,7 +622,7 @@
           ? palette[Math.floor(Math.random() * palette.length)]
           : 'currentColor';
 
-        wrap.style.left = `${Math.random() * 100}%`;
+        wrap.style.left = `${((offset + i * 0.61803398875) % 1) * 100}%`;
         wrap.style.width = `${size}px`;
         wrap.style.height = `${size}px`;
         wrap.style.setProperty('--float-duration', `${duration}s`);
