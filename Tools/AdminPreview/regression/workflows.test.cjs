@@ -1461,10 +1461,30 @@ for (const engine of [undefined, webkit]) {
     await p.click('#exprUpload');
     await p.setInputFiles('#exprImportFile', testWave());
     await p.waitForSelector('#exprWave');
-    assert.match(await p.innerText('#exprTime'), /5\.20s/);
-    await p.click('#exprListen');
+    assert.match(await p.innerText('#exprTime'), /5\.20 s/);
+    assert.equal(await p.isDisabled('#exprFadeMs'), true);
+    const snap = () => p.locator('#exprWave').evaluate(canvas => canvas.toDataURL());
+    const beforeFade = await snap();
     await p.click('#exprFade');
+    assert.equal(await p.isDisabled('#exprFadeMs'), false);
+    const fade50 = await snap();
+    assert.notEqual(fade50, beforeFade, 'waveform canvas should redraw when fade is enabled');
+    for (const ms of ['25', '100', '250', '500']) {
+      await p.selectOption('#exprFadeMs', ms);
+      assert.notEqual(await snap(), beforeFade, `fade ${ms} ms should visibly render`);
+    }
+    await p.click('#exprFade');
+    assert.equal(await p.isDisabled('#exprFadeMs'), true);
+    assert.equal(await snap(), beforeFade, 'disabling fade should restore the waveform canvas');
+    await p.click('#exprFade');
+    await p.selectOption('#exprFadeMs', '250');
+    await p.click('#exprListen');
+    await p.click('#exprListen');
     await p.fill('#exprImportName', 'Doorbell');
+    assert.match(await p.innerText('#exprBoardPreview'), /Doorbell/);
+    // Switching preview mode to Original must still export Edited audio.
+    await p.click('#exprModeOriginal');
+    assert.equal(await p.getAttribute('#exprModeOriginal', 'aria-pressed'), 'true');
     p.writeStatus = 409;
     await p.click('#exprPublish');
     await p.waitForSelector('#editorError');
@@ -1473,6 +1493,8 @@ for (const engine of [undefined, webkit]) {
     const payload = p.writes[0].postDataJSON();
     assert.equal(payload.kind, 'sound');
     assert.equal(Buffer.from(payload.mediaBase64, 'base64').length, 499200);
+    // First exported sample should be attenuated to 0 by the 250 ms fade-in.
+    assert.equal(Buffer.from(payload.mediaBase64, 'base64').readInt16LE(0), 0);
     assert.equal(p.writes.length, 1);
     p.writeStatus = 0;
     await p.route('**/api/expressions/import', route => route.fulfill({ json: { savedID: 'sound-id' } }));
@@ -1936,7 +1958,8 @@ for (const engine of [undefined, webkit]) {
     await p.waitForSelector('#exprDiscoverResults .ub-help:has-text("Trim required")');
     await p.click('[data-discover-import]');
     await p.waitForSelector('#exprWave');
-    await p.locator('#exprTo').evaluate(el => { el.value = '96000'; el.dispatchEvent(new Event('input', { bubbles: true })); });
+    await p.fill('#exprEndInput', '2.00');
+    await p.locator('#exprEndInput').dispatchEvent('change');
     await p.check('#exprRights');
     await p.click('#exprImportSave');
     await p.waitForSelector('#expr-vault[aria-selected=true]');
@@ -2407,10 +2430,28 @@ for (const engine of [undefined, webkit]) {
     const wav = testWave();
     wav.buffer.fill(0, 44, 44 + 96000);
     await p.setInputFiles('#exprImportFile', wav);
-    await p.click('#exprLoudest');
-    assert.match(await p.innerText('#exprTime'), /0.80s.*6.00s.*5.20s/);
+    await p.waitForSelector('#exprWave');
+    await p.click('#exprSmartTrim');
+    const smartStart = Number(await p.inputValue('#exprStartInput'));
+    const smartEnd = Number(await p.inputValue('#exprEndInput'));
+    assert.ok(smartStart > 0.7 && smartStart < 1.15, `expected Smart Trim to skip leading silence, got ${smartStart}`);
+    assert.ok(smartEnd <= 6.0 && smartEnd - smartStart <= 5.21);
+    // Adjust volume before Reset to verify Reset only resets trim selection.
+    await p.fill('#exprVolText', '72%');
+    await p.locator('#exprVolText').dispatchEvent('change');
+    assert.equal(await p.inputValue('#exprImportVol'), '72');
     await p.click('#exprTrimReset');
-    assert.equal(await p.inputValue('#exprFrom'), '0');
+    assert.equal(await p.inputValue('#exprStartInput'), '0.00');
+    assert.equal(await p.inputValue('#exprImportVol'), '72');
+    // Unsaved edits should prompt on Escape, Cancel keeps editor open, Discard closes it.
+    await p.keyboard.press('Escape');
+    await p.waitForSelector('#confirmOverlay.active');
+    await p.click('#confirmCancel');
+    assert.equal(await p.locator('#modalOverlay.active').count(), 1);
+    await p.keyboard.press('Escape');
+    await p.waitForSelector('#confirmOverlay.active');
+    await p.click('#confirmOK');
+    await p.waitForSelector('#modalOverlay.active', { state: 'detached' });
     assert.equal(p.writes.length, 0);
   });
 }
@@ -3121,5 +3162,149 @@ for (const engine of [undefined, webkit]) {
       assert.deepEqual(await geometry(), before, 'mode geometry at ' + width);
     }
     assert.equal(p.writes.length, 0);
+  });
+}
+
+function makeWav(name, durationSec, generator) {
+  const sr = 48000;
+  const n = Math.round(sr * durationSec);
+  const pcm = Buffer.alloc(44 + n * 2);
+  pcm.write('RIFF', 0);
+  pcm.writeUInt32LE(pcm.length - 8, 4);
+  pcm.write('WAVEfmt ', 8);
+  pcm.writeUInt32LE(16, 16);
+  pcm.writeUInt16LE(1, 20);
+  pcm.writeUInt16LE(1, 22);
+  pcm.writeUInt32LE(sr, 24);
+  pcm.writeUInt32LE(sr * 2, 28);
+  pcm.writeUInt16LE(2, 32);
+  pcm.writeUInt16LE(16, 34);
+  pcm.write('data', 36);
+  pcm.writeUInt32LE(n * 2, 40);
+  for (let i = 0; i < n; i++) {
+    const s = Math.max(-1, Math.min(1, generator(i / sr, i, sr)));
+    pcm.writeInt16LE(Math.round(s * 32767), 44 + i * 2);
+  }
+  return { name, mimeType: 'audio/wav', buffer: pcm };
+}
+
+for (const engine of [undefined, webkit]) {
+  const browser = engine ? 'WebKit' : 'Chromium';
+  test('Sound editor handles audio edge cases, Smart Trim, emoji picker and controls ' + browser, async t => {
+    const { open } = await fixture(t, { engine });
+    const p = await open(engine ? 390 : 1440, engine ? 'dark' : 'light');
+    await p.goto('/#expressions');
+    await p.click('#expr-soundboard');
+
+    // 1. Very short clip (0.2s) + fade clamping + emoji picker + soundboard preview + repeated open/close
+    await p.click('#exprUpload');
+    await p.setInputFiles('#exprImportFile', makeWav('tiny.wav', 0.2, t => 0.4 * Math.sin(t * 2 * Math.PI * 440)));
+    await p.waitForSelector('#exprWave');
+    assert.equal(await p.inputValue('#exprStartInput'), '0.00');
+    assert.equal(await p.inputValue('#exprEndInput'), '0.20');
+    await p.click('#exprFade');
+    await p.selectOption('#exprFadeMs', '500');
+    await p.click('#exprEmojiTrigger');
+    await p.click('[data-pick-emoji="🔥"]');
+    assert.equal(await p.inputValue('#exprImportEmoji'), '🔥');
+    assert.match(await p.innerText('#exprBoardPreview'), /🔥/);
+    await p.click('#exprEmojiTrigger');
+    await p.click('#exprEmojiClear');
+    assert.equal(await p.inputValue('#exprImportEmoji'), '');
+    await p.click('#exprEmojiTrigger');
+    await p.keyboard.press('Escape');
+    // Closing popover via Escape must leave the sound editor open.
+    assert.equal(await p.locator('#modalOverlay.active').count(), 1);
+    await p.click('#exprBoardPreview');
+    await p.click('#exprLoop');
+    assert.equal(await p.getAttribute('#exprLoop', 'aria-pressed'), 'true');
+    // Invalid timestamp recovers cleanly without corrupting state.
+    await p.fill('#exprStartInput', 'abc');
+    await p.locator('#exprStartInput').dispatchEvent('change');
+    assert.equal(await p.inputValue('#exprStartInput'), '0.00');
+    // Close via Cancel -> discard confirm
+    await p.click('#modalFooter [data-action="hideModal"]');
+    await p.waitForSelector('#confirmOverlay.active');
+    await p.click('#confirmOK');
+    await p.waitForSelector('#modalOverlay.active', { state: 'detached' });
+
+    // 2. Speech-like clip shorter than 5.2s with leading and trailing silence
+    await p.click('#exprUpload');
+    const speech = makeWav('speech.wav', 3.4, t => (t > 0.7 && t < 2.4) ? 0.55 * Math.sin(t * 2 * Math.PI * 280) : 0);
+    await p.setInputFiles('#exprImportFile', speech);
+    await p.waitForSelector('#exprWave');
+    await p.click('#exprSmartTrim');
+    const ss = Number(await p.inputValue('#exprStartInput'));
+    const se = Number(await p.inputValue('#exprEndInput'));
+    assert.ok(ss >= 0.55 && ss <= 0.85, `speech start should trim leading silence, got ${ss}`);
+    assert.ok(se >= 2.25 && se <= 2.60, `speech end should trim trailing silence, got ${se}`);
+    // Dragging selected region preserves duration.
+    const origDur = se - ss;
+    const box = await p.locator('#exprWave').boundingBox();
+    const midX = box.x + 8 + (box.width - 16) * (((ss + se) / 2) / 3.4);
+    await p.mouse.move(midX, box.y + 60);
+    await p.mouse.down();
+    await p.mouse.move(midX + 40, box.y + 60, { steps: 3 });
+    await p.mouse.up();
+    const movedStart = Number(await p.inputValue('#exprStartInput'));
+    const movedEnd = Number(await p.inputValue('#exprEndInput'));
+    assert.ok(movedStart > ss, 'dragging region right should increase start');
+    assert.ok(Math.abs((movedEnd - movedStart) - origDur) < 0.03, 'dragging region should preserve duration');
+    // Discard edits
+    await p.keyboard.press('Escape');
+    await p.click('#confirmOK');
+    await p.waitForSelector('#modalOverlay.active', { state: 'detached' });
+
+    // 3. Long clip (8.0s) with isolated loud spike + sustained audio section -> Smart Trim picks sustained section
+    await p.click('#exprUpload');
+    const spikeClip = makeWav('spike.wav', 8.0, t => {
+      if (t >= 0.30 && t < 0.308) return 0.99; // 8 ms isolated spike
+      if (t >= 3.2 && t <= 7.0) return 0.5 * Math.sin(t * 2 * Math.PI * 360);
+      return 0;
+    });
+    await p.setInputFiles('#exprImportFile', spikeClip);
+    await p.waitForSelector('#exprWave');
+    await p.click('#exprSmartTrim');
+    const spStart = Number(await p.inputValue('#exprStartInput'));
+    const spEnd = Number(await p.inputValue('#exprEndInput'));
+    assert.ok(spStart > 2.5, `Smart Trim should pick sustained section instead of isolated spike, got ${spStart}`);
+    assert.ok(spEnd - spStart <= 5.21);
+    await p.keyboard.press('Escape');
+    await p.click('#confirmOK');
+    await p.waitForSelector('#modalOverlay.active', { state: 'detached' });
+
+    // 4. Silent clip & quiet clip + save/export verification (normalise leaves silence safe)
+    await p.click('#exprUpload');
+    await p.setInputFiles('#exprImportFile', makeWav('silent.wav', 2.0, () => 0));
+    await p.waitForSelector('#exprWave');
+    await p.click('#exprSmartTrim');
+    assert.equal(await p.inputValue('#exprStartInput'), '0.00');
+    assert.equal(await p.inputValue('#exprEndInput'), '2.00');
+    await p.click('#exprImportSave');
+    await p.waitForSelector('#expr-vault[aria-selected=true]');
+    const silentPcm = Buffer.from(p.writes[0].postDataJSON().mediaBase64, 'base64');
+    assert.equal(silentPcm.length, 192000);
+    assert.equal(silentPcm.readInt16LE(1000), 0);
+
+    // Quiet clip gets safely normalised upward on export.
+    await p.click('#exprUpload');
+    await p.setInputFiles('#exprImportFile', makeWav('quiet.wav', 1.0, t => 0.08 * Math.sin(t * 2 * Math.PI * 440)));
+    await p.waitForSelector('#exprWave');
+    await p.click('#exprImportSave');
+    await p.waitForSelector('#modalOverlay.active', { state: 'detached' });
+    const quietPcm = Buffer.from(p.writes[1].postDataJSON().mediaBase64, 'base64');
+    let maxAbs = 0;
+    for (let i = 0; i < quietPcm.length; i += 2) maxAbs = Math.max(maxAbs, Math.abs(quietPcm.readInt16LE(i)));
+    assert.ok(maxAbs > 25000 && maxAbs <= 32767, `quiet clip should normalise safely, got peak ${maxAbs}`);
+
+    // 5. Invalid/corrupted audio fails gracefully without closing or crashing
+    await p.click('#exprUpload');
+    await p.setInputFiles('#exprImportFile', { name: 'broken.wav', mimeType: 'audio/wav', buffer: Buffer.from('not a valid wav') });
+    await p.waitForSelector('#exprProgress:has-text("decode")');
+    assert.equal(await p.isDisabled('#exprImportSave'), true);
+    await p.keyboard.press('Escape');
+    await p.waitForSelector('#modalOverlay.active', { state: 'detached' });
+    // No horizontal overflow
+    assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
   });
 }
