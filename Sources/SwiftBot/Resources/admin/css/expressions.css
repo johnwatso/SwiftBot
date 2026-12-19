@@ -110,7 +110,15 @@
 .expr-main .tab-strip > button { flex-shrink: 0; }
 .expr-main .page-toolbar { gap: var(--space-2); }
 .expr-tools .segmented { margin-inline-start: auto; flex: none; }
-#exprTracking { flex-basis: 100%; overflow-wrap: anywhere; }
+/* The live tracking note and slot guidance occupy the same line. Let
+   longer connection failures wrap instead of clipping a channel name. */
+.expr-guidance { flex-basis: 100%; overflow-wrap: anywhere; }
+.expr-upload-type { display: inline-block; min-width: 3.25em; text-align: end; }
+.expr-result-heading .expr-bulk-actions { margin-inline-start: auto; min-height: 30px; }
+.expr-main { font-variant-numeric: tabular-nums; }
+@container (max-width: 340px) {
+  .expr-guidance { min-height: 2lh; }
+}
 .expr-overview, .expr-gallery .glass, .expr-gallery.is-list {
   background-color: color-mix(in srgb, var(--bg-a) 48%, transparent);
   box-shadow: none;
@@ -130,7 +138,8 @@
   border-radius: var(--panel-radius);
   min-width: 0;
 }
-.expr-gallery:not(.is-list) .expr-row.is-selected { outline: 2px solid var(--focus-color); outline-offset: -2px; }
+.expr-gallery:not(.is-list) .expr-row.is-selected { box-shadow: inset 0 0 0 2px var(--accent); }
+.expr-row.is-selected .expr-stage { background: var(--selection); }
 .expr-stage {
   grid-area: stage;
   display: grid;
@@ -140,7 +149,7 @@
   gap: var(--space-2);
   padding: var(--space-2) var(--space-3) var(--space-3);
   border-radius: var(--panel-radius) var(--panel-radius) 0 0;
-  background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 12%, transparent), transparent), var(--ub-fill);
+  background: var(--ub-fill);
 }
 .expr-row-check { grid-area: select; margin: 0; }
 .expr-type { grid-area: type; }
@@ -150,6 +159,7 @@
 .expr-caption .expr-name-text { font-weight: 600; }
 .expr-caption {
   grid-area: name;
+  min-height: 32px;
   display: flex;
   align-items: baseline;
   flex-wrap: wrap;

@@ -174,7 +174,8 @@
       // Never carry a paused inspector or a cached report into another session.
       document.querySelectorAll('[data-run-history]').forEach(host => host.replaceChildren());
       for (const category of Object.keys(automationData)) automationData[category] = null;
-      sweepData = null;
+      clearSweepAccess();
+      clearActivityAccess();
       dismissRouteDialogs();
       closeHomePalette();
       resetMemberHome();

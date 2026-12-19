@@ -205,14 +205,12 @@
     </div>
     </div>
     <div class="ub-list glass" id="sampleFailedRow">
-    <div class="ub-item is-failed">
-      <span class="ub-item-icon" style="--brand:#8e8e93"><i data-lucide="terminal"></i></span>
-      <span class="ub-item-text">
-        <span class="ub-item-title">/image a cat in a spacesuit</span>
-        <span class="ub-item-sub">Failed row: the title turns red and a text label still says what happened</span>
-      </span>
-      <span class="ub-item-status-text">Failed</span>
-    </div>
+      <div class="ub-item activity-row is-failed">
+        <button type="button" class="ub-item-main" aria-expanded="false">
+          <span class="ub-item-icon" style="--brand:var(--status-failed)"><i data-lucide="terminal"></i></span>
+          <i class="ub-item-chevron" data-lucide="chevron-right"></i>
+        </button>
+      </div>
     </div>
     <div id="sampleFailure"></div>
     <table class="data-table"  style="margin:12px 0 8px">
@@ -368,8 +366,24 @@
   rows.addEventListener('click', e => {
     const menu = e.target.closest('.action-popover');
     menu?.hidePopover();
-    if (e.target.closest('[data-edit],.ub-item-main')) document.querySelector('#openEditor').click();
+    if (e.target.closest('[data-edit]')) document.querySelector('#openEditor').click();
+    const item = e.target.closest('.ub-item-main');
+    if (item) {
+      const title = item.querySelector('.ub-item-title').firstChild.textContent;
+      const panel = detailInspector.open({
+        title:'Rule details', icon:'zap', opener: () => item,
+        body:`<h3>${escapeHTML(title)}</h3><p>${escapeHTML(item.querySelector('.ub-item-sub').textContent)}</p>`,
+        footer:'<button class="primary-action" type="button">Edit rule</button>'
+      });
+      panel.querySelector('footer button').onclick = () => { detailInspector.close(); document.querySelector('#openEditor').click(); };
+    }
     if (e.target.closest('[data-remove]')) document.querySelector('#openConfirm').click();
+  });
+  const failed = document.querySelector('#sampleFailedRow button');
+  failed.firstElementChild.insertAdjacentHTML('afterend', eventSummary('/image a cat in a spacesuit', 'Alex · #general', 'Error', 'failed', '<time>8:18 pm</time>'));
+  failed.onclick = () => detailInspector.open({
+    title:'Event details', icon:'terminal', opener: () => failed,
+    body:'<h3>/image a cat in a spacesuit</h3><p>Alex · #general</p><section><dl><div><dt>Outcome</dt><dd class="run-failed">Error</dd></div><div><dt>Time</dt><dd>8:18 pm</dd></div></dl></section>'
   });
   const failure = document.querySelector('#sampleFailure');
   readNotice(failure, 'rules', { stale: true, retry: () => {

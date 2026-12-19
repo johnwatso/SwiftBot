@@ -247,6 +247,7 @@
     // A route change has the same draft policy as Cancel. Disconnect the old
     // controls so an async completion cannot act on a replacement editor.
     function dismissRouteDialogs() {
+      detailInspector.close(false);
       confirmDialogFinish?.(false);
       if (document.querySelector('#modalOverlay.active')) hideModal();
       document.getElementById('modalBody').replaceChildren();
@@ -334,4 +335,110 @@ function bindActionPopover(trigger) {
     menu.hidePopover();
     trigger.focus({ preventScroll: true });
   });
+}
+
+// One list companion. Callers own the record and draft. Resolve the opener
+// again after a refresh because the original button may have been replaced.
+const detailInspector = (() => {
+  const dock = matchMedia('(min-width: 1200px)');
+  let layer, panel, owner;
+  const above = () => document.querySelector('.modal-overlay.active, #homePalette:not(.hidden), :popover-open');
+  function fitKeyboard() {
+    const viewport = window.visualViewport;
+    if (!layer || !viewport) return;
+    layer.style.setProperty('--visible-top', viewport.scale === 1 ? viewport.offsetTop + 'px' : '');
+    layer.style.setProperty('--visible-height', viewport.scale === 1 ? viewport.height + 'px' : '');
+  }
+  function layout() {
+    if (!panel) return;
+    const modal = !dock.matches;
+    document.getElementById('appShell').inert = modal;
+    panel.setAttribute('role', modal ? 'dialog' : 'region');
+    if (modal) panel.setAttribute('aria-modal', 'true');
+    else panel.removeAttribute('aria-modal');
+    if (modal && !panel.contains(document.activeElement) && !above()) panel.focus({preventScroll:true});
+  }
+  function close(restore = true) {
+    if (!panel) return;
+    const target = owner.opener();
+    target?.setAttribute('aria-expanded', 'false');
+    target?.removeAttribute('aria-controls');
+    document.getElementById('appShell').inert = false;
+    layer.remove();
+    dock.removeEventListener('change', layout);
+    window.visualViewport?.removeEventListener('resize', fitKeyboard);
+    window.visualViewport?.removeEventListener('scroll', fitKeyboard);
+    document.removeEventListener('keydown', keydown);
+    const done = owner.onClose;
+    owner = panel = layer = null;
+    done?.();
+    if (!restore || above()) return;
+    const fallback = document.querySelector('#appShell .view:not(.hidden) h1, #specimens h1');
+    const focus = target?.getClientRects().length ? target : fallback;
+    if (focus) {
+      if (focus === fallback) focus.tabIndex = -1;
+      focus.focus({preventScroll:true});
+    }
+  }
+  function keydown(event) {
+    if (event.defaultPrevented || above()) return;
+    if (event.key === 'Escape') { event.preventDefault(); close(); }
+    else if (event.key === 'Tab' && !dock.matches) trapFocus(event, panel);
+  }
+  function mark() {
+    const target = owner?.opener();
+    if (target) {
+      target.setAttribute('aria-expanded', 'true');
+      target.setAttribute('aria-controls', 'detailInspector');
+    }
+  }
+  // Body and footer are trusted feature templates, as in showModal.
+  function open(options) {
+    if (!panel) {
+      layer = document.createElement('div');
+      layer.className = 'detail-layer';
+      layer.innerHTML = '<section id="detailInspector" aria-labelledby="detailHeading" tabindex="-1"></section>';
+      document.body.append(layer);
+      panel = layer.firstElementChild;
+      layer.onclick = e => { if (e.target === layer || e.target.closest('[data-close-detail]')) close(); };
+      dock.addEventListener('change', layout);
+      window.visualViewport?.addEventListener('resize', fitKeyboard);
+      window.visualViewport?.addEventListener('scroll', fitKeyboard);
+      fitKeyboard();
+      document.addEventListener('keydown', keydown);
+    } else {
+      owner.opener()?.setAttribute('aria-expanded', 'false');
+      owner.opener()?.removeAttribute('aria-controls');
+      owner.onClose?.();
+    }
+    owner = options;
+    panel.innerHTML = `<header><i class="lucide" aria-hidden="true" data-lucide="${escapeHTML(options.icon)}"></i>
+      <h2 id="detailHeading">${escapeHTML(options.title)}</h2>
+      <button type="button" class="icon-btn" data-close-detail aria-label="Close details"><i class="lucide" data-lucide="x"></i></button></header>
+      <div class="detail-content">${options.body}</div>
+      ${options.footer ? `<footer>${options.footer}</footer>` : ''}`;
+    mark();
+    layout();
+    refreshIcons();
+    if (dock.matches) owner.opener()?.scrollIntoView({block:'nearest'});
+    panel.focus({preventScroll:true});
+    return panel;
+  }
+  return {open, close, mark};
+})();
+
+const activityOutcomes = {
+  ok: ['Success', 'healthy'], info: ['Info', 'neutral'],
+  error: ['Error', 'failed'], warning: ['Warning', 'degraded']
+};
+
+// Both feed events and execution reports keep status and time in separate
+// columns. Names, outcome and timestamp are escaped by the caller.
+function eventSummary(name, outcome, state, tone, clock) {
+  return `<span class="run-summary">
+    <span class="run-name ub-item-title">${name}</span>
+    <span class="run-state run-${tone}">${escapeHTML(state)}</span>
+    ${clock}
+    <span class="run-outcome">${outcome}</span>
+  </span>`;
 }

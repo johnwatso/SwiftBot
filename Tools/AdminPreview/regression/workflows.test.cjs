@@ -2910,3 +2910,216 @@ for (const engine of [undefined, webkit]) {
     assert.equal(p.writes.length,0);
   });
 }
+
+for (const engine of [undefined, webkit]) {
+  const browser = engine ? 'WebKit' : 'Chromium';
+  test('Suggestion inspection keeps the draft, isolates switches and restores focus ' + browser, async t => {
+    const { open } = await fixture(t, {engine});
+    const p = await open(1580);
+    await p.goto('/components');
+    await overrideRead(p, '/api/sweep', data => {
+      data.suggestions[1].createdAt = data.suggestions[0].createdAt;
+      data.suggestions[1].projection = null;
+      data.suggestions[1].title = 'Review another channel';
+      data.suggestions[1].channelName = 'long-discord-channel-'.repeat(8);
+    });
+    await p.goto('/#sweep');
+    const buttons = p.locator('[data-suggestion-review]');
+    await buttons.first().focus();
+    await p.evaluate(() => loadSweep());
+    assert.ok(await buttons.first().evaluate(el => el === document.activeElement));
+    await p.keyboard.press('Enter');
+    await p.waitForSelector('#detailInspector[role=region]');
+    assert.equal(await buttons.first().getAttribute('aria-expanded'), 'true');
+    assert.match(await p.innerText('#detailInspector'), /Deletion candidates\s+39/);
+    await p.fill('#seName', 'My draft');
+    await p.selectOption('#suggestionSchedule', {label:'Every 3 hours'});
+    await buttons.last().click();
+    assert.match(await p.innerText('#detailInspector'), /Preview unavailable/);
+    assert.equal(await buttons.first().getAttribute('aria-expanded'), 'false');
+    await buttons.first().click();
+    assert.equal(await p.inputValue('#seName'), 'My draft');
+    assert.equal(await p.innerText('#suggestionSchedule option:checked'), 'Every 3 hours');
+    for (const width of [1200,1199,1081,1079,1024,881,879,821,819,768,641,639,390,320]) {
+      await p.setViewportSize({width,height:780});
+      await p.waitForSelector('#detailInspector[role=' + (width < 1200 ? 'dialog' : 'region') + ']');
+      assert.equal(await p.locator('#appShell').evaluate(el => el.inert), width < 1200);
+      assert.equal(await p.inputValue('#seName'), 'My draft');
+      assert.ok(await p.locator('.detail-content').evaluate(el => el.scrollWidth <= el.clientWidth));
+    }
+    await p.focus('[data-close-detail]');
+    await p.keyboard.press('Shift+Tab');
+    await p.waitForSelector('#sweepDismiss:focus');
+    await p.keyboard.press('Escape');
+    assert.ok(await buttons.first().evaluate(el => el === document.activeElement));
+    assert.equal(p.writes.length, 0);
+    p.writeStatus = 503;
+    const toggle = p.locator('[data-policy-enabled]').first();
+    await toggle.press('Space');
+    await p.waitForSelector('#saveStatusPill[data-state=error]');
+    assert.ok(await toggle.isChecked());
+    assert.equal(await p.locator('#detailInspector,#modalOverlay.active').count(), 0);
+    await buttons.first().click();
+    await p.click('#sweepDismiss');
+    await p.waitForSelector('#detailInspector [role=alert]:not(:empty)');
+    assert.equal(await p.inputValue('#seName'), 'My draft');
+    await p.click('[data-continue]');
+    assert.equal(await p.inputValue('#modalBody #seName'), 'My draft');
+    assert.equal(await p.inputValue('#seInterval'), '180');
+    await p.keyboard.press('Escape');
+    await buttons.first().click();
+    assert.equal(await p.locator('#seName').count(), 1);
+    assert.equal(await p.inputValue('#seName'), 'My draft');
+    assert.equal(p.writes.length, 2);
+  });
+
+  test('Automation editor switches retain the draft and keyboard focus ' + browser, async t => {
+    const {open} = await fixture(t,{engine});
+    const p = await open(320);
+    await p.goto('/#automations');
+    await p.locator('#automationsRules .ub-item-main').first().click();
+    await p.fill('#autoName','Local changes');
+    await p.press('#autoEnabled', 'Space');
+    const embed = p.locator('[data-embed-toggle]').first();
+    await embed.press('Space');
+    await p.waitForSelector('[data-embed-toggle]:focus');
+    assert.equal(await p.inputValue('#autoName'), 'Local changes');
+    assert.equal(await p.isChecked('#autoEnabled'), false);
+    await p.keyboard.press('Escape');
+    assert.equal(p.writes.length, 0);
+  });
+
+  test('Sweep keeps a stale draft safe and retries only the read after dismissal ' + browser, async t => {
+    const {open} = await fixture(t,{engine});
+    const p = await open(1440);
+    await p.goto('/#sweep');
+    const review = p.locator('[data-suggestion-review]').first();
+    for (let i = 0; i < 6; i++) {
+      await review.click();
+      await p.keyboard.press('Escape');
+      assert.equal(await p.locator('.detail-layer').count(), 0);
+    }
+    await review.click();
+    await p.fill('#seName', 'Retained');
+    await p.evaluate(() => loadSweep());
+    assert.equal(await p.inputValue('#seName'), 'Retained');
+    await p.route('**/api/sweep', route => route.fulfill({status:503, json:{error:'offline'}}), {times:1});
+    await p.click('#sweepDismiss');
+    await p.waitForSelector('#sweepRulesListReadNotice button');
+    assert.equal(await p.locator('#detailInspector').count(), 0);
+    await overrideRead(p, '/api/sweep', data => {
+      for (const s of data.suggestions) s.createdAt = '2020-01-01T00:00:00Z';
+    });
+    await p.click('#sweepRulesListReadNotice button');
+    await p.waitForSelector('#sweepFindings:has-text("expired")');
+    assert.equal(await review.count(), 0);
+    assert.equal(p.writes.length, 1);
+  });
+
+  test('Activity follows a rotating log and leaves focus in search on expiry ' + browser, async t => {
+    const {open} = await fixture(t,{engine});
+    const p = await open(1440);
+    await p.goto('/components');
+    let rotation = 0;
+    await overrideRead(p, '/api/activity?limit=400', data => {
+      const entry = {...data.entries[0], id:'log-3', title:'Gateway connected'};
+      data.entries = rotation === 0 ? [entry] : [{...entry, title:'Disconnected'}];
+      if (rotation === 1) data.entries.push({...entry, id:'log-2'});
+    });
+    await p.goto('/#activity');
+    await p.click('[data-activity-id]');
+    rotation++;
+    await p.evaluate(() => refreshActivity());
+    assert.match(await p.innerText('[data-activity-id][aria-expanded=true]'), /Gateway connected/);
+    rotation++;
+    await p.focus('#activitySearch');
+    await p.evaluate(() => refreshActivity());
+    assert.equal(await p.locator('#detailInspector').count(),0);
+    assert.ok(await p.isVisible('#activitySearch:focus'));
+  });
+
+  test('Lost read access removes cached details and allows a scoped retry ' + browser, async t => {
+    const {open} = await fixture(t,{engine});
+    const p = await open(1440);
+    for (const [view, row, path, action] of [
+      ['activity','[data-activity-id]','**/api/activity?*','#activityClear'],
+      ['sweep','[data-suggestion-review]','**/api/sweep','#sweepNewRule']
+    ]) {
+      await p.goto('/#'+view);
+      await p.locator(row).first().click();
+      if (view === 'sweep') await p.fill('#seName', 'Private draft');
+      await p.route(path, r => r.fulfill({status:403,json:{error:'forbidden'}}), {times:1});
+      await p.evaluate(v => v === 'activity' ? refreshActivity() : loadSweep().catch(() => {}), view);
+      assert.equal(await p.locator('#detailInspector, '+row).count(),0);
+      assert.equal(await p.isVisible(action), false);
+      await p.locator('.access-denied [role=alert]').filter({hasText:'access'}).getByText('Retry').click();
+      await p.locator(row).first().click();
+      assert.ok(await p.isVisible(action));
+      if (view === 'sweep') assert.notEqual(await p.inputValue('#seName'), 'Private draft');
+      await p.keyboard.press('Escape');
+    }
+    assert.equal(p.writes.length,0);
+  });
+
+  test('A late Activity refresh preserves the selected ID, query and route ' + browser, async t => {
+    const {open} = await fixture(t,{engine});
+    const p = await open(1440);
+    await p.goto('/#activity');
+    const failed = '[data-activity-id=a6]';
+    await p.click(failed);
+    let resume;
+    const held = new Promise(resolve => { resume = resolve; });
+    await p.route('**/api/activity?*', async route => {
+      const json = await (await route.fetch()).json();
+      await held;
+      await route.fulfill({json:{...json, entries:json.entries.reverse()}});
+    }, {times:1});
+    const started = p.waitForRequest('**/api/activity?*');
+    const refreshing = p.evaluate(() => refreshActivity());
+    await started;
+    await p.click('[data-activity-id=a1]');
+    await p.locator('#activitySearch').pressSequentially('announce');
+    resume();
+    await refreshing;
+    assert.equal(await p.inputValue('#activitySearch:focus'), 'announce');
+    assert.match(await p.innerText('#detailInspector h3'), /announce join/);
+    assert.equal(await p.getAttribute('[data-activity-id=a1]', 'aria-expanded'), 'true');
+    await p.fill('#activitySearch','spacesuit');
+    assert.match(await p.innerText('#detailInspector'), /outside the current filters/);
+    await p.click(failed);
+    await p.click('#sidebar [data-view=sweep]');
+    assert.equal(await p.locator('#detailInspector').count(), 0);
+    await p.goBack();
+    await p.waitForSelector(failed);
+    assert.equal(await p.inputValue('#activitySearch'), 'spacesuit');
+    await p.click(failed);
+    await p.route('**/api/test/expired', r => r.fulfill({status:401,json:{error:'unauthorized'}}));
+    await p.evaluate(() => SwiftBotAPI.getJSON('/api/test/expired').catch(() => {}));
+    await p.waitForSelector('#authNotice:visible');
+    assert.equal(await p.locator('#detailInspector, [data-activity-id]').count(),0);
+  });
+
+  test('Expressions keeps the same toolbar across modes and clears live selections ' + browser, async t => {
+    const {open} = await fixture(t,{engine});
+    const p = await open(1440);
+    await p.goto('/#expressions');
+    await p.waitForSelector('#exprSelectAll');
+    const geometry = () => p.evaluate(() => ['#exprGuildSelect','#exprUpload','.expr-overview','.expr-cap-bars',
+      '.expr-destinations','#exprSearch','#exprSort','#exprFiltersToggle','#exprLayout','#exprSelectAll'].map(selector => {
+      const {x,y,width,height} = document.querySelector(selector).getBoundingClientRect();
+      return [selector,...[x,y,width,height].map(Math.round)];
+    }));
+    for (const width of [1440,1024,768,390,320]) {
+      await p.setViewportSize({width,height:900});
+      await p.click('[data-dest=emojis]');
+      const before = await geometry();
+      await p.click('#exprSelectAll');
+      await p.waitForSelector('#exprBulkClear');
+      await p.click('[data-dest=soundboard]');
+      await p.waitForSelector('#exprTracking:has-text("only")');
+      assert.equal(await p.locator('.expr-row-check:checked, #exprBulkClear').count(), 0);
+      assert.deepEqual(await geometry(), before, 'mode geometry at ' + width);
+    }
+    assert.equal(p.writes.length, 0);
+  });
+}

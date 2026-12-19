@@ -98,7 +98,7 @@
             <div class="nav-section">
               <div class="nav-heading">Monitor</div>
               <button class="nav-link active" data-view="overview" type="button">
-                <span class="nav-icon"><i class="lucide" data-lucide="layout-dashboard"></i></span>
+                <span class="nav-icon"><i class="lucide" data-lucide="house"></i></span>
                 <span class="nav-text">Overview</span>
               </button>
               <button class="nav-link" data-view="activity" type="button">
@@ -138,19 +138,19 @@
                 <span class="nav-text">Game Tracker</span>
               </button>
               <button class="nav-link" data-view="patchy" type="button">
-                <span class="nav-icon"><i class="lucide" data-lucide="wrench"></i></span>
+                <span class="nav-icon"><i class="lucide" data-lucide="layers"></i></span>
                 <span class="nav-text">Patchy</span>
               </button>
               <button class="nav-link" data-view="sweep" type="button">
-                <span class="nav-icon"><i class="lucide" data-lucide="layers"></i></span>
+                <span class="nav-icon"><i class="lucide" data-lucide="brush"></i></span>
                 <span class="nav-text">Sweep</span>
               </button>
               <button class="nav-link" data-view="wikibridge" type="button">
-                <span class="nav-icon"><i class="lucide" data-lucide="scan-search"></i></span>
+                <span class="nav-icon"><i class="lucide" data-lucide="search"></i></span>
                 <span class="nav-text">Lookup</span>
               </button>
               <button class="nav-link" data-view="integrations" type="button">
-                <span class="nav-icon"><i class="lucide" data-lucide="plug"></i></span>
+                <span class="nav-icon"><i class="lucide" data-lucide="puzzle"></i></span>
                 <span class="nav-text">Integrations</span>
               </button>
             </div>
@@ -218,7 +218,7 @@
         <section id="overviewView" class="view">
           <div class="section-sticky">
             <div class="section-sticky-row">
-              <h1 class="section-mini-title" tabindex="-1"><i class="lucide" data-lucide="layout-dashboard"></i> Dashboard <span class="scope-pill">This Mac · All servers</span></h1>
+              <h1 class="section-mini-title" tabindex="-1"><i class="lucide" data-lucide="house"></i> Dashboard <span class="scope-pill">This Mac · All servers</span></h1>
             </div>
           </div>
 
@@ -343,7 +343,7 @@
         <section id="patchyView" class="view hidden">
           <div class="section-sticky">
             <div class="section-sticky-row">
-              <h1 class="section-mini-title" tabindex="-1"><i class="lucide" data-lucide="wrench"></i> Patchy</h1>
+              <h1 class="section-mini-title" tabindex="-1"><i class="lucide" data-lucide="layers"></i> Patchy</h1>
               <div class="section-actions">
                 <button id="patchyRunCheck" class="secondary-action" type="button"><i class="lucide" data-lucide="refresh-cw"></i> Check Now</button>
                 <button id="patchyAddTarget" class="primary-action" type="button"><i class="lucide" data-lucide="plus"></i> Add Target</button>
@@ -359,7 +359,7 @@
         <section id="wikibridgeView" class="view hidden">
           <div class="section-sticky">
             <div class="section-sticky-row">
-              <h1 class="section-mini-title" tabindex="-1"><i class="lucide" data-lucide="scan-search"></i> Lookup</h1>
+              <h1 class="section-mini-title" tabindex="-1"><i class="lucide" data-lucide="search"></i> Lookup</h1>
               <div class="section-actions">
                 <button id="wikiAddSource" class="primary-action" type="button"><i class="lucide" data-lucide="plus"></i> Add Game</button>
               </div>
@@ -375,7 +375,7 @@
         <section id="integrationsView" class="view hidden">
           <div class="section-sticky">
             <div class="section-sticky-row">
-              <h1 class="section-mini-title" tabindex="-1"><i class="lucide" data-lucide="plug"></i> Integrations <span class="scope-pill">This Mac</span></h1>
+              <h1 class="section-mini-title" tabindex="-1"><i class="lucide" data-lucide="puzzle"></i> Integrations <span class="scope-pill">This Mac</span></h1>
               <div class="section-actions">
                 <button type="button" class="secondary-action" id="refreshIntegrations"><i class="lucide" data-lucide="refresh-cw"></i> Refresh</button>
               </div>
@@ -457,7 +457,7 @@
         <section id="sweepView" class="view hidden">
           <div class="section-sticky">
             <div class="section-sticky-row">
-              <h1 class="section-mini-title" tabindex="-1"><i class="lucide" data-lucide="layers"></i> Sweep</h1>
+              <h1 class="section-mini-title" tabindex="-1"><i class="lucide" data-lucide="brush"></i> Sweep</h1>
               <div class="section-actions">
                 <button id="sweepPauseAll" class="secondary-action" type="button"><i class="lucide" data-lucide="pause"></i> Pause All</button>
                 <button id="sweepNewRule" class="primary-action" type="button"><i class="lucide" data-lucide="plus"></i> New Rule</button>
@@ -472,11 +472,16 @@
               <button type="button" data-sweep-section="analysis">Analysis</button>
               <button type="button" data-sweep-section="history">History</button>
             </div>
-            <button type="button" class="secondary-action" id="sweepScan">Scan channels</button>
           </div>
           <div class="gt-shell">
             <div id="sweepRulesList"></div>
-            <div id="sweepSuggestions"></div>
+            <div id="sweepSuggestions">
+              <div class="ub-group-head">
+                <div><h2 id="sweepSuggestionTitle">Suggestions</h2><div id="sweepScanTime" class="detail-note"></div></div>
+                <button type="button" class="secondary-action" id="sweepScan">Scan channels</button>
+              </div>
+              <div id="sweepFindings"></div>
+            </div>
             <div id="sweepAuditList"></div>
           </div>
         </section>
@@ -836,8 +841,8 @@
       aurora: {
         name: 'Aurora',
         isDefault: true,
-        dark: { blobs: ['72,146,255,0.42', '166,92,255,0.34', '255,120,150,0.24', '40,200,190,0.24'], base: ['#0b1330', '#140c2b', '#0a0a14'] },
-        light: { blobs: ['120,180,255,0.60', '205,160,255,0.55', '255,180,196,0.50', '140,230,215,0.50'], base: ['#e9eefc', '#f3ecfb', '#f7f3f5'] }
+        dark: { blobs: ['72,146,255,0.30', '166,92,255,0.25', '255,120,150,0.24', '40,200,190,0.24'], base: ['#0b1330', '#140c2b', '#0a0a14'] },
+        light: { blobs: ['136,198,255,0.42', '209,170,255,0.39', '255,188,205,0.38', '128,238,224,0.45'], base: ['#e9eefc', '#f3ecfb', '#f7f3f5'] }
       },
       sunset: {
         name: 'Sunset',
@@ -988,7 +993,7 @@
       }
       const brandTitle = document.getElementById('sidebarBrandTitle');
       if (brandTitle) {
-        brandTitle.textContent = data.botUsername || getCachedBotName() || 'SwiftBot';
+        brandTitle.title = brandTitle.textContent = data.botUsername || getCachedBotName() || 'SwiftBot';
       }
       const brandSubtitle = document.getElementById('sidebarBrandSubtitle');
       if (brandSubtitle) {
@@ -1187,7 +1192,7 @@
       rewind: { title: 'Rewind', enter: () => loadRewind() },
       commands: { title: 'Commands', render: renderCommandsView },
       patchy: { title: 'Patchy', render: renderPatchyView },
-      sweep: { title: 'Sweep', render: renderSweepView },
+      sweep: { title: 'Sweep', enter: enterSweep },
       gametracker: { title: 'Game Tracker', enter() {
         renderGameTrackerView();
         loadGameTracker().catch(() => {});
@@ -1258,7 +1263,7 @@
       setMessage('', '');
       if (mobileSubtitle) mobileSubtitle.textContent = config.title;
       if (expressionTab) window.setExpressionsTab(expressionTab);
-      else if (config.enter) config.enter({ route, period, initial });
+      else if (config.enter) config.enter({ route, period, initial, changingPage });
       else config.render();
 
       const lastKey = lastViewStorageKey();

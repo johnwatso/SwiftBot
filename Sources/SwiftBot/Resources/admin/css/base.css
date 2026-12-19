@@ -3,7 +3,7 @@
       --bg-a: #0a0a0a;
       --bg-c: #1a1a1a;
       --text: rgba(255, 255, 255, 0.94);
-      --muted: rgba(255, 255, 255, 0.62);
+      --muted: rgba(255, 255, 255, 0.71);
       --glass-top: rgba(255, 255, 255, 0.08);
       --glass-bottom: rgba(255, 255, 255, 0.03);
       --glass-stroke: rgba(255, 255, 255, 0.10);
@@ -105,7 +105,7 @@
       --bg-a: #0a0a0a;
       --bg-c: #1a1a1a;
       --text: rgba(255, 255, 255, 0.94);
-      --muted: rgba(255, 255, 255, 0.62);
+      --muted: rgba(255, 255, 255, 0.71);
       --glass-top: rgba(255, 255, 255, 0.08);
       --glass-bottom: rgba(255, 255, 255, 0.03);
       --glass-stroke: rgba(255, 255, 255, 0.10);
@@ -287,7 +287,7 @@
     .member-content .media-library { display: grid; grid-template-columns: minmax(0, 1fr); gap: 22px; }
     .member-content .media-layout-toggle button { display: inline-flex; align-items: center; gap: 6px; }
     .member-content .media-layout-toggle svg { width: 14px; height: 14px; }
-    .member-hero h1 { margin: 2px 0 6px; font-size: 32px; font-weight: 800; letter-spacing: -0.02em; }
+    .member-hero h1 { margin: 2px 0 6px; font-size: 28px; font-weight: 700; letter-spacing: -0.02em; }
     .member-hero p { margin: 0; color: var(--muted); font-size: 14.5px; }
     .member-kicker { font-size: 12.5px; font-weight: 650; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
     .member-controls { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
@@ -299,10 +299,10 @@
     }
     .member-back.hidden { display: none; }
     .member-back svg { width: 18px; height: 18px; }
-    .member-apps { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 16px; }
+    .member-apps { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 158px), 1fr)); gap: var(--space-4); }
     .member-app {
       appearance: none; display: grid; justify-items: center; gap: 6px; padding: 22px 12px 18px; cursor: pointer; text-align: center;
-      font: inherit; color: var(--text); border-radius: 22px; border: 1px solid var(--home-tile-stroke); background: var(--home-tile-bg);
+      font: inherit; color: var(--text); border-radius: var(--panel-radius); border: 1px solid var(--home-tile-stroke); background: var(--home-tile-bg);
       backdrop-filter: blur(24px) saturate(160%); -webkit-backdrop-filter: blur(24px) saturate(160%);
       transition: transform 0.15s ease, box-shadow 0.15s ease;
     }
@@ -389,10 +389,10 @@
     .signin-card {
       position: relative; z-index: 2; width: 100%; max-width: 380px;
       display: flex; flex-direction: column; align-items: stretch; text-align: center;
-      padding: 30px 26px 22px; border-radius: 28px;
+      padding: 30px 26px 22px; border-radius: var(--dialog-radius);
       background: var(--home-tile-bg); border: 1px solid var(--home-tile-stroke);
       backdrop-filter: blur(28px) saturate(160%); -webkit-backdrop-filter: blur(28px) saturate(160%);
-      box-shadow: 0 30px 80px -30px rgba(0, 0, 0, 0.45);
+      box-shadow: 0 12px 40px -12px rgba(0, 0, 0, 0.24);
       color: var(--home-text);
       animation: signin-in 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) both;
     }
@@ -1193,7 +1193,7 @@
       --cv-sidebar-accent: #64d2ff;
 
       --text: rgba(255, 255, 255, 0.94);
-      --muted: rgba(255, 255, 255, 0.62);
+      --muted: rgba(255, 255, 255, 0.71);
       --icon-color: rgba(255, 255, 255, 0.88);
       --nav-icon-bg: var(--cv-surface-1);
       --section-title-color: var(--cv-text-strong);
@@ -1213,7 +1213,7 @@
     html[data-theme="light"] #appShell,
     html[data-theme="light"] #modalOverlay {
       --cv-shell-bg: #f4f5f7;
-      --cv-glass-bg: rgba(255, 255, 255, 0.78);
+      --cv-glass-bg: rgba(255, 255, 255, 0.73);
       --cv-sidebar-bg: rgba(255, 255, 255, 0.82);
       --cv-section-sticky-bg: rgba(255, 255, 255, 0.7);
       --cv-content-bg: rgba(0, 0, 0, 0.01);
@@ -1223,7 +1223,7 @@
       --cv-surface-3: rgba(0, 0, 0, 0.03);
       --cv-scrollbar: rgba(0, 0, 0, 0.12);
       --cv-scrollbar-hover: rgba(0, 0, 0, 0.22);
-      --cv-border: rgba(0, 0, 0, 0.10);
+      --cv-border: var(--ub-divider);
       --cv-border-soft: rgba(0, 0, 0, 0.06);
       --cv-border-softer: rgba(0, 0, 0, 0.08);
       --cv-border-hover: rgba(0, 0, 0, 0.18);
@@ -1235,7 +1235,7 @@
       --cv-sidebar-active-border: rgba(0, 0, 0, 0.075);
       --cv-sidebar-accent: #007aff;
       --text: #1d1d1f;
-      --muted: rgba(0, 0, 0, 0.62);
+      --muted: rgba(0, 0, 0, 0.68);
       --icon-color: #1d1d1f;
       --section-title-color: var(--cv-text-strong);
       --glass-stroke: var(--cv-border);
@@ -1244,7 +1244,7 @@
       html:not([data-theme]) #appShell,
       html:not([data-theme]) #modalOverlay {
         --cv-shell-bg: #f4f5f7;
-        --cv-glass-bg: rgba(255, 255, 255, 0.78);
+        --cv-glass-bg: rgba(255, 255, 255, 0.73);
         --cv-sidebar-bg: rgba(255, 255, 255, 0.82);
         --cv-section-sticky-bg: rgba(255, 255, 255, 0.7);
         --cv-content-bg: rgba(0, 0, 0, 0.01);
@@ -1254,7 +1254,7 @@
         --cv-surface-3: rgba(0, 0, 0, 0.03);
         --cv-scrollbar: rgba(0, 0, 0, 0.12);
         --cv-scrollbar-hover: rgba(0, 0, 0, 0.22);
-        --cv-border: rgba(0, 0, 0, 0.10);
+        --cv-border: var(--ub-divider);
         --cv-border-soft: rgba(0, 0, 0, 0.06);
         --cv-border-softer: rgba(0, 0, 0, 0.08);
       --cv-border-hover: rgba(0, 0, 0, 0.18);
@@ -1266,7 +1266,7 @@
         --cv-sidebar-active-border: rgba(0, 0, 0, 0.075);
         --cv-sidebar-accent: #007aff;
         --text: #1d1d1f;
-        --muted: rgba(0, 0, 0, 0.62);
+        --muted: rgba(0, 0, 0, 0.68);
         --icon-color: #1d1d1f;
         --section-title-color: var(--cv-text-strong);
         --glass-stroke: var(--cv-border);
@@ -1289,7 +1289,7 @@
     #appShell .glass:hover,
     #appShell .diagnostics-panel:hover,
     #appShell .overview-panel:hover {
-      border-color: var(--cv-border-hover, rgba(0, 0, 0, 0.18));
+      border-color: var(--cv-border);
     }
 
     /* Sidebar */
@@ -1390,9 +1390,10 @@
       color: var(--cv-text-body);
     }
     #appShell .nav-link.active {
-      background: var(--cv-sidebar-active);
-      color: var(--cv-sidebar-accent);
-      border-color: var(--cv-sidebar-active-border);
+      background: color-mix(in srgb, var(--accent) 15%, transparent);
+      color: var(--accent-ink);
+      font-weight: 650;
+      border-color: transparent;
       position: relative;
       box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.035);
     }
@@ -1789,7 +1790,7 @@
        heavy top strips that made the Web UI feel too much like chat.
        ============================================================ */
     #appShell {
-      --sidebar-width: 236px;
+      --sidebar-width: clamp(236px, 17vw, 284px);
     }
     #appShell::before,
     #appShell::after {
@@ -1804,7 +1805,7 @@
       border-radius: 22px;
       box-shadow:
         inset 0 1px 0 rgba(255, 255, 255, 0.06),
-        0 18px 48px rgba(0, 0, 0, 0.18);
+        0 10px 32px rgba(25, 30, 60, 0.09);
     }
     #appShell .sidebar-inner { gap: 10px; }
     #appShell .sidebar-brand {
@@ -1972,8 +1973,8 @@
        ============================================================ */
     :root {
       --home-wallpaper:
-        radial-gradient(60% 55% at 12% 18%, rgba(72, 146, 255, 0.42) 0%, transparent 70%),
-        radial-gradient(50% 50% at 88% 12%, rgba(166, 92, 255, 0.34) 0%, transparent 70%),
+        radial-gradient(60% 55% at 12% 18%, rgba(72, 146, 255, 0.30) 0%, transparent 70%),
+        radial-gradient(50% 50% at 88% 12%, rgba(166, 92, 255, 0.25) 0%, transparent 70%),
         radial-gradient(55% 60% at 80% 88%, rgba(255, 120, 150, 0.24) 0%, transparent 70%),
         radial-gradient(50% 55% at 18% 92%, rgba(40, 200, 190, 0.24) 0%, transparent 70%),
         linear-gradient(160deg, #0b1330 0%, #140c2b 55%, #0a0a14 100%);
@@ -1988,10 +1989,10 @@
     }
     :root[data-theme="light"] {
       --home-wallpaper:
-        radial-gradient(60% 55% at 12% 18%, rgba(120, 180, 255, 0.60) 0%, transparent 70%),
-        radial-gradient(50% 50% at 88% 12%, rgba(205, 160, 255, 0.55) 0%, transparent 70%),
-        radial-gradient(55% 60% at 80% 88%, rgba(255, 180, 196, 0.50) 0%, transparent 70%),
-        radial-gradient(50% 55% at 18% 92%, rgba(140, 230, 215, 0.50) 0%, transparent 70%),
+        radial-gradient(60% 55% at 12% 18%, rgba(136, 198, 255, 0.42) 0%, transparent 70%),
+        radial-gradient(50% 50% at 88% 12%, rgba(209, 170, 255, 0.39) 0%, transparent 70%),
+        radial-gradient(55% 60% at 80% 88%, rgba(255, 188, 205, 0.38) 0%, transparent 70%),
+        radial-gradient(50% 55% at 18% 92%, rgba(128, 238, 224, 0.45) 0%, transparent 70%),
         linear-gradient(160deg, #e9eefc 0%, #f3ecfb 55%, #f7f3f5 100%);
       --home-wallpaper-base: #f3f1f7;
       --home-tile-bg: rgba(255, 255, 255, 0.55);
@@ -2005,10 +2006,10 @@
     @media (prefers-color-scheme: light) {
       :root:not([data-theme]) {
         --home-wallpaper:
-          radial-gradient(60% 55% at 12% 18%, rgba(120, 180, 255, 0.60) 0%, transparent 70%),
-          radial-gradient(50% 50% at 88% 12%, rgba(205, 160, 255, 0.55) 0%, transparent 70%),
-          radial-gradient(55% 60% at 80% 88%, rgba(255, 180, 196, 0.50) 0%, transparent 70%),
-          radial-gradient(50% 55% at 18% 92%, rgba(140, 230, 215, 0.50) 0%, transparent 70%),
+          radial-gradient(60% 55% at 12% 18%, rgba(136, 198, 255, 0.42) 0%, transparent 70%),
+          radial-gradient(50% 50% at 88% 12%, rgba(209, 170, 255, 0.39) 0%, transparent 70%),
+          radial-gradient(55% 60% at 80% 88%, rgba(255, 188, 205, 0.38) 0%, transparent 70%),
+          radial-gradient(50% 55% at 18% 92%, rgba(128, 238, 224, 0.45) 0%, transparent 70%),
           linear-gradient(160deg, #e9eefc 0%, #f3ecfb 55%, #f7f3f5 100%);
         --home-wallpaper-base: #f3f1f7;
         --home-tile-bg: rgba(255, 255, 255, 0.55);
@@ -2123,6 +2124,8 @@
 
     #appShell #sidebar :is(.nav-link, .sidebar-action) {
       min-height: var(--sidebar-row-height);
+      font-size: var(--text-md);
+      border-radius: var(--control-radius);
       padding-block: 2px;
     }
 
@@ -2133,9 +2136,6 @@
       #appShell #sidebar .sidebar-inner { gap: 4px; }
       #appShell #sidebar .sidebar-brand { padding-block: 4px; }
       #appShell #sidebar .sidebar-user { padding-block: 4px; }
-    }
-    @media (min-width: 881px) and (max-height: 920px) {
-      #appShell #sidebar .nav-icon.home-nav-icon { width: 22px; height: 22px; }
     }
 
     /* ---- Narrow-layout drawer: close button + backdrop ---- */
@@ -2416,14 +2416,14 @@
       color: #fff;
       stroke-width: 2px;
       background: var(--app-grad, linear-gradient(145deg, #4aa8ff, #1f6fe0));
-      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3), 0 6px 16px rgba(0, 0, 0, 0.18);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3), 0 3px 9px rgba(25, 30, 60, 0.13);
     }
 
     /* Cards: one radius family, soft frosted fill, no hard shadows. */
     #appShell .glass,
     #appShell .diagnostics-panel,
     #appShell .overview-panel {
-      box-shadow: none;
+      box-shadow: 0 2px 10px rgb(30 29 62 / 3%);
     }
 
     /* Sentence-case labels instead of tracked all-caps. */

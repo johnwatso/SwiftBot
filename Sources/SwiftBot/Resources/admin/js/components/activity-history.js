@@ -27,13 +27,8 @@ function row(record, id, open) {
     <div class="run-line">
       <button type="button" class="ub-item-main run-disclosure" data-run
         aria-expanded="${open}" aria-controls="${id}">
-        ${glyph(status)}
-        <span class="run-summary">
-          <span class="run-name">${escapeHTML(title)}</span>
-          <span class="run-state run-${tone}">${escapeHTML(status)}</span>
-          ${clock}
-          <span class="run-outcome">${subtitle ? `<strong>${escapeHTML(subtitle)}</strong> ` : ''}${escapeHTML(outcome)}</span>
-        </span>
+        <span class="ub-item-icon" style="--brand:var(--status-${tone})">${glyph(status)}</span>
+        ${eventSummary(escapeHTML(title), (subtitle ? `<strong>${escapeHTML(subtitle)}</strong> ` : '') + escapeHTML(outcome), status, tone, clock)}
         <i class="lucide ub-item-chevron" aria-hidden="true" data-lucide="chevron-right"></i>
       </button>
     </div>

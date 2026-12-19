@@ -8,18 +8,18 @@
   <link rel="icon" href="/favicon.png">
   <link rel="stylesheet" href="/css/design-system.css">
   <style>
-    :root { color-scheme: light dark; --background: #f5f5f7; --surface: rgba(255,255,255,.92); --inset: rgba(0,0,0,.035); --text: #1d1d1f; --muted: #6e6e73; --border: rgba(0,0,0,.08); --accent: #007aff; }
+    :root { color-scheme: light dark; --background: #f5f5f7; --surface: rgba(255,255,255,.92); --inset: rgba(0,0,0,.035); --text: #1d1d1f; --muted: #56565e; --border: rgba(0,0,0,.08); --accent: #007aff; }
     @media (prefers-color-scheme: dark) { :root { --background: #151517; --surface: rgba(28,28,30,.94); --inset: rgba(255,255,255,.045); --text: #f5f5f7; --muted: #a1a1aa; --border: rgba(255,255,255,.08); --accent: #0a84ff; } }
     * { box-sizing: border-box; }
-    body { margin: 0; min-height: 100vh; background: radial-gradient(circle at 15% 10%, rgba(10,132,255,.08), transparent 45%), radial-gradient(circle at 85% 90%, rgba(191,90,242,.07), transparent 45%), var(--background); color: var(--text); font: 15px/1.5 -apple-system, BlinkMacSystemFont, sans-serif; }
+    body { margin: 0; min-height: 100vh; background: radial-gradient(circle at 15% 10%, rgba(10,132,255,.16), transparent 60%), radial-gradient(circle at 85% 10%, rgba(191,90,242,.13), transparent 55%), radial-gradient(circle at 10% 95%, rgba(40,200,190,.13), transparent 45%), var(--background); color: var(--text); font: 15px/1.5 -apple-system, BlinkMacSystemFont, sans-serif; }
     #primaryWebUILink { margin-top: 14px; }
     main { width: min(640px, 100%); margin: 10vh auto; padding: 24px; }
     header { display: flex; align-items: center; gap: 12px; margin-bottom: 28px; font-weight: 600; }
     header img { width: 40px; height: 40px; object-fit: contain; }
-    .panel { padding: 32px; border: 1px solid var(--border); border-radius: 22px; background: var(--surface); }
+    .panel { padding: 32px; border: 1px solid var(--border); border-radius: var(--dialog-radius); overflow-wrap: anywhere; background: var(--surface); }
     .badge { display: inline-flex; align-items: center; gap: 7px; padding: 5px 10px; border-radius: 20px; background: var(--inset); color: var(--muted); font-size: 12px; font-weight: 600; }
     .badge::before { content: ''; width: 7px; height: 7px; background: var(--accent); border-radius: 50%; }
-    h1 { font-size: 30px; line-height: 1.2; letter-spacing: -.5px; margin: 18px 0 10px; }
+    h1 { font-size: 28px; line-height: 1.2; letter-spacing: -.5px; margin: 18px 0 10px; }
     p { color: var(--muted); margin: 0; }
     dl { margin: 28px 0; padding: 0 18px; border: 1px solid var(--border); border-radius: 14px; background: var(--inset); }
     dl div { padding: 16px 0; }
@@ -27,7 +27,7 @@
     dt { font-weight: 600; font-size: 14px; }
     dd { margin: 4px 0 0; font-size: 13px; color: var(--muted); }
     .footnote { font-size: 13px; }
-    #freshness { display: block; margin-top: 20px; color: var(--muted); font-size: 12px; }
+    #freshness { display: block; font-variant-numeric: tabular-nums; margin-top: 20px; color: var(--muted); font-size: 12px; }
     @media (max-width: 480px) { main { margin: 4vh auto; padding: 18px; } .panel { padding: 24px; } h1 { font-size: 27px; } }
   </style>
   <script src="/assets/node-role.js" defer></script>

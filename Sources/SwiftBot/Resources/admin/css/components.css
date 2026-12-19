@@ -26,7 +26,7 @@
         column-gap: var(--space-2);
       }
     }
-    .ub-status-title { font-size: 14px; font-weight: 600; }
+    .ub-status-title { font-variant-numeric: tabular-nums; font-size: 14px; font-weight: 600; }
     .ub-status-sub { font-size: 12.5px; color: var(--muted); }
     .ub-status-lock {
       flex-basis: 100%;
@@ -211,7 +211,7 @@
       gap: 10px;
       margin: 0 4px 8px;
     }
-    .ub-group-head h2 { margin: 0; font-size: 13px; font-weight: 600; color: var(--muted); }
+    .ub-group-head h2 { margin: 0; font-size: var(--text-base); font-weight: 650; color: var(--muted); }
     #appShell .ub-group-card { padding: 2px var(--list-inset); }
     .ub-row {
       display: flex;
@@ -623,35 +623,16 @@
     .activity-filters { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
     #activityView .page-filters-stack { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
     #activityView .page-filters-row { flex: 1 1 360px; min-width: 0; }
-    .activity-row { padding: var(--row-padding) 0; gap: 12px; align-items: flex-start; }
-    @media (min-width: 821px) {
-      .activity-row { align-items: center; }
-      .activity-row .ub-item-text { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: var(--space-3); }
+    /* Keep the heading and Retry available after a denied collection read. */
+    #appShell .view.access-denied :is(.section-actions, .page-filters, .page-filters-stack, .ub-status, #sweepSuggestions) { display: none; }
+    .activity-row { container-type: inline-size; }
+    #moderationActivity .activity-row { padding-block: var(--row-padding); }
+    #moderationActivity time { white-space: normal; text-align: end; }
+    #activityView { container-type: inline-size; }
+    @container (max-width: 1040px) {
+      #activityView .activity-filters { flex-basis: 100%; }
     }
-    @media (max-width: 640px) {
-      /* Stack outcome and time so the message keeps its reading width. */
-      .activity-row {
-        display: grid;
-        grid-template-columns: auto minmax(0, 1fr) auto;
-        gap: var(--space-1) var(--space-2);
-      }
-      .activity-row .ub-item-icon, .activity-row .ub-item-text { grid-row: 1 / 3; }
-      .activity-row .ub-item-time { grid-area: 1 / 3; justify-self: end; }
-      .activity-row .activity-level { grid-area: 2 / 3; justify-self: end; }
-    }
-    .activity-row .ub-item-icon { width: 30px; height: 30px; border-radius: 9px; }
-    .activity-row .ub-item-icon svg { width: 15px; height: 15px; }
-    #appShell .activity-row .ub-item-title { display: block; white-space: normal; overflow-wrap: anywhere; font-size: 13.5px; }
-    .activity-source { white-space: nowrap; }
-    #appShell .activity-row .ub-item-sub { white-space: normal; overflow-wrap: anywhere; }
-    .activity-row .ub-item-time::before { content: none; display: none; }
-    .activity-source { display: inline-block; margin-right: 6px; padding: 0 7px; border-radius: 6px; font-size: 11px; font-weight: 600; line-height: 18px; vertical-align: 1px; color: var(--muted); background: var(--ub-fill); border: 1px solid var(--ub-stroke); }
-    /* Times are the point of this feed, so keep them on narrow screens. */
-    #appShell .activity-row .ub-item-time { display: inline-block; }
-    .activity-row .ub-item-time { flex: none; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; padding-top: 2px; }
-    .activity-level { flex: none; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px; margin-top: 1px; }
-    .activity-level.is-error { color: var(--status-failed); background: color-mix(in srgb, var(--status-failed-fill) 12%, transparent); }
-    .activity-level.is-warning { color: var(--status-degraded); background: color-mix(in srgb, var(--status-degraded-fill) 15%, transparent); }
+    .activity-source { font-weight: 500; color: var(--muted); margin-inline-end: var(--space-2); }
     /* Analytics */
     .an-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 12px; }
     @media (max-width: 600px) { .an-stats { gap: 8px; } #appShell .an-stat { padding: 12px; } .an-stat-value { font-size: 21px; } }
@@ -758,7 +739,7 @@
     #appShell .rw-highlight { padding: var(--list-inset); border-radius: 16px; display: grid; gap: 2px; }
     .rw-highlight svg { width: 18px; height: 18px; color: #bf5af2; margin-bottom: 6px; }
     .rw-hl-label { font-size: 12px; font-weight: 600; color: var(--muted); }
-    .rw-hl-value { font-size: 17px; font-weight: 700; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .rw-hl-value { font-size: var(--text-lg); font-weight: 700; color: var(--text); overflow-wrap: anywhere; }
     .rw-hl-sub { font-size: 12px; color: var(--muted); }
     .rw-hint { font-size: 12px; color: var(--muted); margin-left: auto; }
     .rw-sig { font-size: 12px; font-weight: 400; color: var(--muted); margin-left: 6px; font-style: italic; }
@@ -893,7 +874,7 @@
     #modalOverlay .ac-combo > svg { left: 12px; width: 14px; height: 14px; z-index: 1; }
     .ac-enabled-row { margin: 4px 0 0; padding: 14px 16px; border-radius: 14px; background: var(--ub-fill); border: 1px solid var(--ub-stroke); }
     @media (max-width: 600px) { .ac-behaviour-grid { grid-template-columns: 1fr; } }
-    #sweepSuggestions:not(.hidden) { display: grid; gap: var(--page-region-gap); }
+    #sweepSuggestions:not(.hidden) { display: grid; gap: var(--space-2); }
     #sweepView .ub-item-sub { white-space: normal; overflow-wrap: anywhere; }
     .sweep-wrap { white-space: normal; }
     .sweep-task { padding: 12px; border-radius: 12px; background: var(--ub-fill); margin-bottom: 10px; }
@@ -1434,7 +1415,7 @@
     .home-hero-avatar { border-radius:50%; }
     .home-greeting {
       overflow-wrap:anywhere;
-      font-size:clamp(20px, 2vw, 24px);
+      font-size:clamp(21px, 2vw, 28px);
       line-height: 1.2;
       text-shadow: none;
     }
@@ -2122,3 +2103,27 @@
 #hlActions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 #hlJobsHint, #hlReplyHint { margin-bottom: var(--space-2); }
 #hlCheck:not(:empty), #hlResult:not(:empty), #hlPairing:not(:empty) { margin-top: var(--space-2); overflow-wrap: anywhere; }
+
+    #sweepSuggestions > .ub-group-head { margin-bottom: 0; flex-wrap: wrap; }
+    #automationsView .ub-item-sub { white-space: normal; overflow-wrap: anywhere; }
+    [data-policy-id] { container: rule-row / inline-size; }
+    @media (max-width: 540px) {
+      [data-policy-id]:has([data-sweep-run]) {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        gap: var(--space-1) var(--space-3);
+        justify-items: end;
+        padding-block: var(--space-2);
+      }
+      [data-policy-id]:has([data-sweep-run]) [data-policy-edit] {
+        grid-row: span 2;
+        justify-self: stretch;
+        padding-block: var(--space-1);
+      }
+    }
+
+    @media (max-width: 480px) {
+      #userPrefsView .ub-row:has(#prefsManagePasskeys) { flex-wrap: wrap; }
+      #userPrefsView .ub-row:has(#prefsManagePasskeys) .ub-row-text { flex-basis: calc(100% - 52px); }
+      #prefsManagePasskeys { margin-inline-start: auto; }
+    }

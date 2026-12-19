@@ -164,7 +164,7 @@ function isUserEditingModalOrInput(containerId) {
 
 // Keep the last successful rows visible and label their age on read failures.
 // The supplied retry must only repeat a GET, never a mutation.
-function readNotice(host, name, { retry, stale = false } = {}) {
+function readNotice(host, name, { retry, stale = false, forbidden = false } = {}) {
   const id = host.id + 'ReadNotice';
   document.getElementById(id)?.remove();
   if (!name) return;
@@ -172,7 +172,7 @@ function readNotice(host, name, { retry, stale = false } = {}) {
   notice.id = id;
   notice.className = 'ac-note';
   notice.setAttribute('role', retry ? 'alert' : 'status');
-  notice.textContent = retry
+  notice.textContent = forbidden ? `You don’t have access to ${name}. ` : retry
     ? `Could not load ${name}. ${stale ? 'Showing the last successful result. It may be out of date. ' : ''}`
     : `Loading ${name}…`;
   if (retry) {
@@ -202,6 +202,7 @@ async function readWithNotice(hostID, name, read, { hasData = () => false, reren
     if (error?.stale) return undefined;
     if (host) readNotice(host, name, {
       stale: hasData(),
+      forbidden: error.status === 403 && !hasData(),
       retry: () => readWithNotice(hostID, name, read, { hasData, rerender }).catch(() => {})
     });
     throw error;

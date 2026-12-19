@@ -73,7 +73,7 @@
 
     let paletteOpener;
     function openHomePalette() {
-      if (document.querySelector('.modal-overlay.active, #sidebar.open, :popover-open')) return;
+      if (document.querySelector('.modal-overlay.active, #detailInspector[aria-modal], #sidebar.open, :popover-open')) return;
       paletteOpener = document.activeElement;
       if (!document.getElementById('appShell')?.classList.contains('active')) return;
       const palette = document.getElementById('homePalette');

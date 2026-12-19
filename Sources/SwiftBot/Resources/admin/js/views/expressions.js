@@ -2079,7 +2079,8 @@
             <span>Saved on this Mac across servers. Archived items are off this server.</span></div>
             ${known && archivedVault.length && !activeCollectionID ? `<button class="filter-chip${filters.has('archived') ? ' is-active' : ''}" type="button" data-filter-chip="archived">Archived <span class="filter-chip-count">${archivedVault.length}</span></button>` : ''}`}
       </div>
-      ${tracking ? `<span class="expr-summary-sub" id="exprTracking" role="status">${escapeHTML(tracking.message)}</span>` : ''}
+      ${tracking ? `<span class="expr-summary-sub expr-guidance" id="exprTracking" role="status">${escapeHTML(tracking.message)}</span>`
+        : isEmoji && known ? '<span class="expr-summary-sub expr-guidance">Static and animated emojis use separate slots.</span>' : ''}
     </div>`;
   }
 

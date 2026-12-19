@@ -19,6 +19,37 @@
       system: ['info', '#8e8e93']
     };
     let activityData = null;
+    let inspectedEvent = null;
+    function eventButton(id) {
+      return document.querySelector('[data-activity-id="' + CSS.escape(String(id)) + '"]');
+    }
+
+    function inspectActivity(entry) {
+      const [label, tone] = activityOutcomes[entry.level] || ['Unknown', 'neutral'];
+      const [icon] = ACTIVITY_CATEGORIES[entry.category] || ACTIVITY_CATEGORIES.system;
+      const panel = detailInspector.open({
+        title: 'Event details', icon, opener: () => eventButton(entry.id),
+        onClose: () => { inspectedEvent = null; },
+        body: `<h3>${escapeHTML(entry.title)}</h3>
+          ${entry.detail ? `<p>${escapeHTML(entry.detail)}</p>` : ''}
+          <section><dl>
+            <div><dt>Outcome</dt><dd class="run-${tone}">${label}</dd></div>
+            <div><dt>Time</dt><dd>${escapeHTML(formatTime(entry.time))}</dd></div>
+            <div><dt>Category</dt><dd>${escapeHTML(entry.category || entry.kind)}</dd></div>
+            <div><dt>Source</dt><dd>This Mac</dd></div>
+          </dl></section><p class="detail-note" role="status"></p>`,
+        footer: '<button class="secondary-action" type="button" data-copy-event><i class="lucide" data-lucide="copy"></i> Copy event</button>'
+      });
+      inspectedEvent = entry.id;
+      const copy = panel.querySelector('[data-copy-event]');
+      copy.onclick = async () => {
+        try {
+          await navigator.clipboard.writeText(`[${formatTime(entry.time)}] [${entry.kind}/${entry.level}] ${entry.title}${entry.detail ? ' · ' + entry.detail : ''}`);
+          copy.textContent = 'Copied';
+        } catch { copy.textContent = 'Copy failed. Try again'; }
+      };
+    }
+
     let activityLimit = 400;
     let activitySearchText = '';
     let activityFilters = (() => {
@@ -29,14 +60,46 @@
       return new Set(ACTIVITY_FILTERS.map(f => f.id));
     })();
 
+    function clearActivityAccess() {
+      activityData = null;
+      activitySearchText = '';
+      activityLimit = 400;
+      document.getElementById('activitySearch').value = '';
+      const panels = document.getElementById('logsPanels');
+      panels.onclick = null;
+      panels.replaceChildren();
+      document.getElementById('logsTop').replaceChildren();
+      SwiftBotLifecycle.clearViewTimers('activity');
+      if (currentView === 'activity') dismissRouteDialogs();
+    }
+
     async function loadActivity() {
       const host = document.getElementById('logsPanels');
       if (!activityData) readNotice(host, 'activity');
+      const session = currentUser;
       try {
-        activityData = await SwiftBotAPI.getJSON(`/api/activity?limit=${activityLimit}`, { channel: 'activity' });
+        const data = await SwiftBotAPI.getJSON(`/api/activity?limit=${activityLimit}`, { channel: 'activity', timeoutMs: 15000 });
+        if (session !== currentUser) return;
+        // Native log IDs are line offsets. A log rotation can reuse an
+        // offset for another message. Commands and audit IDs are stable.
+        const occurrences = new Map();
+        for (const entry of data.entries || []) {
+          if (!/^log-\d+$/.test(entry.id)) continue;
+          const key = JSON.stringify([entry.time, entry.level, entry.title]);
+          const occurrence = occurrences.get(key) || 0;
+          occurrences.set(key, occurrence + 1);
+          entry.id = key + occurrence;
+        }
+        activityData = data;
+        host.closest('.view').classList.remove('access-denied');
         readNotice(host);
       } catch (error) {
-        if (!error.stale) readNotice(host, 'activity', { stale: !!activityData, retry: refreshActivity });
+        if (session !== currentUser) return;
+        if (error.status === 403) {
+          clearActivityAccess();
+          host.closest('.view').classList.add('access-denied');
+        }
+        if (!error.stale) readNotice(host, 'activity', { forbidden: error.status === 403, stale: !!activityData, retry: refreshActivity });
         throw error;
       }
       return activityData;
@@ -93,7 +156,7 @@
       top.innerHTML = [
         ubStatusCell(`${Number(dashboardStatus?.gatewayEventCount || 0).toLocaleString()} gateway events`, 'Since SwiftBot last started',
           String(dashboardStatus?.botStatus || '').toLowerCase() === 'running' ? 'healthy' : 'neutral'),
-        ubStatusCell(`${commandsToday} ${commandsToday === 1 ? 'command' : 'commands'} today`, todayEntries.some(e => e.kind === 'command' && e.level === 'error') ? 'Some failed' : 'All succeeded'),
+        ubStatusCell(`${commandsToday} ${commandsToday === 1 ? 'command' : 'commands'} today`, todayEntries.some(e => e.kind === 'command' && e.level === 'error') ? 'Some failed' : commandsToday ? 'All succeeded' : 'No commands yet'),
         ubStatusCell(errors || warnings ? `${errors} ${errors === 1 ? 'error' : 'errors'} · ${warnings} ${warnings === 1 ? 'warning' : 'warnings'}` : 'No problems today',
           'In today’s activity', errors ? 'critical' : warnings ? 'warning' : 'healthy')
       ].join('');
@@ -133,21 +196,23 @@
       const row = (e) => {
         const [icon, color] = ACTIVITY_CATEGORIES[e.category] || ACTIVITY_CATEGORIES.system;
         const clock = new Date(e.time).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' });
+        const [label, tone] = activityOutcomes[e.level] || ['Unknown', 'neutral'];
+        const source = /^\[([^\]]+)\]\s*(.*)$/.exec(e.title);
+        const name = source ? `<span class="activity-source">${escapeHTML(source[1])}</span>${escapeHTML(source[2])}` : escapeHTML(e.title);
+        const stamp = `<time title="${escapeHTML(formatTime(e.time))}">${escapeHTML(clock)}</time>`;
         return `
-          <div class="ub-item activity-row is-${e.level}${e.kind === 'command' && e.level === 'error' ? ' is-failed' : ''}">
-            <span class="ub-item-icon" style="--brand:${color};"><i class="lucide" data-lucide="${icon}"></i></span>
-            <span class="ub-item-text">
-              <span class="ub-item-title">${(() => {
-                // Audit titles arrive as "[Web Auth] Logged in"; show the source as a label.
-                const m = /^\[([^\]]+)\]\s*(.*)$/.exec(e.title);
-                return m ? `<span class="activity-source">${escapeHTML(m[1])}</span>${escapeHTML(m[2])}` : escapeHTML(e.title);
-              })()}</span>
-              ${e.detail ? `<span class="ub-item-sub">${escapeHTML(e.detail)}</span>` : ''}
-            </span>
-            ${e.level === 'error' ? '<span class="activity-level is-error">Error</span>' : e.level === 'warning' ? '<span class="activity-level is-warning">Warning</span>' : ''}
-            <span class="ub-item-time" title="${escapeHTML(formatTime(e.time))}">${escapeHTML(clock)}</span>
+          <div class="ub-item activity-row is-${escapeHTML(e.level)}${e.kind === 'command' && e.level === 'error' ? ' is-failed' : ''}">
+            <button type="button" class="ub-item-main" aria-expanded="false" data-activity-id="${escapeHTML(e.id)}">
+              <span class="ub-item-icon" style="--brand:${color};"><i class="lucide" data-lucide="${icon}"></i></span>
+              ${eventSummary(name, escapeHTML(e.detail || ''), label, tone, stamp)}
+              <i class="lucide ub-item-chevron" aria-hidden="true" data-lucide="chevron-right"></i>
+            </button>
           </div>`;
       };
+      const focused = document.activeElement?.dataset.activityId;
+      const anchor = focused != null ? eventButton(focused) :
+        [...panels.querySelectorAll('[data-activity-id]')].find(el => el.getBoundingClientRect().bottom > 0);
+      const offset = anchor?.getBoundingClientRect().top;
       const hasMore = (activityData.totalCount || 0) > entries.length;
       panels.innerHTML = groups.length ? groups.map(g => `
         <section class="ub-group">
@@ -158,6 +223,27 @@
              <div class="ub-empty-title">${!activityFilters.size ? 'Choose at least one filter' : activitySearchText.trim() ? 'Nothing matches your search' : 'No activity yet'}</div>
              <div class="ub-empty-sub">${activitySearchText.trim() ? 'Try a different word, or turn on more filters.' : 'Commands, sign-ins, setting changes and bot events show up here as they happen.'}</div>
            </div>`;
+      panels.onclick = event => {
+        const button = event.target.closest('[data-activity-id]');
+        if (!button) return;
+        const entry = entries.find(e => String(e.id) === button.dataset.activityId);
+        if (entry) inspectActivity(entry);
+      };
+      if (inspectedEvent != null) {
+        if (entries.some(e => e.id === inspectedEvent)) {
+          detailInspector.mark();
+          document.querySelector('#detailInspector [role=status]').textContent =
+            eventButton(inspectedEvent) ? '' : 'This event is outside the current filters.';
+        } else {
+          detailInspector.close(!!document.activeElement.closest('#detailInspector'));
+          setMessage('This event is no longer in the activity feed.', 'info');
+        }
+      }
+      if (focused != null) eventButton(focused)?.focus({preventScroll:true});
+      if (anchor && offset < 50) {
+        const next = eventButton(anchor.dataset.activityId);
+        if (next) panels.closest('.content').scrollTop += next.getBoundingClientRect().top - offset;
+      }
       panels.querySelector('#activityMore')?.addEventListener('click', async (e) => {
         e.currentTarget.disabled = true;
         activityLimit += 400;

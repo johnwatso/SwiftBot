@@ -199,6 +199,17 @@ All controls are owned authoritatively by `Sources/SwiftBot/Resources/admin/css/
 - **Help text spacing:** `.ub-help` that opens its container or follows a heading sits flush by rule; do not add `style="margin-top:0"`.
 - **Screen-reader-only text:** `.visually-hidden` for the action a visible label implies ("John 12m, actions").
 
+### Choosing the right layout
+
+Start with the six regions and the closest existing peer. Use Overview or Analytics for a dashboard, Patchy for grouped collections, Preferences for settings, and Expressions or Recordings for a full-width library. Keep asset previews, charts and builders in their own workspace. Preserve one position for shared filters and actions when switching modes. The [Astra review](WebUI-Audit/ASTRA.md) includes examples at each size.
+
+For a collection with short details or a review step, follow Activity and Sweep. Use one `.ub-list.glass` per group. Give each row a real `button.ub-item-main` with `aria-expanded="false"`. Put switches, menus and manual actions beside that button. The sidebar indicates the destination. The inset row tint and chevron identify the selected item. Keyboard focus has a separate outline.
+
+- Call `detailInspector.open({title, icon, opener, onClose, body, footer})` from the feature controller. Pass a function that resolves the current row button from its stable key. Escape every dynamic value in body and footer templates. The returned panel is the root for local handlers. Keep the selection, validation and drafts with the feature. Clear the selected ID on close and sensitive state at session end.
+- The panel docks as a labelled region from 1200 CSS pixels. Below that it contains focus and makes the shell inert. At 640px and below it uses the available phone viewport with safe-area padding. Resize in place. Leave long content scrollable and keep the primary action in the footer. Do not add an inspector hash or a second polling loop.
+- Resolve selection against the unfiltered snapshot after a read. Use `detailInspector.mark()` after replacing rows. If the item is filtered out, keep the details and explain why. On expiry or revoked access, close and explain. A denied collection read clears protected rows and drafts. A network failure leaves the previous result visible with a stale notice. Guard pending results against stale channels, replaced controls and session changes. Use `close(false)` for navigation. Escape dismisses the top layer first.
+- Use `eventSummary` in `dialogs.js` for a title, context, labelled outcome and clock. Escape names, context and clock markup at the call site. The helper escapes the outcome label. Activity keeps command and audit IDs and derives a key from log content, time and duplicate occurrence because native log offsets can move. Use `renderRunHistory` for execution timelines and diagnostics. Never treat an audit entry as an execution report.
+
 ### Development Component Gallery
 Preview all shared components, variants, and interactive states in Light, Dark, and System appearances at `http://127.0.0.1:4179/components` when running `node Tools/AdminPreview/server.js`. The gallery (`Tools/AdminPreview/components.html`) lives outside `Resources/admin` and is **never** exposed by `AdminWebServer.swift` in production.
 
@@ -325,7 +336,9 @@ Run `CAPTURES=/tmp/history node --test history-visual.cjs` in the regression fol
 
 ### Sweep
 
-[Channel housekeeping](SWEEP.md) follows Patchy’s compact collections and Game Tracker’s segmented navigation. Channels puts manual Run and scheduled Pause beside the relevant rule. Analysis owns observations, failures, targeted rescans and optional daily reads. History separates confirmed results from plans. Keep historical counts labelled at scan time. Only a new simulation can lead to activation. Review uses the existing editor and returns a draft intact after Back. The shared destructive confirmation names the saved target and count. See [visual comparisons](SWEEP.md#visual-verification) and the intercepted Sweep checks in `workflows.test.cjs`.
+[Channel housekeeping](SWEEP.md) follows Patchy’s grouped collections and Game Tracker’s segmented navigation. Channels reuses the bootstrap snapshot on initial entry. It opens with health, rules, suggestions and recent history. Manual Run and the enable switch are independent of editing. Pausing uses `saveSwitch`. Resuming a live rule goes through simulation and confirmation. Analysis owns observations, failures, targeted rescans and optional daily reads. History separates confirmed results from plans.
+
+Select a suggestion to review the source, age, scan projection, schedule and protections. Keep observed examples, scanned messages, candidates, protected counts and actual deletions distinct. Show an unavailable preview explicitly. Pins and reactions remain protected. **Continue to editor** carries edits into the full builder. **Simulate** uses its existing validation and report. The inspector caches unsaved input in memory for the same suggestion and scan in this session. A changed or expired scan invalidates the draft with a notice. Keep destructive confirmation scoped to the actual target and count. See the [wide review](WebUI-Audit/evidence/astra/review-1580.webp) and [phone review](WebUI-Audit/evidence/astra/review-390.webp).
 
 ### Overview, authentication and the member portal
 
@@ -408,3 +421,6 @@ CAPTURES=/tmp/swiftbot-after  node --test visual.cjs   # on your branch
 node compare.cjs /tmp/swiftbot-before /tmp/swiftbot-after /tmp/swiftbot-compare
 ```
 `visual.cjs` captures the touched families (Commands, Expressions and its menu and Vault, the Automations tabs, Activity, Patchy, SwiftMesh, Recordings, the gallery) at 1440 and 390 in Light and Dark. `compare.cjs` writes one side-by-side image per page and width. Captures go to temporary folders, never to `Website/` (`screenshots.mjs` owns the published showcase images). A human reviews changed images; today's broken states are never accepted as reference images. Probe both sides of 820, 880 and 1080px when responsive rules change.
+
+
+For the complete [Astra comparison](WebUI-Audit/ASTRA.md), also run `CAPTURES=<same-directory> node --test astra-visual.cjs` on each revision before comparing. Copy the capture script into the untouched checkout if necessary. The script uses the same preview, fixture clock and intercepted writes as the standard captures. Run `STRICT_VISUAL=1 node compare.cjs <before-dir> <after-dir> <output-dir>` to check that every size has both appearances. Inspect the changed pairs. For a new interaction, compare its nearest prior workflow and label the difference.

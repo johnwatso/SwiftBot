@@ -138,8 +138,8 @@ function updateAutomationsAllTab() {
 
   const header = `
     <div id="automationsAllTop" class="ub-status glass">
-      ${ubStatusCell(`${enabledCount} of ${items.length} enabled`, `${disabledCount} disabled`, 'neutral')}
-      ${ubStatusCell(`${items.length} total automations`, typeCounts)}
+      ${ubStatusCell(`${enabledCount} enabled`, `${disabledCount} disabled`, 'neutral')}
+      ${ubStatusCell('By type', typeCounts)}
       ${ubStatusCell(escapeHTML(lastActivityTitle), lastActivitySub)}
     </div>
     <div class="page-filters">
@@ -474,13 +474,16 @@ function renderModerationOverview(data) {
   document.getElementById('moderationActivity').innerHTML = `
     <section class="ub-group">
       <div class="ub-group-head"><h2>Recent moderation activity</h2></div>
-      ${recent.length ? `<div class="ub-list glass">${recent.map(entry => `
-        <div class="ub-item activity-row is-${escapeHTML(entry.level)}">
-          <span class="ub-item-icon" style="--brand:var(--status-${entry.level === 'error' ? 'failed' : (entry.level === 'warning' ? 'degraded' : 'healthy')});"><i class="lucide" data-lucide="${entry.level === 'error' ? 'circle-alert' : (entry.level === 'warning' ? 'alert-triangle' : 'shield-check')}"></i></span>
-          <span class="ub-item-text"><span class="ub-item-title">${escapeHTML(entry.action)}</span>
-            <span class="ub-item-sub">${escapeHTML(entry.actor)}${entry.detail ? ` · ${escapeHTML(entry.detail)}` : ''}</span></span>
-          <span class="ub-item-time" title="${escapeHTML(formatTime(entry.time))}">${escapeHTML(formatShortDateTime(entry.time))}</span>
-        </div>`).join('')}</div>` : `<div class="ub-empty glass"><div class="ub-empty-title">No moderation activity yet</div><div class="ub-empty-sub">Enforcement actions and failed rule runs appear here after they happen.</div></div>`}
+      ${recent.length ? `<div class="ub-list glass">${recent.map(entry => {
+        const [label, tone] = activityOutcomes[entry.level] || ['Unknown', 'neutral'];
+        const icon = entry.level === 'error' ? 'circle-alert' : entry.level === 'warning' ? 'alert-triangle' : 'shield-check';
+        const detail = [entry.actor, entry.detail].filter(Boolean).join(' · ');
+        const clock = `<time title="${escapeHTML(formatTime(entry.time))}">${escapeHTML(formatShortDateTime(entry.time))}</time>`;
+        return `<div class="ub-item activity-row">
+          <span class="ub-item-icon" style="--brand:var(--status-${tone});"><i class="lucide" data-lucide="${icon}"></i></span>
+          ${eventSummary(escapeHTML(entry.action), escapeHTML(detail), label, tone, clock)}
+        </div>`;
+      }).join('')}</div>` : `<div class="ub-empty glass"><div class="ub-empty-title">No moderation activity yet</div><div class="ub-empty-sub">Enforcement actions and failed rule runs appear here after they happen.</div></div>`}
     </section>`;
 }
 
@@ -599,8 +602,7 @@ function renderAutomationRules(category, rules, templates) {
     ? `Announcements · ${rules.length}`
     : (category === 'moderation' ? `Moderation rules · ${rules.length}` : `Rules · ${rules.length}`);
   const ruleBadgeLabel = (rule) => {
-    if (category === 'events') return 'Announcement';
-    if (category === 'moderation') return 'Moderation';
+    if (category === 'events') return '';
     const k = rule.trigger?.kind || '';
     if (k.includes('Voice')) return 'Voice';
     if (k === 'messageCreated') return 'Message';
@@ -620,13 +622,13 @@ function renderAutomationRules(category, rules, templates) {
               <button class="ub-item-main" type="button" data-rule-edit>
                 <span class="ub-item-icon" style="--brand:${category === 'moderation' ? '#ef4444' : '#f59e0b'};"><i class="lucide" data-lucide="${AUTO_TRIGGER_ICONS[rule.trigger?.kind] || 'zap'}"></i></span>
                 <span class="ub-item-text">
-                  <span class="ub-item-title">${escapeHTML(rule.name || 'Untitled')} <span class="badge">${escapeHTML(ruleBadgeLabel(rule))}</span></span>
+                  <span class="ub-item-title">${escapeHTML(rule.name || 'Untitled')}${ruleBadgeLabel(rule) ? ` <span class="badge">${escapeHTML(ruleBadgeLabel(rule))}</span>` : ''}</span>
                   <span class="ub-item-sub">${escapeHTML(automationPlainSummary(rule, automationData[category]))}</span>
                 </span>
                 <i class="lucide ub-item-chevron" data-lucide="chevron-right"></i>
               </button>
               ${category === 'events' ? `<button class="mini-btn is-destructive" data-announcement-remove type="button" title="Remove announcement" aria-label="Remove ${escapeHTML(rule.name || 'announcement')}"><i class="lucide" data-lucide="trash-2"></i></button>` : `<label class="switch" title="${rule.enabled ? 'On' : 'Off'}">
-                <input class="auto-rule-enabled" type="checkbox" ${rule.enabled ? 'checked' : ''} aria-label="Rule enabled">
+                <input class="auto-rule-enabled" type="checkbox" ${rule.enabled ? 'checked' : ''} aria-label="Enable ${escapeHTML(rule.name || 'Untitled rule')}">
                 <span class="switch-track"><span class="switch-knob"></span></span>
               </label>`}
             </div>`;
@@ -1042,14 +1044,11 @@ function renderAutomationEditorBody() {
         <label for="autoName">Name</label>
         <input id="autoName" class="field-input" value="${escapeHTML(rule.name)}">
       </div>
-      ${category === 'events' ? '' : `<div class="automation-editor-row">
-        <label for="autoEnabled">Enabled</label>
-        <input id="autoEnabled" type="checkbox" ${rule.enabled ? 'checked' : ''}>
-      </div>`}
+      ${category === 'events' ? '' : editorToggle('autoEnabled', rule.enabled, 'Enabled')}
     </div>
 
     <div class="automation-editor-section">
-      <h3><i class="lucide" data-lucide="zap"></i> WHEN this happens</h3>
+      <h3><i class="lucide" data-lucide="zap"></i> When this happens</h3>
       <div class="automation-editor-row">
         <label for="autoTrigger">When</label>
         <select id="autoTrigger" class="field-select">
@@ -1073,13 +1072,13 @@ function renderAutomationEditorBody() {
     </div>
 
     <div class="automation-editor-section">
-      <h3><i class="lucide" data-lucide="filter"></i> IF these conditions match</h3>
+      <h3><i class="lucide" data-lucide="filter"></i> If these conditions match</h3>
       <div id="autoFiltersBody"></div>
 
     </div>
 
     <div class="automation-editor-section">
-      <h3><i class="lucide" data-lucide="git-branch"></i> THEN do these steps</h3>
+      <h3><i class="lucide" data-lucide="git-branch"></i> Then do these steps</h3>
       <div id="autoStepsBody"></div>
       <button class="mini-btn" id="autoAddBranch" type="button">Add If / Otherwise</button>
       <button class="mini-btn" id="autoAddStep" type="button">
@@ -1269,6 +1268,16 @@ function renderAutomationSteps(ctx) {
     renderAutomationEditorBody();
   }));
   rule.steps.forEach((step, i) => {
+    const toggle = body.querySelector('#autoEmbed' + i);
+    if (toggle) {
+      toggle.dataset.embedToggle = '';
+      toggle.dataset.stepIndex = i;
+      toggle.onchange = () => {
+        step.embed = toggle.checked ? {title:'',description:''} : null;
+        renderAutomationEditorBody();
+        document.getElementById(toggle.id)?.focus({preventScroll:true});
+      };
+    }
     if (step.kind === 'branch') renderAutomationConditionBuilder(body.querySelector(`#branchConditions${i}`), step, 'conditions', 'conditionLogic', ctx);
   });
   body.querySelectorAll('[data-embed-field]').forEach(el => el.addEventListener('input', () => {
@@ -1277,7 +1286,6 @@ function renderAutomationSteps(ctx) {
     step.embed[el.dataset.embedField] = el.type === 'number' ? (el.value === '' ? null : Number(el.value)) : el.value;
     body.querySelector(`[data-embed-preview="${el.dataset.stepIndex}"]`).innerHTML = automationEmbedPreview(step.embed);
   }));
-  body.querySelectorAll('[data-embed-toggle]').forEach(el => el.addEventListener('change', () => { rule.steps[Number(el.dataset.stepIndex)].embed = el.checked ? {title:'',description:''} : null; renderAutomationEditorBody(); }));
   bindAutomationStepFieldEvents();
 }
 
@@ -1513,7 +1521,7 @@ function automationEmbedPreview(embed) {
 }
 function renderAutomationEmbedFields(step, i) {
   const e = step.embed;
-  return `<div class="automation-editor-row"><label>Embed</label><input type="checkbox" aria-label="Embed, step ${i + 1}" data-embed-toggle data-step-index="${i}" ${e?'checked':''}></div>` + (e ? [
+  return editorToggle('autoEmbed' + i, !!e, 'Embed, step ' + (i + 1)) + (e ? [
     ['title','Title',256],['description','Description',4096],['imageURL','Image URL',2048],['thumbnailURL','Thumbnail URL',2048],['footer','Footer',2048]
   ].map(([field,label,max])=>`<div class="automation-editor-row"><label>${label}</label><textarea class="field-input" aria-label="${label}, step ${i + 1}" data-embed-field="${field}" data-step-index="${i}" maxlength="${max}" rows="${field==='description'?3:1}">${escapeHTML(e[field]||'')}</textarea></div>`).join('') + `<div class="automation-editor-row"><label>Color (decimal)</label><input type="number" min="0" max="16777215" class="field-input" aria-label="Color (decimal), step ${i + 1}" data-embed-field="color" data-step-index="${i}" value="${e.color??''}"></div><div data-embed-preview="${i}">${automationEmbedPreview(e)}</div><p class="ub-help">Event variables resolve at send time. Embed messages do not ping roles or users.</p>` : '');
 }

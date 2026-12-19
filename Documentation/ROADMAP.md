@@ -9,6 +9,10 @@
 
 ## Recent Engineering Log
 
+### 2026-12-19 — Astra WebUI refinement
+
+- Refined Aurora and grouped collections across the shipped WebUI. Sweep and Activity share a responsive inspector. Recent runs and moderation use the same event hierarchy. Expressions keeps its toolbar in place across asset types. See the [route review, comparisons and verification](WebUI-Audit/ASTRA.md) and [layout guidance](WEBUI_DESIGN.md#choosing-the-right-layout). Working tree based on `1d72dbe8`.
+
 ### 2026-12-19 — Execution history
 
 - Added [shared run history](WEBUI_DESIGN.md#execution-history) to Rules, Moderation, Events and Sweep with journal outcomes, local dates, filters, paused updates and read-only diagnostics. The main Activity feed shares date labels. Working tree only.

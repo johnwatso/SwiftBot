@@ -1,9 +1,38 @@
 // Sweep: channel clean-up rules, suggestions, the rule editor and run reports.
     let sweepData = null;
+    let selectedSuggestion = null;
+    // Preserve local, unsaved edits across selection, navigation and resize.
+    const sweepDrafts = new Map();
+    const sweepDismissals = new Set();
+
+    function clearSweepAccess() {
+      sweepData = null;
+      sweepDrafts.clear();
+      sweepDismissals.clear();
+      for (const id of ['sweepRulesList', 'sweepFindings', 'sweepScanTime', 'sweepMetrics', 'sweepAuditList']) {
+        document.getElementById(id).replaceChildren();
+      }
+      if (currentView === 'sweep') dismissRouteDialogs();
+    }
 
     async function loadSweep() {
       return readWithNotice('sweepRulesList', 'Sweep rules', async () => {
-        sweepData = await SwiftBotAPI.getJSON('/api/sweep', { channel: 'sweep', timeoutMs: 15000 });
+        const session = currentUser;
+        const view = document.getElementById('sweepView');
+        let next;
+        try {
+          next = await SwiftBotAPI.getJSON('/api/sweep', { channel: 'sweep', timeoutMs: 15000 });
+        } catch (error) {
+          if (session !== currentUser) return;
+          if (error.status === 403) {
+            clearSweepAccess();
+            view.classList.add('access-denied');
+          }
+          throw error;
+        }
+        if (session !== currentUser) return;
+        view.classList.remove('access-denied');
+        sweepData = next;
         return sweepData;
       }, { hasData: () => !!sweepData, rerender: () => { if (currentView === 'sweep') renderSweepView(); } });
     }
@@ -42,13 +71,17 @@
 
     let sweepSection = 'channels';
     let sweepBusy = false;
+    function enterSweep({ initial, changingPage }) {
+      // Bootstrap has already read Sweep for Overview alerts.
+      renderSweepView();
+      if (!initial && changingPage) loadSweep().catch(() => {});
+    }
     SwiftBotLifecycle.registerView('sweep', {
       activate() {
-        if (sweepData) { renderSweepView(); loadSweep(); }
         SwiftBotLifecycle.setViewInterval('sweep', async () => {
           if (!sweepData?.isScanningSuggestions || sweepBusy) return;
           sweepBusy = true;
-          try { await loadSweep(); } finally { sweepBusy = false; }
+          try { await loadSweep(); } catch { /* The local notice offers Retry. */ } finally { sweepBusy = false; }
         }, 3000);
       }
     });
@@ -84,7 +117,7 @@
     }
     function sweepRow(icon, title, detail, status, attr, extra = '', tone = 'info') {
       return `<button class="ub-item-main" type="button" ${attr}>
-        <span class="ub-item-icon" style="--brand:var(--status-${tone});"><i class="lucide" data-lucide="${icon}"></i></span>
+        <span class="ub-item-icon" style="--brand:var(${tone === 'suggestion' ? '--suggestion' : '--status-' + tone});"><i class="lucide" data-lucide="${icon}"></i></span>
         <span class="ub-item-text"><span class="ub-item-title">${escapeHTML(title)}</span>
           <span class="ub-item-sub sweep-wrap">${escapeHTML(detail)}</span></span>
         ${status ? `<span class="ub-item-status"><span class="ops-dot" data-state="${tone === 'degraded' ? 'warning' : tone === 'failed' ? 'error' : tone}"></span><span class="ub-item-status-text">${escapeHTML(status)}</span></span>` : ''}
@@ -92,8 +125,8 @@
       </button>${extra}`;
     }
     function sweepGroup(title, rows, empty) {
-      return `<section class="ub-group"><div class="ub-group-head"><h2>${title} · ${rows.length}</h2></div>
-        ${rows.length ? `<div class="ub-list glass">${rows.join('')}</div>` : `<div class="ub-empty glass">${empty}</div>`}</section>`;
+      const list = rows.length ? `<div class="ub-list glass">${rows.join('')}</div>` : `<div class="ub-empty glass">${empty}</div>`;
+      return title ? `<section class="ub-group"><div class="ub-group-head"><h2>${title} · ${rows.length}</h2></div>${list}</section>` : list;
     }
     function sweepFacts(o) {
       if (!o) return 'Not scanned';
@@ -124,48 +157,74 @@
       document.getElementById('sweepNewRule').onclick = openSweepNewRule;
       const scan = document.getElementById('sweepScan');
       scan.disabled = globalPaused && !scanning;
-      scan.textContent = scanning ? `Cancel · ${sweepData.scanProgressDone}/${sweepData.scanProgressTotal}` : 'Scan channels';
+      scan.innerHTML = scanning ? `Cancel · ${Number(sweepData.scanProgressDone)}/${Number(sweepData.scanProgressTotal)}` : '<i class="lucide" data-lucide="sparkles"></i> Scan channels';
+      document.getElementById('sweepScanTime').textContent = sweepData.lastSuggestionScanAt ? 'Last scan ' + relativeTime(sweepData.lastSuggestionScanAt) : 'Never scanned';
+      document.getElementById('sweepSuggestionTitle').textContent = sweepSection === 'analysis' ? 'Channel scans' : 'Suggestions';
       scan.onclick = () => sweepWrite(scan, 'suggestions/scan', scanning ? {cancel:true} : {}, 'Scan failed.');
       const state = globalPaused ? 'Paused' : issues.length || failed ? 'Needs attention' : policies.length ? sweepData.state : 'Not configured';
       document.getElementById('sweepMetrics').innerHTML = [
-        ubStatusCell(escapeHTML(state), [issues.length && sweepPlural(issues.length, 'rule issue'), failed && sweepPlural(failed,'failed scan')].filter(Boolean).join(' · ') || (scanning ? 'Checking channels' : sweepData.lastSuggestionScanAt ? 'Scanned ' + escapeHTML(relativeTime(sweepData.lastSuggestionScanAt)) : 'Never scanned'), globalPaused || issues.length || failed ? 'warning' : 'healthy'),
+        ubStatusCell(escapeHTML(state), [issues.length && sweepPlural(issues.length, 'rule issue'), failed && sweepPlural(failed,'failed scan')].filter(Boolean).join(' · ') || (scanning ? 'Checking channels' : sweepPlural(policies.filter(p => p.isEnabled && !p.needsReview).length, 'enabled rule')), globalPaused || issues.length || failed ? 'warning' : policies.length && sweepData.stateTone === 'success' ? 'healthy' : 'neutral'),
         ubStatusCell(sweepPlural(new Set(policies.map(p => p.channelID)).size, 'managed channel'), escapeHTML(sweepData.nextRunDescription)),
-        ubStatusCell(`${sweepData.messagesTodayCount} deleted today`, sweepPlural(fresh.length, 'recommendation'))
+        ubStatusCell(`${sweepData.messagesTodayCount} deleted today`, sweepPlural(fresh.length, 'suggestion'))
       ].join('');
       document.querySelectorAll('[data-sweep-section]').forEach(btn => {
         const selected = btn.dataset.sweepSection === sweepSection;
         btn.setAttribute('aria-pressed', String(selected));
         btn.classList.toggle('active', selected);
-        btn.onclick = () => { sweepSection = btn.dataset.sweepSection; renderSweepView(); };
+        btn.onclick = () => { if (selectedSuggestion) detailInspector.close(false); sweepSection = btn.dataset.sweepSection; renderSweepView(); };
       });
+      // A scan can finish between keyboard focus and activation. Re-resolve
+      // the same control on its replacement row without scrolling the list.
+      const focused = document.activeElement;
+      const suggestionID = focused.closest('[data-suggestion-id]')?.dataset.suggestionId;
+      const policyID = focused.closest('[data-policy-id]')?.dataset.policyId;
+      const observationID = focused.dataset.observation;
       const rules = document.getElementById('sweepRulesList');
-      const ideas = document.getElementById('sweepSuggestions');
+      const ideas = document.getElementById('sweepFindings');
       const history = document.getElementById('sweepAuditList');
       rules.classList.toggle('hidden', sweepSection !== 'channels');
-      ideas.classList.toggle('hidden', sweepSection === 'history');
-      history.classList.toggle('hidden', sweepSection !== 'history');
-      rules.innerHTML = sweepGroup('Managed rules', policies.map(p => {
+      document.getElementById('sweepSuggestions').classList.toggle('hidden', sweepSection === 'history');
+      history.classList.toggle('hidden', sweepSection === 'analysis');
+      rules.innerHTML = sweepGroup('Rules', policies.map(p => {
         const mode = sweepMode(p);
         const canRun = ['Manual only','Scheduled','Simulation'].includes(mode);
         const manual = p.schedule.manual;
         const last = latest(p);
-        const detail = [p.guildName, p.name, manual ? (mode === 'Manual only' ? '' : 'Manual') : sweepScheduleLabel(p.schedule), sweepResult(last)].filter(Boolean);
-        const run = manual ? `<button type="button" class="mini-btn" data-sweep-run="${escapeHTML(p.id)}" ${canRun ? '' : 'disabled'}><i class="lucide" data-lucide="play"></i> Run</button>`
-          : canRun ? `<button type="button" class="mini-btn" data-sweep-pause>Pause</button>` : '';
+        const detail = ['#' + p.channelName, p.guildName, manual ? (mode === 'Manual only' ? '' : 'Manual') : sweepScheduleLabel(p.schedule), sweepResult(last)].filter(Boolean);
+        const run = manual ? `<button type="button" class="mini-btn" data-sweep-run="${escapeHTML(p.id)}" ${canRun ? '' : 'disabled'}><i class="lucide" data-lucide="play"></i> Run</button>` : '';
+        const toggle = `<label class="switch"><input type="checkbox" data-policy-enabled aria-label="Enable ${escapeHTML(p.name)} in #${escapeHTML(p.channelName)}" ${p.isEnabled ? 'checked' : ''} ${p.needsReview ? 'disabled' : ''}>
+          <span class="switch-track"><span class="switch-knob"></span></span></label>`;
         const tone = last?.error || p.needsReview ? 'degraded' : !canRun ? 'neutral' : 'info';
-        return `<div class="ub-item" data-policy-id="${escapeHTML(p.id)}">${sweepRow(SWEEP_KINDS[p.strategies[0]?.kind]?.icon || 'layers', '#' + p.channelName, detail.join(' · '), mode, 'data-policy-edit', run, tone)}</div>`;
+        return `<div class="ub-item" data-policy-id="${escapeHTML(p.id)}">${sweepRow(SWEEP_KINDS[p.strategies[0]?.kind]?.icon || 'layers', p.name, detail.join(' · '), mode, 'data-policy-edit', run + toggle, tone)}</div>`;
       }), '<strong>No Sweep rules yet</strong><div class="ub-empty-sub">Scan for repeated messages or start with New Rule. Scans never delete messages.</div>');
       rules.querySelectorAll('[data-policy-id]').forEach(row => {
         row.querySelector('[data-policy-edit]').onclick = () => openSweepPolicyEditor(row.dataset.policyId);
         const run = row.querySelector('[data-sweep-run]');
         if (run) run.onclick = () => runSweepPolicy(row.dataset.policyId, run);
-        const pauseRule = row.querySelector('[data-sweep-pause]');
-        if (pauseRule) pauseRule.onclick = () => sweepWrite(pauseRule, 'policy/toggle', {policyID:row.dataset.policyId,enabled:false}, 'Could not pause this rule.');
+        row.querySelector('[data-policy-enabled]').onchange = e => {
+          const input = e.currentTarget;
+          const policy = policies.find(p => p.id === row.dataset.policyId);
+          // Resuming a live rule always requires a fresh simulation.
+          if (input.checked && !policy.safety.dryRunOnly) {
+            input.checked = false;
+            openSweepPolicyEditor(policy.id, {...structuredClone(policy), isEnabled:true});
+            return;
+          }
+          const enabled = input.checked;
+          saveSwitch(input, async () => {
+            await postJSON('/api/sweep/policy/toggle', {policyID:policy.id, enabled});
+            policy.isEnabled = enabled;
+            if (!row.isConnected || !sweepData) return;
+            const mode = sweepMode(policy);
+            row.querySelector('.ub-item-status-text').textContent = mode;
+            if (run) run.disabled = mode === 'Paused';
+          }, loadSweep);
+        };
       });
       const records = Object.entries(observations);
       if (sweepSection === 'analysis') {
         const entries = records.sort(([,a],[,b]) => Number(!!b.error) - Number(!!a.error) || b.checkedAt.localeCompare(a.checkedAt));
-        ideas.innerHTML = sweepGroup('Channel scans', entries.map(([id,o]) => {
+        ideas.innerHTML = sweepGroup('', entries.map(([id,o]) => {
           const status = o.error ? 'Scan failed' : sweepIsStale(o) ? 'Stale' : o.overlap ? `${o.overlap} overlapping targets` : fresh.some(s => s.channelID === id) ? 'Recommendation' : 'No recommendation';
           return `<div class="ub-item">${sweepRow('hash', '#' + o.channelName, sweepFacts(o) + ' · ' + relativeTime(o.checkedAt), status, `data-observation="${escapeHTML(id)}"`, '', o.error ? 'failed' : 'info')}</div>`;
         }), scanning ? 'Scanning channels…' : 'No scans available. Choose Scan channels to check recent activity.');
@@ -178,12 +237,41 @@
       } else {
         const stale = suggestions.length - fresh.length || (records.length && records.every(([,o]) => sweepIsStale(o)));
         const message = scanning ? 'Scanning recent activity…' : stale ? 'Previous scans have expired. Scan again for current recommendations.' : !records.length ? 'Scan channels to look for exact repeats and recurring status updates.' : failed ? 'Some scans failed. See Analysis for details.' : 'No recurring clutter found in the latest scans.';
-        ideas.innerHTML = sweepGroup('Recommendations', fresh.map(s =>
-          `<div class="ub-item" data-suggestion-id="${escapeHTML(s.id)}">${sweepRow('sparkles', '#' + s.channelName + ' · ' + s.title,
-            `${s.evidenceCount} observed · ${s.projection?.matched ?? 0} candidates at scan · ${relativeTime(s.createdAt)}`, 'Review', 'data-suggestion-review')}</div>`), message);
+        ideas.innerHTML = sweepGroup('', fresh.map(s => {
+          const count = s.projection?.matched;
+          const impact = Number.isInteger(count) ? sweepPlural(count, 'candidate') + ' at scan' : 'Preview unavailable';
+          const detail = ['#' + s.channelName, impact, sweepDrafts.has(s.id) ? 'Unsaved draft' : ''].filter(Boolean);
+          return `<div class="ub-item" data-suggestion-id="${escapeHTML(s.id)}">${sweepRow(SWEEP_KINDS[s.proposedStrategy.kind]?.icon || 'sparkles', s.title,
+            detail.join(' · '), '', 'data-suggestion-review aria-expanded="false"', '', 'suggestion')}</div>`;
+        }), message);
         ideas.querySelectorAll('[data-suggestion-id]').forEach(row => row.querySelector('button').onclick = () => reviewSweepSuggestion(row.dataset.suggestionId));
       }
-      if (sweepSection === 'history') renderRunHistory(history, {
+      if (!focused.isConnected) {
+        let replacement;
+        if (suggestionID) replacement = ideas.querySelector(`[data-suggestion-id="${CSS.escape(suggestionID)}"] button`);
+        if (observationID) replacement = ideas.querySelector(`[data-observation="${CSS.escape(observationID)}"]`);
+        if (policyID) {
+          const action = focused.matches('[data-policy-enabled]') ? '[data-policy-enabled]' :
+            focused.matches('[data-sweep-run]') ? '[data-sweep-run]' : '[data-policy-edit]';
+          replacement = rules.querySelector(`[data-policy-id="${CSS.escape(policyID)}"] ${action}`);
+        }
+        if (focused.id === 'sweepAutomatic') replacement = ideas.querySelector('#sweepAutomatic');
+        (replacement || document.querySelector('[data-sweep-section].active'))?.focus({preventScroll:true});
+      }
+      if (selectedSuggestion) {
+        const next = fresh.find(s => s.id === selectedSuggestion.id);
+        if (!next || suggestionVersion(next) !== suggestionVersion(selectedSuggestion)) {
+          detailInspector.close();
+          setMessage('This suggestion changed or expired. Review the latest scan.', 'info');
+        } else detailInspector.mark();
+      }
+      for (const [id, saved] of sweepDrafts) {
+        if (!fresh.some(s => s.id === id && saved.version === suggestionVersion(s))) {
+          sweepDrafts.delete(id);
+          setMessage('A draft expired with its scan. Review the latest suggestion before continuing.', 'info');
+        }
+      }
+      if (sweepSection !== 'analysis') renderRunHistory(history, {
         title:'Run history', empty:'Scheduled and manual runs will appear here.',
         records:recentReports.map(sweepHistoryRecord)
       });
@@ -242,6 +330,7 @@
     ];
 
     function openSweepNewRule() {
+      if (selectedSuggestion) detailInspector.close();
       const tile = (t) => `
         <button class="ub-tile" type="button" data-sweep-template="${escapeHTML(t.id)}">
           <span class="ub-item-icon" style="--brand:var(--status-${t.id === 'clear' ? 'failed' : 'info'});"><i class="lucide" data-lucide="${t.icon}"></i></span>
@@ -274,6 +363,7 @@
 
     // `resumeDraft` reopens the editor with unsaved edits (after a Simulate).
     function openSweepPolicyEditor(policyID, resumeDraft = null) {
+      if (selectedSuggestion) detailInspector.close();
       const existing = policyID ? sweepData?.policies?.find(item => item.id === policyID) : null;
       if (policyID && !existing) {
         setMessage('Sweep rule could not be found.', 'error');
@@ -352,7 +442,10 @@
               message: `${payload.guildName} · #${payload.channelName} · ${sweepScheduleLabel(payload.schedule)}. ${payload.schedule.manual ? 'Manual runs require confirmation.' : 'Scheduled runs permanently delete matching messages without another prompt.'} Up to ${payload.safety.maxMessagesPerRun} per run. This simulation found ${report.matched} candidates. Future counts may differ.${payload.weeklyMVP?.isEnabled ? ' Weekly MVP will post automatically.' : ''}`,
               confirmLabel:'Activate', destructive:true
             }))) return;
-            await commitEditor(control, () => postJSON('/api/sweep/policy/update', {...payload, simulationID:report.id}), loadSweep);
+            await commitEditor(control, () => postJSON('/api/sweep/policy/update', {...payload, simulationID:report.id}), () => {
+              sweepDrafts.delete(payload.suggestionID);
+              return loadSweep();
+            });
           } : null
         });
       };
@@ -715,20 +808,116 @@
     // Opens the normal rule editor pre-filled from a suggestion, so the
     // channel, schedule and safety rails can be checked before anything is
     // created. Saving clears that channel's suggestions, like the app does.
+    function suggestionVersion(s) {
+      return JSON.stringify([s.guildID, s.channelID, s.createdAt, s.proposedStrategy, s.proposedSchedule]);
+    }
+
     function reviewSweepSuggestion(id) {
-      const suggestion = (sweepData.suggestions || []).find(s => s.id === id);
-      if (!suggestion) return;
-      const draft = newSweepPolicyDraft();
-      Object.assign(draft, {
-        name: suggestion.title,
+      const suggestion = sweepData.suggestions?.find(s => s.id === id);
+      if (!suggestion?.proposedStrategy?.target || sweepIsStale(suggestion)) {
+        setMessage('Rescan this channel first.', 'error');
+        return;
+      }
+      // A cancelled editor can still own the review fields in the hidden modal.
+      if (document.querySelector('#modalOverlay.active, #modalBody #sweepEditorBody')) dismissRouteDialogs();
+      if (sweepDismissals.has(id)) {
+        setMessage('Dismissing this suggestion…', 'info');
+        return;
+      }
+      const version = suggestionVersion(suggestion);
+      const saved = sweepDrafts.get(id);
+      const draft = saved?.version === version ? saved.draft : {
+        ...newSweepPolicyDraft(), suggestionID: id, name: suggestion.title,
         guildID: suggestion.guildID, guildName: suggestion.guildName,
         channelID: suggestion.channelID, channelName: suggestion.channelName,
         strategies: [{ ...structuredClone(suggestion.proposedStrategy), id: autoNewID() }],
         schedule: structuredClone(suggestion.proposedSchedule)
+      };
+      const task = draft.strategies[0];
+      const schedules = [suggestion.proposedSchedule, {manual:{}}, {interval:{minutes:60}}, {interval:{minutes:180}}, {daily:{hour:4}}]
+        .filter((item, i, items) => items.findIndex(other => sweepScheduleLabel(other) === sweepScheduleLabel(item)) === i);
+      const impact = suggestion.projection;
+      const fact = (label, count, tone = '') => `<div><dt>${label}</dt><dd class="${tone}">${Number.isInteger(count) ? count.toLocaleString() : 'Unavailable'}</dd></div>`;
+      const opener = () => sweepSection === 'analysis'
+        ? document.querySelector(`[data-observation="${CSS.escape(suggestion.channelID)}"]`)
+        : document.querySelector(`[data-suggestion-id="${CSS.escape(id)}"] [data-suggestion-review]`);
+      const panel = detailInspector.open({
+        title: 'Review suggestion', icon: 'sparkles', opener,
+        onClose: () => { selectedSuggestion = null; },
+        body: `<h3>${escapeHTML(suggestion.title)}</h3>
+          <p class="detail-note">#${escapeHTML(draft.channelName)} · ${escapeHTML(draft.guildName)}</p>
+          <p>${escapeHTML(suggestion.rationale)}</p>
+          <section><h4>Preview at scan · ${escapeHTML(relativeTime(suggestion.createdAt))}</h4>
+            ${impact ? `<dl>${fact('Messages scanned', impact.scanned)}${fact('Observed examples', suggestion.evidenceCount)}${fact('Deletion candidates', impact.matched, 'run-degraded')}${fact('Protected', impact.suppressed, 'run-healthy')}</dl>` : '<p>Preview unavailable. Simulate for current counts.</p>'}
+          </section>
+          <section>
+            <label>Schedule<select class="field-select" id="suggestionSchedule">${schedules.map((item, i) =>
+              `<option value="${i}" ${sweepScheduleLabel(item) === sweepScheduleLabel(draft.schedule) ? 'selected' : ''}>${escapeHTML(sweepScheduleLabel(item))}</option>`).join('')}</select></label>
+            <label>Rule name<input id="seName" class="field-input" value="${escapeHTML(draft.name)}"></label>
+            ${task.kind === 'keepLatest' ? `<label>Newest matches to keep<input type="number" min="1" max="300" required id="seKeep0" class="field-input" value="${escapeHTML(String(task.keepCount))}"></label>` : ''}
+            <p class="detail-note">${escapeHTML(sweepScope(task))}</p>
+          </section>
+          <section class="detail-note"><i class="lucide" data-lucide="shield-check"></i> Pins and reactions are protected. No messages have been deleted. Simulate to check current matches.</section>
+          <p class="detail-note" data-draft-note role="status">${saved ? 'Unsaved draft kept for this session.' : ''}</p>`,
+        footer: `<div role="alert"></div>
+          <button type="button" class="primary-action" data-continue>Continue to editor</button>
+          <button type="button" class="secondary-action" id="sweepEditorTry">Simulate</button>
+          <button type="button" class="tertiary-action" id="sweepDismiss">Dismiss suggestion for 30 days</button>`
       });
-      if (sweepIsStale(suggestion) || !suggestion.proposedStrategy.target) return setMessage('Rescan this channel first.', 'error');
-      draft.suggestionID = suggestion.id;
-      openSweepPolicyEditor(null, draft);
+      selectedSuggestion = suggestion;
+      const schedule = panel.querySelector('select');
+      const name = panel.querySelector('#seName');
+      const keep = panel.querySelector('#seKeep0');
+      const feedback = panel.querySelector('[role=alert]');
+      const persist = () => {
+        draft.schedule = structuredClone(schedules[schedule.selectedIndex]);
+        draft.name = name.value;
+        if (keep) task.keepCount = keep.value;
+        const subtitle = opener()?.querySelector('.ub-item-sub');
+        if (sweepSection === 'channels' && subtitle && !sweepDrafts.has(id)) subtitle.append(' · Unsaved draft');
+        sweepDrafts.set(id, {draft, version});
+        panel.querySelector('[data-draft-note]').textContent = 'Unsaved draft kept for this session.';
+      };
+      panel.querySelector('.detail-content').oninput = persist;
+      const proceed = simulate => {
+        if (keep && !keep.reportValidity()) return;
+        if (sweepIsStale(suggestion)) { feedback.textContent = 'This scan expired. Rescan the channel first.'; return; }
+        const next = structuredClone(draft);
+        next.name = name.value;
+        if (keep) next.strategies[0].keepCount = keep.valueAsNumber;
+        next.schedule = structuredClone(schedules[schedule.selectedIndex]);
+        openSweepPolicyEditor(null, next);
+        if (simulate) document.getElementById('sweepEditorTry').click();
+      };
+      panel.querySelector('[data-continue]').onclick = () => proceed(false);
+      panel.querySelector('#sweepEditorTry').onclick = () => proceed(true);
+      panel.querySelector('#sweepDismiss').onclick = async e => {
+        const button = e.currentTarget;
+        if (button.disabled) return;
+        const controls = panel.querySelectorAll('footer button, input, select');
+        controls.forEach(control => control.disabled = true);
+        const session = currentUser;
+        sweepDismissals.add(id);
+        button.textContent = 'Dismissing…';
+        try {
+          await postJSON('/api/sweep/suggestions/dismiss', {suggestionID:id});
+        } catch (error) {
+          if (button.isConnected) {
+            feedback.textContent = requestErrorText(error, 'Could not dismiss this suggestion.');
+            controls.forEach(control => control.disabled = false);
+            button.textContent = 'Dismiss suggestion for 30 days';
+          }
+          return;
+        } finally {
+          if (session === currentUser) sweepDismissals.delete(id);
+        }
+        if (session !== currentUser || !sweepData) return;
+        sweepDrafts.delete(id);
+        if (button.isConnected) detailInspector.close();
+        sweepData.suggestions = sweepData.suggestions.filter(item => item.id !== id);
+        if (currentView === 'sweep') renderSweepView();
+        try { await loadSweep(); } catch { /* readWithNotice owns Retry. */ }
+      };
     }
 
     async function dismissSweepSuggestion(id) {
