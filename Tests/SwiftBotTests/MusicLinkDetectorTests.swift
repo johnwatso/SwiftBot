@@ -84,6 +84,85 @@ final class MusicLinkDetectorTests: XCTestCase {
         }
     }
 
+    func testYouTubeMusicStorefrontUsesLinkHintOrBotRegion() throws {
+        let link = try XCTUnwrap(URL(string: "https://music.youtube.com/watch?v=kPO_KrQrhu8&si=AU"))
+        XCTAssertEqual(MusicLinkDetector.musicStorefront(for: link, localRegion: "NZ"), "NZ")
+        let australian = link.appending(queryItems: [URLQueryItem(name: "gl", value: "au")])
+        XCTAssertEqual(MusicLinkDetector.musicStorefront(for: australian, localRegion: "NZ"), "AU")
+        XCTAssertNil(MusicLinkDetector.firstTrackURL(in: "https://music.youtube.com/watch?v=bad%26list%3D123"))
+        XCTAssertNil(MusicLinkDetector.firstTrackURL(in: "https://music.youtube.com/playlist?list=RDAMVMkPO_KrQrhu8"))
+    }
+
+    @MainActor
+    func testTellMeShareRejectsSantaTellMeAndKeepsBothArtists() async throws {
+        let source = try XCTUnwrap(MusicLinkDetector.firstTrackURL(in: "https://music.youtube.com/watch?v=3qJEhOWZHPU&si=abc"))
+        let result = await musicService().searchTrack(forMusicURL: source)
+        let track = try XCTUnwrap(result)
+        XCTAssertEqual(track.title, "TELL ME")
+        XCTAssertEqual(track.artist, "YUSSI & WIMBO")
+        XCTAssertEqual(track.appleMusicURL?.query, "i=1850901816")
+        let embed = AppModel().musicTrackEmbed(for: track, sourceURL: source)
+        XCTAssertEqual(embed["title"] as? String, "TELL ME")
+        XCTAssertEqual(embed["url"] as? String, source.absoluteString)
+    }
+
+    @MainActor
+    func testAustralianShareLinksToSameVideoAndSkipsWrongRecording() async throws {
+        let source = try XCTUnwrap(MusicLinkDetector.firstTrackURL(
+            in: "listen <https://music.youtube.com/watch?list=RD123&v=kPO_KrQrhu8&si=abc&gl=AU>"
+        ))
+        let result = await musicService().searchTrack(forMusicURL: source)
+        let track = try XCTUnwrap(result)
+        XCTAssertEqual(track.title, "Crystallized (feat. Inez) - Subtronics Remix")
+        XCTAssertEqual(track.appleMusicURL?.path, "/au/song/remix/123")
+
+        let card = AppModel().musicTrackPayload(for: track, sourceURL: source)
+        let rows = try XCTUnwrap(card["components"] as? [[String: Any]])
+        let buttons = try XCTUnwrap(rows.first?["components"] as? [[String: Any]])
+        func link(_ label: String) -> String? {
+            buttons.first { $0["label"] as? String == label }?["url"] as? String
+        }
+        XCTAssertEqual(link("YouTube Music"), source.absoluteString)
+        XCTAssertEqual(link("YouTube"), "https://www.youtube.com/watch?v=kPO_KrQrhu8")
+        XCTAssertEqual(link("Apple Music"), track.appleMusicURL?.absoluteString)
+    }
+
+    @MainActor
+    func testAustralianCatalogueRescuesMissingNewZealandRecording() async throws {
+        let source = try XCTUnwrap(URL(string: "https://music.youtube.com/watch?v=kPO_KrQrhu8&gl=NZ"))
+        let result = await musicService().searchTrack(forMusicURL: source)
+        XCTAssertEqual(result?.appleMusicURL?.path, "/au/song/remix/123")
+    }
+
+    @MainActor
+    func testMissingCatalogueMatchUsesMusicPreviewAndRegionalSearch() async throws {
+        let source = try XCTUnwrap(URL(string: "https://music.youtube.com/watch?v=AbC-123_xYz&gl=AU"))
+        let result = await musicService().searchTrack(forMusicURL: source)
+        let track = try XCTUnwrap(result)
+        XCTAssertEqual(track.title, "Home & Away")
+        XCTAssertEqual(track.artist, "North & South")
+        XCTAssertNil(track.appleMusicURL)
+        let rows = AppModel().musicTrackLinkComponents(for: track, sourceURL: source)
+        let buttons = try XCTUnwrap(rows.first?["components"] as? [[String: Any]])
+        let apple = try XCTUnwrap(buttons.first { $0["label"] as? String == "Apple Music" }?["url"] as? String)
+        let search = try XCTUnwrap(URL(string: apple))
+        XCTAssertEqual(search.path, "/au/search")
+        XCTAssertEqual(MusicLinkDetector.queryValue("term", in: search), "Home & Away North & South")
+    }
+
+    @MainActor
+    func testUnrelatedPreviewDoesNotProduceAReply() async throws {
+        let source = try XCTUnwrap(URL(string: "https://music.youtube.com/watch?v=Other123456"))
+        let result = await musicService().searchTrack(forMusicURL: source)
+        XCTAssertNil(result)
+    }
+
+    private func musicService() -> MusicLookupService {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [MusicLookupFixture.self]
+        return MusicLookupService(session: URLSession(configuration: configuration))
+    }
+
     func testTopicChannelKeepsTitleAndTakesArtistFromChannel() {
         let url = URL(string: "https://music.youtube.com/watch?v=kPO_KrQrhu8")!
         let metadata = MusicLinkDetector.cleanedMetadata(
@@ -135,5 +214,77 @@ final class MusicLinkDetectorTests: XCTestCase {
         let url = URL(string: "https://music.apple.com/nz/album/strobe/123456789?i=987654321")!
 
         XCTAssertEqual(MusicLinkDetector.appleMusicSearchQuery(for: url), "strobe")
+    }
+}
+
+private final class MusicLookupFixture: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+
+    override func startLoading() {
+        let url = request.url!
+        var status = 200
+        let body: String
+        switch url.host {
+        case "www.youtube.com":
+            XCTAssertEqual(url.path, "/oembed")
+            let target = MusicLinkDetector.queryValue("url", in: url)
+            if target == "https://www.youtube.com/watch?v=kPO_KrQrhu8" {
+                body = #"{"title":"crystallized (feat. Inéz) - Subtronics Remix","author_name":"John Summit - Topic"}"#
+            } else {
+                status = 403
+                body = ""
+            }
+        case "music.youtube.com":
+            XCTAssertEqual(url.path, "/watch")
+            XCTAssertFalse(url.absoluteString.contains("gl="))
+            if url.absoluteString == "https://music.youtube.com/watch?v=3qJEhOWZHPU" {
+                body = """
+                <meta property="og:url" content="https://music.youtube.com/watch?v=3qJEhOWZHPU">
+                <meta property="og:title" content="TELL ME">
+                <meta property="og:description" content="YUSSI and WIMBO">
+                """
+            } else {
+                body = """
+                <meta property="og:url" content="https://music.youtube.com/watch?v=AbC-123_xYz">
+                <meta property="og:title" content="Home &amp; Away">
+                <meta property="og:description" content="North &amp; South">
+                """
+            }
+        case "itunes.apple.com":
+            let country = MusicLinkDetector.queryValue("country", in: url)
+            let term = MusicLinkDetector.queryValue("term", in: url)
+            XCTAssertNotNil(country)
+            if term == "YUSSI and WIMBO TELL ME" {
+                body = """
+                {"results":[
+                    {"artistName":"Sky Note","trackName":"Santa Tell Me"},
+                    {"artistName":"YUSSI & WIMBO","trackName":"Santa Tell Me"},
+                    {"artistName":"YUSSI","trackName":"Tell Me"},
+                    {"artistName":"YUSSI & WIMBO","trackName":"TELL ME",
+                     "trackViewUrl":"https://music.apple.com/nz/album/tell-me/1850901815?i=1850901816"}
+                ]}
+                """
+            } else if country == "AU", term?.contains("crystallized") == true {
+                body = """
+                {"results":[
+                    {"artistName":"John Smith","trackName":"Crystallized (feat. Inez) - Subtronics Remix"},
+                    {"artistName":"John Summit","trackName":"Crystallized (feat. Inez) - Subtronics Remix (Live)"},
+                    {"artistName":"John Summit","trackName":"Crystallized (feat. Inez) - Subtronics Remix",
+                     "trackViewUrl":"https://music.apple.com/au/song/remix/123"}
+                ]}
+                """
+            } else {
+                body = #"{"results":[{"artistName":"North & South","trackName":"Home & Away (Remix)"}]}"#
+            }
+        default:
+            XCTFail("Unexpected music lookup request for \(url)")
+            body = ""
+        }
+        let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(body.utf8))
+        client?.urlProtocolDidFinishLoading(self)
     }
 }

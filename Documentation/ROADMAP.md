@@ -1506,6 +1506,10 @@ All implemented types live in `Sources/SwiftBot/Services/SwiftMinerDMEmbedBuilde
 
 ## Session log
 
+### 2026-12-20 — YouTube Music track matching
+
+- Working tree on base `a95914c7` checks the shared recording and credited artists before linking to Apple Music, tries AU and NZ storefronts for local shares and keeps the video ID on YouTube. Verified YUSSI & WIMBO’s “TELL ME” in both stores and added a regression for “Santa Tell Me”.
+
 ### 2026-12-19 — SwiftBird menu bar icon
 
 - Working tree on base `ff11bf27` uses SwiftBird’s app icon layers for the menu bar, with transparent eyes and beak so the face stays visible in light and dark appearances.

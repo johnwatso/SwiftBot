@@ -199,6 +199,12 @@ extension AppModel {
                 appleLink = sourceURL.absoluteString
             } else if host == "music.youtube.com" {
                 youtubeMusicLink = sourceURL.absoluteString
+                if let videoID = MusicLinkDetector.youTubeMusicVideoID(in: sourceURL) {
+                    youtubeLink = "https://www.youtube.com/watch?v=\(videoID)"
+                    if track.appleMusicURL == nil {
+                        appleLink = buildITunesSearchURL(query: query, country: MusicLinkDetector.musicStorefront(for: sourceURL))
+                    }
+                }
             } else if MusicLinkDetector.youTubeHosts.contains(host) || host == "youtu.be" {
                 youtubeLink = sourceURL.absoluteString
             }
@@ -358,8 +364,8 @@ extension AppModel {
         return components?.url?.absoluteString ?? "https://www.youtube.com/"
     }
 
-    func buildITunesSearchURL(query: String) -> String {
-        var components = URLComponents(string: "https://music.apple.com/us/search")
+    func buildITunesSearchURL(query: String, country: String = "US") -> String {
+        var components = URLComponents(string: "https://music.apple.com/\(country.lowercased())/search")
         components?.queryItems = [URLQueryItem(name: "term", value: query)]
         return components?.url?.absoluteString ?? "https://music.apple.com/"
     }

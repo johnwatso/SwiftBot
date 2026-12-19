@@ -44,6 +44,21 @@ enum MusicLinkDetector {
             .flatMap { $0.isEmpty ? nil : $0 }
     }
 
+    /// Music shares can include radio, playlist, region and tracking parameters.
+    /// Only the case-sensitive video ID identifies the recording on both services.
+    static func youTubeMusicVideoID(in url: URL) -> String? {
+        guard url.host?.lowercased() == "music.youtube.com",
+              ["https", "http"].contains(url.scheme?.lowercased()),
+              url.path == "/watch", let id = queryValue("v", in: url),
+              id.wholeMatch(of: /[A-Za-z0-9_-]{11}/) != nil else { return nil }
+        return id
+    }
+
+    static func musicStorefront(for url: URL, localRegion: String? = Locale.current.region?.identifier) -> String {
+        let region = queryValue("gl", in: url)?.uppercased() ?? ""
+        return region.wholeMatch(of: /[A-Z]{2}/) != nil ? region : (localRegion ?? "AU")
+    }
+
     static func isSupportedTrackURL(_ url: URL) -> Bool {
         guard let host = url.host?.lowercased() else { return false }
         let path = url.path.lowercased()
@@ -57,6 +72,7 @@ enum MusicLinkDetector {
             // A video id makes it one song, even when YouTube Music adds a
             // radio or album `list=` to the share link. Playlist-only links
             // (`/playlist?list=`) have no `v` and stay ignored.
+            if host == "music.youtube.com", path == "/watch" { return youTubeMusicVideoID(in: url) != nil }
             if path.hasPrefix("/shorts/") { return path.split(separator: "/").count >= 2 }
             return queryValue("v", in: url) != nil
         }
@@ -83,8 +99,9 @@ enum MusicLinkDetector {
         }
 
         var components = URLComponents(string: endpoint)
+        let target = youTubeMusicVideoID(in: sourceURL).map { "https://www.youtube.com/watch?v=\($0)" }
         components?.queryItems = [
-            URLQueryItem(name: "url", value: sourceURL.absoluteString),
+            URLQueryItem(name: "url", value: target ?? sourceURL.absoluteString),
             URLQueryItem(name: "format", value: "json")
         ]
         return components?.url
@@ -134,11 +151,14 @@ enum MusicLinkDetector {
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// Lowercased, accent-free words without "feat"/"ft" markers.
-    static func matchTokens(_ text: String) -> [String] {
+    private static func words(_ text: String) -> [String] {
         text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "en_US_POSIX"))
             .components(separatedBy: CharacterSet.alphanumerics.inverted)
-            .filter { !$0.isEmpty && !["feat", "ft", "featuring", "with", "the", "and"].contains($0) }
+            .filter { !$0.isEmpty }
+    }
+
+    static func matchTokens(_ text: String) -> [String] {
+        words(text).filter { !["feat", "ft", "featuring", "with", "the", "and"].contains($0) }
     }
 
     /// Whether a catalogue result is the shared track: most of the shared
@@ -153,6 +173,21 @@ enum MusicLinkDetector {
         let wantedArtist = Set(matchTokens(artist))
         let foundArtist = Set(matchTokens(candidate.artist)).union(found)
         return wantedArtist.isEmpty || !wantedArtist.isDisjoint(with: foundArtist)
+    }
+
+    /// A shared recording must keep its version, even when a broader search
+    /// returns the studio track before a remix. Apple can move guest credits
+    /// between the title and the artist field.
+    static func matchesRecording(_ candidate: MusicSearchResult, for metadata: MusicLinkMetadata) -> Bool {
+        func titleWords(_ title: String) -> [String] {
+            words(title.replacing(/(?i)[(\[]\s*(?:feat\.?|ft\.?|featuring)\s+[^)\]]+[)\]]/, with: ""))
+        }
+        let title = titleWords(metadata.title)
+        guard !title.isEmpty, title == titleWords(candidate.title), let artist = metadata.artist else { return false }
+        let wantedArtist = Set(matchTokens(artist))
+        let foundArtist = Set(matchTokens(candidate.artist))
+        guard !wantedArtist.isEmpty, wantedArtist.isSubset(of: foundArtist) else { return false }
+        return Set(matchTokens(metadata.title)).isSubset(of: foundArtist.union(matchTokens(candidate.title)))
     }
 
     static func appleMusicSearchQuery(for sourceURL: URL) -> String? {
@@ -178,7 +213,7 @@ actor MusicLookupService {
         self.iTunesSearchURL = iTunesSearchURL
     }
 
-    func searchTracks(query: String, limit: Int = 5) async -> [MusicSearchResult] {
+    func searchTracks(query: String, limit: Int = 5, country: String? = nil) async -> [MusicSearchResult] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return [] }
 
@@ -188,12 +223,15 @@ actor MusicLookupService {
             URLQueryItem(name: "entity", value: "song"),
             URLQueryItem(name: "limit", value: String(max(1, min(limit, 10))))
         ]
+        if let country {
+            components?.queryItems?.append(URLQueryItem(name: "country", value: country))
+        }
 
         guard let url = components?.url else { return [] }
 
         do {
             var request = URLRequest(url: url)
-            request.timeoutInterval = 15
+            request.timeoutInterval = country == nil ? 15 : 4
             request.setValue("SwiftBot/1.0", forHTTPHeaderField: "User-Agent")
 
             let (data, response) = try await session.data(for: request)
@@ -259,8 +297,11 @@ actor MusicLookupService {
     func searchTrack(forMusicURL sourceURL: URL) async -> MusicSearchResult? {
         guard MusicLinkDetector.isSupportedTrackURL(sourceURL) else { return nil }
 
+        let videoID = MusicLinkDetector.youTubeMusicVideoID(in: sourceURL)
         let metadata: MusicLinkMetadata?
-        if let oEmbedURL = MusicLinkDetector.oEmbedURL(for: sourceURL) {
+        if let videoID, let preview = await youTubeMusicMetadata(videoID: videoID) {
+            metadata = preview
+        } else if let oEmbedURL = MusicLinkDetector.oEmbedURL(for: sourceURL) {
             metadata = await oEmbedMetadata(from: oEmbedURL, sourceURL: sourceURL)
         } else {
             metadata = MusicLinkDetector.appleMusicSearchQuery(for: sourceURL)
@@ -277,10 +318,21 @@ actor MusicLookupService {
             .map { $0.compactMap { $0 }.joined(separator: " ").trimmingCharacters(in: .whitespaces) }
         queries = queries.reduce(into: []) { if !$0.contains($1) && !$1.isEmpty { $0.append($1) } }
 
+        var countries: [String?] = [nil]
+        if videoID != nil {
+            let primary = MusicLinkDetector.musicStorefront(for: sourceURL)
+            countries = [primary, primary == "AU" ? "NZ" : "AU"]
+        }
         for query in queries {
-            let candidates = await searchTracks(query: query, limit: 5)
-            if let match = candidates.first(where: { MusicLinkDetector.isConfidentMatch($0, for: metadata) }) {
-                return match
+            for country in countries {
+                guard !Task.isCancelled else { return nil }
+                let candidates = await searchTracks(query: query, limit: 5, country: country)
+                if let match = candidates.first(where: {
+                    videoID == nil ? MusicLinkDetector.isConfidentMatch($0, for: metadata)
+                                   : MusicLinkDetector.matchesRecording($0, for: metadata)
+                }) {
+                    return match
+                }
             }
         }
         // Apple-only links have nothing better to show than the slug.
@@ -297,6 +349,31 @@ actor MusicLookupService {
             youtubeMusicURL: nil,
             youtubeURL: nil
         )
+    }
+
+    /// The Music preview credits collaborators missing from a single Topic channel.
+    /// Only use a preview for the requested video, never a consent page or redirect.
+    private func youTubeMusicMetadata(videoID: String) async -> MusicLinkMetadata? {
+        guard let url = URL(string: "https://music.youtube.com/watch?v=\(videoID)") else { return nil }
+        var request = URLRequest(url: url, timeoutInterval: 5)
+        request.setValue("SwiftBot/1.0", forHTTPHeaderField: "User-Agent")
+        guard let (data, response) = try? await session.data(for: request),
+              (response as? HTTPURLResponse)?.statusCode == 200,
+              let html = String(data: data, encoding: .utf8) else { return nil }
+
+        func field(_ key: String) -> String? {
+            guard let tag = html.firstRange(of: #"<meta property="og:\#(key)" content=""#),
+                  let end = html[tag.upperBound...].firstIndex(of: "\"") else { return nil }
+            let value = html[tag.upperBound..<end]
+                .replacingOccurrences(of: "&quot;", with: "\"")
+                .replacingOccurrences(of: "&#39;", with: "'")
+                .replacingOccurrences(of: "&amp;", with: "&")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            return value.isEmpty ? nil : value
+        }
+        guard field("url") == url.absoluteString,
+              let title = field("title"), let artist = field("description") else { return nil }
+        return MusicLinkMetadata(title: title, artist: artist, thumbnailURL: field("image").flatMap(URL.init(string:)))
     }
 
     private func oEmbedMetadata(from url: URL, sourceURL: URL) async -> MusicLinkMetadata? {

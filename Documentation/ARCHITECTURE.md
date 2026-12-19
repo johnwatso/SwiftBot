@@ -273,7 +273,7 @@ It never watches a whole server by default, never responds to bot messages or pl
 
 ### Components
 - `MusicLinkDetector` — recognises only trusted, track-shaped public URLs and ignores playlists.
-- `MusicLookupService.searchTrack(forMusicURL:)` — uses a trusted platform OEmbed endpoint where available, then the existing iTunes catalogue search for a dependable track match.
+- `MusicLookupService.searchTrack(forMusicURL:)` — reads the YouTube Music preview for the video ID to get the full artist credits, with YouTube oEmbed as a fallback. It checks the title, version and artists against the Apple catalogue in the link’s region or the Mac’s region, then tries Australia (New Zealand if Australia was first). Without a confident match the card keeps the shared metadata and uses a search link. Other providers keep their existing oEmbed or Apple slug lookup.
 - `MusicLinkWatchSettings` — opt-in enabled state plus selected channel IDs, configured from the native `/music` gear or the Web UI Commands page.
 
 ### Framework Fit
