@@ -350,7 +350,7 @@ private struct HighlighterConfigurationSheet: View {
             } header: {
                 Text("Reply Sync and Commands")
             } footer: {
-                Text("Choose the webhook’s channel and use a key from Highlighter → Publishing. Use port 8797 on this Mac or the HTTPS address on another Mac. Administrators can use /highlighter in this channel.")
+                Text("Choose the webhook’s channel and use a key from Highlighter → Publishing. Use port 8797 on this Mac or the HTTPS address on another Mac. Administrators can use /highlighter in any channel in the selected server.")
             }
         } actions: {
             Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)

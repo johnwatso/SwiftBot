@@ -61,7 +61,6 @@ struct HighlighterSettings: Codable, Equatable {
 
     func allowsControl(in event: GatewayInteractionCreateEvent) -> Bool {
         configured && syncReplies == true && event.rawMap["guild_id"] == .string(guildID)
-            && event.rawMap["channel_id"] == .string(channelID)
     }
 
     func allowsQuote(in event: GatewayInteractionCreateEvent) -> Bool {
@@ -685,16 +684,29 @@ extension AppModel {
             try await service.respondToInteraction(interactionID: event.interactionID,
                                                    interactionToken: event.interactionToken, payloadData: data)
         }
+        func reject(_ message: String) async throws {
+            try await respond(["type": 4, "data": ["flags": 64, "content": message]])
+        }
         do {
-            guard shouldProcessPrimaryGatewayActions, settings.commandsEnabled, settings.slashCommandsEnabled,
-                  config.allowsControl(in: event), hasAdministratorPermission(raw: event.rawMap) else {
-                try await respond(["type": 4, "data": ["flags": 64,
-                    "content": "Only administrators can control Highlighter from its paired channel."]])
+            guard shouldProcessPrimaryGatewayActions else { return }
+            guard settings.commandsEnabled, settings.slashCommandsEnabled else {
+                try await reject("Slash commands are disabled in SwiftBot’s settings.")
+                return
+            }
+            guard config.configured, config.syncReplies == true else {
+                try await reject("Enable Highlighter reply sync and commands in SwiftBot’s Integrations settings.")
+                return
+            }
+            guard config.allowsControl(in: event) else {
+                try await reject("Highlighter commands are available in the paired Discord server.")
+                return
+            }
+            guard hasAdministratorPermission(raw: event.rawMap) else {
+                try await reject("Highlighter commands require the Discord Administrator permission.")
                 return
             }
             guard let key = HighlighterReplyBridge.key(for: config) else {
-                try await respond(["type": 4, "data": ["flags": 64,
-                    "content": "Pair Highlighter in SwiftBot’s Integrations settings first."]])
+                try await reject("Pair Highlighter in SwiftBot’s Integrations settings first.")
                 return
             }
             let action: HighlighterReplyBridge.Action

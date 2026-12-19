@@ -205,7 +205,7 @@ final class HighlighterTests: XCTestCase {
                   commandName: "highlighter", data: [:], rawMap: ["guild_id": .string(guild), "channel_id": .string(channel)])
         }
         XCTAssertTrue(config.allowsControl(in: event(guild: "10", channel: "20")))
-        XCTAssertFalse(config.allowsControl(in: event(guild: "10", channel: "21")))
+        XCTAssertTrue(config.allowsControl(in: event(guild: "10", channel: "21")))
         XCTAssertFalse(config.allowsControl(in: event(guild: "11", channel: "20")))
         let key = "hl_bot_" + String(repeating: "a", count: 64)
         let request = try HighlighterReplyBridge.controlRequest(.scan, settings: config, key: key)
@@ -216,6 +216,51 @@ final class HighlighterTests: XCTestCase {
         XCTAssertEqual(body, ["action": "scan", "guildID": "10", "channelID": "20"])
         config.replyServer = "http://192.168.1.20:8798"
         XCTAssertThrowsError(try HighlighterReplyBridge.controlRequest(.scan, settings: config, key: key))
+    }
+
+    func testGatewayHighlighterCommandsAllowAdminsInOtherChannelsOfPairedGuild() async throws {
+        let sessionConfig = URLSessionConfiguration.ephemeral
+        sessionConfig.protocolClasses = [QuoteDiscordFixture.self]
+        let session = URLSession(configuration: sessionConfig)
+        defer {
+            session.invalidateAndCancel()
+            QuoteDiscordFixture.requests.withLock { $0.removeAll() }
+        }
+        let app = AppModel(discordRESTSession: session)
+        app.settings.token = "fixture"
+        app.settings.commandsEnabled = true
+        app.settings.slashCommandsEnabled = true
+        app.botUserId = "55"
+        app.lastPublishedRole = .standalone
+        var config = settings
+        config.syncReplies = true
+        config.replyServer = "https://highlighter-admin-scope-fixture.example.test"
+        app.highlighter.configure(config)
+        await app.service.setOutputAllowed(true)
+
+        func event(guild: String, channel: String, permissions: String) -> GatewayInteractionCreateEvent {
+            .init(interactionID: "50", interactionToken: "fixture", interactionType: 2,
+                  commandName: "highlighter", data: ["options": .array([.object(["name": .string("status")])])],
+                  rawMap: ["guild_id": .string(guild), "channel_id": .string(channel),
+                           "member": .object(["permissions": .string(permissions)])])
+        }
+        await app.handleInteractionCreate(event(guild: "10", channel: "20", permissions: "8"))
+        await app.handleInteractionCreate(event(guild: "10", channel: "21", permissions: "8"))
+        await app.handleInteractionCreate(event(guild: "10", channel: "21", permissions: "0"))
+        await app.handleInteractionCreate(event(guild: "11", channel: "21", permissions: "8"))
+        let responses = try QuoteDiscordFixture.requests.withLock { $0 }.map { body in
+            try XCTUnwrap(try JSONSerialization.jsonObject(with: body) as? [String: Any])
+        }
+        XCTAssertEqual(responses.count, 4)
+        let messages = try responses.map { response in
+            let data = try XCTUnwrap(response["data"] as? [String: Any])
+            XCTAssertEqual(data["flags"] as? Int, 64)
+            return try XCTUnwrap(data["content"] as? String)
+        }
+        XCTAssertEqual(messages[0], messages[1])
+        XCTAssertTrue(messages[1].contains("Pair Highlighter"))
+        XCTAssertTrue(messages[2].contains("Administrator permission"))
+        XCTAssertTrue(messages[3].contains("paired Discord server"))
     }
 
     func testHighlighterVisualEstimateDisclosesScopeAndSampleRequest() throws {

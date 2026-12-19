@@ -1102,7 +1102,7 @@ const enterIntegrations = (() => {
         '<div class="ub-row-desc" id="hlReplyHint">Use HTTPS on another Mac or http://127.0.0.1:8797 on the bot’s Mac.</div>' +
         editorRow('Pairing key', '<input class="field-input" type="password" autocomplete="new-password" id="hlKey" aria-describedby="hlPairing">', 'hlKey') +
         '<div class="ub-row-desc" id="hlPairing" role="status"></div>' +
-        toggle('syncReplies', 'Sync direct replies', 'Makes /highlighter available to Discord administrators in the paired channel.') +
+        toggle('syncReplies', 'Sync direct replies', 'Makes /highlighter available to Discord administrators in the paired server.') +
         toggle('nearbyReplies', 'Suggest nearby messages', 'Include chat from the three minutes after a post.', true) +
         toggle('replyCredit', 'Include Discord names and avatars', '', true)),
       controls
