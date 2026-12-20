@@ -70,7 +70,7 @@ Treat these as release-critical whenever touched:
 `.github/workflows/deploy-website.yml` overlays `docs/` onto `Website/public/`
 (`rsync -a docs/ Website/public/`) and publishes the merged folder to GitHub
 Pages, so `docs/` wins wherever both contain the same path. `SUFeedURL` points
-at `https://johnwatso.github.io/SwiftBot/appcast.xml`, which is served from
+at `https://swiftbot.dev/appcast.xml`, which is served from
 `docs/appcast.xml`. Do not reintroduce `Website/public/appcast.xml`: it is
 always shadowed by the `docs/` copy, so an edit there has no effect on what
 users fetch.

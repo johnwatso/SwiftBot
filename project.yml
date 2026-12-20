@@ -46,7 +46,7 @@ packages:
     exactVersion: 0.2.1
   libdave-swift:
     url: https://github.com/johnwatso/libdave-swift.git
-    # 5.0.0 candidate. Publish the library commit before distributing SwiftBot.
+    # Keep the reviewed Dave.xcframework and its third-party inventory together.
     revision: 941970ae084ff8116e75057a6f00a7eb484a2550
   Ruru:
     url: https://github.com/johnwatso/ruru.git
@@ -63,7 +63,6 @@ targets:
           - Resources/**
           - TestSupport.swift
           - Info.plist
-          - "**/* 2.swift"
         type: group
       - path: Sources/SwiftBot/Resources/admin
         type: folder
@@ -97,10 +96,6 @@ targets:
     preBuildScripts:
       - name: SwiftLint
         script: "if which swiftlint > /dev/null; then swiftlint; fi"
-        basedOnDependencyAnalysis: false
-    postBuildScripts:
-      - name: Strip workspace duplicate files from app bundle
-        script: "find \"$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH\" -name '* 2.*' -delete"
         basedOnDependencyAnalysis: false
     dependencies:
       - target: SwiftBotSpeech
@@ -247,8 +242,6 @@ targets:
     deploymentTarget: "26.0"
     sources:
       - path: Tests/SwiftBotTests
-        excludes:
-          - "**/* 2.swift"
         type: group
     dependencies:
       - target: SwiftBot
