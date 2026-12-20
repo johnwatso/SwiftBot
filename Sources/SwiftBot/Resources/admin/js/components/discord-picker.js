@@ -178,7 +178,7 @@
       moreNode.querySelector('button').addEventListener('mousedown', (event) => { event.preventDefault(); showMore(); });
       input.addEventListener('focus', () => { if (!multiple) input.select(); openList(); });
       input.addEventListener('input', () => { activeIndex = -1; openList(); });
-      input.addEventListener('blur', () => setTimeout(() => {
+      input.addEventListener('blur', () => SwiftBotLifecycle.setViewTimeout(SwiftBotLifecycle.getActiveView(), () => {
         if (document.activeElement !== input) { closeList(); syncInput(); }
       }, 120));
       select.addEventListener('change', () => { if (document.activeElement !== input) syncInput(); });

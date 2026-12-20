@@ -870,9 +870,10 @@
         if (name && name.trim()) localStorage.setItem(BOT_NAME_CACHE_KEY, name.trim());
       } catch (_) { /* storage full or disabled — ignore */ }
     }
-    async function loadStatus() {
-      const response = await SwiftBotAPI.request('/api/status');
-      const data = await response.json();
+    async function loadStatus(signal) {
+      const session = currentUser;
+      const data = await SwiftBotAPI.getJSON('/api/status', { signal, timeoutMs: 10000 });
+      if (signal?.aborted || session !== currentUser) return;
       dashboardStatus = data;
 
       // Persist the bot name the moment we see it so a later reload (or any

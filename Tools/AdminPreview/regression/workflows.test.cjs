@@ -3930,3 +3930,35 @@ for (const engine of [undefined, webkit]) {
     assert.equal(await timers(), 0);
   });
 }
+
+for (const engine of [undefined, webkit]) {
+  const browser = engine ? 'WebKit' : 'Chromium';
+  test('Settings cancels bot status follow-up on navigation ' + browser, async t => {
+    const { open } = await fixture(t, { engine });
+    const p = await open();
+    await p.goto('/#settings');
+    await p.click('#botStop');
+    await p.click('#confirmOK');
+    await p.waitForSelector('#message:has-text("Bot stopped")');
+    assert.equal(await p.evaluate(() => SwiftBotLifecycle.activeTimerCount('settings') > 0), true);
+    await p.click('#sidebar [data-view=commands]');
+    assert.equal(await p.evaluate(() => SwiftBotLifecycle.activeTimerCount('settings')), 0);
+    await p.route('**/api/status', route => route.fulfill({ json: { botStatus: 'stopped' } }));
+    await p.click('#sidebar [data-view=settings]');
+    await p.waitForSelector('#botStart:enabled');
+    assert.equal(p.writes.filter(r => new URL(r.url()).pathname === '/api/bot/stop').length, 1);
+  });
+
+  test('Expiring a member session also closes the active Replay ' + browser, async t => {
+    const { open } = await fixture(t, { engine });
+    const p = await open();
+    await p.emulateMedia({ reducedMotion: 'no-preference' });
+    await p.goto('/auth/discord/login?as=member');
+    await p.click('[data-member-app=replay]');
+    await p.click('#memberPlay');
+    await p.waitForSelector('.rs-overlay');
+    await p.evaluate(() => endSession(true));
+    assert.equal(await p.locator('.rs-overlay').count(), 0);
+    assert.equal(await p.evaluate(() => SwiftBotLifecycle.activeTimerCount(null)), 0);
+  });
+}

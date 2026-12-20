@@ -1539,9 +1539,10 @@ function renderAutomationConditionBuilder(host, owner, filterKey, logicKey, ctx)
   const tree = (id,depth=0) => {
     if(depth>32)return '';
     const group=id?owner.conditionGroups.find(g=>g.id===id):null;
+    const groupID=escapeHTML(id);
     const list=group?group.filters:owner[filterKey];
     const children=owner.conditionGroups.filter(g=>(g.parentId||'')===(id||''));
-    return `<div class="${id?'auto-condition-group':''}"><div class="automation-editor-row"><label>${id?'Group':'Match'}</label><select class="field-select" aria-label="${id ? 'Group' : 'Match'} conditions" data-condition-logic="${id||''}">${logicOptions(group?group.logic:owner[logicKey])}</select>${id?`<button class="mini-btn" type="button" data-group-remove="${id}">Remove group</button>`:''}</div>${list.map(f=>leaf(f,list)).join('')}${children.map(g=>tree(g.id,depth+1)).join('')}<div class="automation-editor-row"><select class="field-select" aria-label="Add condition" data-condition-add="${id||''}"><option value="">Add condition…</option>${allowed.map(k=>`<option value="${k}">${escapeHTML(AUTO_FILTER_LABELS[k])}</option>`).join('')}</select><button class="mini-btn" type="button" data-group-add="${id||''}">Add group</button></div></div>`;
+    return `<div class="${id?'auto-condition-group':''}"><div class="automation-editor-row"><label>${id?'Group':'Match'}</label><select class="field-select" aria-label="${id ? 'Group' : 'Match'} conditions" data-condition-logic="${groupID}">${logicOptions(group?group.logic:owner[logicKey])}</select>${id?`<button class="mini-btn" type="button" data-group-remove="${groupID}">Remove group</button>`:''}</div>${list.map(f=>leaf(f,list)).join('')}${children.map(g=>tree(g.id,depth+1)).join('')}<div class="automation-editor-row"><select class="field-select" aria-label="Add condition" data-condition-add="${groupID}"><option value="">Add condition…</option>${allowed.map(k=>`<option value="${k}">${escapeHTML(AUTO_FILTER_LABELS[k])}</option>`).join('')}</select><button class="mini-btn" type="button" data-group-add="${groupID}">Add group</button></div></div>`;
   };
   host.innerHTML=tree(null);
   host.querySelectorAll('[data-condition-logic]').forEach(el=>el.addEventListener('change',()=>{const id=el.dataset.conditionLogic;if(id)owner.conditionGroups.find(g=>g.id===id).logic=el.value;else owner[logicKey]=el.value;}));

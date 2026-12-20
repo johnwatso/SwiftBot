@@ -11,6 +11,7 @@
 
     function resetMemberHome() {
       if (memberState.view === 'expressions') memberExpressions.stop();
+      if (memberState.view === 'replay') rewindState.closeStory?.();
       SwiftBotStore.nextRequestToken('member');
       memberState = { view: 'home', clipLayout: 'games', clipGame: '' };
       memberContent.removeAttribute('aria-busy');
@@ -37,6 +38,7 @@
     function openMemberView(view) {
       const previous = memberState.view;
       if (memberState.view === 'expressions') memberExpressions.stop();
+      if (memberState.view === 'replay') rewindState.closeStory?.();
       SwiftBotStore.nextRequestToken('member');
       memberState.view = view;
       document.getElementById('memberBack').classList.toggle('hidden', view === 'home');
