@@ -16,28 +16,47 @@ This folder contains the production website published at
 - `public/release-notes/` contains the pre-ShipHook release-note archive
   (versions up to 1.22.5, plus older releases the docs copy does not carry).
 - `public/help/` contains the help and knowledge-base pages.
-- `styles/` is reserved for stylesheet source files that are not published
-  directly (e.g. `tailwind.src.css`).
+- `styles/tailwind.src.css` contains the tracked Tailwind source.
 - `tailwind.config.js` configures the generated Tailwind stylesheet.
 
 ## Editing
 
 Most pages are plain HTML, CSS, and JavaScript. After changing Tailwind classes,
-rebuild the generated stylesheet from the repository root:
+rebuild the generated stylesheet from the repository root.
 
 ```sh
-npx tailwindcss@3 -c Website/tailwind.config.js \
+npx --yes tailwindcss@3.4.19 -c Website/tailwind.config.js \
   -i Website/styles/tailwind.src.css \
   -o Website/public/assets/css/tailwind.css --minify
 ```
 
-> The Tailwind *source* (`Website/styles/tailwind.src.css`) is not currently
-> tracked — only the built `public/assets/css/tailwind.css`. Add the source under
-> `styles/` if you need to regenerate the stylesheet.
+The config resolves HTML relative to its own directory. A compatibility list,
+the dark selection and footer colours, and the HTML `hidden` attribute handling
+reproduce the existing stylesheet byte for byte. Review those choices before
+pruning utilities or adding a `.hidden` class. To check reproduction without
+changing the site, select a temporary output with `-o` and compare it with
+`Website/public/assets/css/tailwind.css` using `cmp`.
 
-Do not edit appcast version or build fields during ordinary website work.
-ShipHook owns those fields. The only manual appcast edit is the documented
-post-release EdDSA signature step.
+## Release ownership
+
+ShipHook owns stable publishing at [swiftbot.dev/appcast.xml](https://swiftbot.dev/appcast.xml).
+Leave the feeds and release metadata unchanged during ordinary website work.
+
+The legacy Xcode tool supports explicit beta publishing only. Its wrapper
+runs the standalone Swift source with Xcode's Swift toolchain. Run
+`scripts/publish_sparkle_release.sh --help` for usage. Missing, repeated and
+stable channels are rejected before packaging. For an authorised beta, use a
+signed app or an archive with one top-level app, a matching marketing version
+and a numeric build. Use a simple ZIP name containing letters, digits, dots,
+hyphens or underscores. The origin must be a GitHub HTTPS or SSH remote.
+
+**An authenticated GitHub CLI makes this a publishing command.** It creates
+or updates the `v<version>-beta` prerelease and replaces a matching asset.
+Without an authenticated CLI it only prepares local files. Check the asset
+and signature before committing `public/beta/appcast.xml` and any
+`public/beta/release-notes/<version>.html`. Sparkle follows the beta item's
+explicit release notes link. The app's fallback for missing links still
+points to the shared `/release-notes/` archive.
 
 ## Deployment
 
