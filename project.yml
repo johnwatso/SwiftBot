@@ -10,6 +10,8 @@ options:
   findCarthageFrameworks: false
 
 packages:
+  UpdateEngine:
+    path: Sources/UpdateEngine
   kokoro-coreml:
     url: https://github.com/Jud/kokoro-coreml.git
     exactVersion: 0.11.2
@@ -117,8 +119,8 @@ targets:
         product: NIOSSL
       - package: SwiftSoup
         product: SwiftSoup
-      - package: swift-markdown
-        product: Markdown
+      - package: UpdateEngine
+        product: UpdateEngine
       - package: swiftbot-opus
         product: Opus
       - package: libdave-swift

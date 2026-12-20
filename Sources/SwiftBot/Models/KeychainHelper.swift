@@ -127,7 +127,7 @@ enum KeychainHelper {
     }
 
     static func loadToken() -> String? { load(account: account) }
-    static func load(account: String) -> String? { attempt { try read(account: account) } }
+    static func load(account: String) -> String? { attempt { try read(account: account) }.flatMap { $0 } }
     @discardableResult static func saveToken(_ token: String) -> Bool { save(token, account: account) }
     @discardableResult static func save(_ value: String, account: String) -> Bool {
         attempt { try storeVerified(value, account: account) } != nil

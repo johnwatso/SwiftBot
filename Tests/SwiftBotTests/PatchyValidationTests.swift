@@ -1,3 +1,4 @@
+import UpdateEngine
 import XCTest
 @testable import SwiftBot
 

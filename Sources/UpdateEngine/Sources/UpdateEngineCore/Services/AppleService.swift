@@ -1,5 +1,32 @@
 import Foundation
 
+public enum PatchyAppleProduct: String, Sendable, Codable, CaseIterable, Identifiable {
+    case macOS = "macOS"
+    case iOS = "iOS"
+    case iPadOS = "iPadOS"
+    case tvOS = "tvOS"
+    case watchOS = "watchOS"
+    case visionOS = "visionOS"
+    case xcode = "Xcode"
+    case safari = "Safari"
+
+    public var id: String { rawValue }
+
+    /// Tokens used to match the product against the Apple releases RSS feed item title.
+    var matchTokens: [String] {
+        switch self {
+        case .macOS: return ["macOS"]
+        case .iOS: return ["iOS"]
+        case .iPadOS: return ["iPadOS"]
+        case .tvOS: return ["tvOS"]
+        case .watchOS: return ["watchOS"]
+        case .visionOS: return ["visionOS"]
+        case .xcode: return ["Xcode"]
+        case .safari: return ["Safari"]
+        }
+    }
+}
+
 struct AppleService: Sendable {
     struct ReleaseInfo: Sendable {
         let releaseNotes: ReleaseNotes
@@ -17,12 +44,15 @@ struct AppleService: Sendable {
     private let session: URLSession
     private let feedURL: URL
     private let formatter: EmbedFormatter
+    private let embedColor: Int
 
     init(
+        embedColor: Int,
         session: URLSession = .shared,
         feedURL: URL = URL(string: "https://developer.apple.com/news/releases/rss/releases.rss")!,
         formatter: EmbedFormatter = EmbedFormatter()
     ) {
+        self.embedColor = embedColor
         self.session = session
         self.feedURL = feedURL
         self.formatter = formatter
@@ -76,7 +106,7 @@ struct AppleService: Sendable {
             date: dateString,
             sections: sections,
             thumbnailURL: "https://developer.apple.com/assets/elements/icons/apple-logo/apple-logo-128x128_2x.png",
-            color: PatchyEmbedAccent.discordColorInt(hex: PatchySourceKind.apple.brandAccentColor.hex, source: .apple)
+            color: embedColor
         )
 
         return ReleaseInfo(

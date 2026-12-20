@@ -1,3 +1,4 @@
+import UpdateEngine
 import Foundation
 import SwiftUI
 import AppKit

@@ -1,3 +1,4 @@
+import UpdateEngine
 import Foundation
 
 struct PatchyFetchResult: Sendable {
@@ -87,7 +88,8 @@ enum PatchyRuntime {
         case .apple:
             return AppleReleasesUpdateSource(
                 product: target.appleProduct,
-                includeBetas: target.appleIncludeBetas
+                includeBetas: target.appleIncludeBetas,
+                embedColor: PatchyEmbedAccent.discordColorInt(hex: PatchySourceKind.apple.brandAccentColor.hex, source: .apple)
             )
         case .steam:
             let appID = target.steamAppID.trimmingCharacters(in: .whitespacesAndNewlines)

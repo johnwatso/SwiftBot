@@ -1,3 +1,4 @@
+import UpdateEngine
 import Foundation
 
 extension AppModel {
