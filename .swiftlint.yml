@@ -85,24 +85,6 @@ line_length:
   ignores_function_declarations: false
   ignores_interpolated_strings: true
 
-identifier_name:
-  min_length:
-    warning: 2
-    error: 1
-  max_length:
-    warning: 60
-    error: 80
-  excluded:
-    - id
-    - x
-    - y
-    - z
-    - op
-    - db
-    - ok
-    - to
-    - up
-
 type_name:
   min_length: 3
   max_length:
@@ -112,10 +94,6 @@ type_name:
 large_tuple:
   warning: 3
   error: 4
-
-multiline_arguments:
-  first_argument_location: any_line
-  only_enforce_after_first_closure_on_first_line: true
 
 enum_case_associated_values_count:
   warning: 6
@@ -130,6 +108,9 @@ analyzer_rules:
 # ── Paths ──────────────────────────────────────────────────────────────────────
 included:
   - Sources/SwiftBot
+  - Sources/SwiftBotSpeech
+  - Sources/RecordingsKit
+  - Sources/UpdateEngine/Sources
   - Tools
 
 excluded:

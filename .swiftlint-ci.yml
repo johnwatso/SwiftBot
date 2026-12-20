@@ -1,0 +1,5 @@
+# SwiftLint 0.63.2, 5de65baa with all production targets included.
+# Reduce this ceiling as debt is removed. Errors always fail the run.
+parent_config: .swiftlint.yml
+# SwiftLint reports a violation at the threshold itself.
+warning_threshold: 128

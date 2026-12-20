@@ -8,6 +8,10 @@ on:
   pull_request:
     paths:
       - "Sources/SwiftBot/Resources/admin/**"
+      - "Sources/SwiftBot/**/AdminWeb*.swift"
+      - "Sources/SwiftBot/AppModel+AdminWeb*.swift"
+      - "Tests/SwiftBotTests/AdminWeb*.swift"
+      - "project.yml"
       - "Tools/AdminPreview/**"
       - ".github/workflows/webui.yml"
   push:
@@ -15,6 +19,10 @@ on:
       - main
     paths:
       - "Sources/SwiftBot/Resources/admin/**"
+      - "Sources/SwiftBot/**/AdminWeb*.swift"
+      - "Sources/SwiftBot/AppModel+AdminWeb*.swift"
+      - "Tests/SwiftBotTests/AdminWeb*.swift"
+      - "project.yml"
       - "Tools/AdminPreview/**"
       - ".github/workflows/webui.yml"
   workflow_dispatch:
@@ -29,17 +37,18 @@ concurrency:
 jobs:
   webui:
     # macOS matches the machines the suite is verified on (fonts, WebKit).
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 30
     defaults:
       run:
         working-directory: Tools/AdminPreview/regression
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           fetch-depth: 0
+          persist-credentials: false
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 24
           cache: npm
@@ -83,7 +92,7 @@ jobs:
           CAPTURES="$root/after" node --test visual.cjs
           node compare.cjs "$root/before" "$root/after" "$root/review"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: github.event_name == 'pull_request'
         with:
           name: webui-visual-review
