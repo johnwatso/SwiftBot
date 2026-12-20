@@ -30,3 +30,10 @@ Baseline `5de65baa` on clean main, local integration on `codex/remediation`. The
 |L1|Debug logging and unwraps|P2|Lead|H3|In progress|Preserve diagnostic errors|
 |L2|Generated clutter|P2|Lead|H4|Review|Keep historical notes|
 |L3|Static asset coverage|P2|Codex Web|H8|In progress|Verify bundle|
+
+### Integration checkpoint
+
+- App build and 1,287 tests (5 skipped, zero failures) at baseline. All 7 witness tests passed. Existing SwiftPM build directory failed signing due to Finder metadata. A fresh scratch directory passed all 21 tests.
+- Reviewed Claude’s extraction, isolated UI callbacks and added atomic TTS consumption. Targeted Xcode run passed 118 auth, settings, webhook and snapshot tests. Transport and browser changes now integrated for combined verification.
+- Removed 31 identical copies and superseded project, lock and demo files. Archived alternate 2.0 prose outside Pages. CI is local and opt-in for extended jobs.
+- UpdateEngine parity review found eight exact matches, three additive package APIs, Steam coding keys and the Apple source. Package verification now passes 22 tests with the app’s SwiftSoup revision and an offline Apple feed.
