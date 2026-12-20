@@ -214,7 +214,7 @@ actor MeshOutboundJobQueue {
             do {
                 try await Task.sleep(nanoseconds: UInt64(remaining * 1_000_000_000))
                 await self?.terminate(request.jobID, status: .expired)
-            } catch { }
+            } catch { return } // Completing the job cancels its expiry timer.
         }
     }
 

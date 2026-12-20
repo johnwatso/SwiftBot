@@ -162,13 +162,23 @@ struct DiscordInteractionRESTClient {
     }
 
     func sendWebhook(url: String, content: String) async throws {
-        let webhookUrl = try OutboundURLValidator.validatePublicHTTPSURL(url, resolveDNS: true)
+        try await deliverWebhook(content: content, session: Self.webhookSession) {
+            try OutboundURLValidator.validatePublicHTTPSURL(url, resolveDNS: true)
+        }
+    }
+
+    // Capture before DNS. External endpoints must never enter Discord's bucket
+    // cache or replay loop, even if they return a Discord-shaped 429.
+    func deliverWebhook(content: String, session: URLSession, resolve: () throws -> URL) async throws {
+        guard let permit = transport.writePermit else { throw CancellationError() }
+        let generation = try permit.capture()
+        let webhookUrl = try resolve()
         var req = URLRequest(url: webhookUrl)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try JSONSerialization.data(withJSONObject: ["content": content])
 
-        let (_, response) = try await Self.webhookSession.data(for: req)
+        let (_, response) = try await permit.send(req, session: session, generation: generation)
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
             throw NSError(domain: "DiscordService", code: -1, userInfo: [NSLocalizedDescriptionKey: "Failed to send webhook"])
         }

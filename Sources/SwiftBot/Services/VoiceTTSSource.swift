@@ -1,6 +1,7 @@
 @preconcurrency import AVFoundation
 import Foundation
 import OSLog
+import Synchronization
 
 /// Produces 48 kHz stereo Float32 PCM buffers from `AVSpeechSynthesizer`,
 /// suitable for feeding straight into `VoicePlaybackService.speak(pcm:)`.
@@ -513,21 +514,14 @@ final class SynthesisCollector: @unchecked Sendable {
             throw VoicePipelineError.audioFormatUnsupported
         }
 
-        // `AVAudioConverter.convert(to:error:withInputFrom:)` calls its input
-        // block synchronously on this thread before returning, so the flag is
-        // never touched concurrently; the conformance only satisfies the
-        // block's `@Sendable` signature.
-        final class ConversionState: @unchecked Sendable {
-            var sourceConsumed = false
-        }
+        final class ConversionState: Sendable { let consumed = Atomic<Bool>(false) }
         let state = ConversionState()
         var conversionError: NSError?
         let status = converter.convert(to: output, error: &conversionError) { _, status in
-            if state.sourceConsumed {
+            if state.consumed.exchange(true, ordering: .relaxed) {
                 status.pointee = .endOfStream
                 return nil
             }
-            state.sourceConsumed = true
             status.pointee = .haveData
             return source
         }

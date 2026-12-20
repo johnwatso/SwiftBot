@@ -226,7 +226,7 @@ actor MeshJobLedger {
             do {
                 try await Task.sleep(nanoseconds: UInt64(remaining * 1_000_000_000))
                 await self?.terminate(request.jobID, generation: generation, status: .expired)
-            } catch { }
+            } catch { return } // Completing the job cancels its expiry timer.
         }
         flights[request.jobID] = Flight(generation: generation, computation: computation, expiry: expiry, waiters: [])
         return await waitForResult(request.jobID)

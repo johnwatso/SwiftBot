@@ -293,7 +293,7 @@ extension AppModel {
         let local = try await meshCredentialStore.loadOrCreateLocalEnrollment()
         try await meshCredentialStore.authorize(enrollment: local, nodeName: settings.clusterNodeName)
         var payload = packet.credentials
-        payload.authorizedCredentialGrants = await meshCredentialStore.allGrants()
+        payload.authorizedCredentialGrants = try await meshCredentialStore.verifiedGrants()
         payload.discordOAuthClientSecret = settings.adminWebUI.discordOAuth.clientSecret
         try Task.checkCancellation()
         guard generation == ruruConnectionGeneration, currentRuruLease == nil,

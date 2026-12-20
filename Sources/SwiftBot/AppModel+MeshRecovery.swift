@@ -451,7 +451,7 @@ extension AppModel {
         let term = await cluster.currentLeaderTerm()
         _ = await store.exportMeshSyncedFiles(excludingFileNames: [], leaderTerm: term)
         let version = await store.meshSnapshotVersion()
-        let grants = await meshCredentialStore.allGrants()
+        let grants = try? await meshCredentialStore.verifiedGrants()
         return MeshCredentialsResponse(
             // Team keys ride along under "<provider>.team"; older nodes ignore them.
             gameProviderTokens: Dictionary(uniqueKeysWithValues: GameProviderID.allCases.flatMap { id -> [(String, String)] in

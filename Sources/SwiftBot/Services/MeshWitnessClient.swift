@@ -62,7 +62,7 @@ enum MeshWitnessSettingsStore {
         return config
     }
     @discardableResult static func save(_ config: MeshWitnessConfiguration) -> Bool {
-        if !config.isConfigured { KeychainHelper.delete(account: account); return true }
+        if !config.isConfigured { return KeychainHelper.delete(account: account) }
         guard config.isValid, let data = try? JSONEncoder().encode(config),
               let value = String(data: data, encoding: .utf8) else { return false }
         return KeychainHelper.update(Data(value.utf8), account: account)

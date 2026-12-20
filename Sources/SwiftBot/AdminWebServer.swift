@@ -2426,7 +2426,10 @@ actor AdminWebServer {
     private let sessionTTL: TimeInterval = 24 * 60 * 60
     private let sessionsDefaultsKey = "swiftbot.admin.web.sessions"
     private let sessionsKeychainAccount = "swiftbot.admin.web.sessions"
-    private let signingKeyKeychainAccount = "swiftbot.admin.web.signing-key"
+    private let signingKeyKeychainAccount = KeychainHelper.isRunningUnderXCTest
+        ? "test-signing-key-\(UUID())" : "swiftbot.admin.web.signing-key"
+    private var sessionStorageReady = true
+    private var passkeyStorageReady = true
     private let maxHTTPRequestSize = 1_024 * 1_024
     private let mediaAccessTokenTTL: TimeInterval = 5 * 60
     private let maxConcurrentConnections = 128
@@ -3693,7 +3696,7 @@ actor AdminWebServer {
             guard requireRole(.admin, session: session) else {
                 return forbiddenResponse()
             }
-            let minted = mintMediaAccessToken(sessionID: session.id)
+            guard let minted = mintMediaAccessToken(sessionID: session.id) else { return storageUnavailable() }
             return jsonResponse([
                 "token": minted.token,
                 "expiresAt": ISO8601DateFormatter().string(from: minted.expiresAt)
@@ -5892,8 +5895,7 @@ actor AdminWebServer {
             userAgentHash: userAgentHash(for: request)
         )
         audit(source: "Web Auth", actor: "local:\(expectedUsername)", action: "Logged in", detail: "Local fallback auth", level: "ok")
-        sessions[session.id] = session
-        persistSessions()
+        guard commitSession(session) else { return storageUnavailable() }
         return jsonResponse(
             [
                 "ok": true,
@@ -6022,8 +6024,7 @@ actor AdminWebServer {
                 state.refreshTokens[user.id] = refreshToken
                 try savePasskeys(state)
             }
-            sessions[session.id] = session
-            persistSessions()
+            guard commitSession(session) else { return storageUnavailable() }
             await logger?("Admin Web UI login for \(user.username) (\(user.id))")
             audit(source: "Web Auth", actor: "\(user.username) (\(user.id))", action: "Logged in", detail: "Discord OAuth", level: "ok")
             return redirectResponse(
@@ -6133,10 +6134,11 @@ actor AdminWebServer {
                 guard validateCSRF(session: session, request: request) else {
                     return jsonResponse(["error": "csrf_mismatch"], status: "403 Forbidden")
                 }
+                var next = sessions
+                next[sessionID] = nil
+                guard commitSessions(next) else { return storageUnavailable() }
                 audit(source: "Web Auth", actor: "\(session.username) (\(session.userID))", action: "Logged out", level: "info")
             }
-            sessions.removeValue(forKey: sessionID)
-            persistSessions()
         }
         return jsonResponse(
             ["ok": true],
@@ -6365,8 +6367,7 @@ actor AdminWebServer {
             role: .member
         )
         session.guildIDs = guildIDs
-        sessions[session.id] = session
-        persistSessions()
+        guard commitSession(session) else { return storageUnavailable() }
         await logger?("Web UI member sign-in for \(user.username) (\(user.id))")
         audit(source: "Web Auth", actor: "\(user.username) (\(user.id))", action: "Member signed in", detail: "\(guildIDs.count) server\(guildIDs.count == 1 ? "" : "s")", level: "ok")
         return redirectResponse(to: "/", headers: ["Set-Cookie": sessionCookie(for: session.id, secure: isHTTPSRequest(request))])
@@ -7044,36 +7045,26 @@ actor AdminWebServer {
         return diff == 0
     }
 
-    /// Nonisolated copy of the check `AppModel` exposes on the main actor, so it
-    /// can be read from this actor's own executor. `Persistence` keeps one for the
-    /// same reason.
-    private static let isRunningUnderXCTest: Bool =
-        ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
-            || NSClassFromString("XCTestCase") != nil
-
-    private func serverSigningKey() -> SymmetricKey {
-        if let cached = cachedSigningKey { return cached }
-        // Under XCTest, stay off the Keychain entirely: the real one is slow to
-        // reach from an ad-hoc-signed test host and writing to it would leave
-        // per-run junk in the developer's login keychain. An ephemeral key is
-        // sufficient — nothing in a test run needs a token to survive the
-        // process. `Persistence` redirects its storage the same way.
-        if Self.isRunningUnderXCTest {
-            let key = SymmetricKey(size: .bits256)
+    private func serverSigningKey() -> SymmetricKey? {
+        if let cachedSigningKey { return cachedSigningKey }
+        do {
+            let key: SymmetricKey
+            if let encoded = try KeychainHelper.read(account: signingKeyKeychainAccount) {
+                guard let data = Data(base64Encoded: encoded), data.count == 32 else {
+                    throw CocoaError(.fileReadCorruptFile)
+                }
+                key = SymmetricKey(data: data)
+            } else {
+                key = SymmetricKey(size: .bits256)
+                let encoded = key.withUnsafeBytes { Data($0) }.base64EncodedString()
+                try KeychainHelper.storeVerified(encoded, account: signingKeyKeychainAccount)
+            }
             cachedSigningKey = key
             return key
+        } catch {
+            Logger().error("Media signing key unavailable: \(error.localizedDescription)")
+            return nil
         }
-        if let stored = KeychainHelper.load(account: signingKeyKeychainAccount),
-           let data = Data(base64Encoded: stored) {
-            let key = SymmetricKey(data: data)
-            cachedSigningKey = key
-            return key
-        }
-        let key = SymmetricKey(size: .bits256)
-        let encoded = key.withUnsafeBytes { Data($0) }.base64EncodedString()
-        KeychainHelper.save(encoded, account: signingKeyKeychainAccount)
-        cachedSigningKey = key
-        return key
     }
 
     private func sha256Hex(_ input: String) -> String {
@@ -7089,29 +7080,30 @@ actor AdminWebServer {
 
     /// Mints a short-lived signed token granting media access for the given session.
     /// Format: base64url(payload) "." base64url(hmac) where payload is "<session binding>:<expiryEpoch>".
-    private func mintMediaAccessToken(sessionID: String) -> (token: String, expiresAt: Date) {
+    private func mintMediaAccessToken(sessionID: String) -> (token: String, expiresAt: Date)? {
+        guard let key = serverSigningKey() else { return nil }
         let expiresAt = Date().addingTimeInterval(mediaAccessTokenTTL)
         // The token travels in media URLs (history, logs, shared links), so it
         // must never carry the session cookie value. Bind it to a keyed digest
         // of the session instead; only this server can map it back.
-        let payload = "\(mediaSessionBinding(for: sessionID)):\(Int(expiresAt.timeIntervalSince1970))"
+        let payload = "\(mediaSessionBinding(for: sessionID, key: key)):\(Int(expiresAt.timeIntervalSince1970))"
         let payloadData = Data(payload.utf8)
-        let signature = HMAC<SHA256>.authenticationCode(for: payloadData, using: serverSigningKey())
+        let signature = HMAC<SHA256>.authenticationCode(for: payloadData, using: key)
         let signatureData = Data(signature)
         let token = "\(base64URLEncode(payloadData)).\(base64URLEncode(signatureData))"
         return (token, expiresAt)
     }
 
     /// Keyed, one-way stand-in for a session ID inside media tokens.
-    private func mediaSessionBinding(for sessionID: String) -> String {
-        let mac = HMAC<SHA256>.authenticationCode(for: Data("media-session:\(sessionID)".utf8), using: serverSigningKey())
+    private func mediaSessionBinding(for sessionID: String, key: SymmetricKey) -> String {
+        let mac = HMAC<SHA256>.authenticationCode(for: Data("media-session:\(sessionID)".utf8), using: key)
         return base64URLEncode(Data(mac))
     }
 
     /// Validates a media access token; returns the bound session ID on success.
     private func validateMediaAccessToken(_ token: String) -> String? {
-        guard let binding = validatedMediaTokenBinding(token) else { return nil }
-        return sessions.keys.first { constantTimeEquals(mediaSessionBinding(for: $0), binding) }
+        guard let binding = validatedMediaTokenBinding(token), let key = cachedSigningKey else { return nil }
+        return sessions.keys.first { constantTimeEquals(mediaSessionBinding(for: $0, key: key), binding) }
     }
 
     private func validatedMediaTokenBinding(_ token: String) -> String? {
@@ -7122,7 +7114,8 @@ actor AdminWebServer {
               let payload = String(data: payloadData, encoding: .utf8) else {
             return nil
         }
-        let expected = HMAC<SHA256>.authenticationCode(for: payloadData, using: serverSigningKey())
+        guard let key = serverSigningKey() else { return nil }
+        let expected = HMAC<SHA256>.authenticationCode(for: payloadData, using: key)
         guard Data(expected).count == signatureData.count else { return nil }
         var diff: UInt8 = 0
         let expectedBytes = Data(expected)
@@ -7230,36 +7223,80 @@ actor AdminWebServer {
         }
     }
 
-    private func loadPersistedSessions() {
-        // One-time migration: drain any sessions stashed in UserDefaults by previous
-        // builds into the Keychain, then clear the plist entry so it's not readable
-        // by other processes running as this user.
-        if let legacy = UserDefaults.standard.data(forKey: sessionsDefaultsKey) {
-            if let legacyString = String(data: legacy, encoding: .utf8) {
-                KeychainHelper.save(legacyString, account: sessionsKeychainAccount)
-            }
-            UserDefaults.standard.removeObject(forKey: sessionsDefaultsKey)
-        }
-
-        guard let stored = KeychainHelper.load(account: sessionsKeychainAccount),
-              let data = stored.data(using: .utf8),
-              let decoded = try? decoder.decode([String: Session].self, from: data) else {
-            sessions = [:]
-            return
-        }
-        let now = Date()
-        sessions = decoded.filter { $0.value.expiresAt > now }
+    private func storageUnavailable() -> Data {
+        jsonResponse(["error": "storage_unavailable"], status: "503 Service Unavailable")
     }
 
-    private func persistSessions() {
+    private var sessionDefaults: UserDefaults? {
+        KeychainHelper.isRunningUnderXCTest ? nil : .standard
+    }
+
+    private func loadPersistedSessions() {
         guard persistAuthenticationState else { return }
-        if sessions.isEmpty {
-            KeychainHelper.delete(account: sessionsKeychainAccount)
-            return
+        do {
+            let stored = try KeychainHelper.read(account: sessionsKeychainAccount)
+            let legacy = sessionDefaults?.data(forKey: sessionsDefaultsKey)
+            var decoded: [String: Session] = [:]
+            if let data = stored.map({ Data($0.utf8) }) ?? legacy {
+                decoded = try decoder.decode([String: Session].self, from: data)
+                if legacy != nil {
+                    if stored == nil {
+                        try KeychainHelper.storeVerified(String(decoding: data, as: UTF8.self), account: sessionsKeychainAccount)
+                    }
+                    // A previously committed Keychain snapshot takes precedence
+                    // over stale legacy sessions, including revoked ones.
+                    sessionDefaults?.removeObject(forKey: sessionsDefaultsKey)
+                }
+            }
+            sessionStorageReady = true
+            if sessionDefaults?.bool(forKey: sessionsDefaultsKey + ".revoked") == true {
+                decoded.removeAll()
+                try KeychainHelper.remove(account: sessionsKeychainAccount)
+                sessionDefaults?.removeObject(forKey: sessionsDefaultsKey + ".revoked")
+            }
+            let now = Date()
+            sessions = decoded.filter { $0.value.expiresAt > now }
+        } catch {
+            sessionStorageReady = false
+            sessions.removeAll()
+            Logger().error("Session restore failed: \(error.localizedDescription)")
         }
-        guard let data = try? encoder.encode(sessions),
-              let serialized = String(data: data, encoding: .utf8) else { return }
-        KeychainHelper.save(serialized, account: sessionsKeychainAccount)
+    }
+
+    private func commitSession(_ session: Session) -> Bool {
+        var next = sessions
+        next[session.id] = session
+        return commitSessions(next)
+    }
+
+    private func commitSessions(_ next: [String: Session]) -> Bool {
+        if persistAuthenticationState {
+            guard sessionStorageReady else { return false }
+            do {
+                if next.isEmpty {
+                    try KeychainHelper.remove(account: sessionsKeychainAccount)
+                } else {
+                    try KeychainHelper.write(encoder.encode(next), account: sessionsKeychainAccount)
+                }
+                sessionDefaults?.removeObject(forKey: sessionsDefaultsKey + ".revoked")
+            } catch {
+                Logger().error("Session persistence failed: \(error.localizedDescription)")
+                return false
+            }
+        }
+        sessions = next
+        return true
+    }
+
+    // Policy revocation must take effect even if the Keychain is locked.
+    // Mark the old snapshot invalid so a restart cannot resurrect it.
+    @discardableResult
+    private func persistSessions() -> Bool {
+        guard commitSessions(sessions) else {
+            sessionDefaults?.set(true, forKey: sessionsDefaultsKey + ".revoked")
+            return false
+        }
+        return true
     }
 
     private func rewindResponse(_ result: AdminWebRewindResult) -> Data {
@@ -8174,7 +8211,7 @@ extension AdminWebServer {
 
     /// Mints a media access token exactly as `GET /api/media/access-token` does.
     func testMintMediaAccessToken(sessionID: String) -> String {
-        mintMediaAccessToken(sessionID: sessionID).token
+        mintMediaAccessToken(sessionID: sessionID)?.token ?? ""
     }
 
     /// Drops a session from the store without waiting for its TTL, standing in
@@ -8256,11 +8293,17 @@ extension AdminWebServer {
     }
 
     private func loadPasskeys() {
-        guard let stored = KeychainHelper.load(account: passkeyKeychainAccount),
-            let data = stored.data(using: .utf8),
-            let state = try? decoder.decode(PasskeyState.self, from: data)
-        else { return }
-        passkeyState = state
+        guard persistAuthenticationState else { return }
+        do {
+            passkeyState = try KeychainHelper.read(account: passkeyKeychainAccount).map {
+                try decoder.decode(PasskeyState.self, from: Data($0.utf8))
+            } ?? PasskeyState()
+            passkeyStorageReady = true
+        } catch {
+            passkeyState = PasskeyState()
+            passkeyStorageReady = false
+            Logger().error("Passkey restore failed: \(error.localizedDescription)")
+        }
     }
 
     /// Persist before reporting success, so a Keychain failure cannot silently
@@ -8273,7 +8316,7 @@ extension AdminWebServer {
         let data = try encoder.encode(state)
         // Update in place: delete-then-add would lose every passkey if the
         // replacement failed while the Keychain was locked or unavailable.
-        guard KeychainHelper.update(data, account: passkeyKeychainAccount) else { throw PasskeyError.storage }
+        guard passkeyStorageReady, KeychainHelper.update(data, account: passkeyKeychainAccount) else { throw PasskeyError.storage }
         passkeyState = state
     }
 
@@ -8405,7 +8448,7 @@ extension AdminWebServer {
                 try savePasskeys(state)
                 // Revocation also ends existing passkey sessions for this account.
                 sessions = sessions.filter { $0.value.userID != record.userID || $0.value.signInMethod != "passkey" }
-                persistSessions()
+                guard persistSessions() else { throw PasskeyError.storage }
                 audit(source: "Web Auth", actor: actorLabel(session!), action: "Passkey removed", detail: record.name, level: "ok")
                 return jsonResponse(["ok": true])
             case ("POST", "/auth/passkeys/login/options"):
@@ -8443,8 +8486,7 @@ extension AdminWebServer {
                     id: randomToken(), userID: user.id, username: user.username, globalName: user.globalName,
                     discriminator: user.discriminator, avatar: user.avatar, csrfToken: randomToken(),
                     expiresAt: Date().addingTimeInterval(sessionTTL), userAgentHash: userAgentHash(for: request), role: .admin, signInMethod: "passkey")
-                sessions[session.id] = session
-                persistSessions()
+                guard commitSession(session) else { return storageUnavailable() }
                 audit(source: "Web Auth", actor: actorLabel(session), action: "Logged in", detail: "Passkey", level: "ok")
                 return jsonResponse(["ok": true], headers: ["Set-Cookie": sessionCookie(for: session.id, secure: true)])
             default:

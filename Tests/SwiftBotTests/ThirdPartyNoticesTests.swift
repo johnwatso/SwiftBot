@@ -12,6 +12,9 @@ final class ThirdPartyNoticesTests: XCTestCase {
     private static let expectedPackages = [
         "Sparkle",
         "SwiftSoup",
+        "Swift WebAuthn",
+        "SwiftCBOR",
+        "Swift Log",
         "swiftbot-opus",
         "SwiftNIO",
         "SwiftNIO SSL",

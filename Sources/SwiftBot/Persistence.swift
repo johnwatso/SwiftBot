@@ -1,4 +1,5 @@
 import Foundation
+import OSLog
 
 struct RecordingComment: Codable, Sendable, Equatable {
     let id: UUID
@@ -126,7 +127,7 @@ enum SwiftBotStorage {
     static func folderURL() -> URL {
         // Screenshot demo mode is kept away from real data the same way.
         if isRunningUnderXCTest || ScreenshotDemo.isEnabled { return testFolderURL }
-        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+        let appSupport = URL.applicationSupportDirectory
         let folder = appSupport.appendingPathComponent(appFolderName, isDirectory: true)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         return folder
@@ -170,8 +171,15 @@ actor AnalyticsRuntimeStore {
     }
 
     func save(_ snapshot: AnalyticsRuntimeSnapshot) {
-        guard let data = try? encoder.encode(snapshot) else { return }
-        try? data.write(to: url, options: .atomic)
+        do { try encoder.encode(snapshot).write(to: url, options: .atomic) } catch { Logger().error("Analytics snapshot save failed: \(error.localizedDescription)") }
+    }
+}
+
+private func existingConfiguration(at url: URL) throws -> Data? {
+    do {
+        return try Data(contentsOf: url)
+    } catch let error as NSError where error.domain == NSCocoaErrorDomain && error.code == NSFileReadNoSuchFileError {
+        return nil
     }
 }
 
@@ -183,12 +191,8 @@ actor ConfigStore {
     private let openAIAPIKeyAccount = "openai-api-key"
     private let swiftMinerAPIKeyAccount = "swiftminer-api-key"
     private let swiftMinerWebhookSecretAccount = "swiftminer-webhook-secret"
-    private var lastSwiftMinerAPIKey: String?
-    private var lastSwiftMinerWebhookSecret: String?
     /// Pre-multi-provider account name, migrated on first load.
     private let legacyFinalsIDAPITokenAccount = "finals-id-api-token"
-    private var lastGameProviderTokens: [GameProviderID: String] = [:]
-    private var lastGameProviderTeamTokens: [GameProviderID: String] = [:]
 
     private func gameProviderTokenAccount(_ id: GameProviderID) -> String {
         "game-provider-token-\(id.rawValue)"
@@ -201,266 +205,131 @@ actor ConfigStore {
     private let url: URL
     private let encoder = JSONEncoder()
     private let decoder = JSONDecoder()
-    private var lastToken: String?
-    private var lastAdminWebCloudflareToken: String?
-    private var lastAdminWebPublicAccessTunnelToken: String?
-    private var lastAdminWebLocalAuthPassword: String?
 
     init(filename: String = SwiftBotStorage.settingsFileName, folderURL: URL? = nil) {
         let folder = folderURL ?? SwiftBotStorage.folderURL()
         self.url = folder.appendingPathComponent(filename)
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try? MeshSnapshotDisk.recover(in: folder)
     }
 
-    func load() -> BotSettings {
-        try? MeshSnapshotDisk.recover(in: url.deletingLastPathComponent())
-        guard let data = try? Data(contentsOf: url),
-              var settings = try? decoder.decode(BotSettings.self, from: data)
-        else { return BotSettings() }
+    private var saved: [String: String] = [:]
+    private var loadFailed = false
 
-        // Migration logic:
-        // 1. Check if Keychain has a token.
-        // 2. If not, and disk settings HAS a token, move it to Keychain and clear from disk.
-        // 3. If Keychain HAS a token, ensure disk settings token is empty.
+    func load() throws -> BotSettings {
+        loadFailed = true
+        saved.removeAll()
+        try MeshSnapshotDisk.recover(in: url.deletingLastPathComponent())
+        guard let data = try existingConfiguration(at: url) else {
+            loadFailed = false
+            return BotSettings()
+        }
+        var settings = try decoder.decode(BotSettings.self, from: data)
+        var needsScrub = false
+        func resolve(_ legacy: String, _ name: String, preferDisk: Bool = false) throws -> String {
+            let stored = try KeychainHelper.read(account: name)
+            guard !legacy.isEmpty else { return stored ?? "" }
+            needsScrub = true
+            if let stored, !preferDisk || stored == legacy { return stored }
+            try KeychainHelper.storeVerified(legacy, account: name)
+            return legacy
+        }
 
-        var migratedAnySecret = false
+        settings.token = try resolve(settings.token, KeychainHelper.account)
+        var admin = settings.adminWebUI
+        admin.discordOAuth.clientSecret = try resolve(admin.discordOAuth.clientSecret, adminDiscordClientSecretAccount)
+        admin.localAuthPassword = try resolve(admin.localAuthPassword, adminWebLocalAuthPasswordAccount)
+        admin.cloudflareAPIToken = try resolve(admin.cloudflareAPIToken, adminWebCloudflareTokenAccount)
+        admin.publicAccessTunnelToken = try resolve(admin.publicAccessTunnelToken, adminWebPublicAccessTunnelTokenAccount)
+        settings.adminWebUI = admin
 
-        if let keychainToken = KeychainHelper.loadToken() {
-            settings.token = keychainToken
-            lastToken = keychainToken
-        } else if !settings.token.isEmpty {
-            // Found token on disk but not in Keychain - migrate it.
-            let tokenToMigrate = settings.token
-            if KeychainHelper.saveToken(tokenToMigrate) {
-                lastToken = tokenToMigrate
-                migratedAnySecret = true
+        let finals = gameProviderTokenAccount(.finalsID)
+        if let legacy = try KeychainHelper.read(account: legacyFinalsIDAPITokenAccount) {
+            if try KeychainHelper.read(account: finals) == nil {
+                try KeychainHelper.storeVerified(legacy, account: finals)
+            }
+            // A different current token is authoritative. Do not overwrite it
+            // or discard the only copy of an unmatched legacy credential.
+            if try KeychainHelper.read(account: finals) == legacy {
+                try KeychainHelper.remove(account: legacyFinalsIDAPITokenAccount)
             }
         }
-
-        if let adminSecret = KeychainHelper.load(account: adminDiscordClientSecretAccount) {
-            settings.adminWebUI.discordOAuth.clientSecret = adminSecret
-        } else if !settings.adminWebUI.discordOAuth.clientSecret.isEmpty {
-            let secretToMigrate = settings.adminWebUI.discordOAuth.clientSecret
-            if KeychainHelper.save(secretToMigrate, account: adminDiscordClientSecretAccount) {
-                settings.adminWebUI.discordOAuth.clientSecret = secretToMigrate
-                migratedAnySecret = true
-            }
+        for id in GameProviderID.allCases {
+            let token = try resolve(settings.gameProviders.token(for: id), gameProviderTokenAccount(id))
+            settings.gameProviders.setToken(token, for: id)
+            let team = try resolve(settings.gameProviders.teamToken(for: id), gameProviderTeamTokenAccount(id))
+            settings.gameProviders.setTeamToken(team, for: id)
         }
-
-        if let localAuthPassword = KeychainHelper.load(account: adminWebLocalAuthPasswordAccount) {
-            settings.adminWebUI.localAuthPassword = localAuthPassword
-        } else if !settings.adminWebUI.localAuthPassword.isEmpty {
-            let passwordToMigrate = settings.adminWebUI.localAuthPassword
-            if KeychainHelper.save(passwordToMigrate, account: adminWebLocalAuthPasswordAccount) {
-                settings.adminWebUI.localAuthPassword = passwordToMigrate
-                migratedAnySecret = true
-            }
+        // Older SwiftMiner peers wrote newer pairings to disk.
+        settings.swiftMiner.apiKey = try resolve(settings.swiftMiner.apiKey.trimmingCharacters(in: .whitespacesAndNewlines),
+                                                 swiftMinerAPIKeyAccount, preferDisk: true)
+        settings.swiftMiner.webhookSecret = try resolve(settings.swiftMiner.webhookSecret.trimmingCharacters(in: .whitespacesAndNewlines),
+                                                        swiftMinerWebhookSecretAccount, preferDisk: true)
+        if !settings.clusterSharedSecret.isEmpty {
+            settings.clusterSharedSecret = try resolve(settings.clusterSharedSecret, "cluster-shared-secret")
         }
-        lastAdminWebLocalAuthPassword = settings.adminWebUI.localAuthPassword
-
-        if let cloudflareToken = KeychainHelper.load(account: adminWebCloudflareTokenAccount) {
-            settings.adminWebUI.cloudflareAPIToken = cloudflareToken
-        } else if !settings.adminWebUI.cloudflareAPIToken.isEmpty {
-            let tokenToMigrate = settings.adminWebUI.cloudflareAPIToken
-            if KeychainHelper.save(tokenToMigrate, account: adminWebCloudflareTokenAccount) {
-                settings.adminWebUI.cloudflareAPIToken = tokenToMigrate
-                migratedAnySecret = true
-            }
+        if needsScrub { try writeSettingsFile(settings, migrating: true) }
+        if try KeychainHelper.read(account: openAIAPIKeyAccount) != nil {
+            try KeychainHelper.remove(account: openAIAPIKeyAccount)
         }
-        lastAdminWebCloudflareToken = settings.adminWebUI.cloudflareAPIToken
-
-        if let tunnelToken = KeychainHelper.load(account: adminWebPublicAccessTunnelTokenAccount) {
-            settings.adminWebUI.publicAccessTunnelToken = tunnelToken
-        } else if !settings.adminWebUI.publicAccessTunnelToken.isEmpty {
-            let tokenToMigrate = settings.adminWebUI.publicAccessTunnelToken
-            if KeychainHelper.save(tokenToMigrate, account: adminWebPublicAccessTunnelTokenAccount) {
-                settings.adminWebUI.publicAccessTunnelToken = tokenToMigrate
-                migratedAnySecret = true
-            }
-        }
-        lastAdminWebPublicAccessTunnelToken = settings.adminWebUI.publicAccessTunnelToken
-
-        // One Keychain item per provider. The finals.id item predates the keyed
-        // store, so fold it in before reading the per-provider accounts.
-        if let legacyToken = KeychainHelper.load(account: legacyFinalsIDAPITokenAccount) {
-            if KeychainHelper.save(legacyToken, account: gameProviderTokenAccount(.finalsID)) {
-                KeychainHelper.delete(account: legacyFinalsIDAPITokenAccount)
-            }
-            settings.gameProviders.setToken(legacyToken, for: .finalsID)
-        }
-        for providerID in GameProviderID.allCases {
-            let account = gameProviderTokenAccount(providerID)
-            if let token = KeychainHelper.load(account: account) {
-                settings.gameProviders.setToken(token, for: providerID)
-            } else {
-                let pending = settings.gameProviders.token(for: providerID)
-                if !pending.isEmpty {
-                    if KeychainHelper.save(pending, account: account) {
-                        migratedAnySecret = true
-                    }
-                }
-            }
-            lastGameProviderTokens[providerID] = settings.gameProviders.token(for: providerID)
-
-            let teamAccount = gameProviderTeamTokenAccount(providerID)
-            if let teamToken = KeychainHelper.load(account: teamAccount) {
-                settings.gameProviders.setTeamToken(teamToken, for: providerID)
-            }
-            lastGameProviderTeamTokens[providerID] = settings.gameProviders.teamToken(for: providerID)
-        }
-
-        // SwiftMiner's pairing used to be written to settings.json in plain
-        // text. A value still on disk is newer than the Keychain's by
-        // definition (this build never writes one), so it wins and moves in;
-        // the file is then rewritten without it rather than waiting for the
-        // next save.
-        let migratedAPIKey = loadKeychainBacked(&settings.swiftMiner.apiKey, account: swiftMinerAPIKeyAccount)
-        let migratedWebhookSecret = loadKeychainBacked(&settings.swiftMiner.webhookSecret, account: swiftMinerWebhookSecretAccount)
-        lastSwiftMinerAPIKey = settings.swiftMiner.apiKey
-        lastSwiftMinerWebhookSecret = settings.swiftMiner.webhookSecret
-        if migratedAnySecret || migratedAPIKey || migratedWebhookSecret {
-            try? writeSettingsFile(settings)
-        }
-
-        // OpenAI API keys are no longer used. Purge the legacy keychain entry
-        // on first load after the Apple-only consolidation so secrets don't
-        // sit in the keychain indefinitely.
-        if KeychainHelper.load(account: openAIAPIKeyAccount) != nil {
-            KeychainHelper.delete(account: openAIAPIKeyAccount)
-        }
-
+        saved = secrets(settings)
+        loadFailed = false
         return settings
     }
 
-    /// Fills `value` from the Keychain, or moves a plaintext value found on
-    /// disk into it. Returns true when a value was migrated off disk.
-    private func loadKeychainBacked(_ value: inout String, account: String) -> Bool {
-        let onDisk = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !onDisk.isEmpty {
-            guard KeychainHelper.save(onDisk, account: account) else { return false }
-            value = onDisk
-            return true
-        }
-        if let stored = KeychainHelper.load(account: account) { value = stored }
-        return false
-    }
-
-    private func saveKeychainBacked(_ value: String, account: String, last: inout String?) {
-        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed != last else { return }
-        if trimmed.isEmpty {
-            KeychainHelper.delete(account: account)
-        } else {
-            KeychainHelper.save(trimmed, account: account)
-        }
-        last = trimmed
-    }
-
-    /// A checkpoint must not be acknowledged on a best-effort Keychain save.
-    /// Clear the write cache on a mismatch so the next delivery can repair it.
-    func verifySyncedSecrets(_ settings: BotSettings) -> Bool {
-        var verified = KeychainHelper.loadToken() == settings.token
-        if !verified { lastToken = "" }
+    private func secrets(_ settings: BotSettings) -> [String: String] {
+        let admin = settings.adminWebUI
+        var values = [
+            adminDiscordClientSecretAccount: admin.discordOAuth.clientSecret,
+            adminWebLocalAuthPasswordAccount: admin.localAuthPassword,
+            adminWebCloudflareTokenAccount: admin.cloudflareAPIToken,
+            adminWebPublicAccessTunnelTokenAccount: admin.publicAccessTunnelToken,
+            swiftMinerAPIKeyAccount: settings.swiftMiner.apiKey,
+            swiftMinerWebhookSecretAccount: settings.swiftMiner.webhookSecret
+        ]
         for id in GameProviderID.allCases {
-            let expected = settings.gameProviders.token(for: id).trimmingCharacters(in: .whitespacesAndNewlines)
-            if (KeychainHelper.load(account: gameProviderTokenAccount(id)) ?? "") != expected {
-                lastGameProviderTokens[id] = nil
-                verified = false
-            }
-            let team = settings.gameProviders.teamToken(for: id).trimmingCharacters(in: .whitespacesAndNewlines)
-            if (KeychainHelper.load(account: gameProviderTeamTokenAccount(id)) ?? "") != team {
-                lastGameProviderTeamTokens[id] = nil
-                verified = false
-            }
+            values[gameProviderTokenAccount(id)] = settings.gameProviders.token(for: id)
+            values[gameProviderTeamTokenAccount(id)] = settings.gameProviders.teamToken(for: id)
         }
-        return verified
+        values = values.mapValues { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        values[KeychainHelper.account] = settings.token
+        return values
+    }
+
+    func verifySyncedSecrets(_ settings: BotSettings) -> Bool {
+        let expected = secrets(settings)
+        for (name, value) in expected where name == KeychainHelper.account || name.hasPrefix("game-provider-") {
+            do {
+                if try (KeychainHelper.read(account: name) ?? "") == value { continue }
+            } catch { Logger().error("Credential verification failed: \(error.localizedDescription)") }
+            saved.removeAll()
+            return false
+        }
+        return true
     }
 
     func save(_ settings: BotSettings) throws {
-        // If token has changed, update Keychain.
-        if settings.token != lastToken {
-            if settings.token.isEmpty {
-                KeychainHelper.deleteToken()
-            } else {
-                KeychainHelper.saveToken(settings.token)
+        guard !loadFailed else { throw CocoaError(.fileReadUnknown) }
+        let values = secrets(settings)
+        do {
+            for (name, value) in values where value != saved[name] {
+                if value.isEmpty {
+                    try KeychainHelper.remove(account: name)
+                } else {
+                    try KeychainHelper.storeVerified(value, account: name)
+                }
             }
-            lastToken = settings.token
+            try writeSettingsFile(settings)
+            saved = values
+        } catch {
+            // A partially completed batch invalidates both the new and old cache.
+            saved.removeAll()
+            throw error
         }
-
-        let trimmedAdminSecret = settings.adminWebUI.discordOAuth.clientSecret.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmedAdminSecret.isEmpty {
-            KeychainHelper.delete(account: adminDiscordClientSecretAccount)
-        } else {
-            KeychainHelper.save(trimmedAdminSecret, account: adminDiscordClientSecretAccount)
-        }
-
-        let trimmedLocalAuthPassword = settings.adminWebUI.localAuthPassword.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmedLocalAuthPassword != lastAdminWebLocalAuthPassword {
-            if trimmedLocalAuthPassword.isEmpty {
-                KeychainHelper.delete(account: adminWebLocalAuthPasswordAccount)
-            } else {
-                KeychainHelper.save(trimmedLocalAuthPassword, account: adminWebLocalAuthPasswordAccount)
-            }
-            lastAdminWebLocalAuthPassword = trimmedLocalAuthPassword
-        }
-
-        let trimmedCloudflareToken = settings.adminWebUI.cloudflareAPIToken.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmedCloudflareToken != lastAdminWebCloudflareToken {
-            if trimmedCloudflareToken.isEmpty {
-                KeychainHelper.delete(account: adminWebCloudflareTokenAccount)
-            } else {
-                KeychainHelper.save(trimmedCloudflareToken, account: adminWebCloudflareTokenAccount)
-            }
-            lastAdminWebCloudflareToken = trimmedCloudflareToken
-        }
-
-        let trimmedTunnelToken = settings.adminWebUI.publicAccessTunnelToken.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmedTunnelToken != lastAdminWebPublicAccessTunnelToken {
-            if trimmedTunnelToken.isEmpty {
-                KeychainHelper.delete(account: adminWebPublicAccessTunnelTokenAccount)
-            } else {
-                KeychainHelper.save(trimmedTunnelToken, account: adminWebPublicAccessTunnelTokenAccount)
-            }
-            lastAdminWebPublicAccessTunnelToken = trimmedTunnelToken
-        }
-
-        for providerID in GameProviderID.allCases {
-            let trimmed = settings.gameProviders
-                .token(for: providerID)
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            guard trimmed != lastGameProviderTokens[providerID] else { continue }
-            let account = gameProviderTokenAccount(providerID)
-            if trimmed.isEmpty {
-                KeychainHelper.delete(account: account)
-            } else {
-                KeychainHelper.save(trimmed, account: account)
-            }
-            lastGameProviderTokens[providerID] = trimmed
-        }
-
-        for providerID in GameProviderID.allCases {
-            let teamToken = settings.gameProviders.teamToken(for: providerID)
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            guard teamToken != lastGameProviderTeamTokens[providerID] else { continue }
-            let account = gameProviderTeamTokenAccount(providerID)
-            if teamToken.isEmpty {
-                KeychainHelper.delete(account: account)
-            } else {
-                KeychainHelper.save(teamToken, account: account)
-            }
-            lastGameProviderTeamTokens[providerID] = teamToken
-        }
-
-        saveKeychainBacked(settings.swiftMiner.apiKey, account: swiftMinerAPIKeyAccount, last: &lastSwiftMinerAPIKey)
-        saveKeychainBacked(settings.swiftMiner.webhookSecret, account: swiftMinerWebhookSecretAccount, last: &lastSwiftMinerWebhookSecret)
-
-        try writeSettingsFile(settings)
     }
 
     /// Writes settings.json with every secret blanked. Callers store the
     /// secrets in the Keychain first (`save`, or a migration in `load`).
-    private func writeSettingsFile(_ settings: BotSettings) throws {
+    private func writeSettingsFile(_ settings: BotSettings, migrating: Bool = false) throws {
         var settingsToSave = settings
 
         // Always clear secrets from disk-stored settings.
@@ -473,11 +342,14 @@ actor ConfigStore {
         settingsToSave.swiftMiner.apiKey = ""
         settingsToSave.swiftMiner.webhookSecret = ""
         settingsToSave.clusterSharedSecret = ""
-        settingsToSave.clusterMode = .standalone
-        settingsToSave.clusterNodeName = Host.current().localizedName ?? "SwiftBot Node"
-        settingsToSave.clusterLeaderAddress = ""
-        settingsToSave.clusterListenPort = 38787
-        settingsToSave.clusterLeaderTerm = 0
+        // Keep the legacy node identity until SwiftMeshConfigStore is seeded.
+        if !migrating {
+            settingsToSave.clusterMode = .standalone
+            settingsToSave.clusterNodeName = Host.current().localizedName ?? "SwiftBot Node"
+            settingsToSave.clusterLeaderAddress = ""
+            settingsToSave.clusterListenPort = 38787
+            settingsToSave.clusterLeaderTerm = 0
+        }
 
         let data = try encoder.encode(settingsToSave)
         try data.write(to: url, options: .atomic)
@@ -572,7 +444,7 @@ actor ConfigStore {
                 }
                 let merged: Data
                 if file.fileName == SwiftBotStorage.settingsFileName {
-                    let local = try (try? Data(contentsOf: url)) ?? encoder.encode(BotSettings())
+                    let local = try existingConfiguration(at: url) ?? encoder.encode(BotSettings())
                     merged = try MeshBotConfiguration.mergingSharedData(decoded, into: local)
                 } else {
                     try MeshSnapshotDisk.validateFile(decoded, named: file.fileName)
@@ -828,18 +700,13 @@ actor MeshCredentialEnrollmentStore {
     /// Read from the Keychain on first use, on this actor. Reading in `init`
     /// ran on the main thread while AppModel was created, so a Keychain
     /// prompt froze launch before any window appeared.
-    private var state: State {
-        get {
-            if let loadedState { return loadedState }
-            var loaded = State()
-            if let stored = KeychainHelper.load(account: account), let data = stored.data(using: .utf8),
-               let decoded = try? JSONDecoder().decode(State.self, from: data) {
-                loaded = decoded
-            }
-            loadedState = loaded
-            return loaded
-        }
-        set { loadedState = newValue }
+    private func readState() throws -> State {
+        if let loadedState { return loadedState }
+        let value = try KeychainHelper.read(account: account).map {
+            try JSONDecoder().decode(State.self, from: Data($0.utf8))
+        } ?? State()
+        loadedState = value
+        return value
     }
 
     init(account: String = "swiftmesh-credential-enrollment") {
@@ -847,7 +714,7 @@ actor MeshCredentialEnrollmentStore {
     }
 
     func loadOrCreateLocalEnrollment() throws -> MeshCredentialEnrollment {
-        if let local = state.local { return local }
+        if let local = try readState().local { return local }
         let enrollment = Self.makeEnrollment()
         try saveLocalEnrollment(enrollment)
         return enrollment
@@ -857,7 +724,7 @@ actor MeshCredentialEnrollmentStore {
         guard !enrollment.nodeID.isEmpty, Self.privateKey(enrollment.token) != nil else {
             throw CocoaError(.validationMissingMandatoryProperty)
         }
-        var copy = state
+        var copy = try readState()
         copy.local = enrollment
         try persist(copy)
     }
@@ -873,9 +740,9 @@ actor MeshCredentialEnrollmentStore {
             throw CocoaError(.validationMissingMandatoryProperty)
         }
         let publicKey = key.publicKey.rawRepresentation.base64EncodedString()
-        let prior = state.grants.first { $0.nodeID == enrollment.nodeID }
+        let prior = try readState().grants.first { $0.nodeID == enrollment.nodeID }
         if prior?.publicKey == publicKey { return }
-        var copy = state
+        var copy = try readState()
         copy.grants.removeAll { $0.nodeID == enrollment.nodeID }
         copy.grants.append(MeshCredentialGrant(
             nodeID: enrollment.nodeID, nodeName: nodeName,
@@ -883,8 +750,12 @@ actor MeshCredentialEnrollmentStore {
         try persist(copy)
     }
 
-    func authorizedPublicKey(nodeID: String) -> String? { state.grants.first { $0.nodeID == nodeID }?.publicKey }
-    func allGrants() -> [MeshCredentialGrant] { state.grants.sorted { $0.nodeID < $1.nodeID } }
+    func authorizedPublicKey(nodeID: String) -> String? { try? readState().grants.first { $0.nodeID == nodeID }?.publicKey }
+    func verifiedGrants() throws -> [MeshCredentialGrant] {
+        try readState().grants.sorted { $0.nodeID < $1.nodeID }
+    }
+
+    func allGrants() -> [MeshCredentialGrant] { (try? verifiedGrants()) ?? [] }
 
     /// Authoritative full replacement intentionally propagates revocations.
     /// The caller must validate the leader term/config revision first.
@@ -897,21 +768,22 @@ actor MeshCredentialEnrollmentStore {
               }) else {
             throw CocoaError(.validationMissingMandatoryProperty)
         }
-        var copy = state
+        var copy = try readState()
         copy.grants = grants
         try persist(copy)
     }
 
     func revoke(nodeID: String) throws {
-        var copy = state
+        var copy = try readState()
         copy.grants.removeAll { $0.nodeID == nodeID }
         try persist(copy)
     }
 
     private func persist(_ copy: State) throws {
         let data = try JSONEncoder().encode(copy)
-        guard KeychainHelper.update(data, account: account) else { throw CocoaError(.fileWriteNoPermission) }
-        state = copy
+        guard let encoded = String(data: data, encoding: .utf8) else { throw CocoaError(.fileWriteInapplicableStringEncoding) }
+        try KeychainHelper.storeVerified(encoded, account: account)
+        loadedState = copy
     }
 
     private static func makeEnrollment() -> MeshCredentialEnrollment {
@@ -954,55 +826,54 @@ actor SwiftMeshConfigStore {
     private let url: URL
     private let encoder = JSONEncoder()
     private let decoder = JSONDecoder()
-    private var lastClusterSharedSecret: String?
 
-    init(filename: String = SwiftBotStorage.swiftMeshConfigFileName) {
-        let folder = SwiftBotStorage.folderURL()
-        self.url = folder.appendingPathComponent(filename)
+    private var lastClusterSharedSecret: String?
+    private var loadFailed = false
+
+    init(filename: String = SwiftBotStorage.swiftMeshConfigFileName, folderURL: URL? = nil) {
+        self.url = (folderURL ?? SwiftBotStorage.folderURL()).appendingPathComponent(filename)
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
     }
 
-    func load() -> SwiftMeshSettings? {
-        var settings: SwiftMeshSettings?
-        if let data = try? Data(contentsOf: url),
-           let decoded = try? decoder.decode(SwiftMeshSettings.self, from: data) {
-            settings = decoded
+    func load() throws -> SwiftMeshSettings? {
+        loadFailed = true
+        lastClusterSharedSecret = nil
+        let stored = try KeychainHelper.read(account: clusterSharedSecretAccount)
+        guard let data = try existingConfiguration(at: url) else {
+            loadFailed = false
+            return nil
         }
-
-        if let storedSecret = KeychainHelper.load(account: clusterSharedSecretAccount) {
-            lastClusterSharedSecret = storedSecret
-            if settings != nil {
-                settings?.sharedSecret = storedSecret
-            }
-        } else if let fileSecret = settings?.sharedSecret.trimmingCharacters(in: .whitespacesAndNewlines),
-                  !fileSecret.isEmpty {
-            KeychainHelper.save(fileSecret, account: clusterSharedSecretAccount)
-            lastClusterSharedSecret = fileSecret
-            settings?.sharedSecret = fileSecret
-            if let scrubbed = settings {
-                try? save(scrubbed)
-            }
+        var settings = try decoder.decode(SwiftMeshSettings.self, from: data)
+        let legacy = settings.sharedSecret.trimmingCharacters(in: .whitespacesAndNewlines)
+        settings.sharedSecret = stored ?? legacy
+        if !legacy.isEmpty {
+            if stored == nil { try KeychainHelper.storeVerified(legacy, account: clusterSharedSecretAccount) }
+            try writeScrubbed(settings)
         }
+        lastClusterSharedSecret = settings.sharedSecret
+        loadFailed = false
         return settings
     }
 
     func save(_ settings: SwiftMeshSettings) throws {
-        let trimmedClusterSecret = settings.sharedSecret.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmedClusterSecret != lastClusterSharedSecret {
-            if trimmedClusterSecret.isEmpty {
-                KeychainHelper.delete(account: clusterSharedSecretAccount)
+        guard !loadFailed else { throw CocoaError(.fileReadUnknown) }
+        let secret = settings.sharedSecret.trimmingCharacters(in: .whitespacesAndNewlines)
+        if secret != lastClusterSharedSecret {
+            lastClusterSharedSecret = nil
+            if secret.isEmpty {
+                try KeychainHelper.remove(account: clusterSharedSecretAccount)
             } else {
-                KeychainHelper.save(trimmedClusterSecret, account: clusterSharedSecretAccount)
+                try KeychainHelper.storeVerified(secret, account: clusterSharedSecretAccount)
             }
-            lastClusterSharedSecret = trimmedClusterSecret
         }
+        try writeScrubbed(settings)
+        lastClusterSharedSecret = secret
+    }
 
+    private func writeScrubbed(_ settings: SwiftMeshSettings) throws {
         var copy = settings
-        // Secrets are Keychain-only. The config file may be synced across mesh
-        // nodes, so never persist the shared secret there.
         copy.sharedSecret = ""
-        let data = try encoder.encode(copy)
-        try data.write(to: url, options: .atomic)
+        try encoder.encode(copy).write(to: url, options: .atomic)
     }
 }
 

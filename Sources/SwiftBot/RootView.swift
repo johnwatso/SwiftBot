@@ -24,7 +24,11 @@ struct RootView: View {
 
     @ViewBuilder
     private var currentRootView: some View {
-        if !app.hasLoadedSettings {
+        if let failure = app.settingsLoadFailure {
+            ContentUnavailableView("SwiftBot couldn’t load your settings", systemImage: "lock.trianglebadge.exclamationmark",
+                                   description: Text("\(failure) Check file and Keychain access, then reopen SwiftBot."))
+                .frame(minWidth: 1040, minHeight: 700)
+        } else if !app.hasLoadedSettings {
             fallbackView
         } else if !app.isOnboardingComplete {
             OnboardingRootView()

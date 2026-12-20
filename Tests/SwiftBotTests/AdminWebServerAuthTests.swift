@@ -1599,3 +1599,36 @@ extension AdminWebServerAuthTests {
         XCTAssertTrue(bodyString(from: allowed).contains(#""uses30d":4"#))
     }
 }
+
+extension AdminWebServerAuthTests {
+    func testSigningFailureDoesNotCacheAnEphemeralKey() async {
+        let server = AdminWebServer()
+        let session = await server.testSeedSession()
+        let request = makeRequest(path: "/api/media/access-token", cookie: session.id)
+        for _ in 0..<2 {
+            let response = await KeychainHelper.$simulatedFailure.withValue({ op, _ in
+                op == .write ? errSecInteractionNotAllowed : nil
+            }) { await server.testProcessRequest(request) }
+            XCTAssertEqual(statusCode(from: response), 503)
+        }
+        let recovered = await server.testProcessRequest(request)
+        XCTAssertEqual(statusCode(from: recovered), 200)
+    }
+
+    func testRefusedLogoutPreservesSessionForRetry() async {
+        let server = AdminWebServer()
+        let session = await server.testSeedSession()
+        let logout = makeRequest(method: "POST", path: "/auth/logout", cookie: session.id, csrf: session.csrf)
+        let failed = await KeychainHelper.$simulatedFailure.withValue({ op, _ in
+            op == .delete ? errSecInteractionNotAllowed : nil
+        }) { await server.testProcessRequest(logout) }
+        XCTAssertEqual(statusCode(from: failed), 503)
+        let probe = makeRequest(path: "/api/media/access-token", cookie: session.id)
+        let valid = await server.testProcessRequest(probe)
+        XCTAssertEqual(statusCode(from: valid), 200)
+        let retried = await server.testProcessRequest(logout)
+        XCTAssertEqual(statusCode(from: retried), 200)
+        let invalid = await server.testProcessRequest(probe)
+        XCTAssertEqual(statusCode(from: invalid), 401)
+    }
+}

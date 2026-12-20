@@ -2,6 +2,34 @@ import XCTest
 @testable import SwiftBot
 
 final class DiscordRESTTransportTests: XCTestCase {
+    func testWebhookCapturesBeforeResolutionAndDoesNotReplay() async throws {
+        let attempts = Counter()
+        TransportMockURLProtocol.setHandler { req in
+            _ = attempts.increment()
+            return (HTTPURLResponse(url: req.url!, statusCode: 429, httpVersion: nil,
+                                    headerFields: ["Retry-After": "0.01"])!, Data())
+        }
+        let url = try XCTUnwrap(URL(string: "https://fixture.invalid/webhook"))
+        let gate = DiscordWritePermit()
+        let session = makeMockSession()
+        let client = DiscordInteractionRESTClient(session: session, restBase: url, writePermit: gate)
+        gate.update(enabled: true, deadline: nil)
+        do {
+            try await client.deliverWebhook(content: "test", session: session) {
+                gate.update(enabled: false, deadline: nil)
+                gate.update(enabled: true, deadline: nil)
+                return url
+            }
+            XCTFail("A new grant cannot authorize an old webhook")
+        } catch is CancellationError {}
+        XCTAssertEqual(attempts.value, 0)
+        do {
+            try await client.deliverWebhook(content: "test", session: session) { url }
+            XCTFail("Expected 429")
+        } catch { XCTAssertEqual((error as NSError).domain, "DiscordService") }
+        XCTAssertEqual(attempts.value, 1)
+    }
+
     override func tearDown() {
         TransportMockURLProtocol.clear()
         super.tearDown()

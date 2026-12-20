@@ -209,6 +209,8 @@ final class AppModel: ObservableObject {
     @Published var isOnboardingComplete: Bool = false
 
     /// False until saved settings have loaded; the dashboard waits for it.
+    var configReloadPending = false
+    @Published var settingsLoadFailure: String?
     @Published var hasLoadedSettings = false
 
     /// OAuth2 client ID resolved from a validated token; used to build the invite URL.
@@ -729,15 +731,20 @@ final class AppModel: ObservableObject {
             let analyticsRuntimeSnapshot = await analyticsRuntimeStore.load()
             restoreAnalyticsRuntime(analyticsRuntimeSnapshot)
             await communityStatsStore.backfillIfNeeded(from: analyticsRuntimeSnapshot.commandLog)
-            var loadedSettings = await store.load()
-            let loadedMeshSettings = await swiftMeshConfigStore.load()
-            let loadedMediaSettings = await mediaLibraryConfigStore.load()
-            if let loadedMeshSettings {
-                loadedSettings.swiftMeshSettings = loadedMeshSettings
-            } else {
-                // Seed dedicated mesh config once so later synced settings imports can't drift mesh identity.
-                try? await swiftMeshConfigStore.save(loadedSettings.swiftMeshSettings)
+            var loadedSettings: BotSettings
+            do {
+                loadedSettings = try await store.load()
+                if let mesh = try await swiftMeshConfigStore.load() {
+                    loadedSettings.swiftMeshSettings = mesh
+                } else {
+                    try await swiftMeshConfigStore.save(loadedSettings.swiftMeshSettings)
+                }
+            } catch {
+                settingsLoadFailure = error.localizedDescription
+                logs.append("Settings unavailable. Startup stopped: \(error.localizedDescription)")
+                return
             }
+            let loadedMediaSettings = await mediaLibraryConfigStore.load()
             mediaLibrarySettings = loadedMediaSettings
             await reconcileMediaFastStartCachePolicy(for: loadedMediaSettings)
             var migrated = false
@@ -763,7 +770,7 @@ final class AppModel: ObservableObject {
             }
 
             settings = loadedSettings
-            lastPersistedSettingsSnapshot = loadedSettings
+            lastPersistedSettingsSnapshot = migrated ? nil : loadedSettings
             lastPersistedMediaLibrarySettingsSnapshot = loadedMediaSettings
             restoreCachedBotIdentity()
             isOnboardingComplete = onboardingCompleted(for: loadedSettings)
@@ -782,9 +789,13 @@ final class AppModel: ObservableObject {
             }
 
             if migrated {
-                try? await store.save(loadedSettings)
-                try? await swiftMeshConfigStore.save(loadedSettings.swiftMeshSettings)
-                lastPersistedSettingsSnapshot = loadedSettings
+                do {
+                    try await store.save(loadedSettings)
+                    try await swiftMeshConfigStore.save(loadedSettings.swiftMeshSettings)
+                    lastPersistedSettingsSnapshot = loadedSettings
+                } catch {
+                    logs.append("Settings migration could not be saved: \(error.localizedDescription)")
+                }
             }
 
             await service.setAutomationService(automationService, store: automationStore)
@@ -1056,6 +1067,7 @@ final class AppModel: ObservableObject {
     }
 
     func saveSettings(force: Bool = false) {
+        guard settingsLoadFailure == nil else { return }
         let now = Date()
         let throttleInterval: TimeInterval = 3
         if !force && now.timeIntervalSince(lastSettingsSaveAt) < throttleInterval {

@@ -126,7 +126,7 @@ final class ClusterSettingsTests: XCTestCase {
         let legacyData = try JSONEncoder().encode(legacySettings)
         try legacyData.write(to: fileURL, options: .atomic)
 
-        let loaded = await store.load()
+        let loaded = try await store.load()
 
         XCTAssertEqual(loaded?.sharedSecret, legacySecret)
         XCTAssertEqual(KeychainHelper.load(account: account), legacySecret)
