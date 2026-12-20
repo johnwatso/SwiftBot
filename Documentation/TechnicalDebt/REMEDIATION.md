@@ -1,0 +1,32 @@
+# SwiftBot remediation
+
+Baseline `5de65baa` on clean main, local integration on `codex/remediation`. The audit covered an earlier dirty checkout. P0 protects data and output ownership. P1 covers build reliability and regression risk. P2 covers maintenance.
+
+|ID|Validated finding|Priority|Owner|Depends on|Status and implementation|Verification and remaining risk|
+|---|---|---|---|---|---|---|
+|C1|Only Pages and WebUI workflows|P1|Codex CI|M7|In progress|Remote runs pending|
+|C2|Legacy helper invokes missing package|P1|Lead|H6|Review usage|ShipHook owns stable|
+|C3|Unpublished pin claim rejected|P1|Lead|none|Retain revision|Fresh anonymous Git fetch succeeded, inventory present|
+|C4|Admin coupling and mixed responsibilities|P2|Lead, transport|M3|Incremental|Size alone does not measure risk|
+|C5|App compiles independent fork|P1|Lead|H7|Compare providers|Check store compatibility|
+|H1|Webhook lacks permit|P0|Lead|none|In progress|Cannot recall accepted writes|
+|H2|Ignored credential failures|P0|Lead|none|In progress|Simulate failures under XCTest|
+|H3|Read errors and permission failures|P0|Lead|H2|In progress|Exercise recovery|
+|H4|37 tracked conflicts|P1|Lead|none|Compare copies|Preserve unique content|
+|H5|Actions use tags, dependency hashes intentional|P1|Codex CI, Lead|C1|Keep pins|Verify locks|
+|H6|Old feed URLs in docs|P1|Lead|none|Correct references|Live stable matches docs byte for byte|
+|H7|Sleep and indirect coverage|P1|All|C5|Add targeted cases|Keep genuine integration skips|
+|H8|Global UI state and repeated rules|P2|Codex Web|M9|In progress|Fixture checks pending|
+|M1|Artwork and file work in view|P2|Claude, Lead|none|In progress|Preserve UI|
+|M2|Isolation exceptions|P1|Claude, Lead|M1|Review|Check Swift 6 build|
+|M3|Framing, cookies, blocked pipes|P0|Codex transport|none|In progress|Test synthetic requests|
+|M4|Term checkpoint and docs drift|P0|Codex transport, Lead|none|In progress|Keep 409|
+|M5|Debug overrides|P2|Lead|none|Review|Avoid changing live defaults|
+|M6|Skipped errors and lint gaps|P1|Lead, Codex CI|H2|In progress|Prioritise writes|
+|M7|Missing sanitizer schemes|P1|Codex CI, Lead|none|In progress|Do not change installed identity|
+|M8|Binary, evidence and CSS provenance|P2|Lead|none|Review|Preserve referenced assets|
+|M9|Escaping, timers and contrast|P1|Codex Web|none|In progress|Check both engines|
+|M10|Stale docs and notice omissions|P2|Lead|C5|In progress|Check packaged notices|
+|L1|Debug logging and unwraps|P2|Lead|H3|In progress|Preserve diagnostic errors|
+|L2|Generated clutter|P2|Lead|H4|Review|Keep historical notes|
+|L3|Static asset coverage|P2|Codex Web|H8|In progress|Verify bundle|
