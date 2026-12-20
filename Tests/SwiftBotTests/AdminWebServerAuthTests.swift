@@ -1632,3 +1632,17 @@ extension AdminWebServerAuthTests {
         XCTAssertEqual(statusCode(from: invalid), 401)
     }
 }
+
+extension AdminWebServerAuthTests {
+    func testFeatureRouteAuthenticationContracts() async {
+        let server = AdminWebServer()
+        let member = await server.testSeedSession(memberRole: true)
+        for path in ["/api/commands", "/api/automations", "/api/events", "/api/announcer",
+                     "/api/patchy", "/api/gametracker", "/api/sweep"] {
+            let anonymous = await server.testProcessRequest(makeRequest(path: path))
+            XCTAssertEqual(statusCode(from: anonymous), 401, path)
+            let forbidden = await server.testProcessRequest(makeRequest(path: path, cookie: member.id))
+            XCTAssertEqual(statusCode(from: forbidden), 403, path)
+        }
+    }
+}
