@@ -540,11 +540,7 @@ final class AppModel: ObservableObject {
     }
 
     @Published var mediaLibrarySettings = MediaLibrarySettings()
-    @Published var mediaExportJobs: [MediaExportJob] = []
-    @Published var mediaPlaybackStarts = 0
-    @Published var mediaPlaybackCompletedViews = 0
-    @Published var mediaPlaybackTotalSeconds = 0
-    @Published var mediaPlaybackUniqueItemCount = 0
+    let mediaActivity = MediaActivity()
     var lastSlashRegistrationAt: Date?
     var lastSlashGuildRegistrationAt: [String: Date] = [:]
     /// Automation command names in the last registration, so a rule edit that
@@ -555,10 +551,6 @@ final class AppModel: ObservableObject {
     var pendingMusicSelectionsByUserID: [String: PendingMusicSelection] = [:]
     var musicInteractionSessionsByID: [String: MusicInteractionSession] = [:]
     var playlistTrackCardsByKey: [String: PlaylistTrackCardState] = [:]
-    var mediaPlaybackStartedSessionIDs: Set<String> = []
-    var mediaPlaybackCompletedSessionIDs: Set<String> = []
-    var mediaPlaybackLastSecondsBySession: [String: Int] = [:]
-    var mediaPlaybackViewedItemIDs: Set<String> = []
 
     var botAvatarURL: URL? {
         let cachedUserId = settings.cachedBotIdentity.userId.trimmingCharacters(in: .whitespacesAndNewlines)

@@ -20,2031 +20,6 @@ import NIOPosix
 // Authentication is the browser session cookie (swiftbot_admin_session),
 // issued by Discord OAuth, a passkey, or the local fallback password.
 
-struct AdminWebStatusPayload: Codable {
-    let botStatus: String
-    let botUsername: String
-    let botAvatarURL: String?
-    let connectedServerCount: Int
-    let gatewayEventCount: Int
-    let uptimeText: String?
-    let webUIEnabled: Bool
-    let webUIBaseURL: String
-    /// Configured SwiftMesh role on this node ("Standalone" / "Leader" /
-    /// "Standby" / "Worker"). Optional so existing Codable consumers keep
-    /// working; populated by `adminWebStatusSnapshot()`.
-    let clusterMode: String?
-    /// Transient runtime state ("idle" / "promoting" / "demoting" /
-    /// "isolated" / "recovering"). Optional for back-compat.
-    let runtimeState: String?
-    /// A standby or worker node is controlled by the active Primary and must
-    /// not accept direct browser configuration edits.
-    let isFailoverManagedNode: Bool
-    /// Diagnostic reachability only; no authority address, identity or credentials.
-    var ruruHealth: String? = nil
-    var ruruLeaseValid: Bool? = nil
-}
-
-struct AdminWebLivePayload: Codable {
-    let status: String
-    let discordConnected: Bool
-    let clusterMode: String?
-    let runtimeState: String?
-    let botUsername: String
-    let generatedAt: Date
-    /// Runtime browser access, independent of the saved role. Optional for
-    /// older clients that consume this public, non-secret liveness response.
-    var isFailoverManagedNode: Bool? = nil
-    var ruruHealth: String? = nil
-    var ruruLeaseValid: Bool? = nil
-}
-
-struct AdminWebMetricPayload: Codable {
-    let title: String
-    let value: String
-    let subtitle: String
-}
-
-struct AdminWebClusterPayload: Codable {
-    let connectedNodes: Int
-    let leader: String
-    let mode: String
-}
-
-struct AdminWebClusterNodePayload: Codable {
-    let id: String
-    let displayName: String
-    let role: String
-    let status: String
-    let hostname: String
-    let hardwareModel: String
-    let jobsActive: Int
-    let latencyMs: Double?
-}
-
-/// GET /api/swiftmesh: everything the native SwiftMesh view shows.
-struct AdminWebSwiftMeshPayload: Codable {
-    struct Status: Codable {
-        let state: String
-        let text: String
-    }
-    struct Follower: Codable {
-        let mode: String
-        let gatewayConnected: Bool
-        let outputAllowed: Bool
-        let lastEventAt: Date?
-        let activeVoiceMembers: Int
-        let discordLatencyMs: Int?
-        let collectedAt: Date
-    }
-    struct Node: Codable {
-        let id: String
-        let displayName: String
-        let hostname: String
-        let role: String
-        let status: String
-        let hardwareModel: String
-        let cpuName: String
-        let memoryBytes: UInt64
-        let uptimeSeconds: Double
-        let jobsActive: Int
-        let latencyMs: Double?
-        let isThisNode: Bool
-        let follower: Follower?
-        var operatorID: String?
-        /// The SF Symbol chosen for this node, nil when auto-detected.
-        var iconOverride: String?
-    }
-    struct IconOption: Codable {
-        let symbol: String
-        let label: String
-    }
-    struct Handover: Codable {
-        let isActive: Bool
-        let scheduledAt: Date?
-        let endsAt: Date?
-        let lastRunAt: Date?
-        let lastRunOK: Bool
-        let canRun: Bool
-    }
-
-    let configuredMode: String
-    let runtimeMode: String
-    let runtimeState: String
-    let nodeName: String
-    let leaderAddress: String
-    let leaderPort: Int
-    let listenPort: Int
-    let leaderTerm: Int
-    let workerOffloadEnabled: Bool
-    let offloadAIReplies: Bool
-    let offloadWikiLookups: Bool
-    var automaticHandbackEnabled: Bool = true
-    let autoReclaimAfterHours: Int
-    let autoReclaimRemainingSeconds: Double?
-    var ruruUnreachablePolicy: String = RuruUnreachablePolicy.pauseOnLeaseExpiry.rawValue
-    var holdingPrimaryWhileWitnessUnreachable: Bool = false
-    let server: Status
-    let worker: Status
-    let diagnostics: String
-    let lastJobRoute: String
-    let lastJobNode: String
-    let lastJobSummary: String
-    let registeredWorkers: Int
-    let localGatewayLatencyMs: Int?
-    let handover: Handover
-    let nodes: [Node]
-    var iconOptions: [IconOption] = []
-    /// Ruru, the ownership witness: display state only. Its endpoint path,
-    /// cluster ID and bearer token stay in this Mac's Keychain.
-    struct Witness: Codable {
-        let host: String
-        /// "checking", "ready", "recovering" or "unreachable".
-        let health: String
-        /// This Mac holds an unexpired lease.
-        let leaseHeld: Bool
-        /// Ruru's Preferred Primary: "checking", "current", "unsupported" or
-        /// "unavailable". Intent only; `currentOwner` is who runs the bot.
-        var preferenceStatus: String = "checking"
-        /// Display name of the preferred node; nil when none is set.
-        var preferredPrimary: String?
-        var preferredIsThisMac = false
-        var currentOwner: String = ""
-    }
-    var witness: Witness?
-    /// A pairing started from the web page. Holds no credentials.
-    struct RuruPairing: Codable, Equatable {
-        /// "waiting", "connected" or "failed".
-        let state: String
-        var message: String?
-    }
-    var ruruPairing: RuruPairing?
-    var ruruManaged: Bool? = nil
-    var canPairBackup: Bool? = nil
-    var syncStatus: String? = nil
-}
-
-/// GET /api/member/replay: a member's own Replay for one of their servers.
-struct AdminWebMemberReplayPayload: Codable {
-    let rewindEnabled: Bool
-    let guilds: [AdminWebSimpleOption]
-    let guildID: String?
-    /// Years and months with archived messages, newest first.
-    let periods: [String]
-    let periodKey: String?
-    let replay: PersonalReplay?
-}
-
-/// GET /api/operators: who runs each Mac and which alerts are on.
-struct AdminWebOperatorsPayload: Codable {
-    struct Node: Codable {
-        let name: String
-        let operatorID: String?
-        let isThisNode: Bool
-    }
-    struct Alert: Codable {
-        let id: String
-        let title: String
-        let enabled: Bool
-    }
-    let thisNode: String
-    let nodes: [Node]
-    let alerts: [Alert]
-    let members: [AdminWebMemberOption]
-}
-
-/// POST /api/operators: set a node's operator, or switch an alert.
-struct AdminWebOperatorsPatch: Codable {
-    var node: String?
-    var userID: String?
-    var alert: String?
-    var enabled: Bool?
-}
-
-/// POST /api/swiftmesh/action.
-struct AdminWebSwiftMeshAction: Codable {
-    /// "handoverTest", "cancelHandoverTest", "promote", "forget", "setIcon",
-    /// "setRuruUnreachablePolicy", "ruruPair" or "ruruPairCancel".
-    let action: String
-    /// The node's display name, for "forget" and "setIcon".
-    var node: String?
-    /// An SF Symbol from `iconOptions` for "setIcon"; nil returns to auto-detect.
-    var icon: String?
-    /// For "ruruPair": the line Ruru shows, such as `ruru.example.com 7KQ4-M2XP`.
-    var pairingCode: String?
-    /// For "setRuruUnreachablePolicy": "pauseOnLeaseExpiry" or "stayPrimary".
-    var ruruUnreachablePolicy: String?
-}
-
-/// Local counts for the open soundboard. Never send the identity of the last player.
-struct AdminWebSoundUsage: Codable, Sendable {
-    struct Counts: Codable, Sendable {
-        let totalUses: Int
-        let uses30d: Int
-        let uses60d: Int
-        let uses90d: Int
-        let lastUsedAt: Date?
-    }
-
-    let guildID: String
-    let online: Bool
-    let channelName: String?
-    let sounds: [String: Counts]
-}
-
-/// GET /api/expressions: guild custom emojis & soundboard inventory with usage stats.
-struct AdminWebExpressionsPayload: Codable {
-    struct EmojiCapacity: Codable {
-        let staticUsed: Int
-        let staticLimit: Int
-        let animatedUsed: Int
-        let animatedLimit: Int
-    }
-    struct SoundboardCapacity: Codable {
-        var available: Bool? = nil
-        let used: Int
-        let limit: Int
-    }
-    struct EmojiItem: Codable {
-        let id: String
-        let name: String
-        let animated: Bool
-        let available: Bool
-        let managed: Bool
-        let creatorName: String?
-        let imageURL: String
-        let totalUses: Int
-        let uses30d: Int
-        var uses60d: Int = 0
-        var uses90d: Int = 0
-        let messageUses: Int
-        let reactionUses: Int
-        let lastUsedAt: Date?
-        var isBackedUp: Bool = false
-        var vaultID: String?
-        var isFavourite: Bool = false
-        var isProtected: Bool = false
-        var isBotManaged: Bool = false
-        var collectionIDs: [String] = []
-        var poorNameReason: String?
-    }
-    struct SoundItem: Codable {
-        let id: String
-        let name: String
-        let volume: Double
-        let emojiID: String?
-        let emojiName: String?
-        let available: Bool
-        let creatorName: String?
-        let audioURL: String
-        let totalUses: Int
-        let uses30d: Int
-        var uses60d: Int = 0
-        var uses90d: Int = 0
-        let lastUsedAt: Date?
-        var durationSeconds: Double?
-        var waveformPeaks: [Double]?
-        var isBackedUp: Bool = false
-        var vaultID: String?
-        var isFavourite: Bool = false
-        var isProtected: Bool = false
-        var isBotManaged: Bool = false
-        var collectionIDs: [String] = []
-        var poorNameReason: String?
-    }
-
-    struct VaultItem: Codable {
-        let id: String
-        let kind: String
-        let guildID: String
-        let originalID: String
-        var currentDiscordID: String?
-        let name: String
-        var previousNames: [String] = []
-        let animated: Bool
-        let volume: Double?
-        let emojiID: String?
-        let emojiName: String?
-        let mediaURL: String
-        let byteCount: Int
-        var source: ExpressionSource?
-        var contentHash: String = ""
-        var durationSeconds: Double?
-        var waveformPeaks: [Double]?
-        var isFavourite: Bool = false
-        var isProtected: Bool = false
-        var isBotManaged: Bool = false
-        var collectionIDs: [String] = []
-        var totalUses: Int = 0
-        var uses30d: Int = 0
-        var lastUsedAt: Date?
-        var isOnServer: Bool = false
-        var isDuplicate: Bool = false
-        let archivedAt: Date
-    }
-
-    struct CollectionItem: Codable {
-        let id: String
-        let name: String
-        let kind: String?
-        let createdAt: Date
-    }
-
-    let servers: [AdminWebSimpleOption]
-    let selectedGuildID: String?
-    let emojiCapacity: EmojiCapacity
-    let soundboardCapacity: SoundboardCapacity
-    let emojis: [EmojiItem]
-    let sounds: [SoundItem]
-    var vault: [VaultItem] = []
-    var collections: [CollectionItem] = []
-    var providers: [ExpressionProviderInfo]?
-    var community: ExpressionCommunity?
-    var schedules: [ExpressionVaultStore.Schedule]?
-    var revisions: [String: UUID]?
-    var emojiInsights: [ExpressionIntelligence.Insight] = []
-    var soundInsights: [ExpressionIntelligence.Insight] = []
-    var lastSyncedAt: Date?
-    var aiAvailable: Bool = false
-    var aiProviderLabel: String = "Apple Intelligence (On-Device)"
-    let isFailoverManagedNode: Bool
-    var error: String?
-}
-
-/// POST /api/expressions/action.
-struct AdminWebExpressionsAction: Codable {
-    let action: String
-    let guildID: String
-    let id: String
-    var kind: String?
-    var name: String?
-    var volume: Double?
-    var animated: Bool?
-    var emojiID: String?
-    var emojiName: String?
-    var targetVaultID: String?
-    var outgoingID: String?
-    var boolValue: Bool?
-    var collectionIDs: [String]?
-    var itemIDs: [String]?
-    var discoveryID: String?
-    var rightsConfirmed: Bool?
-    var mediaBase64: String?
-    var cropX: Double?
-    var cropY: Double?
-    var zoom: Double?
-    var removeBackground: Bool?
-    var policy: ExpressionVaultStore.Policy?
-    var date: Double?
-    var audioBase64: String?
-    var mimeType: String?
-}
-
-struct ExpressionCommunity: Codable {
-    struct Submission: Codable {
-        let id: UUID
-        let author: String
-        let mine: Bool
-        let kind: ExpressionVaultStore.Kind
-        let name: String
-        let status: String
-        let votes: Int
-        let voted: Bool
-        let volume: Double?
-        let emojiName: String?
-    }
-    var servers: [AdminWebSimpleOption] = []
-    var guildID: String?
-    var allowed = false
-    var dailyLimit: Int?
-    var policy: ExpressionVaultStore.Policy?
-    var roles: [AdminWebSimpleOption]?
-    var submissions: [Submission] = []
-    var savedID: UUID?
-    var publish: Bool?
-    var media: ExpressionVaultStore.Prepared? = nil
-    enum CodingKeys: CodingKey { case servers, guildID, allowed, dailyLimit, policy, roles, submissions, savedID, publish }
-}
-
-struct ExpressionViewer: Sendable {
-    var source: ExpressionSource?
-    let user: String
-    let name: String
-    let guildIDs: [String]?
-}
-
-struct AdminWebExpressionsAnalyzeRequest: Codable {
-    let guildID: String
-    let kind: String
-    var targetID: String?
-}
-
-struct AdminWebExpressionsAnalyzeResponse: Codable {
-    let suggestions: [ExpressionIntelligence.NameSuggestion]
-    let aiAvailable: Bool
-    let aiProviderLabel: String
-}
-
-/// One-off things the Web UI asks the host to do right now: run the bot,
-/// send a test, refresh a cache, handle an update. The runner returns nil
-/// when done, or the reason it couldn't be.
-enum AdminWebHostOperation: Sendable {
-    case startBot
-    case stopBot
-    case restartBot
-    case announcerTest
-    case announcerReconnect
-    case welcomeTest
-    case refreshWelcomeInvites
-    case sweepTestMVP(SweepPolicy)
-    case checkForUpdates
-    case installUpdate
-    case setAutomaticUpdateChecks(Bool)
-    case setUnattendedUpdates(Bool)
-    case clearCachedData
-    case clearActivity
-    /// Leave the server so it can be re-invited with fresh permissions.
-    case forceRejoin(guildID: String)
-}
-
-/// POST /api/bot/permissions/force-rejoin.
-struct AdminWebForceRejoinRequest: Codable {
-    let guildID: String
-}
-
-/// POST /api/automations/simulate. Missing input fields are filled from the
-/// rule itself, the same way the native editor pre-fills its simulator.
-struct AdminWebAutomationSimulationRequest: Codable {
-    struct Input: Codable {
-        var username: String?
-        var channelId: String?
-        var messageContent: String?
-        var voiceDurationSeconds: Int?
-    }
-    let rule: Automations.Rule
-    var input: Input?
-}
-
-struct AdminWebAutomationSimulationPayload: Codable {
-    let input: Automations.SimulationInput
-    let result: Automations.SimulationResult
-}
-
-struct AdminWebBotPermissionsPayload: Codable {
-    struct Flag: Codable {
-        let name: String
-        let detail: String
-    }
-
-    struct Guild: Codable {
-        let id: String
-        let name: String
-        let isOwner: Bool
-        let hasAdministrator: Bool
-        let missingEssential: [Flag]
-        let missingRecommended: [Flag]
-        let missingOptional: [Flag]
-        /// Text and announcement channels the bot can see; nil when Discord
-        /// wouldn't list them.
-        let visibleTextChannels: Int?
-        let reinviteURL: String?
-        let adminReinviteURL: String?
-    }
-
-    let botUsername: String?
-    let error: String?
-    let guilds: [Guild]
-    let checkedAt: Date
-}
-
-struct AdminWebUpdatesPayload: Codable {
-    let configured: Bool
-    let version: String
-    let build: String
-    let channel: String
-    let automaticChecks: Bool
-    let unattended: Bool
-    let isChecking: Bool
-    let lastCheckedAt: Date?
-    let availableVersion: String?
-    let availableBuild: String?
-    let releaseNotesURL: String?
-    /// An unattended download is waiting; installing restarts SwiftBot.
-    let readyToInstall: Bool
-    let lastError: String?
-}
-
-struct AdminWebUpdatesSettingsPatch: Codable {
-    var automaticChecks: Bool?
-    var unattended: Bool?
-}
-
-struct AdminWebRecentVoicePayload: Codable {
-    let description: String
-    let timeText: String
-}
-
-struct AdminWebRecentCommandPayload: Codable {
-    let title: String
-    let timeText: String
-    let ok: Bool
-}
-
-struct AdminWebActiveVoicePayload: Codable {
-    let userId: String
-    let guildId: String
-    let username: String
-    let channelName: String
-    let serverName: String
-    let joinedText: String
-    var joinedAt: Date? = nil
-    /// Server avatar when set, else their Discord avatar (cdn.discordapp.com).
-    var avatarURL: String? = nil
-}
-
-/// A moderation action initiated from a live voice member in the admin WebUI.
-/// The server re-checks the member is still present before handing this to the
-/// app model, so a stale browser view cannot target a different session.
-struct AdminWebVoiceMemberAction: Codable {
-    enum Kind: String, Codable {
-        case disconnect
-        case kick
-    }
-
-    let guildID: String
-    let userID: String
-    let action: Kind
-}
-
-struct AdminWebDiscordUser: Codable, Sendable {
-    let discordId: String
-    let displayName: String
-    let username: String?
-    let avatarURL: String?
-    /// Stated rather than implied: `/v1/users` already leaves bots out, and
-    /// saying so lets SwiftMiner drop one on its own should a future caller of
-    /// this payload ever include them.
-    var isBot: Bool = false
-
-    enum CodingKeys: String, CodingKey {
-        case discordId = "discord_id"
-        case displayName = "display_name"
-        case username
-        case avatarURL = "avatar_url"
-        case isBot = "bot"
-    }
-
-    init(discordId: String, displayName: String, username: String?, avatarURL: String?, isBot: Bool = false) {
-        self.discordId = discordId
-        self.displayName = displayName
-        self.username = username
-        self.avatarURL = avatarURL
-        self.isBot = isBot
-    }
-
-    init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        discordId = try container.decode(String.self, forKey: .discordId)
-        displayName = try container.decode(String.self, forKey: .displayName)
-        username = try container.decodeIfPresent(String.self, forKey: .username)
-        avatarURL = try container.decodeIfPresent(String.self, forKey: .avatarURL)
-        isBot = try container.decodeIfPresent(Bool.self, forKey: .isBot) ?? false
-    }
-}
-
-private struct AdminWebDiscordUsersResponse: Codable {
-    let users: [AdminWebDiscordUser]
-}
-
-struct AdminWebBotInfoPayload: Codable {
-    let uptime: String
-    let errors: Int
-    let state: String
-    let cluster: String?
-}
-
-struct AdminWebOverviewPayload: Codable {
-    let metrics: [AdminWebMetricPayload]
-    let cluster: AdminWebClusterPayload
-    let clusterNodes: [AdminWebClusterNodePayload]
-    let activeVoice: [AdminWebActiveVoicePayload]
-    let recentVoice: [AdminWebRecentVoicePayload]
-    let recentCommands: [AdminWebRecentCommandPayload]
-    let botInfo: AdminWebBotInfoPayload
-    /// Mirrors the native Overview's Operational Status / Attention Required /
-    /// Live Activity panels (both are built from OverviewHealthReport).
-    var health: AdminWebOverviewHealthPayload?
-}
-
-struct AdminWebOverviewHealthPayload: Codable {
-    struct Tile: Codable {
-        let id: String
-        let title: String
-        let value: String
-        let detail: String
-        let icon: String      // lucide icon name
-        let state: String     // healthy | warning | critical | neutral
-    }
-
-    struct Attention: Codable {
-        let id: String
-        let title: String
-        let detail: String
-        let severity: String  // critical | warning | info
-        let label: String
-    }
-
-    struct Activity: Codable {
-        let id: String
-        let timestamp: Date
-        let title: String
-        let detail: String
-        let icon: String      // lucide icon name
-        let tone: String
-    }
-
-    let state: String
-    let title: String
-    let tiles: [Tile]
-    let attention: [Attention]
-    let activity: [Activity]
-}
-
-struct AdminWebAnalyticsMetricPayload: Codable {
-    let id: String
-    let title: String
-    let value: String
-    let detail: String
-    let trend: String
-    let tone: String
-}
-
-struct AdminWebAnalyticsDayPayload: Codable {
-    let date: Date
-    let label: String
-    let count: Int
-}
-
-struct AdminWebAnalyticsHourPayload: Codable {
-    let hour: Int
-    let label: String
-    let count: Int
-}
-
-struct AdminWebAnalyticsTopUserPayload: Codable {
-    let id: String
-    let username: String
-    let initials: String
-    let totalTime: String
-    let activityShare: Int
-    let isActive: Bool
-}
-
-struct AdminWebAnalyticsFeedEntryPayload: Codable {
-    let id: String
-    let timestamp: Date
-    let title: String
-    let detail: String
-    let category: String
-    let tone: String
-}
-
-struct AdminWebAnalyticsHealthPayload: Codable {
-    let state: String
-    let detail: String
-    let websocketLatencyMs: Int?
-    let reconnectCount: Int
-    let activeTasks: Int
-    let eventQueueDepth: Int
-    let eventQueueLoad: Double
-    let memoryText: String
-}
-
-struct AdminWebAnalyticsInsightPayload: Codable {
-    let title: String
-    let body: String
-    let tone: String
-}
-
-struct AdminWebSweepPayload: Codable {
-    let globalPaused: Bool
-    let state: String
-    let stateTone: String
-    let nextRunDescription: String
-    let enabledPolicyCount: Int
-    let totalPolicyCount: Int
-    let messagesTodayCount: Int
-    let suppressedTodayCount: Int
-    let summariesThisWeekCount: Int
-    var policies: [SweepPolicy]
-    var observations: [String: SweepObservation] = [:]
-    var automaticAnalysis = false
-    var pausedGuildIDs: Set<String> = []
-    var recentReports: [SweepRunReport]
-    var suggestions: [SweepSuggestion]
-    let isScanningSuggestions: Bool
-    let lastSuggestionScanAt: Date?
-    let scanProgressDone: Int
-    let scanProgressTotal: Int
-    let servers: [AdminWebSimpleOption]
-    let textChannelsByServer: [String: [AdminWebSimpleOption]]
-    /// Voice channels have their own text chat, where join/leave
-    /// announcements land, so Sweep can tidy those too.
-    var voiceChannelsByServer: [String: [AdminWebSimpleOption]] = [:]
-}
-
-struct AdminWebGameTrackerPlayerPayload: Codable {
-    let id: String
-    let game: String
-    let gameDisplayName: String
-    let provider: String
-    let providerDisplayName: String
-    let playerID: String
-    let displayName: String
-    let destinationChannelID: String
-    let destinationChannelName: String
-    let isEnabled: Bool
-    let supportsRankedScore: Bool
-    let season: String?
-    let rankName: String?
-    let score: Int?
-    let baselineRecordedAt: Date?
-    /// "Rank hidden" / "Unranked this season" when the profile has no score.
-    var rankUnavailable: String?
-    /// Editable fields the WebUI player editor round-trips.
-    var discordUserID: String = ""
-    /// The linked member's Discord display name and profile picture; nil
-    /// when the player isn't linked (or the member isn't known).
-    var discordName: String?
-    var avatarURL: String?
-}
-
-/// What the WebUI needs to offer the same choices as the native player
-/// editor: games, the providers for each, and the stats each provider reports.
-struct AdminWebGameTrackerCatalog: Codable {
-    struct Game: Codable {
-        let id: String
-        let displayName: String
-        let symbolName: String
-        let scoreUnit: String
-    }
-
-    struct Metric: Codable {
-        let id: String
-        let displayName: String
-        /// Counters only ever climb, so they can't trigger announcements.
-        let canTrigger: Bool
-    }
-
-    struct Provider: Codable {
-        let id: String
-        let displayName: String
-        let supportedGames: [String]
-        let playerIDHint: String
-        let capabilities: [String]
-        let clubGame: String?
-        let badgeGame: String?
-        let metrics: [Metric]
-        let isConfigured: Bool
-        /// "API Token" or "API Key". The credential itself never leaves the
-        /// Mac; the WebUI only learns whether one is set, its last four
-        /// characters and when it changed.
-        var credentialLabel: String = "API Key"
-        var hasCredential: Bool = false
-        var credentialHint: String?
-        var credentialUpdatedAt: Date?
-        /// Whether a second, scoped key (finals.id Team) is offered.
-        var supportsTeamCredential: Bool = false
-        var hasTeamCredential: Bool = false
-        var teamCredentialHint: String?
-        var teamCredentialUpdatedAt: Date?
-        /// Why the connection isn't usable yet, if it isn't.
-        var issue: String?
-    }
-
-    let games: [Game]
-    let providers: [Provider]
-}
-
-struct AdminWebGameTrackerPayload: Codable {
-    let enabled: Bool
-    let dailyCheckEnabled: Bool
-    let sessionTrackingEnabled: Bool
-    let statusText: String
-    let statusTone: String
-    let configurationIssue: String?
-    let checkInProgress: Bool
-    let scheduleDescription: String
-    let lastCheckAt: Date?
-    let nextCheckAt: Date?
-    let enabledPlayerCount: Int
-    let totalPlayerCount: Int
-    let players: [AdminWebGameTrackerPlayerPayload]
-    let history: [GameTrackingHistoryEntry]
-    let isPollingRuntime: Bool
-    var checkHour: Int = 9
-    var timeZoneIdentifier: String = ""
-    var linkedPlayerCount: Int = 0
-    var sessionMinimumMinutes: Int = 5
-    var sessionGraceMinutes: Int = 3
-    var isFailoverManagedNode: Bool = false
-    var catalog: AdminWebGameTrackerCatalog?
-    var channels: [AdminWebSimpleOption] = []
-    /// Server members for the "Discord member" picker; `name` is the
-    /// display name and `username` the @handle when it differs.
-    var members: [AdminWebMemberOption] = []
-    /// How announcements look, and sample Discord payloads rendered with it
-    /// by the same code that posts them.
-    var announcementStyle: GameAnnouncementStyle = GameAnnouncementStyle()
-    var postStyles: [String: GameAnnouncementStyle] = [:]
-    var stylePreview: AdminWebGameTrackerStylePreview?
-    var clubSync: AdminWebGameTrackerClubSyncPayload = AdminWebGameTrackerClubSyncPayload()
-    var clubRecap: AdminWebGameTrackerClubRecapPayload = AdminWebGameTrackerClubRecapPayload()
-    var pendingRankDeliveries: [AdminWebGameRankDelivery] = []
-    var emojiServers: [AdminWebEmojiServerOption] = []
-    var rankEmojiStatus: String = ""
-}
-
-struct AdminWebEmojiServerOption: Codable {
-    let id: String
-    let name: String
-    var installedCount: Int?
-    var expectedCount: Int = 6
-}
-
-struct AdminWebGameRankDelivery: Codable {
-    let payload: String
-    let nonce: String
-    let channelID: String
-    let players: [String]
-    let attemptedAt: Date?
-}
-
-/// Weekly club recap state for the Automation card.
-struct AdminWebGameTrackerClubRecapPayload: Codable {
-    var enabled = false
-    var destinationChannelID = ""
-    /// 1 = Sunday … 7 = Saturday.
-    var weekday = 2
-    var lastPostedAt: Date?
-}
-
-/// finals.id club sync state for the Automation card.
-struct AdminWebGameTrackerClubSyncPayload: Codable {
-    var enabled = false
-    var destinationChannelID = ""
-    var includeLeaderboardMembers = true
-    /// Whether a finals.id key is set; sync can't run without one.
-    var hasCredential = false
-    var clubName: String?
-    var lastSyncedAt: Date?
-    var lastSyncNote: String?
-    var syncedPlayerCount = 0
-    var pausedPlayerCount = 0
-}
-
-/// Discord message JSON (`content`, `embeds`) for the style editor preview.
-struct AdminWebGameTrackerStylePreview: Codable {
-    let rankUpdate: String
-    let session: String
-    var combinedRankUpdate: String? = nil
-}
-
-struct AdminWebMemberOption: Codable {
-    let id: String
-    let name: String
-    let username: String?
-}
-
-/// Sets or removes a Game Tracker provider credential from the WebUI. The
-/// response never carries the credential back.
-struct AdminWebGameProviderCredentialUpdate: Codable {
-    let provider: String
-    /// The new credential; nil with `remove` to delete it.
-    var token: String?
-    var remove: Bool?
-    /// The scoped team key rather than the personal one.
-    var team: Bool?
-}
-
-/// One WebUI edit to Game Tracker. Mirrors what the native view can change.
-struct AdminWebGameTrackerUpdate: Codable, Validatable {
-    enum Action: String, Codable {
-        case upsertPlayer
-        case deletePlayer
-        case setPlayerEnabled
-        case updateSettings
-        case updateStyle
-        /// Posts sample announcements to a player's channel.
-        case sendTest
-        /// Posts the weekly club recap now.
-        case postClubRecap
-        case resolveRankDelivery
-        case installRankEmojis
-    }
-
-    struct PlayerInput: Codable {
-        /// Nil for a new player.
-        let id: String?
-        let game: String
-        let provider: String
-        let playerID: String
-        let displayName: String
-        let destinationChannelID: String
-        let isEnabled: Bool
-        let discordUserID: String
-    }
-
-    let action: Action
-    var player: PlayerInput?
-    var playerID: String?
-    var enabled: Bool?
-    var dailyCheckEnabled: Bool?
-    var sessionTrackingEnabled: Bool?
-    var checkHour: Int?
-    var style: GameAnnouncementStyle?
-    var styleGame: GameID?
-    var styleProvider: GameProviderID?
-    var resetStyle: Bool?
-    var testChannelID: String?
-    var combinedPreview: Bool?
-    var emojiGuildID: String?
-    var deliveryNonce: String?
-    var deliveryResolution: String?
-    var clubSyncEnabled: Bool?
-    var clubSyncChannelID: String?
-    var clubSyncIncludeLeaderboard: Bool?
-    var clubRecapEnabled: Bool?
-    var clubRecapChannelID: String?
-    var clubRecapWeekday: Int?
-
-    func validate() throws {
-        switch action {
-        case .installRankEmojis:
-            guard let emojiGuildID, !emojiGuildID.isEmpty, emojiGuildID.allSatisfy(\.isNumber) else {
-                throw ValidationError.invalidValue("Choose a server for the rank badges")
-            }
-        case .resolveRankDelivery:
-            guard let deliveryNonce, !deliveryNonce.isEmpty,
-                  let deliveryResolution, ["delivered", "missing", "discard"].contains(deliveryResolution) else {
-                throw ValidationError.invalidValue("Choose a pending delivery and a resolution")
-            }
-        case .upsertPlayer:
-            guard let player else { throw ValidationError.invalidValue("Player is required") }
-            guard let game = GameID(rawValue: player.game),
-                  let provider = GameProviderID(rawValue: player.provider),
-                  provider.supportedGames.contains(game) else {
-                throw ValidationError.invalidValue("Unsupported game or provider")
-            }
-            if player.playerID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                throw ValidationError.invalidValue("Player ID is required")
-            }
-            if player.destinationChannelID.isEmpty {
-                throw ValidationError.invalidValue("Choose a channel for announcements")
-            }
-        case .deletePlayer, .setPlayerEnabled:
-            guard let playerID, UUID(uuidString: playerID) != nil else {
-                throw ValidationError.invalidValue("Player is required")
-            }
-        case .updateSettings:
-            if let checkHour, !(0...23).contains(checkHour) {
-                throw ValidationError.outOfRange("checkHour", min: 0, max: 23)
-            }
-            if let clubSyncChannelID, clubSyncChannelID.count > 64 {
-                throw ValidationError.invalidValue("Unknown channel")
-            }
-            if let clubRecapChannelID, clubRecapChannelID.count > 64 {
-                throw ValidationError.invalidValue("Unknown channel")
-            }
-            if let clubRecapWeekday, !(1...7).contains(clubRecapWeekday) {
-                throw ValidationError.outOfRange("clubRecapWeekday", min: 1, max: 7)
-            }
-        case .updateStyle:
-            var descriptor: GameProviderDescriptor?
-            if styleGame != nil || styleProvider != nil || resetStyle == true {
-                guard let styleGame, let styleProvider,
-                      let scope = GameProviderCatalog.descriptor(for: styleProvider),
-                      scope.supportedGames.contains(styleGame) else {
-                    throw ValidationError.invalidValue("Choose a supported game and provider")
-                }
-                if resetStyle == true { return }
-                descriptor = scope
-            }
-            guard let style else { throw ValidationError.invalidValue("Style is required") }
-            if style.accent == .custom, style.customColorValue == nil {
-                throw ValidationError.invalidValue("Custom colour must be a hex value like #D21F3C")
-            }
-            if let descriptor, !style.sharedStats.union(style.announceOn).isSubset(of: descriptor.supportedMetrics) {
-                throw ValidationError.invalidValue("Choose stats supported by this provider")
-            }
-            if descriptor?.capabilities.contains(.rankedScore) != false && style.effectiveAnnounceOn.isEmpty {
-                throw ValidationError.invalidValue("Pick at least one change to post on")
-            }
-            let limit = GameAnnouncementStyle.maxTemplateLength
-            if [style.rankTitleTemplate, style.sessionTitleTemplate, style.footerText].contains(where: { $0.count > limit }) {
-                throw ValidationError.invalidValue("Titles and footer must be \(limit) characters or fewer")
-            }
-        case .sendTest:
-            if let playerID, UUID(uuidString: playerID) == nil {
-                throw ValidationError.invalidValue("Unknown player")
-            }
-        case .postClubRecap:
-            break
-        }
-    }
-}
-
-struct AdminWebSweepRunReportPayload: Codable {
-    let report: SweepRunReport
-}
-
-struct AdminWebRewindTermPayload: Codable {
-    let label: String
-    let count: Int
-}
-
-struct AdminWebRewindGuildPayload: Codable {
-    let id: String
-    let name: String
-    let years: [Int]
-    let year: Int
-    let totalMessages: Int
-    let totalWords: Int
-    let activeDays: Int
-    let busiestDay: String?
-    let peakHour: String?
-    let topUsers: [AdminWebRewindTermPayload]
-    let topWords: [AdminWebRewindTermPayload]
-    let topPhrases: [AdminWebRewindTermPayload]
-    let topEmoji: [AdminWebRewindTermPayload]
-}
-
-/// Replay requests from the Rewind page. One typed handler rather than a
-/// closure per route.
-enum AdminWebRewindRequest: Sendable {
-    case replay(guildID: String, period: ReplayPeriod)
-    case member(guildID: String, userID: String, period: ReplayPeriod)
-    case phrase(guildID: String, phrase: String)
-    case recaps
-    case updateRecap(AdminWebRewindRecapUpdate)
-    case postRecap(guildID: String, period: ReplayPeriod)
-    case recipients(guildID: String, period: ReplayPeriod)
-    case sendDMs(guildID: String, period: ReplayPeriod)
-}
-
-enum AdminWebRewindResult: Sendable {
-    case replay(ServerReplay)
-    case member(PersonalReplay)
-    case phrase(AdminWebRewindPhrasePayload)
-    case recaps(AdminWebRewindRecapsPayload)
-    case recipients(Int)
-    case ok
-    case failure(String)
-}
-
-struct AdminWebRewindPhrasePayload: Codable, Sendable {
-    let phrase: String
-    let total: Int
-    let messages: Int
-    let scanned: Int
-    let firstSeen: Date?
-    let lastSeen: Date?
-    let byUser: [ServerReplay.Ranked]
-    let byMonth: [ServerReplay.Ranked]
-    let topChannel: String?
-}
-
-struct AdminWebRewindRecapsPayload: Codable, Sendable {
-    struct Guild: Codable, Sendable {
-        let id: String
-        let name: String
-        let channelID: String
-        let monthly: Bool
-        let yearly: Bool
-        let lastMonthlyKey: String?
-        let lastYearlyKey: String?
-        let channels: [AdminWebSimpleOption]
-        var personalDMs: Bool = false
-        var onlyDMActiveMembers: Bool = true
-    }
-    let guilds: [Guild]
-    /// Members who turned Replay DMs off.
-    var dmOptOutCount: Int = 0
-    var lastCatchUpAt: Date?
-    /// Whether the archive keeps text, which the nightly catch-up needs.
-    var catchUpAvailable: Bool = false
-    var dmProgress: ReplayDMProgress?
-    /// The months that have archived messages, newest first ("2026-09").
-    let months: [String]
-}
-
-struct AdminWebRewindRecapUpdate: Codable, Sendable {
-    let guildID: String
-    let channelID: String
-    let monthly: Bool
-    let yearly: Bool
-    var personalDMs: Bool?
-    var onlyDMActiveMembers: Bool?
-}
-
-/// Read-only mirror of the native Rewind screen. Collection settings stay
-/// native-only on purpose: switching on a message archive is not something the
-/// web surface should be able to do remotely.
-struct AdminWebRewindPayload: Codable {
-    let generatedAt: Date
-    let isEnabled: Bool
-    let retainsContent: Bool
-    let retentionDays: Int
-    let messageCount: Int
-    let diskBytes: Int
-    let earliestDay: String?
-    let latestDay: String?
-    let guilds: [AdminWebRewindGuildPayload]
-
-    static let empty = AdminWebRewindPayload(
-        generatedAt: Date(),
-        isEnabled: false,
-        retainsContent: false,
-        retentionDays: 0,
-        messageCount: 0,
-        diskBytes: 0,
-        earliestDay: nil,
-        latestDay: nil,
-        guilds: []
-    )
-}
-
-struct AdminWebAnalyticsPayload: Codable, Sendable {
-    let generatedAt: Date
-    let peakActivityLabel: String
-    let metrics: [AdminWebAnalyticsMetricPayload]
-    let dailyActivity: [AdminWebAnalyticsDayPayload]
-    let hourlyActivity: [AdminWebAnalyticsHourPayload]
-    let topUsers: [AdminWebAnalyticsTopUserPayload]
-    let feed: [AdminWebAnalyticsFeedEntryPayload]
-    let health: AdminWebAnalyticsHealthPayload
-    let insights: [AdminWebAnalyticsInsightPayload]
-    /// Who's around and what they use, from the command and voice logs.
-    var community: AdminWebAnalyticsCommunityPayload = .init()
-    /// The selected time window (`?period=7d|30d|365d`).
-    var period: AdminWebAnalyticsPeriodPayload?
-
-    static let empty = AdminWebAnalyticsPayload(
-        generatedAt: Date(),
-        peakActivityLabel: "Waiting for activity",
-        metrics: [],
-        dailyActivity: [],
-        hourlyActivity: [],
-        topUsers: [],
-        feed: [],
-        health: AdminWebAnalyticsHealthPayload(
-            state: "healthy",
-            detail: "Runtime analytics are waiting for the app state.",
-            websocketLatencyMs: nil,
-            reconnectCount: 0,
-            activeTasks: 0,
-            eventQueueDepth: 0,
-            eventQueueLoad: 0,
-            memoryText: "-"
-        ),
-        insights: []
-    )
-}
-
-struct AdminWebAnalyticsCommunityPayload: Codable {
-    struct Ranked: Codable {
-        let title: String
-        let count: Int
-    }
-    struct InVoice: Codable {
-        let username: String
-        let channelName: String
-        let since: Date
-    }
-    var inVoice: [InVoice] = []
-    var topCommands: [Ranked] = []
-    var topCommandUsers: [Ranked] = []
-    var topChannels: [Ranked] = []
-    var topVoiceChannels: [Ranked] = []
-}
-
-struct AdminWebAnalyticsPeriodPayload: Codable {
-    typealias Ranked = AdminWebAnalyticsCommunityPayload.Ranked
-    struct Bucket: Codable {
-        let label: String
-        let start: Date
-        let voiceSessions: Int
-        let voiceMinutes: Int
-        let commands: Int
-        let recordings: Int
-        let messages: Int
-        let joins: Int
-        let leaves: Int
-    }
-    struct Totals: Codable {
-        let voiceSessions: Int
-        let voiceSeconds: Int
-        let averageSessionSeconds: Int
-        let commands: Int
-        let failedCommands: Int
-        let messages: Int
-        let joins: Int
-        let leaves: Int
-        let previousVoiceSessions: Int
-        let previousVoiceSeconds: Int
-        let previousCommands: Int
-        let previousRecordings: Int
-        let previousMessages: Int
-    }
-    struct VoiceUser: Codable {
-        let name: String
-        let seconds: Int
-        let sessions: Int
-        let inVoiceNow: Bool
-    }
-    struct Streak: Codable {
-        let name: String
-        let days: Int
-    }
-    struct RankPoint: Codable {
-        let date: Date
-        let score: Int
-        let rankName: String?
-    }
-    struct RankSeries: Codable {
-        let name: String
-        let game: String
-        let points: [RankPoint]
-    }
-
-    let period: String
-    let label: String
-    let buckets: [Bucket]
-    let hourlyVoice: [Int]
-    let hourlyMessages: [Int]
-    let totals: Totals
-    let topVoiceUsers: [VoiceUser]
-    let voiceChannels: [Ranked]
-    let topCommands: [Ranked]
-    let topCommandUsers: [Ranked]
-    let topPosters: [Ranked]
-    let messageChannels: [Ranked]
-    /// Admin sessions only: these are fragments of members' messages.
-    let topWords: [Ranked]?
-    let topEmoji: [Ranked]?
-    let streak: Streak?
-    let rankSeries: [RankSeries]
-    let clipsByGame: [Ranked]
-    /// Rewind is on and has archived something.
-    let messagesAvailable: Bool
-    let rewindEnabled: Bool
-    /// Completed feature work in this period; absent on older servers.
-    var featureUses: [String: Int]? = nil
-}
-
-struct AdminWebConfigPayload: Codable {
-    struct Commands: Codable {
-        let enabled: Bool
-        let prefixEnabled: Bool
-        let slashEnabled: Bool
-        let prefix: String
-    }
-
-    struct AppleIntelligence: Codable {
-        let localAIDMReplyEnabled: Bool
-        let useAIInGuildChannels: Bool
-        let allowDMs: Bool
-    }
-
-    struct WikiBridge: Codable {
-        let enabled: Bool
-        let enabledSources: Int
-        let totalSources: Int
-    }
-
-    struct Patchy: Codable {
-        let monitoringEnabled: Bool
-        let enabledTargets: Int
-        let totalTargets: Int
-    }
-
-    struct SwiftMesh: Codable {
-        let mode: String
-        let nodeName: String
-        let leaderAddress: String
-        let leaderPort: Int
-        let listenPort: Int
-        let workerOffloadEnabled: Bool
-        let offloadAIReplies: Bool
-        let offloadWikiLookups: Bool
-        let autoReclaimAfterHours: Int
-    }
-
-    struct General: Codable {
-        let autoStart: Bool
-        let webUIEnabled: Bool
-        let webUIBaseURL: String
-        /// Bot install link; nil until the bot's application ID is known.
-        var inviteURL: String?
-        /// Read-only facts about the Mac running SwiftBot.
-        var appVersion: String = ""
-        var appBuild: String = ""
-        var hostName: String = ""
-        var osVersion: String = ""
-        /// "Mac mini (M1, 2020) · 16 GB memory".
-        var macModel: String = ""
-    }
-
-    struct UserTimezones: Codable {
-        let mappings: [String: String]
-        /// Server members, so the editor can show names instead of IDs.
-        var members: [AdminWebMemberOption] = []
-    }
-
-    struct SwiftMiner: Codable {
-        let enabled: Bool
-        let paired: Bool
-    }
-
-    let commands: Commands
-    let appleIntelligence: AppleIntelligence
-    let wikiBridge: WikiBridge
-    let patchy: Patchy
-    let swiftMesh: SwiftMesh
-    let general: General
-    let userTimezones: UserTimezones
-    let swiftMiner: SwiftMiner
-    var highlighter: Highlighter?
-    var discordStatus: DiscordStatusSettings?
-
-    struct Highlighter: Codable {
-        let paired: Bool
-        let syncReplies: Bool
-        let announcing: Bool
-        let quotes: Bool
-    }
-}
-
-// Only these fields can cross the web boundary. Addresses and pairing material stay on the Mac.
-struct AdminWebHighlighterSettings: Codable, Equatable, Sendable {
-    let guildID: String
-    let channelID: String
-    let announcing: Bool
-    let quotes: Bool
-    let credit: Bool
-    let syncReplies: Bool
-    let nearbyReplies: Bool
-    let replyCredit: Bool
-
-    init(_ value: HighlighterSettings) {
-        guildID = value.guildID
-        channelID = value.channelID
-        announcing = value.notify
-        quotes = value.quotes
-        credit = value.credit
-        syncReplies = value.syncReplies == true
-        nearbyReplies = value.nearbyReplies == true
-        replyCredit = value.replyCredit == true
-    }
-
-    func applying(to current: HighlighterSettings) -> HighlighterSettings {
-        var draft = current
-        draft.guildID = guildID
-        draft.channelID = channelID
-        draft.notify = announcing
-        draft.quotes = quotes
-        draft.credit = credit
-        draft.syncReplies = syncReplies
-        draft.nearbyReplies = nearbyReplies
-        draft.replyCredit = replyCredit
-        return draft
-    }
-}
-
-// Keep addresses scoped to the administrator's integration editor. Never encode a key.
-struct AdminWebHighlighterConnection: Codable, Equatable, Sendable {
-    let server: String
-    let replyServer: String
-
-    init(_ value: HighlighterSettings) {
-        server = value.jobsURL == nil ? "" : value.server
-        replyServer = value.replyURL == nil ? "" : (value.replyServer ?? HighlighterSettings().server)
-    }
-}
-
-struct AdminWebIntegrations: Encodable, Sendable {
-    struct Provider: Encodable, Sendable {
-        let id: String
-        let name: String
-        let enabled: Bool
-        let configured: Bool
-        let connected: Bool?
-    }
-    let highlighter: AdminWebHighlighterSettings
-    let connection: AdminWebHighlighterConnection
-    let lastReplySync: Date?
-    let lastMinerContact: Date?
-    let paired: Bool
-    let issues: [String]
-    let swiftMiner: AdminWebConfigPayload.SwiftMiner
-    let providers: [Provider]
-    let servers: [AdminWebSimpleOption]
-    let textChannelsByServer: [String: [AdminWebSimpleOption]]
-}
-
-struct AdminWebHighlighterRequest: Decodable, Sendable {
-    enum Action: String, Decodable, Sendable { case save, check, status, scan, reel }
-    let action: Action
-    let current: AdminWebHighlighterSettings
-    let settings: AdminWebHighlighterSettings?
-    var currentConnection: AdminWebHighlighterConnection?
-    var connection: AdminWebHighlighterConnection?
-    var replyKey: String?
-}
-
-struct AdminWebConfigPatch: Codable {
-    var discordStatus: DiscordStatusSettings?
-    var commandsEnabled: Bool?
-    var prefixCommandsEnabled: Bool?
-    var slashCommandsEnabled: Bool?
-    var prefix: String?
-    var localAIDMReplyEnabled: Bool?
-    var useAIInGuildChannels: Bool?
-    var allowDMs: Bool?
-    var aiActivityAnswersEnabled: Bool?
-    var wikiBridgeEnabled: Bool?
-    var patchyMonitoringEnabled: Bool?
-    var clusterMode: String?
-    var clusterNodeName: String?
-    var clusterLeaderAddress: String?
-    var clusterLeaderPort: Int?
-    var clusterListenPort: Int?
-    var clusterWorkerOffloadEnabled: Bool?
-    var clusterOffloadAIReplies: Bool?
-    var clusterOffloadWikiLookups: Bool?
-    var clusterAutomaticHandbackEnabled: Bool?
-    var clusterAutoReclaimAfterHours: Int?
-    var autoStart: Bool?
-    var musicLinkWatchEnabled: Bool?
-    var musicLinkWatchChannelIDs: [String]?
-    var userTimezones: [String: String]?
-    var swiftMinerEnabled: Bool?
-    var highlighterSyncReplies: Bool?
-}
-
-struct AdminWebCommandCatalogItem: Codable {
-    let id: String
-    let name: String
-    let usage: String
-    let description: String
-    let category: String
-    let surface: String
-    let aliases: [String]
-    let adminOnly: Bool
-    let enabled: Bool
-    let subcommands: [String]?
-    let unavailableReason: String?
-}
-
-struct AdminWebMusicLinkWatchPayload: Codable {
-    let isEnabled: Bool
-    let channelIDs: [String]
-    let servers: [AdminWebSimpleOption]
-    let textChannelsByServer: [String: [AdminWebSimpleOption]]
-}
-
-struct AdminWebCommandCatalogPayload: Codable {
-    let commandsEnabled: Bool
-    let prefixCommandsEnabled: Bool
-    let slashCommandsEnabled: Bool
-    let items: [AdminWebCommandCatalogItem]
-    let musicLinkWatch: AdminWebMusicLinkWatchPayload
-}
-
-/// The unified activity feed, as the native Activity view shows it.
-struct AdminWebActivityPayload: Codable {
-    struct Entry: Codable {
-        let id: String
-        let time: Date
-        /// command / system / mesh / audit
-        let kind: String
-        /// info / ok / warning / error
-        let level: String
-        /// ActivityCategory raw value, for the row icon and the Gateway chip.
-        let category: String
-        let title: String
-        let detail: String?
-    }
-    let entries: [Entry]
-    let totalCount: Int
-}
-
-/// Who may sign in to the WebUI with Discord.
-struct AdminWebAccessPayload: Codable {
-    let restrictToListedUsers: Bool
-    let allowedUserIDs: [String]
-    let members: [AdminWebMemberOption]
-    /// Password fallback is configured in the macOS app; shown so admins know
-    /// there's a way back in.
-    let localFallbackEnabled: Bool
-    /// Server members can sign in to their own Replay and clips.
-    var memberAccessEnabled = false
-}
-
-/// POST /api/access/members.
-struct AdminWebMemberAccessUpdate: Codable {
-    let enabled: Bool
-}
-
-struct AdminWebAccessUpdate: Codable {
-    let restrictToListedUsers: Bool
-    let allowedUserIDs: [String]
-
-    enum GuardFailure: String, Error {
-        case emptyList = "empty_list"
-        case selfLockout = "self_lockout"
-        case invalidID = "invalid_id"
-    }
-
-    var normalizedIDs: [String] {
-        var seen = Set<String>()
-        return allowedUserIDs
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty && seen.insert($0).inserted }
-    }
-
-    /// The lock-out guards. `editorUserID` is the signed-in admin; local
-    /// fallback sessions (`local:`) aren't subject to the list.
-    func validate(editorUserID: String) throws {
-        let ids = normalizedIDs
-        guard ids.allSatisfy({ $0.count >= 15 && $0.count <= 22 && $0.allSatisfy(\.isNumber) }) else { throw GuardFailure.invalidID }
-        guard restrictToListedUsers else { return }
-        guard !ids.isEmpty else { throw GuardFailure.emptyList }
-        if !editorUserID.hasPrefix("local:"), !ids.contains(editorUserID) { throw GuardFailure.selfLockout }
-    }
-}
-
-struct AdminWebCommandTogglePatch: Codable {
-    let name: String
-    let surface: String
-    let enabled: Bool
-}
-
-struct AdminWebSimpleOption: Codable {
-    let id: String
-    let name: String
-}
-
-// MARK: - AI Bots payloads
-
-/// Status, reply rules and memory for Apple Intelligence settings.
-struct AdminWebAIBotsPayload: Codable {
-    struct Capability: Codable {
-        let id: String
-        let title: String
-        let description: String
-        let icon: String
-        let tint: String
-        let status: String                            // "active" | "ready" | "off"
-    }
-
-    struct Conversation: Codable {
-        let id: String
-        let scopeID: String
-        let scopeType: String                         // MemoryScopeType raw value
-        let title: String
-        let messageCount: Int
-    }
-
-    struct Memory: Codable {
-        let totalMessages: Int
-        let conversations: [Conversation]
-    }
-
-    let online: Bool
-    /// "Private Cloud Compute" or "On-device · …"; nil when offline.
-    var modelName: String?
-    let replyScope: String
-    let dmRepliesEnabled: Bool
-    let guildMentionRepliesEnabled: Bool
-    let allowDMs: Bool
-    /// Replies can answer member activity questions from voice, Rewind's
-    /// in-voice game presence, and message records.
-    var activityAnswersEnabled = false
-    let isFailoverManagedNode: Bool
-    let capabilities: [Capability]
-    let memory: Memory
-}
-
-/// One earlier turn in the AI Settings test conversation. The browser owns the
-/// transcript; SwiftBot validates and uses it for one request, then discards it.
-struct AdminWebAITryTurn: Codable {
-    let role: String
-    let content: String
-}
-
-/// One test reply without saving the browser's conversation.
-struct AdminWebAITryRequest: Codable {
-    let message: String
-    let history: [AdminWebAITryTurn]?
-    /// The signed-in admin's Discord ID, so "how much have I been in
-    /// voice?" is about them. Set by the server, never by the page.
-    var askerID: String?
-}
-
-struct AdminWebAITryResponse: Codable {
-    let reply: String
-    /// Verified activity facts that informed this reply, for the admin-only
-    /// test conversation. Nil for ordinary model replies and no-data answers.
-    let activityContext: String?
-}
-
-/// Clears one conversation's memory, or every conversation when both
-/// fields are omitted.
-struct AdminWebAIMemoryClearPatch: Codable {
-    let scopeID: String?
-    let scopeType: String?
-}
-
-// MARK: - Automations / Moderation payloads
-
-/// Returned by GET /api/automations?category=... — everything the
-/// frontend needs to render one tab's worth of UI.
-struct AdminWebAutomationsPayload: Codable {
-    let category: String                              // "automation" or "moderation"
-    var rules: [Automations.Rule]
-    let templates: [AdminWebAutomationTemplate]
-    let serverContext: AdminWebAutomationServerContext
-    let metrics: AdminWebAutomationMetrics
-    /// Populated for the admin-only moderation page, newest first.
-    var recentModeration: [AuditLogEntry] = []
-    var scheduledEvents: [DiscordScheduledEvent] = []
-    var servers: [AdminWebSimpleOption] = []
-    var textChannelsByServer: [String: [AdminWebSimpleOption]] = [:]
-    var eventErrors: [String: String] = [:]
-    var history: [AutomationLogEntry] = []
-    var diagnostics: [AutomationRunDiagnostic] = []
-
-}
-
-struct AdminWebAutomationTemplate: Codable {
-    let id: String
-    let title: String
-    let subtitle: String
-    let symbol: String
-    let tint: String                                  // "blue" | "green" | "purple" | "orange" | "red" | "indigo"
-    let rule: Automations.Rule
-}
-
-struct AdminWebAutomationServerContext: Codable {
-    let guildName: String?
-    let guildId: String?
-    let textChannels: [AdminWebSimpleOption]
-    let voiceChannels: [AdminWebSimpleOption]
-    let roles: [AdminWebSimpleOption]
-}
-
-struct AdminWebAutomationMetrics: Codable {
-    let total: Int
-    let enabled: Int
-    let triggerKinds: Int
-}
-
-struct AdminWebAutomationRulePatch: Codable, Validatable {
-    let rule: Automations.Rule
-
-    func validate() throws {
-        try rule.validate()
-    }
-}
-
-struct AdminWebAutomationRuleIDPatch: Codable {
-    let id: String
-}
-
-struct AdminWebAutomationDraftPatch: Codable {
-    let prompt: String
-    let category: Automations.Category
-}
-
-struct AdminWebAutomationDraftPayload: Codable {
-    let rule: Automations.Rule?
-    let error: String?
-    let unavailableReason: String?
-}
-
-struct AdminWebWelcomeFlowPayload: Codable {
-    let settings: WelcomeFlowSettings
-    let serverContext: AdminWebAutomationServerContext
-    let metrics: AdminWebWelcomeFlowMetrics
-    /// The server's invites as last read from Discord, for the invite-role picker.
-    var invites: [AdminWebWelcomeInvite] = []
-}
-
-struct AdminWebWelcomeInvite: Codable {
-    let code: String
-    let channelName: String?
-    let uses: Int
-}
-
-struct AdminWebWelcomeFlowMetrics: Codable {
-    let activeRules: Int
-    let inviteRules: Int
-    let safetyEnabled: Bool
-}
-
-struct AdminWebWelcomeFlowPatch: Codable, Validatable {
-    let settings: WelcomeFlowSettings
-
-    func validate() throws {
-        // WelcomeFlowSettings validation
-    }
-}
-
-struct AdminWebPatchyPayload: Codable {
-    let monitoringEnabled: Bool
-    let isCycleRunning: Bool
-    let lastCycleAt: Date?
-    let sourceKinds: [String]
-    let targets: [PatchySourceTarget]
-    let servers: [AdminWebSimpleOption]
-    let textChannelsByServer: [String: [AdminWebSimpleOption]]
-    let rolesByServer: [String: [AdminWebSimpleOption]]
-    let steamAppNames: [String: String]
-    /// SwiftMiner is paired and switched on, so it can be offered as a source.
-    let swiftMinerLinked: Bool
-    /// Games SwiftMiner has announced Drops for, newest first.
-    let swiftMinerGames: [AdminWebSwiftMinerGame]
-    let isFailoverManagedNode: Bool
-    let botStatus: String
-}
-
-struct AdminWebSwiftMinerGame: Codable {
-    let name: String
-    let artworkURL: String?
-    let latestCampaignName: String
-    let latestEndsAt: String?
-}
-
-struct AdminWebSwiftMinerGameSearchPayload: Codable {
-    let games: [SwiftMinerGameSearchResult]
-}
-
-struct AdminWebPatchyStatePatch: Codable {
-    let monitoringEnabled: Bool?
-}
-
-struct AdminWebPatchyTargetPatch: Codable, Validatable {
-    let target: PatchySourceTarget
-
-    func validate() throws {
-        // PatchySourceTarget validation
-    }
-}
-
-struct AdminWebPatchyTargetEnabledPatch: Codable {
-    let targetID: UUID
-    let enabled: Bool
-}
-
-struct AdminWebPatchyTargetIDPatch: Codable {
-    let targetID: UUID
-}
-
-struct AdminWebWikiBridgePayload: Codable {
-    let enabled: Bool
-    var answersQuestions: Bool = true
-    let sources: [WikiSource]
-    /// Keyed by source ID; sources nobody has used yet are missing.
-    var usage: [String: WikiLookupUsageSummary] = [:]
-    var reservedCommands: [String] = []
-    var automaticLookup: Bool = false
-    var inlineChannelIDs: [String] = []
-    var channels: [AdminWebSimpleOption] = []
-}
-
-struct AdminWebWikiBridgeStatePatch: Codable {
-    let enabled: Bool?
-    var answersQuestions: Bool?
-    var inlineChannelIDs: [String]?
-}
-
-struct AdminWebWikiDetectRequest: Codable {
-    let baseURL: String
-    var apiPath: String?
-}
-
-struct AdminWebWikiSourcePatch: Codable, Validatable {
-    let source: WikiSource
-
-    func validate() throws {
-        let trimmedBase = source.baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedBase.isEmpty else {
-            throw ValidationError.invalidValue("Wiki base URL must not be empty.")
-        }
-        let prefixed = trimmedBase.lowercased().hasPrefix("https://") ? trimmedBase : (trimmedBase.lowercased().hasPrefix("http://") ? trimmedBase : "https://\(trimmedBase)")
-        let validatedBase: URL
-        do {
-            validatedBase = try OutboundURLValidator.validatePublicHTTPSURL(prefixed, resolveDNS: false)
-        } catch {
-            throw ValidationError.unsafeURL(source.baseURL)
-        }
-        do {
-            _ = try OutboundURLValidator.validatedRelativeURL(baseURL: validatedBase, relativePath: source.apiPath)
-        } catch {
-            throw ValidationError.unsafeURL(source.apiPath)
-        }
-    }
-}
-
-struct AdminWebWikiSourceIDPatch: Codable {
-    let sourceID: UUID
-}
-
-/// Runs one lookup against an unsaved source draft, like the native
-/// editor's Preview section, so the web editor can show the reply embed.
-struct AdminWebWikiPreviewRequest: Codable {
-    let source: WikiSource
-    let query: String
-}
-
-/// Read-only mirror of the native Announcer tab's "Current State" panel.
-///
-/// `guildID` / `voiceChannelID` / `watchedTextChannelID` on the parent payload
-/// are live session state that `activateAnnouncerConfig` rewrites on every
-/// connect, so the web surfaces them here as status rather than as settings.
-struct AdminWebAnnouncerLiveState: Codable {
-    let isConnected: Bool
-    var isTransitioning = false
-    var hasFailed = false
-    let connectionLabel: String
-    let phaseLabel: String
-    let listening: String
-    let monitoredFeeds: String
-    let queueDepth: Int
-    let queueLabel: String
-    let manualHold: String?
-    let recovery: String?
-}
-
-struct AdminWebAnnouncerPayload: Codable {
-    var configs: [AnnouncerVoiceChannelConfig]
-    let servers: [AdminWebSimpleOption]
-    let textChannelsByServer: [String: [AdminWebSimpleOption]]
-    let voiceChannelsByServer: [String: [AdminWebSimpleOption]]
-    let guildID: String
-    let voiceChannelID: String
-    let watchedTextChannelID: String
-    let preferredVoiceIdentifier: String
-    let textChannelSourceEnabled: Bool
-    let autoConnect: Bool
-    /// System and enabled local Kokoro voices for the Announcer voice picker.
-    let installedVoices: [AdminWebSimpleOption]
-    let liveState: AdminWebAnnouncerLiveState
-    var customVoices: [String: String] = [:]
-    var automaticVoiceIdentifier: String? = nil
-}
-
-struct AdminWebAnnouncerConfigUpsertPatch: Codable {
-    let config: AnnouncerVoiceChannelConfig
-}
-
-struct AdminWebAnnouncerConfigTogglePatch: Codable {
-    let id: String
-    let enabled: Bool
-}
-
-struct AdminWebAnnouncerConfigDeletePatch: Codable {
-    let id: String
-}
-
-struct AdminWebAnnouncerSettingsPatch: Codable {
-    var voiceLinks: [String: String]?
-    var guildID: String?
-    var voiceChannelID: String?
-    var watchedTextChannelID: String?
-    var preferredVoiceIdentifier: String?
-    var textChannelSourceEnabled: Bool?
-    var autoConnect: Bool?
-}
-
-
-struct AdminWebMediaSourcePayload: Codable {
-    let id: String
-    let nodeName: String
-    let sourceName: String
-    let itemCount: Int
-    /// "Recorded by": the member whose voice channel decides who's in its clips.
-    var ownerID: String?
-}
-
-/// POST /api/media/game-match: Fix Match for a clip's game.
-struct AdminWebMediaGameMatchPatch: Codable {
-    /// One clip, by its library id; or, with `fromGame`, a whole game.
-    var itemID: String?
-    /// Every clip filed under this game, now and later.
-    var fromGame: String?
-    /// Empty returns the clip to the game its filename names.
-    let gameName: String
-    var steamAppID: String?
-    /// Also every clip detected as the same game, now and later.
-    var applyToDetected: Bool?
-}
-
-/// GET /api/media/game-search: titles to pick from in Fix Match.
-struct AdminWebGameSearchResult: Codable {
-    let name: String
-    let steamAppID: String
-}
-
-/// POST /api/media/source-owner.
-struct AdminWebMediaSourceOwnerPatch: Codable {
-    let sourceID: String
-    let userID: String
-}
-
-struct AdminWebMediaItemPayload: Codable {
-    let id: String
-    let nodeName: String
-    let sourceName: String
-    let gameName: String
-    let fileName: String
-    let relativePath: String
-    let fileExtension: String
-    let sizeBytes: Int64
-    let modifiedAt: Date
-    let thumbnailURL: String
-    let streamURL: String
-    /// Who was in voice with the recorder while it was recorded.
-    var people: [AdminWebSimpleOption] = []
-    /// The folder's "Recorded by" member, when one is set.
-    var recordedByID: String?
-    /// The game its filename names, before any Fix Match.
-    var detectedGameName: String?
-    /// An admin's Fix Match: "clip" for this clip alone, "detected" for
-    /// every clip detected as its game; nil when the filename's game is used.
-    var gameMatch: String?
-    /// Retained metadata is visible during an outage but cannot start playback.
-    var available: Bool? = nil
-}
-
-struct AdminWebMediaLibraryPayload: Codable {
-    let generatedAt: Date
-    let sources: [AdminWebMediaSourcePayload]
-    let items: [AdminWebMediaItemPayload]
-    let games: [String]
-    /// One entry per game for the poster view, honouring the source and
-    /// date filters but not the game filter.
-    var gameSummaries: [AdminWebMediaGameSummary] = []
-    let selectedSourceID: String?
-    let selectedDateRange: String
-    let selectedGame: String?
-    let page: Int
-    let pageSize: Int
-    let totalItems: Int
-    let totalPages: Int
-    var coordinationStatus: String? = nil
-}
-
-struct AdminWebMediaGameSummary: Codable {
-    let name: String
-    let clipCount: Int
-    let latestAt: Date?
-    let totalBytes: Int64
-}
-
-struct AdminWebMediaPlaybackPatch: Codable {
-    let sessionID: String
-    let itemID: String
-    let event: String
-    let watchedSeconds: Int?
-}
-
-struct AdminWebSweepGlobalPausedPatch: Codable {
-    let paused: Bool
-}
-
-struct AdminWebSweepPolicyEnabledPatch: Codable {
-    let policyID: UUID
-    let enabled: Bool
-}
-
-struct AdminWebSweepPolicyIDPatch: Codable {
-    let policyID: UUID
-    var simulationID: UUID?
-    var confirmChannelID: String?
-    var liveOnce: Bool?
-}
-
-struct AdminWebSweepScanPatch: Codable {
-    var channelID: String?
-    var automatic: Bool?
-    var cancel: Bool?
-}
-
-struct AdminWebSweepSuggestionIDPatch: Codable {
-    let suggestionID: UUID
-}
-
 actor AdminWebServer {
     struct RuntimeState: Equatable {
         var isEnabled: Bool
@@ -2453,238 +428,136 @@ actor AdminWebServer {
 
     func configure(
         config: Configuration,
-        statusProvider: @escaping @Sendable () async -> AdminWebStatusPayload,
-        overviewProvider: @escaping @Sendable () async -> AdminWebOverviewPayload,
-        analyticsProvider: @escaping @Sendable (AnalyticsPeriod, Bool) async -> AdminWebAnalyticsPayload,
-        rewindProvider: @escaping @Sendable () async -> AdminWebRewindPayload,
-        connectedGuildIDsProvider: @escaping @Sendable () async -> Set<String>,
-        currentPrefixProvider: @escaping @Sendable () async -> String,
-        updatePrefix: @escaping @Sendable (String) async -> Bool,
-        configProvider: @escaping @Sendable () async -> AdminWebConfigPayload,
-        integrationsProvider: @escaping @Sendable () async -> AdminWebIntegrations?,
-        highlighterHandler: @escaping @Sendable (AdminWebHighlighterRequest) async -> (Bool, String),
-        updateConfig: @escaping @Sendable (AdminWebConfigPatch) async -> Bool,
-        commandCatalogProvider: @escaping @Sendable () async -> AdminWebCommandCatalogPayload,
-        updateCommandEnabled: @escaping @Sendable (String, String, Bool) async -> Bool,
-        automationsProvider: @escaping @Sendable (Automations.Category) async -> AdminWebAutomationsPayload,
-        upsertAutomation: @escaping @Sendable (Automations.Rule) async -> Bool,
-        deleteAutomation: @escaping @Sendable (String) async -> Bool,
-        toggleAutomation: @escaping @Sendable (String) async -> Bool,
-        draftAutomation: @escaping @Sendable (String, Automations.Category) async -> AdminWebAutomationDraftPayload,
-        welcomeFlowProvider: @escaping @Sendable () async -> AdminWebWelcomeFlowPayload,
-        updateWelcomeFlow: @escaping @Sendable (WelcomeFlowSettings) async -> Bool,
-        announcerLiveProvider: @escaping @Sendable () async -> AdminWebAnnouncerLiveState?,
-        announcerProvider: @escaping @Sendable () async -> AdminWebAnnouncerPayload,
-        editCustomVoice: @escaping CustomVoiceEditor,
-        upsertAnnouncerConfig: @escaping @Sendable (AnnouncerVoiceChannelConfig) async -> Bool,
-        deleteAnnouncerConfig: @escaping @Sendable (String) async -> Bool,
-        toggleAnnouncerConfig: @escaping @Sendable (String, Bool) async -> Bool,
-        updateAnnouncerSettings: @escaping @Sendable (AdminWebAnnouncerSettingsPatch) async throws -> Bool,
-        disconnectAnnouncer: @escaping @Sendable () async -> Bool,
-        patchyProvider: @escaping @Sendable () async -> AdminWebPatchyPayload,
-        updatePatchyState: @escaping @Sendable (AdminWebPatchyStatePatch) async -> Bool,
-        createPatchyTarget: @escaping @Sendable () async -> PatchySourceTarget?,
-        updatePatchyTarget: @escaping @Sendable (PatchySourceTarget) async -> Bool,
-        setPatchyTargetEnabled: @escaping @Sendable (UUID, Bool) async -> Bool,
-        deletePatchyTarget: @escaping @Sendable (UUID) async -> Bool,
-        sendPatchyTestTarget: @escaping @Sendable (UUID) async -> PatchyTestOutcome,
-        pullPatchyTarget: @escaping @Sendable (UUID) async -> Bool,
-        searchSwiftMinerGames: (@Sendable (String) async -> Result<[SwiftMinerGameSearchResult], Error>)? = nil,
-        runPatchyCheckNow: @escaping @Sendable () async -> Bool,
-        aiBotsProvider: (@Sendable () async -> AdminWebAIBotsPayload)? = nil,
-        clearAIMemory: (@Sendable (AdminWebAIMemoryClearPatch) async -> Bool)? = nil,
-        tryAIReply: (@Sendable (AdminWebAITryRequest) async -> AdminWebAITryResponse?)? = nil,
-        wikiBridgeProvider: @escaping @Sendable () async -> AdminWebWikiBridgePayload,
-        updateWikiBridgeState: @escaping @Sendable (AdminWebWikiBridgeStatePatch) async -> Bool,
-        createWikiSource: @escaping @Sendable () async -> WikiSource?,
-        updateWikiSource: @escaping @Sendable (WikiSource) async -> Bool,
-        setWikiSourceEnabled: @escaping @Sendable (UUID, Bool) async -> Bool,
-        setWikiSourcePrimary: @escaping @Sendable (UUID) async -> Bool,
-        testWikiSource: @escaping @Sendable (UUID) async -> Bool,
-        previewWikiSource: (@Sendable (AdminWebWikiPreviewRequest) async -> Data?)? = nil,
-        detectWikiSite: (@Sendable (AdminWebWikiDetectRequest) async -> WikiSiteInfo?)? = nil,
-        deleteWikiSource: @escaping @Sendable (UUID) async -> Bool,
-        mediaLibraryProvider: @escaping @Sendable ([String: String]) async -> AdminWebMediaLibraryPayload,
-        mediaStreamProvider: @escaping @Sendable (String, String?, String?) async -> BinaryHTTPResponse?,
-        mediaHLSPlaylistProvider: @escaping @Sendable (String, String?) async -> BinaryHTTPResponse?,
-        mediaHLSSegmentProvider: @escaping @Sendable (String, String, String?) async -> BinaryHTTPResponse?,
-        mediaThumbnailProvider: @escaping @Sendable (String) async -> BinaryHTTPResponse?,
-        mediaFrameProvider: @escaping @Sendable (String, Double) async -> BinaryHTTPResponse?,
-        mediaExportStatusProvider: @escaping @Sendable () async -> MediaExportStatus,
-        mediaExportJobsProvider: @escaping @Sendable () async -> MediaExportJobsPayload,
-        mediaPlaybackRecorder: @escaping @Sendable (AdminWebMediaPlaybackPatch) async -> Bool,
-        mediaClipExportStarter: @escaping @Sendable (MediaExportClipRequest) async -> MediaExportJobResponse,
-        mediaMultiViewExportStarter: @escaping @Sendable (MediaExportMultiViewRequest) async -> MediaExportJobResponse,
-        gameTrackerProvider: @escaping @Sendable () async -> AdminWebGameTrackerPayload,
-        gameTrackerCheckRunner: @escaping @Sendable () async -> Bool,
-        gameTrackerUpdater: @escaping @Sendable (AdminWebGameTrackerUpdate) async -> Bool,
-        gameTrackerStylePreviewer: (@Sendable (GameAnnouncementStyle, UUID?) async -> AdminWebGameTrackerStylePreview)? = nil,
-        mediaGameArtworkProvider: @escaping @Sendable (String) async -> BinaryHTTPResponse?,
-        accessProvider: @escaping @Sendable () async -> AdminWebAccessPayload,
-        activityProvider: @escaping @Sendable (Int) async -> AdminWebActivityPayload,
-        rewindHandler: @escaping @Sendable (AdminWebRewindRequest) async -> AdminWebRewindResult,
-        accessUpdater: @escaping @Sendable (AdminWebAccessUpdate) async -> Bool,
-        memberAccessUpdater: (@Sendable (Bool) async -> Bool)? = nil,
-        sweepProvider: @escaping @Sendable () async -> AdminWebSweepPayload,
-        setSweepGlobalPaused: @escaping @Sendable (Bool) async -> Bool,
-        updateSweepPolicy: @escaping @Sendable (SweepPolicy) async -> Bool,
-        deleteSweepPolicy: @escaping @Sendable (UUID) async -> Bool,
-        setSweepPolicyEnabled: @escaping @Sendable (UUID, Bool) async -> Bool,
-        runSweepPolicy: @escaping @Sendable (AdminWebSweepPolicyIDPatch) async -> AdminWebSweepRunReportPayload?,
-        previewSweepPolicy: @escaping @Sendable (UUID) async -> AdminWebSweepRunReportPayload?,
-        previewSweepDraft: @escaping @Sendable (SweepPolicy) async -> AdminWebSweepRunReportPayload?,
-        scanSweepSuggestions: @escaping @Sendable (AdminWebSweepScanPatch) async -> Bool,
-        dismissSweepSuggestion: @escaping @Sendable (UUID) async -> Bool,
-        startBot: @escaping @Sendable () async -> Bool,
-        stopBot: @escaping @Sendable () async -> Bool,
-        refreshSwiftMesh: @escaping @Sendable () async -> Bool,
-        swiftMeshProvider: (@Sendable () async -> AdminWebSwiftMeshPayload?)? = nil,
-        memberReplayProvider: (@Sendable (String, [String]?, String?, String?) async -> AdminWebMemberReplayPayload?)? = nil,
-        musicPreviewProvider: (@Sendable (String) async -> Data?)? = nil,
-        memberClipsProvider: (@Sendable (String, [String: String]) async -> AdminWebMediaLibraryPayload?)? = nil,
-        memberMayPlay: (@Sendable (String, String) async -> Bool)? = nil,
-        mediaPlaybackChoiceProvider: (@Sendable (String) async -> (quality: String, preparing: Bool)?)? = nil,
-        recordingCommentsProvider: (@Sendable (String) async throws -> [RecordingComment]?)? = nil,
-        recordingCommentWriter: (@Sendable (String, UUID, String, String, String) async throws -> RecordingComment?)? = nil,
-        operatorsProvider: (@Sendable () async -> AdminWebOperatorsPayload?)? = nil,
-        updateOperators: (@Sendable (AdminWebOperatorsPatch) async -> Bool)? = nil,
-        sendOperatorTest: (@Sendable () async -> String?)? = nil,
-        setMediaSourceOwner: (@Sendable (String, String) async -> Bool)? = nil,
-        fixMediaGameMatch: (@Sendable (AdminWebMediaGameMatchPatch) async -> Bool)? = nil,
-        pairBackup: (@Sendable (BackupPairingCommand, String) async -> BackupPairingResult)? = nil,
-        runSwiftMeshAction: (@Sendable (AdminWebSwiftMeshAction) async -> String?)? = nil,
-        communityProvider: (@Sendable (ExpressionViewer, AdminWebExpressionsAction) async throws -> ExpressionCommunity)? = nil,
-        expressionsProvider: (@Sendable (String?) async -> AdminWebExpressionsPayload?)? = nil,
-        soundUsageProvider: (@Sendable (String, Set<String>) async -> AdminWebSoundUsage?)? = nil,
-        runExpressionsAction: (@Sendable (AdminWebExpressionsAction) async -> String?)? = nil,
-        expressionVaultMediaProvider: (@Sendable (UUID) async -> (data: Data, mimeType: String)?)? = nil,
-        expressionDownloadProvider: (@Sendable (String, String, String?) async -> (data: Data, mimeType: String, fileName: String)?)? = nil,
-        expressionAnalyzeNamesProvider: (@Sendable (AdminWebExpressionsAnalyzeRequest) async -> AdminWebExpressionsAnalyzeResponse?)? = nil,
-        swiftMinerWebhookHandler: @escaping @Sendable ([String: String], Data) async -> (status: String, body: Data),
-        swiftMinerTunnelHostnameHandler: (@Sendable ([String: String], Data) async -> (status: String, body: Data))? = nil,
-        swiftMinerTunnelInfoProvider: (@Sendable (Bool) async -> (status: String, body: Data))? = nil,
-        companionSSOConfigProvider: (@Sendable () async -> (hostnames: [String], secret: String))? = nil,
-        discordUsersProvider: @escaping @Sendable () async -> [AdminWebDiscordUser],
-        swiftMinerTestDMSender: @escaping @Sendable (SwiftMinerDMRequest, String) async -> Bool,
-        swiftMinerContact: @escaping @Sendable () async -> Void,
-        swiftMinerPairedProvider: @escaping @Sendable () async -> Bool,
+        dashboard: DashboardHandlers,
+        settings: SettingsHandlers,
+        automations: AutomationsHandlers,
+        announcer: AnnouncerHandlers,
+        patchy: PatchyHandlers,
+        lookup: LookupHandlers,
+        recordings: RecordingsHandlers,
+        games: GamesHandlers,
+        sweep: SweepHandlers,
+        operations: OperationsHandlers,
+        members: MembersHandlers,
+        expressions: ExpressionsHandlers,
+        companions: CompanionsHandlers,
         log: @escaping @Sendable (String) async -> Void
     ) async -> RuntimeState {
-        self.statusProvider = statusProvider
-        self.overviewProvider = overviewProvider
-        self.analyticsProvider = analyticsProvider
-        self.rewindProvider = rewindProvider
-        self.connectedGuildIDsProvider = connectedGuildIDsProvider
-        self.currentPrefixProvider = currentPrefixProvider
-        self.updatePrefix = updatePrefix
-        self.configProvider = configProvider
-        self.integrationsProvider = integrationsProvider
-        self.highlighterHandler = highlighterHandler
-        self.updateConfig = updateConfig
-        self.commandCatalogProvider = commandCatalogProvider
-        self.updateCommandEnabled = updateCommandEnabled
-        self.automationsProvider = automationsProvider
-        self.upsertAutomation = upsertAutomation
-        self.deleteAutomation = deleteAutomation
-        self.toggleAutomation = toggleAutomation
-        self.draftAutomation = draftAutomation
-        self.welcomeFlowProvider = welcomeFlowProvider
-        self.updateWelcomeFlow = updateWelcomeFlow
-        self.announcerLiveProvider = announcerLiveProvider
-        self.announcerProvider = announcerProvider
-        self.editCustomVoice = editCustomVoice
-        self.upsertAnnouncerConfig = upsertAnnouncerConfig
-        self.deleteAnnouncerConfig = deleteAnnouncerConfig
-        self.toggleAnnouncerConfig = toggleAnnouncerConfig
-        self.updateAnnouncerSettings = updateAnnouncerSettings
-        self.disconnectAnnouncer = disconnectAnnouncer
-        self.patchyProvider = patchyProvider
-        self.updatePatchyState = updatePatchyState
-        self.createPatchyTarget = createPatchyTarget
-        self.updatePatchyTarget = updatePatchyTarget
-        self.setPatchyTargetEnabled = setPatchyTargetEnabled
-        self.deletePatchyTarget = deletePatchyTarget
-        self.sendPatchyTestTarget = sendPatchyTestTarget
-        self.pullPatchyTarget = pullPatchyTarget
-        self.searchSwiftMinerGames = searchSwiftMinerGames
-        self.runPatchyCheckNow = runPatchyCheckNow
-        self.aiBotsProvider = aiBotsProvider
-        self.clearAIMemory = clearAIMemory
-        self.tryAIReply = tryAIReply
-        self.wikiBridgeProvider = wikiBridgeProvider
-        self.updateWikiBridgeState = updateWikiBridgeState
-        self.createWikiSource = createWikiSource
-        self.updateWikiSource = updateWikiSource
-        self.setWikiSourceEnabled = setWikiSourceEnabled
-        self.setWikiSourcePrimary = setWikiSourcePrimary
-        self.testWikiSource = testWikiSource
-        self.previewWikiSource = previewWikiSource
-        self.detectWikiSite = detectWikiSite
-        self.deleteWikiSource = deleteWikiSource
-        self.mediaLibraryProvider = mediaLibraryProvider
-        self.mediaStreamProvider = mediaStreamProvider
-        self.mediaHLSPlaylistProvider = mediaHLSPlaylistProvider
-        self.mediaHLSSegmentProvider = mediaHLSSegmentProvider
-        self.mediaThumbnailProvider = mediaThumbnailProvider
-        self.mediaFrameProvider = mediaFrameProvider
-        self.mediaExportStatusProvider = mediaExportStatusProvider
-        self.mediaExportJobsProvider = mediaExportJobsProvider
-        self.mediaPlaybackRecorder = mediaPlaybackRecorder
-        self.mediaClipExportStarter = mediaClipExportStarter
-        self.mediaMultiViewExportStarter = mediaMultiViewExportStarter
-        self.sweepProvider = sweepProvider
-        self.gameTrackerProvider = gameTrackerProvider
-        self.gameTrackerCheckRunner = gameTrackerCheckRunner
-        self.gameTrackerUpdater = gameTrackerUpdater
-        self.gameTrackerStylePreviewer = gameTrackerStylePreviewer
-        self.mediaGameArtworkProvider = mediaGameArtworkProvider
-        self.accessProvider = accessProvider
-        self.activityProvider = activityProvider
-        self.rewindHandler = rewindHandler
-        self.accessUpdater = accessUpdater
-        self.memberAccessUpdater = memberAccessUpdater
-        self.setSweepGlobalPaused = setSweepGlobalPaused
-        self.updateSweepPolicy = updateSweepPolicy
-        self.deleteSweepPolicy = deleteSweepPolicy
-        self.setSweepPolicyEnabled = setSweepPolicyEnabled
-        self.runSweepPolicy = runSweepPolicy
-        self.previewSweepPolicy = previewSweepPolicy
-        self.previewSweepDraft = previewSweepDraft
-        self.scanSweepSuggestions = scanSweepSuggestions
-        self.dismissSweepSuggestion = dismissSweepSuggestion
-        self.startBot = startBot
-        self.stopBot = stopBot
-        self.refreshSwiftMesh = refreshSwiftMesh
-        self.swiftMeshProvider = swiftMeshProvider
-        self.memberReplayProvider = memberReplayProvider
-        self.musicPreviewProvider = musicPreviewProvider
-        self.memberClipsProvider = memberClipsProvider
-        self.memberMayPlay = memberMayPlay
-        self.mediaPlaybackChoiceProvider = mediaPlaybackChoiceProvider
-        self.recordingCommentsProvider = recordingCommentsProvider
-        self.recordingCommentWriter = recordingCommentWriter
-        self.operatorsProvider = operatorsProvider
-        self.updateOperators = updateOperators
-        self.sendOperatorTest = sendOperatorTest
-        self.setMediaSourceOwner = setMediaSourceOwner
-        self.fixMediaGameMatch = fixMediaGameMatch
-        self.pairBackup = pairBackup
-        self.runSwiftMeshAction = runSwiftMeshAction
-        self.communityProvider = communityProvider
-        self.expressionsProvider = expressionsProvider
-        self.soundUsageProvider = soundUsageProvider
-        self.runExpressionsAction = runExpressionsAction
-        self.expressionVaultMediaProvider = expressionVaultMediaProvider
-        self.expressionDownloadProvider = expressionDownloadProvider
-        self.expressionAnalyzeNamesProvider = expressionAnalyzeNamesProvider
-        self.swiftMinerWebhookHandler = swiftMinerWebhookHandler
-        self.swiftMinerTunnelHostnameHandler = swiftMinerTunnelHostnameHandler
-        self.swiftMinerTunnelInfoProvider = swiftMinerTunnelInfoProvider
-        self.companionSSOConfigProvider = companionSSOConfigProvider
-        self.discordUsersProvider = discordUsersProvider
-        self.swiftMinerTestDMSender = swiftMinerTestDMSender
-        self.swiftMinerContact = swiftMinerContact
-        self.swiftMinerPairedProvider = swiftMinerPairedProvider
+        self.statusProvider = dashboard.statusProvider
+        self.overviewProvider = dashboard.overviewProvider
+        self.analyticsProvider = dashboard.analyticsProvider
+        self.rewindProvider = dashboard.rewindProvider
+        self.connectedGuildIDsProvider = settings.connectedGuildIDsProvider
+        self.currentPrefixProvider = settings.currentPrefixProvider
+        self.updatePrefix = settings.updatePrefix
+        self.configProvider = settings.configProvider
+        self.integrationsProvider = settings.integrationsProvider
+        self.highlighterHandler = settings.highlighterHandler
+        self.updateConfig = settings.updateConfig
+        self.commandCatalogProvider = automations.commandCatalogProvider
+        self.updateCommandEnabled = automations.updateCommandEnabled
+        self.automationsProvider = automations.automationsProvider
+        self.upsertAutomation = automations.upsertAutomation
+        self.deleteAutomation = automations.deleteAutomation
+        self.toggleAutomation = automations.toggleAutomation
+        self.draftAutomation = automations.draftAutomation
+        self.welcomeFlowProvider = automations.welcomeFlowProvider
+        self.updateWelcomeFlow = automations.updateWelcomeFlow
+        self.announcerLiveProvider = announcer.announcerLiveProvider
+        self.announcerProvider = announcer.announcerProvider
+        self.editCustomVoice = announcer.editCustomVoice
+        self.upsertAnnouncerConfig = announcer.upsertAnnouncerConfig
+        self.deleteAnnouncerConfig = announcer.deleteAnnouncerConfig
+        self.toggleAnnouncerConfig = announcer.toggleAnnouncerConfig
+        self.updateAnnouncerSettings = announcer.updateAnnouncerSettings
+        self.disconnectAnnouncer = announcer.disconnectAnnouncer
+        self.patchyProvider = patchy.patchyProvider
+        self.updatePatchyState = patchy.updatePatchyState
+        self.createPatchyTarget = patchy.createPatchyTarget
+        self.updatePatchyTarget = patchy.updatePatchyTarget
+        self.setPatchyTargetEnabled = patchy.setPatchyTargetEnabled
+        self.deletePatchyTarget = patchy.deletePatchyTarget
+        self.sendPatchyTestTarget = patchy.sendPatchyTestTarget
+        self.pullPatchyTarget = patchy.pullPatchyTarget
+        self.searchSwiftMinerGames = patchy.searchSwiftMinerGames
+        self.runPatchyCheckNow = patchy.runPatchyCheckNow
+        self.aiBotsProvider = lookup.aiBotsProvider
+        self.clearAIMemory = lookup.clearAIMemory
+        self.tryAIReply = lookup.tryAIReply
+        self.wikiBridgeProvider = lookup.wikiBridgeProvider
+        self.updateWikiBridgeState = lookup.updateWikiBridgeState
+        self.createWikiSource = lookup.createWikiSource
+        self.updateWikiSource = lookup.updateWikiSource
+        self.setWikiSourceEnabled = lookup.setWikiSourceEnabled
+        self.setWikiSourcePrimary = lookup.setWikiSourcePrimary
+        self.testWikiSource = lookup.testWikiSource
+        self.previewWikiSource = lookup.previewWikiSource
+        self.detectWikiSite = lookup.detectWikiSite
+        self.deleteWikiSource = lookup.deleteWikiSource
+        self.mediaLibraryProvider = recordings.mediaLibraryProvider
+        self.mediaStreamProvider = recordings.mediaStreamProvider
+        self.mediaHLSPlaylistProvider = recordings.mediaHLSPlaylistProvider
+        self.mediaHLSSegmentProvider = recordings.mediaHLSSegmentProvider
+        self.mediaThumbnailProvider = recordings.mediaThumbnailProvider
+        self.mediaFrameProvider = recordings.mediaFrameProvider
+        self.mediaExportStatusProvider = recordings.mediaExportStatusProvider
+        self.mediaExportJobsProvider = recordings.mediaExportJobsProvider
+        self.mediaPlaybackRecorder = recordings.mediaPlaybackRecorder
+        self.mediaClipExportStarter = recordings.mediaClipExportStarter
+        self.mediaMultiViewExportStarter = recordings.mediaMultiViewExportStarter
+        self.sweepProvider = sweep.sweepProvider
+        self.gameTrackerProvider = games.gameTrackerProvider
+        self.gameTrackerCheckRunner = games.gameTrackerCheckRunner
+        self.gameTrackerUpdater = games.gameTrackerUpdater
+        self.gameTrackerStylePreviewer = games.gameTrackerStylePreviewer
+        self.mediaGameArtworkProvider = recordings.mediaGameArtworkProvider
+        self.accessProvider = settings.accessProvider
+        self.activityProvider = dashboard.activityProvider
+        self.rewindHandler = dashboard.rewindHandler
+        self.accessUpdater = settings.accessUpdater
+        self.memberAccessUpdater = settings.memberAccessUpdater
+        self.setSweepGlobalPaused = sweep.setSweepGlobalPaused
+        self.updateSweepPolicy = sweep.updateSweepPolicy
+        self.deleteSweepPolicy = sweep.deleteSweepPolicy
+        self.setSweepPolicyEnabled = sweep.setSweepPolicyEnabled
+        self.runSweepPolicy = sweep.runSweepPolicy
+        self.previewSweepPolicy = sweep.previewSweepPolicy
+        self.previewSweepDraft = sweep.previewSweepDraft
+        self.scanSweepSuggestions = sweep.scanSweepSuggestions
+        self.dismissSweepSuggestion = sweep.dismissSweepSuggestion
+        self.startBot = operations.startBot
+        self.stopBot = operations.stopBot
+        self.refreshSwiftMesh = operations.refreshSwiftMesh
+        self.swiftMeshProvider = operations.swiftMeshProvider
+        self.memberReplayProvider = members.memberReplayProvider
+        self.musicPreviewProvider = members.musicPreviewProvider
+        self.memberClipsProvider = members.memberClipsProvider
+        self.memberMayPlay = members.memberMayPlay
+        self.mediaPlaybackChoiceProvider = recordings.mediaPlaybackChoiceProvider
+        self.recordingCommentsProvider = recordings.recordingCommentsProvider
+        self.recordingCommentWriter = recordings.recordingCommentWriter
+        self.operatorsProvider = operations.operatorsProvider
+        self.updateOperators = operations.updateOperators
+        self.sendOperatorTest = operations.sendOperatorTest
+        self.setMediaSourceOwner = recordings.setMediaSourceOwner
+        self.fixMediaGameMatch = recordings.fixMediaGameMatch
+        self.pairBackup = operations.pairBackup
+        self.runSwiftMeshAction = operations.runSwiftMeshAction
+        self.communityProvider = expressions.communityProvider
+        self.expressionsProvider = expressions.expressionsProvider
+        self.soundUsageProvider = expressions.soundUsageProvider
+        self.runExpressionsAction = expressions.runExpressionsAction
+        self.expressionVaultMediaProvider = expressions.expressionVaultMediaProvider
+        self.expressionDownloadProvider = expressions.expressionDownloadProvider
+        self.expressionAnalyzeNamesProvider = expressions.expressionAnalyzeNamesProvider
+        self.swiftMinerWebhookHandler = companions.swiftMinerWebhookHandler
+        self.swiftMinerTunnelHostnameHandler = companions.swiftMinerTunnelHostnameHandler
+        self.swiftMinerTunnelInfoProvider = companions.swiftMinerTunnelInfoProvider
+        self.companionSSOConfigProvider = companions.companionSSOConfigProvider
+        self.discordUsersProvider = companions.discordUsersProvider
+        self.swiftMinerTestDMSender = companions.swiftMinerTestDMSender
+        self.swiftMinerContact = companions.swiftMinerContact
+        self.swiftMinerPairedProvider = companions.swiftMinerPairedProvider
         self.logger = log
 
         loadPersistedSessions()
@@ -3166,6 +1039,821 @@ actor AdminWebServer {
         meshRequestHandler = handler
     }
 
+    private func handleStaticRoute(_ request: HTTPRequest) async -> Data? {
+        switch (request.method, request.path) {
+        case ("GET", "/"), ("GET", "/index.html"):
+            return await serveBrowserIndex()
+        case ("HEAD", "/"), ("HEAD", "/index.html"):
+            // Uptime monitors and link checkers probe with HEAD.
+            return headersOnly(await serveBrowserIndex())
+        case ("GET", "/favicon.ico"), ("GET", "/favicon.png"):
+            return serveAsset(named: "favicon", ext: "png")
+        case ("GET", "/assets/EmojiGGLogo.svg"):
+            return serveAsset(named: "EmojiGGLogo", ext: "svg", subdirectories: ["admin/assets"], headers: ["Cache-Control": "no-cache"])
+        case ("GET", "/assets/MyInstantsLogo.png"), ("GET", "/assets/Highlighter-Default.png"), ("GET", "/assets/Highlighter-Dark.png"),
+             ("GET", "/assets/SwiftMiner-Default.png"), ("GET", "/assets/SwiftMiner-Dark.png"):
+            let name = URL(fileURLWithPath: request.path).deletingPathExtension().lastPathComponent
+            return serveAsset(named: name, ext: "png", subdirectories: ["admin/assets"], headers: ["Cache-Control": "no-cache"])
+        case ("GET", "/assets/AppIcon.png"):
+            return serveAsset(named: "AppIcon", ext: "png")
+        case ("GET", "/assets/SwiftBird.png"):
+            return serveAsset(named: "SwiftBird", ext: "png")
+        case ("GET", "/assets/SwiftBird3.png"):
+            return serveAsset(named: "SwiftBird3", ext: "png")
+        case ("GET", "/assets/lucide.min.js"):
+            return serveAsset(named: "lucide.min", ext: "js")
+        case ("GET", "/assets/hls.min.js"):
+            return serveAsset(named: "hls.min", ext: "js")
+        case ("GET", "/assets/node-role.js"):
+            return serveAsset(named: "node-role", ext: "js")
+        case ("GET", let path) where path.hasPrefix("/css/"):
+            let filename = path.replacingOccurrences(of: "/css/", with: "")
+            guard !filename.contains("/"), !filename.contains(".."),
+                  filename.range(of: "^[a-z0-9-]+\\.css$", options: .regularExpression) != nil else {
+                return httpResponse(status: "404 Not Found", body: Data("Not Found".utf8))
+            }
+            let stem = String(filename.dropLast(4))
+            return serveAsset(named: stem, ext: "css", subdirectories: ["admin/css", "Resources/admin/css"], headers: ["Cache-Control": "no-cache"])
+        case ("GET", let path) where path.hasPrefix("/js/components/"):
+            let filename = path.replacingOccurrences(of: "/js/components/", with: "")
+            guard !filename.contains("/"), !filename.contains(".."),
+                  filename.range(of: "^[a-z0-9-]+\\.js$", options: .regularExpression) != nil else {
+                return httpResponse(status: "404 Not Found", body: Data("Not Found".utf8))
+            }
+            let stem = String(filename.dropLast(3))
+            return serveAsset(named: stem, ext: "js", subdirectories: ["admin/js/components", "Resources/admin/js/components"], headers: ["Cache-Control": "no-cache"])
+        case ("GET", let path) where path.hasPrefix("/js/views/"):
+            let filename = path.replacingOccurrences(of: "/js/views/", with: "")
+            guard !filename.contains("/"), !filename.contains(".."),
+                  filename.range(of: "^[a-z0-9-]+\\.js$", options: .regularExpression) != nil else {
+                return httpResponse(status: "404 Not Found", body: Data("Not Found".utf8))
+            }
+            let stem = String(filename.dropLast(3))
+            return serveAsset(named: stem, ext: "js", subdirectories: ["admin/js/views", "Resources/admin/js/views"], headers: ["Cache-Control": "no-cache"])
+        case ("GET", let path) where path.hasPrefix("/js/"):
+            let filename = path.replacingOccurrences(of: "/js/", with: "")
+            guard !filename.contains("/"), !filename.contains(".."),
+                  filename.range(of: "^[a-z0-9-]+\\.js$", options: .regularExpression) != nil else {
+                return httpResponse(status: "404 Not Found", body: Data("Not Found".utf8))
+            }
+            let stem = String(filename.dropLast(3))
+            return serveAsset(named: stem, ext: "js", subdirectories: ["admin/js", "Resources/admin/js"], headers: ["Cache-Control": "no-cache"])
+        case ("GET", let path) where path.hasPrefix("/assets/games/"):
+            let filename = path.replacingOccurrences(of: "/assets/games/", with: "")
+            guard !filename.contains("/"), !filename.contains(".."),
+                  filename.range(of: "^[a-z0-9-]+\\.png$", options: .regularExpression) != nil else {
+                return httpResponse(status: "404 Not Found", body: Data("Not Found".utf8))
+            }
+            let stem = String(filename.dropLast(4))
+            return serveAsset(named: stem, ext: "png", subdirectories: ["admin/games", "Resources/admin/games"])
+        default: return nil
+        }
+    }
+
+    private func handleAutomationRoute(_ request: HTTPRequest) async -> Data? {
+        switch (request.method, request.path) {
+        case ("GET", "/api/commands"):
+            guard authenticatedSession(for: request) != nil else {
+                return unauthorizedResponse()
+            }
+            if let payload = await commandCatalogProvider?() {
+                return codableResponse(payload)
+            }
+            return jsonResponse(["error": "commands_unavailable"], status: "503 Service Unavailable")
+        case ("POST", "/api/commands/toggle"):
+            guard let session = authenticatedSession(for: request) else {
+                return unauthorizedResponse()
+            }
+            guard requireRole(.admin, session: session) else {
+                return forbiddenResponse()
+            }
+            guard validateCSRF(session: session, request: request) else {
+                return jsonResponse(["error": "csrf_mismatch"], status: "403 Forbidden")
+            }
+            guard let patch = try? decoder.decode(AdminWebCommandTogglePatch.self, from: request.body) else {
+                return jsonResponse(["error": "invalid_payload"], status: "400 Bad Request")
+            }
+            guard await updateCommandEnabled?(patch.name, patch.surface, patch.enabled) == true else {
+                return jsonResponse(["error": "update_failed"], status: "400 Bad Request")
+            }
+            await logger?("Admin Web UI toggled command \(patch.surface):\(patch.name) -> \(patch.enabled)")
+            audit(source: "Web Config", actor: actorLabel(session), action: patch.enabled ? "Enabled command" : "Disabled command", detail: "\(patch.surface):\(patch.name)")
+            return jsonResponse(["ok": true])
+        // /api/actions/* (legacy block-builder rule endpoints) retired; the
+        // current automations + moderation surfaces live under /api/automations.
+        case ("GET", "/api/automations"), ("GET", "/api/events"):
+            guard let session = authenticatedSession(for: request) else {
+                return unauthorizedResponse()
+            }
+            let category: Automations.Category = request.path == "/api/events" ? .events : categoryParam(from: request)
+            if category != .automation, !requireRole(.admin, session: session) {
+                return forbiddenResponse()
+            }
+            if let provider = automationsProvider {
+                var payload = await provider(category)
+                if !requireRole(.admin, session: session) {
+                    payload.history = []; payload.diagnostics = []
+                    payload.scheduledEvents = []; payload.eventErrors = [:]
+                    payload.servers = []; payload.textChannelsByServer = [:]
+                    payload.rules = payload.rules.map(Self.viewerProjection)
+                }
+                return codableResponse(payload)
+            }
+            return jsonResponse(["error": "automations_unavailable"], status: "503 Service Unavailable")
+
+        case ("POST", "/api/automations/upsert"):
+            guard let session = authenticatedSession(for: request) else {
+                return unauthorizedResponse()
+            }
+            guard requireRole(.admin, session: session) else {
+                return forbiddenResponse()
+            }
+            guard validateCSRF(session: session, request: request) else {
+                return jsonResponse(["error": "csrf_mismatch"], status: "403 Forbidden")
+            }
+            do {
+                let patch = try decoder.decode(AdminWebAutomationRulePatch.self, from: request.body)
+                try patch.validate()
+                guard await upsertAutomation?(patch.rule) == true else {
+                    return jsonResponse(["error": "upsert_failed", "message": "Couldn’t save the automation. Check that Keychain is unlocked, then try again."], status: "400 Bad Request")
+                }
+                return jsonResponse(["ok": true])
+            } catch {
+                return jsonResponse(["error": "validation_failed", "message": error.localizedDescription], status: "400 Bad Request")
+            }
+
+        case ("POST", "/api/automations/validate"):
+            guard let session = authenticatedSession(for: request) else {
+                return unauthorizedResponse()
+            }
+            guard requireRole(.admin, session: session) else {
+                return forbiddenResponse()
+            }
+            guard validateCSRF(session: session, request: request) else {
+                return jsonResponse(["error": "csrf_mismatch"], status: "403 Forbidden")
+            }
+            do {
+                let patch = try decoder.decode(AdminWebAutomationRulePatch.self, from: request.body)
+                try patch.validate()
+                return jsonResponse(["ok": true])
+            } catch {
+                return jsonResponse(["error": "validation_failed", "message": error.localizedDescription], status: "400 Bad Request")
+            }
+
+        case ("POST", "/api/automations/delete"):
+            guard let session = authenticatedSession(for: request) else {
+                return unauthorizedResponse()
+            }
+            guard requireRole(.admin, session: session) else {
+                return forbiddenResponse()
+            }
+            guard validateCSRF(session: session, request: request) else {
+                return jsonResponse(["error": "csrf_mismatch"], status: "403 Forbidden")
+            }
+            guard let patch = try? decoder.decode(AdminWebAutomationRuleIDPatch.self, from: request.body) else {
+                return jsonResponse(["error": "invalid_payload"], status: "400 Bad Request")
+            }
+            guard await deleteAutomation?(patch.id) == true else {
+                return jsonResponse(["error": "delete_failed"], status: "400 Bad Request")
+            }
+            return jsonResponse(["ok": true])
+
+        case ("POST", "/api/automations/toggle"):
+            guard let session = authenticatedSession(for: request) else {
+                return unauthorizedResponse()
+            }
+            guard requireRole(.admin, session: session) else {
+                return forbiddenResponse()
+            }
+            guard validateCSRF(session: session, request: request) else {
+                return jsonResponse(["error": "csrf_mismatch"], status: "403 Forbidden")
+            }
+            guard let patch = try? decoder.decode(AdminWebAutomationRuleIDPatch.self, from: request.body) else {
+                return jsonResponse(["error": "invalid_payload"], status: "400 Bad Request")
+            }
+            guard await toggleAutomation?(patch.id) == true else {
+                return jsonResponse(["error": "toggle_failed"], status: "400 Bad Request")
+            }
+            return jsonResponse(["ok": true])
+
+        case ("POST", "/api/automations/simulate"):
+            guard let session = authenticatedSession(for: request) else {
+                return unauthorizedResponse()
+            }
+            guard requireRole(.admin, session: session) else {
+                return forbiddenResponse()
+            }
+            guard validateCSRF(session: session, request: request) else {
+                return jsonResponse(["error": "csrf_mismatch"], status: "403 Forbidden")
+            }
+            guard let body = try? decoder.decode(AdminWebAutomationSimulationRequest.self, from: request.body) else {
+                return jsonResponse(["error": "invalid_payload"], status: "400 Bad Request")
+            }
+            do { try body.rule.validate() } catch { return jsonResponse(["error": "validation_failed", "message": error.localizedDescription], status: "400 Bad Request") }
+            guard let payload = await automationSimulator?(body) else {
+                return jsonResponse(["error": "simulation_unavailable"], status: "503 Service Unavailable")
+            }
+            return codableResponse(payload)
+
+        case ("POST", "/api/automations/draft"):
+            guard let session = authenticatedSession(for: request) else {
+                return unauthorizedResponse()
+            }
+            guard requireRole(.admin, session: session) else {
+                return forbiddenResponse()
+            }
+            guard validateCSRF(session: session, request: request) else {
+                return jsonResponse(["error": "csrf_mismatch"], status: "403 Forbidden")
+            }
+            guard let patch = try? decoder.decode(AdminWebAutomationDraftPatch.self, from: request.body) else {
+                return jsonResponse(["error": "invalid_payload"], status: "400 Bad Request")
+            }
+            let payload = await draftAutomation?(patch.prompt, patch.category)
+                ?? AdminWebAutomationDraftPayload(rule: nil, error: "Automations drafting is unavailable.", unavailableReason: nil)
+            return codableResponse(payload)
+        default: return nil
+        }
+    }
+
+    private func handleAnnouncerRoute(_ request: HTTPRequest) async -> Data? {
+        switch (request.method, request.path) {
+        case ("GET", "/api/announcer/live"):
+            guard authenticatedSession(for: request) != nil else { return unauthorizedResponse() }
+            // A status tick should never enumerate installed voices or rebuild channel lists.
+            guard let state = await announcerLiveProvider?() else {
+                return jsonResponse(["error": "announcer_unavailable"], status: "503 Service Unavailable")
+            }
+            return codableResponse(state)
+
+        case ("GET", "/api/announcer"):
+            guard let session = authenticatedSession(for: request) else {
+                return unauthorizedResponse()
+            }
+            if var payload = await announcerProvider?() {
+                if !requireRole(.admin, session: session) {
+                    payload.customVoices = [:]
+                }
+                for i in payload.configs.indices {
+                    payload.configs[i].preferredVoiceIdentifier = ""
+                    payload.configs[i].memberVoices = [:]
+                }
+                return codableResponse(payload)
+            }
+            return jsonResponse(["error": "announcer_unavailable"], status: "503 Service Unavailable")
+
+        case ("POST", "/api/announcer/custom-voice"):
+            return await handleCustomVoice(request)
+
+        case ("POST", "/api/announcer/voice-preview"):
+            return await handleAnnouncerPreview(request)
+
+        case ("POST", "/api/announcer/config/upsert"):
+            guard let session = authenticatedSession(for: request) else {
+                return unauthorizedResponse()
+            }
+            guard requireRole(.admin, session: session) else {
+                return forbiddenResponse()
+            }
+            guard validateCSRF(session: session, request: request) else {
+                return jsonResponse(["error": "csrf_mismatch"], status: "403 Forbidden")
+            }
+            guard let patch = try? decoder.decode(AdminWebAnnouncerConfigUpsertPatch.self, from: request.body),
+                  patch.config.preferredVoiceIdentifier.isEmpty, patch.config.memberVoices.isEmpty else {
+                return jsonResponse(["error": "invalid_payload", "message": "Set the voice in Announcer voice, then reload the channel editor."], status: "400 Bad Request")
+            }
+            guard await upsertAnnouncerConfig?(patch.config) == true else {
+                return jsonResponse(["error": "upsert_failed"], status: "400 Bad Request")
+            }
+            audit(source: "webui", actor: actorLabel(session), action: "announcer.config.upsert", detail: "Upserted announcer configuration for channel \(patch.config.voiceChannelName)")
+            return jsonResponse(["ok": true])
+
+        case ("POST", "/api/announcer/config/toggle"):
+            guard let session = authenticatedSession(for: request) else {
+                return unauthorizedResponse()
+            }
+            guard requireRole(.admin, session: session) else {
+                return forbiddenResponse()
+            }
+            guard validateCSRF(session: session, request: request) else {
+                return jsonResponse(["error": "csrf_mismatch"], status: "403 Forbidden")
+            }
+            guard let patch = try? decoder.decode(AdminWebAnnouncerConfigTogglePatch.self, from: request.body) else {
+                return jsonResponse(["error": "invalid_payload"], status: "400 Bad Request")
+            }
+            guard await toggleAnnouncerConfig?(patch.id, patch.enabled) == true else {
+                return jsonResponse(["error": "toggle_failed"], status: "400 Bad Request")
+            }
+            audit(source: "webui", actor: actorLabel(session), action: "announcer.config.toggle", detail: "\(patch.enabled ? "Enabled" : "Disabled") announcer config ID \(patch.id)")
+            return jsonResponse(["ok": true])
+
+        case ("POST", "/api/announcer/config/delete"):
+            guard let session = authenticatedSession(for: request) else {
+                return unauthorizedResponse()
+            }
+            guard requireRole(.admin, session: session) else {
+                return forbiddenResponse()
+            }
+            guard validateCSRF(session: session, request: request) else {
+                return jsonResponse(["error": "csrf_mismatch"], status: "403 Forbidden")
+            }
+            guard let patch = try? decoder.decode(AdminWebAnnouncerConfigDeletePatch.self, from: request.body) else {
+                return jsonResponse(["error": "invalid_payload"], status: "400 Bad Request")
+            }
+            guard await deleteAnnouncerConfig?(patch.id) == true else {
+                return jsonResponse(["error": "delete_failed"], status: "400 Bad Request")
+            }
+            audit(source: "webui", actor: actorLabel(session), action: "announcer.config.delete", detail: "Deleted announcer config ID \(patch.id)")
+            return jsonResponse(["ok": true])
+
+        case ("POST", "/api/announcer/settings"):
+            guard let session = authenticatedSession(for: request) else {
+                return unauthorizedResponse()
+            }
+            guard requireRole(.admin, session: session) else {
+                return forbiddenResponse()
+            }
+            guard validateCSRF(session: session, request: request) else {
+                return jsonResponse(["error": "csrf_mismatch"], status: "403 Forbidden")
+            }
+            guard let patch = try? decoder.decode(AdminWebAnnouncerSettingsPatch.self, from: request.body),
+                  Self.validAnnouncerVoice(patch.preferredVoiceIdentifier ?? "") else {
+                return jsonResponse(["error": "invalid_payload"], status: "400 Bad Request")
+            }
+            do {
+                guard try await updateAnnouncerSettings?(patch) == true else {
+                    return jsonResponse(["error": "update_failed"], status: "400 Bad Request")
+                }
+            } catch { return staleVoiceResponse() }
+            audit(source: "webui", actor: actorLabel(session), action: "announcer.settings.update", detail: "Updated global announcer settings")
+            return jsonResponse(["ok": true])
+
+        case ("POST", "/api/announcer/disconnect"):
+            guard let session = authenticatedSession(for: request) else {
+                return unauthorizedResponse()
+            }
+            guard requireRole(.admin, session: session) else {
+                return forbiddenResponse()
+            }
+            guard validateCSRF(session: session, request: request) else {
+                return jsonResponse(["error": "csrf_mismatch"], status: "403 Forbidden")
+            }
+            guard await disconnectAnnouncer?() == true else {
+                return jsonResponse(["error": "not_connected"], status: "400 Bad Request")
+            }
+            audit(source: "webui", actor: actorLabel(session), action: "announcer.disconnect", detail: "Disconnected the active announcer")
+            return jsonResponse(["ok": true])
+
+        case ("GET", "/api/welcome-flow"):
+            guard authenticatedSession(for: request) != nil else {
+                return unauthorizedResponse()
+            }
+            if let provider = welcomeFlowProvider {
+                let payload = await provider()
+                return codableResponse(payload)
+            }
+            return jsonResponse(["error": "welcome_flow_unavailable"], status: "503 Service Unavailable")
+
+        case ("POST", "/api/welcome-flow"):
+            guard let session = authenticatedSession(for: request) else {
+                return unauthorizedResponse()
+            }
+            guard requireRole(.admin, session: session) else {
+                return forbiddenResponse()
+            }
+            guard validateCSRF(session: session, request: request) else {
+                return jsonResponse(["error": "csrf_mismatch"], status: "403 Forbidden")
+            }
+            do {
+                let patch = try apiDecoder.decode(AdminWebWelcomeFlowPatch.self, from: request.body)
+                try patch.validate()
+                guard await updateWelcomeFlow?(patch.settings) == true else {
+                    return jsonResponse(["error": "update_failed"], status: "400 Bad Request")
+                }
+                return jsonResponse(["ok": true])
+            } catch {
+                return jsonResponse(["error": "validation_failed", "message": error.localizedDescription], status: "400 Bad Request")
+            }
+        default: return nil
+        }
+    }
+
+    private func handlePatchyRoute(_ request: HTTPRequest) async -> Data? {
+        switch (request.method, request.path) {
+        case ("GET", "/api/patchy"):
+            guard authenticatedSession(for: request) != nil else {
+                return unauthorizedResponse()
+            }
+            if let payload = await patchyProvider?() {
+                return codableResponse(payload)
+            }
+            return jsonResponse(["error": "patchy_unavailable"], status: "503 Service Unavailable")
+        case ("POST", "/api/patchy/state"):
+            guard let session = authenticatedSession(for: request) else {
+                return unauthorizedResponse()
+            }
+            guard requireRole(.admin, session: session) else {
+                return forbiddenResponse()
+            }
+            guard validateCSRF(session: session, request: request) else {
+                return jsonResponse(["error": "csrf_mismatch"], status: "403 Forbidden")
+            }
+            guard let patch = try? decoder.decode(AdminWebPatchyStatePatch.self, from: request.body) else {
+                return jsonResponse(["error": "invalid_payload"], status: "400 Bad Request")
+            }
+            guard await updatePatchyState?(patch) == true else {
+                return jsonResponse(["error": "update_failed"], status: "400 Bad Request")
+            }
+            return jsonResponse(["ok": true])
+        case ("POST", "/api/patchy/check"):
+            guard let session = authenticatedSession(for: request) else {
+                return unauthorizedResponse()
+            }
+            guard requireRole(.admin, session: session) else {
+                return forbiddenResponse()
+            }
+            guard validateCSRF(session: session, request: request) else {
+                return jsonResponse(["error": "csrf_mismatch"], status: "403 Forbidden")
+            }
+            guard await runPatchyCheckNow?() == true else {
+                return jsonResponse(["error": "run_failed"], status: "400 Bad Request")
+            }
+            return jsonResponse(["ok": true])
+        case ("POST", "/api/patchy/target/new"):
+            guard let session = authenticatedSession(for: request) else {
+                return unauthorizedResponse()
+            }
+            guard requireRole(.admin, session: session) else {
+                return forbiddenResponse()
+            }
+            guard validateCSRF(session: session, request: request) else {
+                return jsonResponse(["error": "csrf_mismatch"], status: "403 Forbidden")
+            }
+            guard let target = await createPatchyTarget?() else {
+                return jsonResponse(["error": "create_failed"], status: "400 Bad Request")
+            }
+            return codableResponse(target)
+        case ("POST", "/api/patchy/target/upsert"):
+            guard let session = authenticatedSession(for: request) else {
+                return unauthorizedResponse()
+            }
+            guard requireRole(.admin, session: session) else {
+                return forbiddenResponse()
+            }
+            guard validateCSRF(session: session, request: request) else {
+                return jsonResponse(["error": "csrf_mismatch"], status: "403 Forbidden")
+            }
+            do {
+                let patch = try apiDecoder.decode(AdminWebPatchyTargetPatch.self, from: request.body)
+                try patch.validate()
+                guard await updatePatchyTarget?(patch.target) == true else {
+                    return jsonResponse(["error": "update_failed"], status: "400 Bad Request")
+                }
+                return jsonResponse(["ok": true])
+            } catch {
+                return jsonResponse(["error": "validation_failed", "message": error.localizedDescription], status: "400 Bad Request")
+            }
+        case ("POST", "/api/patchy/target/toggle"):
+            guard let session = authenticatedSession(for: request) else {
+                return unauthorizedResponse()
+            }
+            guard requireRole(.admin, session: session) else {
+                return forbiddenResponse()
+            }
+            guard validateCSRF(session: session, request: request) else {
+                return jsonResponse(["error": "csrf_mismatch"], status: "403 Forbidden")
+            }
+            guard let patch = try? decoder.decode(AdminWebPatchyTargetEnabledPatch.self, from: request.body) else {
+                return jsonResponse(["error": "invalid_payload"], status: "400 Bad Request")
+            }
+            guard await setPatchyTargetEnabled?(patch.targetID, patch.enabled) == true else {
+                return jsonResponse(["error": "toggle_failed"], status: "400 Bad Request")
+            }
+            return jsonResponse(["ok": true])
+        case ("POST", "/api/patchy/target/delete"):
+            guard let session = authenticatedSession(for: request) else {
+                return unauthorizedResponse()
+            }
+            guard requireRole(.admin, session: session) else {
+                return forbiddenResponse()
+            }
+            guard validateCSRF(session: session, request: request) else {
+                return jsonResponse(["error": "csrf_mismatch"], status: "403 Forbidden")
+            }
+            guard let patch = try? decoder.decode(AdminWebPatchyTargetIDPatch.self, from: request.body) else {
+                return jsonResponse(["error": "invalid_payload"], status: "400 Bad Request")
+            }
+            guard await deletePatchyTarget?(patch.targetID) == true else {
+                return jsonResponse(["error": "delete_failed"], status: "400 Bad Request")
+            }
+            return jsonResponse(["ok": true])
+        case ("POST", "/api/patchy/target/test"):
+            guard let session = authenticatedSession(for: request) else {
+                return unauthorizedResponse()
+            }
+            guard requireRole(.admin, session: session) else {
+                return forbiddenResponse()
+            }
+            guard validateCSRF(session: session, request: request) else {
+                return jsonResponse(["error": "csrf_mismatch"], status: "403 Forbidden")
+            }
+            guard let patch = try? decoder.decode(AdminWebPatchyTargetIDPatch.self, from: request.body) else {
+                return jsonResponse(["error": "invalid_payload"], status: "400 Bad Request")
+            }
+            // Waits for the real send so the WebUI can say "sent" or show
+            // Discord's or the source's actual error.
+            guard let outcome = await sendPatchyTestTarget?(patch.targetID) else {
+                return jsonResponse(["error": "test_failed", "message": "Patchy isn't available."], status: "503 Service Unavailable")
+            }
+            guard outcome.ok else {
+                return jsonResponse(["error": "test_failed", "message": outcome.message], status: "400 Bad Request")
+            }
+            return jsonResponse(["ok": true, "message": outcome.message])
+        case ("POST", "/api/patchy/target/pull"):
+            guard let session = authenticatedSession(for: request) else {
+                return unauthorizedResponse()
+            }
+            guard requireRole(.admin, session: session) else {
+                return forbiddenResponse()
+            }
+            guard validateCSRF(session: session, request: request) else {
+                return jsonResponse(["error": "csrf_mismatch"], status: "403 Forbidden")
+            }
+            guard let patch = try? decoder.decode(AdminWebPatchyTargetIDPatch.self, from: request.body) else {
+                return jsonResponse(["error": "invalid_payload"], status: "400 Bad Request")
+            }
+            guard await pullPatchyTarget?(patch.targetID) == true else {
+                return jsonResponse(["error": "pull_failed"], status: "400 Bad Request")
+            }
+            return jsonResponse(["ok": true])
+        case ("GET", "/api/patchy/swiftminer/games"):
+            // Admin-only: it spends SwiftMiner's Twitch API calls.
+            guard let session = authenticatedSession(for: request) else {
+                return unauthorizedResponse()
+            }
+            guard requireRole(.admin, session: session) else {
+                return forbiddenResponse()
+            }
+            let query = (request.query["q"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard (2...100).contains(query.count) else {
+                return jsonResponse(["error": "invalid_query"], status: "400 Bad Request")
+            }
+            switch await searchSwiftMinerGames?(query) {
+            case .success(let games):
+                return codableResponse(AdminWebSwiftMinerGameSearchPayload(games: games))
+            case .failure(let error):
+                return jsonResponse(["error": "search_failed", "message": error.localizedDescription], status: "502 Bad Gateway")
+            case nil:
+                return jsonResponse(["error": "search_unavailable"], status: "503 Service Unavailable")
+            }
+        default: return nil
+        }
+    }
+
+    private func handleGameTrackerRoute(_ request: HTTPRequest) async -> Data? {
+        switch (request.method, request.path) {
+        case ("GET", "/api/gametracker"):
+            guard authenticatedSession(for: request) != nil else {
+                return unauthorizedResponse()
+            }
+            if let payload = await gameTrackerProvider?() {
+                return codableResponse(payload)
+            }
+            return jsonResponse(["error": "gametracker_unavailable"], status: "503 Service Unavailable")
+        case ("POST", "/api/gametracker/check"):
+            guard let session = authenticatedSession(for: request) else {
+                return unauthorizedResponse()
+            }
+            guard requireRole(.admin, session: session) else {
+                return forbiddenResponse()
+            }
+            guard validateCSRF(session: session, request: request) else {
+                return jsonResponse(["error": "csrf_mismatch"], status: "403 Forbidden")
+            }
+            guard await gameTrackerCheckRunner?() == true else {
+                return jsonResponse(["error": "check_failed"], status: "400 Bad Request")
+            }
+            return jsonResponse(["ok": true])
+        case ("POST", "/api/gametracker/update"):
+            guard let session = authenticatedSession(for: request) else {
+                return unauthorizedResponse()
+            }
+            guard requireRole(.admin, session: session) else {
+                return forbiddenResponse()
+            }
+            guard validateCSRF(session: session, request: request) else {
+                return jsonResponse(["error": "csrf_mismatch"], status: "403 Forbidden")
+            }
+            do {
+                let update = try apiDecoder.decode(AdminWebGameTrackerUpdate.self, from: request.body)
+                try update.validate()
+                guard await gameTrackerUpdater?(update) == true else {
+                    return jsonResponse(["error": "update_failed"], status: "400 Bad Request")
+                }
+                return jsonResponse(["ok": true])
+            } catch {
+                return jsonResponse(["error": "validation_failed", "message": error.localizedDescription], status: "400 Bad Request")
+            }
+        case ("POST", "/api/gametracker/preview"):
+            // Renders an unsaved style so the editor preview follows the
+            // draft. Read-only: nothing is stored or posted.
+            guard let session = authenticatedSession(for: request) else {
+                return unauthorizedResponse()
+            }
+            guard validateCSRF(session: session, request: request) else {
+                return jsonResponse(["error": "csrf_mismatch"], status: "403 Forbidden")
+            }
+            guard var style = try? apiDecoder.decode(GameAnnouncementStyle.self, from: request.body) else {
+                return jsonResponse(["error": "invalid_payload"], status: "400 Bad Request")
+            }
+            style.normalize()
+            let selection = (try? JSONSerialization.jsonObject(with: request.body)) as? [String: Any]
+            let playerID = (selection?["previewPlayerID"] as? String).flatMap(UUID.init(uuidString:))
+            if let preview = await gameTrackerStylePreviewer?(style, playerID) {
+                return codableResponse(preview)
+            }
+            return jsonResponse(["error": "gametracker_unavailable"], status: "503 Service Unavailable")
+        case ("POST", "/api/gametracker/credential"):
+            return await handleGameProviderCredential(request)
+        default: return nil
+        }
+    }
+
+    private func handleSweepRoute(_ request: HTTPRequest) async -> Data? {
+        switch (request.method, request.path) {
+        case ("GET", "/api/sweep"):
+            guard let session = authenticatedSession(for: request) else {
+                return unauthorizedResponse()
+            }
+            if var payload = await sweepProvider?() {
+                // Run previews quote members' messages, so only admins get
+                // them, matching /api/analytics and /api/rewind.
+                if session.role != .admin {
+                    payload.recentReports = payload.recentReports.map(\.withoutMessageText)
+                    payload.suggestions = []
+                    payload.policies = []
+                    payload.observations = [:]
+                }
+                return codableResponse(payload)
+            }
+            return jsonResponse(["error": "sweep_unavailable"], status: "503 Service Unavailable")
+        case ("POST", "/api/sweep/pause"):
+            guard let session = authenticatedSession(for: request) else {
+                return unauthorizedResponse()
+            }
+            guard requireRole(.admin, session: session) else {
+                return forbiddenResponse()
+            }
+            guard validateCSRF(session: session, request: request) else {
+                return jsonResponse(["error": "csrf_mismatch"], status: "403 Forbidden")
+            }
+            guard let patch = try? decoder.decode(AdminWebSweepGlobalPausedPatch.self, from: request.body) else {
+                return jsonResponse(["error": "invalid_payload"], status: "400 Bad Request")
+            }
+            guard await setSweepGlobalPaused?(patch.paused) == true else {
+                return jsonResponse(["error": "update_failed"], status: "400 Bad Request")
+            }
+            return jsonResponse(["ok": true])
+        case ("POST", "/api/sweep/policy/update"):
+            guard let session = authenticatedSession(for: request) else {
+                return unauthorizedResponse()
+            }
+            guard requireRole(.admin, session: session) else {
+                return forbiddenResponse()
+            }
+            guard validateCSRF(session: session, request: request) else {
+                return jsonResponse(["error": "csrf_mismatch"], status: "403 Forbidden")
+            }
+            do {
+                let patch = try apiDecoder.decode(SweepPolicy.self, from: request.body)
+                try patch.validate()
+                guard await updateSweepPolicy?(patch) == true else {
+                    return jsonResponse(["error": "update_failed", "message": "Rule or recommendation changed. Simulate again before saving."], status: "400 Bad Request")
+                }
+                return jsonResponse(["ok": true])
+            } catch {
+                return jsonResponse(["error": "validation_failed", "message": error.localizedDescription], status: "400 Bad Request")
+            }
+        case ("POST", "/api/sweep/policy/delete"):
+            guard let session = authenticatedSession(for: request) else {
+                return unauthorizedResponse()
+            }
+            guard requireRole(.admin, session: session) else {
+                return forbiddenResponse()
+            }
+            guard validateCSRF(session: session, request: request) else {
+                return jsonResponse(["error": "csrf_mismatch"], status: "403 Forbidden")
+            }
+            guard let patch = try? decoder.decode(AdminWebSweepPolicyIDPatch.self, from: request.body) else {
+                return jsonResponse(["error": "invalid_payload"], status: "400 Bad Request")
+            }
+            guard await deleteSweepPolicy?(patch.policyID) == true else {
+                return jsonResponse(["error": "delete_failed"], status: "400 Bad Request")
+            }
+            return jsonResponse(["ok": true])
+        case ("POST", "/api/sweep/policy/toggle"):
+            guard let session = authenticatedSession(for: request) else {
+                return unauthorizedResponse()
+            }
+            guard requireRole(.admin, session: session) else {
+                return forbiddenResponse()
+            }
+            guard validateCSRF(session: session, request: request) else {
+                return jsonResponse(["error": "csrf_mismatch"], status: "403 Forbidden")
+            }
+            guard let patch = try? decoder.decode(AdminWebSweepPolicyEnabledPatch.self, from: request.body) else {
+                return jsonResponse(["error": "invalid_payload"], status: "400 Bad Request")
+            }
+            guard await setSweepPolicyEnabled?(patch.policyID, patch.enabled) == true else {
+                return jsonResponse(["error": "toggle_failed"], status: "400 Bad Request")
+            }
+            return jsonResponse(["ok": true])
+        case ("POST", "/api/sweep/policy/run"):
+            guard let session = authenticatedSession(for: request) else {
+                return unauthorizedResponse()
+            }
+            guard requireRole(.admin, session: session) else {
+                return forbiddenResponse()
+            }
+            guard validateCSRF(session: session, request: request) else {
+                return jsonResponse(["error": "csrf_mismatch"], status: "403 Forbidden")
+            }
+            guard let patch = try? decoder.decode(AdminWebSweepPolicyIDPatch.self, from: request.body) else {
+                return jsonResponse(["error": "invalid_payload"], status: "400 Bad Request")
+            }
+            guard let result = await runSweepPolicy?(patch) else {
+                return jsonResponse(["error": "run_failed", "message": "Run unavailable. Check pauses, ownership and simulation freshness."], status: "400 Bad Request")
+            }
+            return codableResponse(result)
+        case ("POST", "/api/sweep/policy/preview"):
+            guard let session = authenticatedSession(for: request) else {
+                return unauthorizedResponse()
+            }
+            guard requireRole(.admin, session: session) else {
+                return forbiddenResponse()
+            }
+            guard validateCSRF(session: session, request: request) else {
+                return jsonResponse(["error": "csrf_mismatch"], status: "403 Forbidden")
+            }
+            guard let patch = try? decoder.decode(AdminWebSweepPolicyIDPatch.self, from: request.body) else {
+                return jsonResponse(["error": "invalid_payload"], status: "400 Bad Request")
+            }
+            if let report = await previewSweepPolicy?(patch.policyID) {
+                return codableResponse(report)
+            }
+            return jsonResponse(["error": "preview_failed"], status: "400 Bad Request")
+        case ("POST", "/api/sweep/draft/preview"):
+            guard let session = authenticatedSession(for: request) else {
+                return unauthorizedResponse()
+            }
+            guard requireRole(.admin, session: session) else {
+                return forbiddenResponse()
+            }
+            guard validateCSRF(session: session, request: request) else {
+                return jsonResponse(["error": "csrf_mismatch"], status: "403 Forbidden")
+            }
+            guard let patch = try? apiDecoder.decode(SweepPolicy.self, from: request.body) else {
+                return jsonResponse(["error": "invalid_payload"], status: "400 Bad Request")
+            }
+            if let report = await previewSweepDraft?(patch) {
+                return codableResponse(report)
+            }
+            return jsonResponse(["error": "preview_failed"], status: "400 Bad Request")
+        case ("POST", "/api/sweep/suggestions/scan"):
+            guard let session = authenticatedSession(for: request) else {
+                return unauthorizedResponse()
+            }
+            guard requireRole(.admin, session: session) else {
+                return forbiddenResponse()
+            }
+            guard validateCSRF(session: session, request: request) else {
+                return jsonResponse(["error": "csrf_mismatch"], status: "403 Forbidden")
+            }
+            guard let patch = try? decoder.decode(AdminWebSweepScanPatch.self, from: request.body),
+                  await scanSweepSuggestions?(patch) == true else {
+                return jsonResponse(["error": "scan_failed"], status: "400 Bad Request")
+            }
+            return jsonResponse(["ok": true])
+        case ("POST", "/api/sweep/suggestions/dismiss"):
+            guard let session = authenticatedSession(for: request) else {
+                return unauthorizedResponse()
+            }
+            guard requireRole(.admin, session: session) else {
+                return forbiddenResponse()
+            }
+            guard validateCSRF(session: session, request: request) else {
+                return jsonResponse(["error": "csrf_mismatch"], status: "403 Forbidden")
+            }
+            guard let patch = try? decoder.decode(AdminWebSweepSuggestionIDPatch.self, from: request.body) else {
+                return jsonResponse(["error": "invalid_payload"], status: "400 Bad Request")
+            }
+            guard await dismissSweepSuggestion?(patch.suggestionID) == true else {
+                return jsonResponse(["error": "dismiss_failed"], status: "400 Bad Request")
+            }
+            return jsonResponse(["ok": true])
+        default: return nil
+        }
+    }
+
     private func process(_ requestData: Data, peerIP: String? = nil,
                          localRoute: LocalRoute? = nil, generation: UUID? = nil,
                          streamSender: (@Sendable (Data) async throws -> Void)? = nil) async -> Data {
@@ -3246,72 +1934,14 @@ actor AdminWebServer {
             return await handlePasskeys(request: request)
         }
 
+        if let response = await handleStaticRoute(request) { return response }
+        if let response = await handleAutomationRoute(request) { return response }
+        if let response = await handleAnnouncerRoute(request) { return response }
+        if let response = await handlePatchyRoute(request) { return response }
+        if let response = await handleGameTrackerRoute(request) { return response }
+        if let response = await handleSweepRoute(request) { return response }
+
         switch (request.method, request.path) {
-        case ("GET", "/"), ("GET", "/index.html"):
-            return await serveBrowserIndex()
-        case ("HEAD", "/"), ("HEAD", "/index.html"):
-            // Uptime monitors and link checkers probe with HEAD.
-            return headersOnly(await serveBrowserIndex())
-        case ("GET", "/favicon.ico"), ("GET", "/favicon.png"):
-            return serveAsset(named: "favicon", ext: "png")
-        case ("GET", "/assets/EmojiGGLogo.svg"):
-            return serveAsset(named: "EmojiGGLogo", ext: "svg", subdirectories: ["admin/assets"], headers: ["Cache-Control": "no-cache"])
-        case ("GET", "/assets/MyInstantsLogo.png"), ("GET", "/assets/Highlighter-Default.png"), ("GET", "/assets/Highlighter-Dark.png"),
-             ("GET", "/assets/SwiftMiner-Default.png"), ("GET", "/assets/SwiftMiner-Dark.png"):
-            let name = URL(fileURLWithPath: request.path).deletingPathExtension().lastPathComponent
-            return serveAsset(named: name, ext: "png", subdirectories: ["admin/assets"], headers: ["Cache-Control": "no-cache"])
-        case ("GET", "/assets/AppIcon.png"):
-            return serveAsset(named: "AppIcon", ext: "png")
-        case ("GET", "/assets/SwiftBird.png"):
-            return serveAsset(named: "SwiftBird", ext: "png")
-        case ("GET", "/assets/SwiftBird3.png"):
-            return serveAsset(named: "SwiftBird3", ext: "png")
-        case ("GET", "/assets/lucide.min.js"):
-            return serveAsset(named: "lucide.min", ext: "js")
-        case ("GET", "/assets/hls.min.js"):
-            return serveAsset(named: "hls.min", ext: "js")
-        case ("GET", "/assets/node-role.js"):
-            return serveAsset(named: "node-role", ext: "js")
-        case ("GET", let path) where path.hasPrefix("/css/"):
-            let filename = path.replacingOccurrences(of: "/css/", with: "")
-            guard !filename.contains("/"), !filename.contains(".."),
-                  filename.range(of: "^[a-z0-9-]+\\.css$", options: .regularExpression) != nil else {
-                return httpResponse(status: "404 Not Found", body: Data("Not Found".utf8))
-            }
-            let stem = String(filename.dropLast(4))
-            return serveAsset(named: stem, ext: "css", subdirectories: ["admin/css", "Resources/admin/css"], headers: ["Cache-Control": "no-cache"])
-        case ("GET", let path) where path.hasPrefix("/js/components/"):
-            let filename = path.replacingOccurrences(of: "/js/components/", with: "")
-            guard !filename.contains("/"), !filename.contains(".."),
-                  filename.range(of: "^[a-z0-9-]+\\.js$", options: .regularExpression) != nil else {
-                return httpResponse(status: "404 Not Found", body: Data("Not Found".utf8))
-            }
-            let stem = String(filename.dropLast(3))
-            return serveAsset(named: stem, ext: "js", subdirectories: ["admin/js/components", "Resources/admin/js/components"], headers: ["Cache-Control": "no-cache"])
-        case ("GET", let path) where path.hasPrefix("/js/views/"):
-            let filename = path.replacingOccurrences(of: "/js/views/", with: "")
-            guard !filename.contains("/"), !filename.contains(".."),
-                  filename.range(of: "^[a-z0-9-]+\\.js$", options: .regularExpression) != nil else {
-                return httpResponse(status: "404 Not Found", body: Data("Not Found".utf8))
-            }
-            let stem = String(filename.dropLast(3))
-            return serveAsset(named: stem, ext: "js", subdirectories: ["admin/js/views", "Resources/admin/js/views"], headers: ["Cache-Control": "no-cache"])
-        case ("GET", let path) where path.hasPrefix("/js/"):
-            let filename = path.replacingOccurrences(of: "/js/", with: "")
-            guard !filename.contains("/"), !filename.contains(".."),
-                  filename.range(of: "^[a-z0-9-]+\\.js$", options: .regularExpression) != nil else {
-                return httpResponse(status: "404 Not Found", body: Data("Not Found".utf8))
-            }
-            let stem = String(filename.dropLast(3))
-            return serveAsset(named: stem, ext: "js", subdirectories: ["admin/js", "Resources/admin/js"], headers: ["Cache-Control": "no-cache"])
-        case ("GET", let path) where path.hasPrefix("/assets/games/"):
-            let filename = path.replacingOccurrences(of: "/assets/games/", with: "")
-            guard !filename.contains("/"), !filename.contains(".."),
-                  filename.range(of: "^[a-z0-9-]+\\.png$", options: .regularExpression) != nil else {
-                return httpResponse(status: "404 Not Found", body: Data("Not Found".utf8))
-            }
-            let stem = String(filename.dropLast(4))
-            return serveAsset(named: stem, ext: "png", subdirectories: ["admin/games", "Resources/admin/games"])
         case ("GET", "/health"), ("HEAD", "/health"):
             let paired = await swiftMinerPairedProvider?() ?? false
             let response = jsonResponse(["status": "ok", "paired": paired])
@@ -3802,726 +2432,10 @@ actor AdminWebServer {
             if musicPreviewCache.count > 50 { musicPreviewCache.removeAll() }
             musicPreviewCache[link] = (body, Date())
             return httpResponse(status: "200 OK", body: body, contentType: "application/json; charset=utf-8")
-        case ("GET", "/api/commands"):
-            guard authenticatedSession(for: request) != nil else {
-                return unauthorizedResponse()
-            }
-            if let payload = await commandCatalogProvider?() {
-                return codableResponse(payload)
-            }
-            return jsonResponse(["error": "commands_unavailable"], status: "503 Service Unavailable")
-        case ("POST", "/api/commands/toggle"):
-            guard let session = authenticatedSession(for: request) else {
-                return unauthorizedResponse()
-            }
-            guard requireRole(.admin, session: session) else {
-                return forbiddenResponse()
-            }
-            guard validateCSRF(session: session, request: request) else {
-                return jsonResponse(["error": "csrf_mismatch"], status: "403 Forbidden")
-            }
-            guard let patch = try? decoder.decode(AdminWebCommandTogglePatch.self, from: request.body) else {
-                return jsonResponse(["error": "invalid_payload"], status: "400 Bad Request")
-            }
-            guard await updateCommandEnabled?(patch.name, patch.surface, patch.enabled) == true else {
-                return jsonResponse(["error": "update_failed"], status: "400 Bad Request")
-            }
-            await logger?("Admin Web UI toggled command \(patch.surface):\(patch.name) -> \(patch.enabled)")
-            audit(source: "Web Config", actor: actorLabel(session), action: patch.enabled ? "Enabled command" : "Disabled command", detail: "\(patch.surface):\(patch.name)")
-            return jsonResponse(["ok": true])
-        // /api/actions/* (legacy block-builder rule endpoints) retired; the
-        // current automations + moderation surfaces live under /api/automations.
-        case ("GET", "/api/automations"), ("GET", "/api/events"):
-            guard let session = authenticatedSession(for: request) else {
-                return unauthorizedResponse()
-            }
-            let category: Automations.Category = request.path == "/api/events" ? .events : categoryParam(from: request)
-            if category != .automation, !requireRole(.admin, session: session) {
-                return forbiddenResponse()
-            }
-            if let provider = automationsProvider {
-                var payload = await provider(category)
-                if !requireRole(.admin, session: session) {
-                    payload.history = []; payload.diagnostics = []
-                    payload.scheduledEvents = []; payload.eventErrors = [:]
-                    payload.servers = []; payload.textChannelsByServer = [:]
-                    payload.rules = payload.rules.map(Self.viewerProjection)
-                }
-                return codableResponse(payload)
-            }
-            return jsonResponse(["error": "automations_unavailable"], status: "503 Service Unavailable")
-
-        case ("POST", "/api/automations/upsert"):
-            guard let session = authenticatedSession(for: request) else {
-                return unauthorizedResponse()
-            }
-            guard requireRole(.admin, session: session) else {
-                return forbiddenResponse()
-            }
-            guard validateCSRF(session: session, request: request) else {
-                return jsonResponse(["error": "csrf_mismatch"], status: "403 Forbidden")
-            }
-            do {
-                let patch = try decoder.decode(AdminWebAutomationRulePatch.self, from: request.body)
-                try patch.validate()
-                guard await upsertAutomation?(patch.rule) == true else {
-                    return jsonResponse(["error": "upsert_failed", "message": "Couldn’t save the automation. Check that Keychain is unlocked, then try again."], status: "400 Bad Request")
-                }
-                return jsonResponse(["ok": true])
-            } catch {
-                return jsonResponse(["error": "validation_failed", "message": error.localizedDescription], status: "400 Bad Request")
-            }
-
-        case ("POST", "/api/automations/validate"):
-            guard let session = authenticatedSession(for: request) else {
-                return unauthorizedResponse()
-            }
-            guard requireRole(.admin, session: session) else {
-                return forbiddenResponse()
-            }
-            guard validateCSRF(session: session, request: request) else {
-                return jsonResponse(["error": "csrf_mismatch"], status: "403 Forbidden")
-            }
-            do {
-                let patch = try decoder.decode(AdminWebAutomationRulePatch.self, from: request.body)
-                try patch.validate()
-                return jsonResponse(["ok": true])
-            } catch {
-                return jsonResponse(["error": "validation_failed", "message": error.localizedDescription], status: "400 Bad Request")
-            }
-
-        case ("POST", "/api/automations/delete"):
-            guard let session = authenticatedSession(for: request) else {
-                return unauthorizedResponse()
-            }
-            guard requireRole(.admin, session: session) else {
-                return forbiddenResponse()
-            }
-            guard validateCSRF(session: session, request: request) else {
-                return jsonResponse(["error": "csrf_mismatch"], status: "403 Forbidden")
-            }
-            guard let patch = try? decoder.decode(AdminWebAutomationRuleIDPatch.self, from: request.body) else {
-                return jsonResponse(["error": "invalid_payload"], status: "400 Bad Request")
-            }
-            guard await deleteAutomation?(patch.id) == true else {
-                return jsonResponse(["error": "delete_failed"], status: "400 Bad Request")
-            }
-            return jsonResponse(["ok": true])
-
-        case ("POST", "/api/automations/toggle"):
-            guard let session = authenticatedSession(for: request) else {
-                return unauthorizedResponse()
-            }
-            guard requireRole(.admin, session: session) else {
-                return forbiddenResponse()
-            }
-            guard validateCSRF(session: session, request: request) else {
-                return jsonResponse(["error": "csrf_mismatch"], status: "403 Forbidden")
-            }
-            guard let patch = try? decoder.decode(AdminWebAutomationRuleIDPatch.self, from: request.body) else {
-                return jsonResponse(["error": "invalid_payload"], status: "400 Bad Request")
-            }
-            guard await toggleAutomation?(patch.id) == true else {
-                return jsonResponse(["error": "toggle_failed"], status: "400 Bad Request")
-            }
-            return jsonResponse(["ok": true])
-
-        case ("POST", "/api/automations/simulate"):
-            guard let session = authenticatedSession(for: request) else {
-                return unauthorizedResponse()
-            }
-            guard requireRole(.admin, session: session) else {
-                return forbiddenResponse()
-            }
-            guard validateCSRF(session: session, request: request) else {
-                return jsonResponse(["error": "csrf_mismatch"], status: "403 Forbidden")
-            }
-            guard let body = try? decoder.decode(AdminWebAutomationSimulationRequest.self, from: request.body) else {
-                return jsonResponse(["error": "invalid_payload"], status: "400 Bad Request")
-            }
-            do { try body.rule.validate() } catch { return jsonResponse(["error": "validation_failed", "message": error.localizedDescription], status: "400 Bad Request") }
-            guard let payload = await automationSimulator?(body) else {
-                return jsonResponse(["error": "simulation_unavailable"], status: "503 Service Unavailable")
-            }
-            return codableResponse(payload)
-
-        case ("POST", "/api/automations/draft"):
-            guard let session = authenticatedSession(for: request) else {
-                return unauthorizedResponse()
-            }
-            guard requireRole(.admin, session: session) else {
-                return forbiddenResponse()
-            }
-            guard validateCSRF(session: session, request: request) else {
-                return jsonResponse(["error": "csrf_mismatch"], status: "403 Forbidden")
-            }
-            guard let patch = try? decoder.decode(AdminWebAutomationDraftPatch.self, from: request.body) else {
-                return jsonResponse(["error": "invalid_payload"], status: "400 Bad Request")
-            }
-            let payload = await draftAutomation?(patch.prompt, patch.category)
-                ?? AdminWebAutomationDraftPayload(rule: nil, error: "Automations drafting is unavailable.", unavailableReason: nil)
-            return codableResponse(payload)
-
-        case ("GET", "/api/announcer/live"):
-            guard authenticatedSession(for: request) != nil else { return unauthorizedResponse() }
-            // A status tick should never enumerate installed voices or rebuild channel lists.
-            guard let state = await announcerLiveProvider?() else {
-                return jsonResponse(["error": "announcer_unavailable"], status: "503 Service Unavailable")
-            }
-            return codableResponse(state)
-
-        case ("GET", "/api/announcer"):
-            guard let session = authenticatedSession(for: request) else {
-                return unauthorizedResponse()
-            }
-            if var payload = await announcerProvider?() {
-                if !requireRole(.admin, session: session) {
-                    payload.customVoices = [:]
-                }
-                for i in payload.configs.indices {
-                    payload.configs[i].preferredVoiceIdentifier = ""
-                    payload.configs[i].memberVoices = [:]
-                }
-                return codableResponse(payload)
-            }
-            return jsonResponse(["error": "announcer_unavailable"], status: "503 Service Unavailable")
-
-        case ("POST", "/api/announcer/custom-voice"):
-            return await handleCustomVoice(request)
-
-        case ("POST", "/api/announcer/voice-preview"):
-            return await handleAnnouncerPreview(request)
-
-        case ("POST", "/api/announcer/config/upsert"):
-            guard let session = authenticatedSession(for: request) else {
-                return unauthorizedResponse()
-            }
-            guard requireRole(.admin, session: session) else {
-                return forbiddenResponse()
-            }
-            guard validateCSRF(session: session, request: request) else {
-                return jsonResponse(["error": "csrf_mismatch"], status: "403 Forbidden")
-            }
-            guard let patch = try? decoder.decode(AdminWebAnnouncerConfigUpsertPatch.self, from: request.body),
-                  patch.config.preferredVoiceIdentifier.isEmpty, patch.config.memberVoices.isEmpty else {
-                return jsonResponse(["error": "invalid_payload", "message": "Set the voice in Announcer voice, then reload the channel editor."], status: "400 Bad Request")
-            }
-            guard await upsertAnnouncerConfig?(patch.config) == true else {
-                return jsonResponse(["error": "upsert_failed"], status: "400 Bad Request")
-            }
-            audit(source: "webui", actor: actorLabel(session), action: "announcer.config.upsert", detail: "Upserted announcer configuration for channel \(patch.config.voiceChannelName)")
-            return jsonResponse(["ok": true])
-
-        case ("POST", "/api/announcer/config/toggle"):
-            guard let session = authenticatedSession(for: request) else {
-                return unauthorizedResponse()
-            }
-            guard requireRole(.admin, session: session) else {
-                return forbiddenResponse()
-            }
-            guard validateCSRF(session: session, request: request) else {
-                return jsonResponse(["error": "csrf_mismatch"], status: "403 Forbidden")
-            }
-            guard let patch = try? decoder.decode(AdminWebAnnouncerConfigTogglePatch.self, from: request.body) else {
-                return jsonResponse(["error": "invalid_payload"], status: "400 Bad Request")
-            }
-            guard await toggleAnnouncerConfig?(patch.id, patch.enabled) == true else {
-                return jsonResponse(["error": "toggle_failed"], status: "400 Bad Request")
-            }
-            audit(source: "webui", actor: actorLabel(session), action: "announcer.config.toggle", detail: "\(patch.enabled ? "Enabled" : "Disabled") announcer config ID \(patch.id)")
-            return jsonResponse(["ok": true])
-
-        case ("POST", "/api/announcer/config/delete"):
-            guard let session = authenticatedSession(for: request) else {
-                return unauthorizedResponse()
-            }
-            guard requireRole(.admin, session: session) else {
-                return forbiddenResponse()
-            }
-            guard validateCSRF(session: session, request: request) else {
-                return jsonResponse(["error": "csrf_mismatch"], status: "403 Forbidden")
-            }
-            guard let patch = try? decoder.decode(AdminWebAnnouncerConfigDeletePatch.self, from: request.body) else {
-                return jsonResponse(["error": "invalid_payload"], status: "400 Bad Request")
-            }
-            guard await deleteAnnouncerConfig?(patch.id) == true else {
-                return jsonResponse(["error": "delete_failed"], status: "400 Bad Request")
-            }
-            audit(source: "webui", actor: actorLabel(session), action: "announcer.config.delete", detail: "Deleted announcer config ID \(patch.id)")
-            return jsonResponse(["ok": true])
-
-        case ("POST", "/api/announcer/settings"):
-            guard let session = authenticatedSession(for: request) else {
-                return unauthorizedResponse()
-            }
-            guard requireRole(.admin, session: session) else {
-                return forbiddenResponse()
-            }
-            guard validateCSRF(session: session, request: request) else {
-                return jsonResponse(["error": "csrf_mismatch"], status: "403 Forbidden")
-            }
-            guard let patch = try? decoder.decode(AdminWebAnnouncerSettingsPatch.self, from: request.body),
-                  Self.validAnnouncerVoice(patch.preferredVoiceIdentifier ?? "") else {
-                return jsonResponse(["error": "invalid_payload"], status: "400 Bad Request")
-            }
-            do {
-                guard try await updateAnnouncerSettings?(patch) == true else {
-                    return jsonResponse(["error": "update_failed"], status: "400 Bad Request")
-                }
-            } catch { return staleVoiceResponse() }
-            audit(source: "webui", actor: actorLabel(session), action: "announcer.settings.update", detail: "Updated global announcer settings")
-            return jsonResponse(["ok": true])
-
-        case ("POST", "/api/announcer/disconnect"):
-            guard let session = authenticatedSession(for: request) else {
-                return unauthorizedResponse()
-            }
-            guard requireRole(.admin, session: session) else {
-                return forbiddenResponse()
-            }
-            guard validateCSRF(session: session, request: request) else {
-                return jsonResponse(["error": "csrf_mismatch"], status: "403 Forbidden")
-            }
-            guard await disconnectAnnouncer?() == true else {
-                return jsonResponse(["error": "not_connected"], status: "400 Bad Request")
-            }
-            audit(source: "webui", actor: actorLabel(session), action: "announcer.disconnect", detail: "Disconnected the active announcer")
-            return jsonResponse(["ok": true])
-
-        case ("GET", "/api/welcome-flow"):
-            guard authenticatedSession(for: request) != nil else {
-                return unauthorizedResponse()
-            }
-            if let provider = welcomeFlowProvider {
-                let payload = await provider()
-                return codableResponse(payload)
-            }
-            return jsonResponse(["error": "welcome_flow_unavailable"], status: "503 Service Unavailable")
-
-        case ("POST", "/api/welcome-flow"):
-            guard let session = authenticatedSession(for: request) else {
-                return unauthorizedResponse()
-            }
-            guard requireRole(.admin, session: session) else {
-                return forbiddenResponse()
-            }
-            guard validateCSRF(session: session, request: request) else {
-                return jsonResponse(["error": "csrf_mismatch"], status: "403 Forbidden")
-            }
-            do {
-                let patch = try apiDecoder.decode(AdminWebWelcomeFlowPatch.self, from: request.body)
-                try patch.validate()
-                guard await updateWelcomeFlow?(patch.settings) == true else {
-                    return jsonResponse(["error": "update_failed"], status: "400 Bad Request")
-                }
-                return jsonResponse(["ok": true])
-            } catch {
-                return jsonResponse(["error": "validation_failed", "message": error.localizedDescription], status: "400 Bad Request")
-            }
-
-        case ("GET", "/api/patchy"):
-            guard authenticatedSession(for: request) != nil else {
-                return unauthorizedResponse()
-            }
-            if let payload = await patchyProvider?() {
-                return codableResponse(payload)
-            }
-            return jsonResponse(["error": "patchy_unavailable"], status: "503 Service Unavailable")
-        case ("POST", "/api/patchy/state"):
-            guard let session = authenticatedSession(for: request) else {
-                return unauthorizedResponse()
-            }
-            guard requireRole(.admin, session: session) else {
-                return forbiddenResponse()
-            }
-            guard validateCSRF(session: session, request: request) else {
-                return jsonResponse(["error": "csrf_mismatch"], status: "403 Forbidden")
-            }
-            guard let patch = try? decoder.decode(AdminWebPatchyStatePatch.self, from: request.body) else {
-                return jsonResponse(["error": "invalid_payload"], status: "400 Bad Request")
-            }
-            guard await updatePatchyState?(patch) == true else {
-                return jsonResponse(["error": "update_failed"], status: "400 Bad Request")
-            }
-            return jsonResponse(["ok": true])
-        case ("POST", "/api/patchy/check"):
-            guard let session = authenticatedSession(for: request) else {
-                return unauthorizedResponse()
-            }
-            guard requireRole(.admin, session: session) else {
-                return forbiddenResponse()
-            }
-            guard validateCSRF(session: session, request: request) else {
-                return jsonResponse(["error": "csrf_mismatch"], status: "403 Forbidden")
-            }
-            guard await runPatchyCheckNow?() == true else {
-                return jsonResponse(["error": "run_failed"], status: "400 Bad Request")
-            }
-            return jsonResponse(["ok": true])
-        case ("POST", "/api/patchy/target/new"):
-            guard let session = authenticatedSession(for: request) else {
-                return unauthorizedResponse()
-            }
-            guard requireRole(.admin, session: session) else {
-                return forbiddenResponse()
-            }
-            guard validateCSRF(session: session, request: request) else {
-                return jsonResponse(["error": "csrf_mismatch"], status: "403 Forbidden")
-            }
-            guard let target = await createPatchyTarget?() else {
-                return jsonResponse(["error": "create_failed"], status: "400 Bad Request")
-            }
-            return codableResponse(target)
-        case ("POST", "/api/patchy/target/upsert"):
-            guard let session = authenticatedSession(for: request) else {
-                return unauthorizedResponse()
-            }
-            guard requireRole(.admin, session: session) else {
-                return forbiddenResponse()
-            }
-            guard validateCSRF(session: session, request: request) else {
-                return jsonResponse(["error": "csrf_mismatch"], status: "403 Forbidden")
-            }
-            do {
-                let patch = try apiDecoder.decode(AdminWebPatchyTargetPatch.self, from: request.body)
-                try patch.validate()
-                guard await updatePatchyTarget?(patch.target) == true else {
-                    return jsonResponse(["error": "update_failed"], status: "400 Bad Request")
-                }
-                return jsonResponse(["ok": true])
-            } catch {
-                return jsonResponse(["error": "validation_failed", "message": error.localizedDescription], status: "400 Bad Request")
-            }
-        case ("POST", "/api/patchy/target/toggle"):
-            guard let session = authenticatedSession(for: request) else {
-                return unauthorizedResponse()
-            }
-            guard requireRole(.admin, session: session) else {
-                return forbiddenResponse()
-            }
-            guard validateCSRF(session: session, request: request) else {
-                return jsonResponse(["error": "csrf_mismatch"], status: "403 Forbidden")
-            }
-            guard let patch = try? decoder.decode(AdminWebPatchyTargetEnabledPatch.self, from: request.body) else {
-                return jsonResponse(["error": "invalid_payload"], status: "400 Bad Request")
-            }
-            guard await setPatchyTargetEnabled?(patch.targetID, patch.enabled) == true else {
-                return jsonResponse(["error": "toggle_failed"], status: "400 Bad Request")
-            }
-            return jsonResponse(["ok": true])
-        case ("POST", "/api/patchy/target/delete"):
-            guard let session = authenticatedSession(for: request) else {
-                return unauthorizedResponse()
-            }
-            guard requireRole(.admin, session: session) else {
-                return forbiddenResponse()
-            }
-            guard validateCSRF(session: session, request: request) else {
-                return jsonResponse(["error": "csrf_mismatch"], status: "403 Forbidden")
-            }
-            guard let patch = try? decoder.decode(AdminWebPatchyTargetIDPatch.self, from: request.body) else {
-                return jsonResponse(["error": "invalid_payload"], status: "400 Bad Request")
-            }
-            guard await deletePatchyTarget?(patch.targetID) == true else {
-                return jsonResponse(["error": "delete_failed"], status: "400 Bad Request")
-            }
-            return jsonResponse(["ok": true])
-        case ("POST", "/api/patchy/target/test"):
-            guard let session = authenticatedSession(for: request) else {
-                return unauthorizedResponse()
-            }
-            guard requireRole(.admin, session: session) else {
-                return forbiddenResponse()
-            }
-            guard validateCSRF(session: session, request: request) else {
-                return jsonResponse(["error": "csrf_mismatch"], status: "403 Forbidden")
-            }
-            guard let patch = try? decoder.decode(AdminWebPatchyTargetIDPatch.self, from: request.body) else {
-                return jsonResponse(["error": "invalid_payload"], status: "400 Bad Request")
-            }
-            // Waits for the real send so the WebUI can say "sent" or show
-            // Discord's or the source's actual error.
-            guard let outcome = await sendPatchyTestTarget?(patch.targetID) else {
-                return jsonResponse(["error": "test_failed", "message": "Patchy isn't available."], status: "503 Service Unavailable")
-            }
-            guard outcome.ok else {
-                return jsonResponse(["error": "test_failed", "message": outcome.message], status: "400 Bad Request")
-            }
-            return jsonResponse(["ok": true, "message": outcome.message])
-        case ("POST", "/api/patchy/target/pull"):
-            guard let session = authenticatedSession(for: request) else {
-                return unauthorizedResponse()
-            }
-            guard requireRole(.admin, session: session) else {
-                return forbiddenResponse()
-            }
-            guard validateCSRF(session: session, request: request) else {
-                return jsonResponse(["error": "csrf_mismatch"], status: "403 Forbidden")
-            }
-            guard let patch = try? decoder.decode(AdminWebPatchyTargetIDPatch.self, from: request.body) else {
-                return jsonResponse(["error": "invalid_payload"], status: "400 Bad Request")
-            }
-            guard await pullPatchyTarget?(patch.targetID) == true else {
-                return jsonResponse(["error": "pull_failed"], status: "400 Bad Request")
-            }
-            return jsonResponse(["ok": true])
-        case ("GET", "/api/patchy/swiftminer/games"):
-            // Admin-only: it spends SwiftMiner's Twitch API calls.
-            guard let session = authenticatedSession(for: request) else {
-                return unauthorizedResponse()
-            }
-            guard requireRole(.admin, session: session) else {
-                return forbiddenResponse()
-            }
-            let query = (request.query["q"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            guard (2...100).contains(query.count) else {
-                return jsonResponse(["error": "invalid_query"], status: "400 Bad Request")
-            }
-            switch await searchSwiftMinerGames?(query) {
-            case .success(let games):
-                return codableResponse(AdminWebSwiftMinerGameSearchPayload(games: games))
-            case .failure(let error):
-                return jsonResponse(["error": "search_failed", "message": error.localizedDescription], status: "502 Bad Gateway")
-            case nil:
-                return jsonResponse(["error": "search_unavailable"], status: "503 Service Unavailable")
-            }
-        case ("GET", "/api/gametracker"):
-            guard authenticatedSession(for: request) != nil else {
-                return unauthorizedResponse()
-            }
-            if let payload = await gameTrackerProvider?() {
-                return codableResponse(payload)
-            }
-            return jsonResponse(["error": "gametracker_unavailable"], status: "503 Service Unavailable")
-        case ("POST", "/api/gametracker/check"):
-            guard let session = authenticatedSession(for: request) else {
-                return unauthorizedResponse()
-            }
-            guard requireRole(.admin, session: session) else {
-                return forbiddenResponse()
-            }
-            guard validateCSRF(session: session, request: request) else {
-                return jsonResponse(["error": "csrf_mismatch"], status: "403 Forbidden")
-            }
-            guard await gameTrackerCheckRunner?() == true else {
-                return jsonResponse(["error": "check_failed"], status: "400 Bad Request")
-            }
-            return jsonResponse(["ok": true])
-        case ("POST", "/api/gametracker/update"):
-            guard let session = authenticatedSession(for: request) else {
-                return unauthorizedResponse()
-            }
-            guard requireRole(.admin, session: session) else {
-                return forbiddenResponse()
-            }
-            guard validateCSRF(session: session, request: request) else {
-                return jsonResponse(["error": "csrf_mismatch"], status: "403 Forbidden")
-            }
-            do {
-                let update = try apiDecoder.decode(AdminWebGameTrackerUpdate.self, from: request.body)
-                try update.validate()
-                guard await gameTrackerUpdater?(update) == true else {
-                    return jsonResponse(["error": "update_failed"], status: "400 Bad Request")
-                }
-                return jsonResponse(["ok": true])
-            } catch {
-                return jsonResponse(["error": "validation_failed", "message": error.localizedDescription], status: "400 Bad Request")
-            }
-        case ("POST", "/api/gametracker/preview"):
-            // Renders an unsaved style so the editor preview follows the
-            // draft. Read-only: nothing is stored or posted.
-            guard let session = authenticatedSession(for: request) else {
-                return unauthorizedResponse()
-            }
-            guard validateCSRF(session: session, request: request) else {
-                return jsonResponse(["error": "csrf_mismatch"], status: "403 Forbidden")
-            }
-            guard var style = try? apiDecoder.decode(GameAnnouncementStyle.self, from: request.body) else {
-                return jsonResponse(["error": "invalid_payload"], status: "400 Bad Request")
-            }
-            style.normalize()
-            let selection = (try? JSONSerialization.jsonObject(with: request.body)) as? [String: Any]
-            let playerID = (selection?["previewPlayerID"] as? String).flatMap(UUID.init(uuidString:))
-            if let preview = await gameTrackerStylePreviewer?(style, playerID) {
-                return codableResponse(preview)
-            }
-            return jsonResponse(["error": "gametracker_unavailable"], status: "503 Service Unavailable")
-        case ("POST", "/api/gametracker/credential"):
-            return await handleGameProviderCredential(request)
         case ("GET", "/api/bot/permissions"), ("GET", "/api/updates"):
             return await handleHostSnapshot(request)
         case ("POST", let path) where Self.hostOperationPaths.contains(path):
             return await handleHostOperation(request)
-        case ("GET", "/api/sweep"):
-            guard let session = authenticatedSession(for: request) else {
-                return unauthorizedResponse()
-            }
-            if var payload = await sweepProvider?() {
-                // Run previews quote members' messages, so only admins get
-                // them, matching /api/analytics and /api/rewind.
-                if session.role != .admin {
-                    payload.recentReports = payload.recentReports.map(\.withoutMessageText)
-                    payload.suggestions = []
-                    payload.policies = []
-                    payload.observations = [:]
-                }
-                return codableResponse(payload)
-            }
-            return jsonResponse(["error": "sweep_unavailable"], status: "503 Service Unavailable")
-        case ("POST", "/api/sweep/pause"):
-            guard let session = authenticatedSession(for: request) else {
-                return unauthorizedResponse()
-            }
-            guard requireRole(.admin, session: session) else {
-                return forbiddenResponse()
-            }
-            guard validateCSRF(session: session, request: request) else {
-                return jsonResponse(["error": "csrf_mismatch"], status: "403 Forbidden")
-            }
-            guard let patch = try? decoder.decode(AdminWebSweepGlobalPausedPatch.self, from: request.body) else {
-                return jsonResponse(["error": "invalid_payload"], status: "400 Bad Request")
-            }
-            guard await setSweepGlobalPaused?(patch.paused) == true else {
-                return jsonResponse(["error": "update_failed"], status: "400 Bad Request")
-            }
-            return jsonResponse(["ok": true])
-        case ("POST", "/api/sweep/policy/update"):
-            guard let session = authenticatedSession(for: request) else {
-                return unauthorizedResponse()
-            }
-            guard requireRole(.admin, session: session) else {
-                return forbiddenResponse()
-            }
-            guard validateCSRF(session: session, request: request) else {
-                return jsonResponse(["error": "csrf_mismatch"], status: "403 Forbidden")
-            }
-            do {
-                let patch = try apiDecoder.decode(SweepPolicy.self, from: request.body)
-                try patch.validate()
-                guard await updateSweepPolicy?(patch) == true else {
-                    return jsonResponse(["error": "update_failed", "message": "Rule or recommendation changed. Simulate again before saving."], status: "400 Bad Request")
-                }
-                return jsonResponse(["ok": true])
-            } catch {
-                return jsonResponse(["error": "validation_failed", "message": error.localizedDescription], status: "400 Bad Request")
-            }
-        case ("POST", "/api/sweep/policy/delete"):
-            guard let session = authenticatedSession(for: request) else {
-                return unauthorizedResponse()
-            }
-            guard requireRole(.admin, session: session) else {
-                return forbiddenResponse()
-            }
-            guard validateCSRF(session: session, request: request) else {
-                return jsonResponse(["error": "csrf_mismatch"], status: "403 Forbidden")
-            }
-            guard let patch = try? decoder.decode(AdminWebSweepPolicyIDPatch.self, from: request.body) else {
-                return jsonResponse(["error": "invalid_payload"], status: "400 Bad Request")
-            }
-            guard await deleteSweepPolicy?(patch.policyID) == true else {
-                return jsonResponse(["error": "delete_failed"], status: "400 Bad Request")
-            }
-            return jsonResponse(["ok": true])
-        case ("POST", "/api/sweep/policy/toggle"):
-            guard let session = authenticatedSession(for: request) else {
-                return unauthorizedResponse()
-            }
-            guard requireRole(.admin, session: session) else {
-                return forbiddenResponse()
-            }
-            guard validateCSRF(session: session, request: request) else {
-                return jsonResponse(["error": "csrf_mismatch"], status: "403 Forbidden")
-            }
-            guard let patch = try? decoder.decode(AdminWebSweepPolicyEnabledPatch.self, from: request.body) else {
-                return jsonResponse(["error": "invalid_payload"], status: "400 Bad Request")
-            }
-            guard await setSweepPolicyEnabled?(patch.policyID, patch.enabled) == true else {
-                return jsonResponse(["error": "toggle_failed"], status: "400 Bad Request")
-            }
-            return jsonResponse(["ok": true])
-        case ("POST", "/api/sweep/policy/run"):
-            guard let session = authenticatedSession(for: request) else {
-                return unauthorizedResponse()
-            }
-            guard requireRole(.admin, session: session) else {
-                return forbiddenResponse()
-            }
-            guard validateCSRF(session: session, request: request) else {
-                return jsonResponse(["error": "csrf_mismatch"], status: "403 Forbidden")
-            }
-            guard let patch = try? decoder.decode(AdminWebSweepPolicyIDPatch.self, from: request.body) else {
-                return jsonResponse(["error": "invalid_payload"], status: "400 Bad Request")
-            }
-            guard let result = await runSweepPolicy?(patch) else {
-                return jsonResponse(["error": "run_failed", "message": "Run unavailable. Check pauses, ownership and simulation freshness."], status: "400 Bad Request")
-            }
-            return codableResponse(result)
-        case ("POST", "/api/sweep/policy/preview"):
-            guard let session = authenticatedSession(for: request) else {
-                return unauthorizedResponse()
-            }
-            guard requireRole(.admin, session: session) else {
-                return forbiddenResponse()
-            }
-            guard validateCSRF(session: session, request: request) else {
-                return jsonResponse(["error": "csrf_mismatch"], status: "403 Forbidden")
-            }
-            guard let patch = try? decoder.decode(AdminWebSweepPolicyIDPatch.self, from: request.body) else {
-                return jsonResponse(["error": "invalid_payload"], status: "400 Bad Request")
-            }
-            if let report = await previewSweepPolicy?(patch.policyID) {
-                return codableResponse(report)
-            }
-            return jsonResponse(["error": "preview_failed"], status: "400 Bad Request")
-        case ("POST", "/api/sweep/draft/preview"):
-            guard let session = authenticatedSession(for: request) else {
-                return unauthorizedResponse()
-            }
-            guard requireRole(.admin, session: session) else {
-                return forbiddenResponse()
-            }
-            guard validateCSRF(session: session, request: request) else {
-                return jsonResponse(["error": "csrf_mismatch"], status: "403 Forbidden")
-            }
-            guard let patch = try? apiDecoder.decode(SweepPolicy.self, from: request.body) else {
-                return jsonResponse(["error": "invalid_payload"], status: "400 Bad Request")
-            }
-            if let report = await previewSweepDraft?(patch) {
-                return codableResponse(report)
-            }
-            return jsonResponse(["error": "preview_failed"], status: "400 Bad Request")
-        case ("POST", "/api/sweep/suggestions/scan"):
-            guard let session = authenticatedSession(for: request) else {
-                return unauthorizedResponse()
-            }
-            guard requireRole(.admin, session: session) else {
-                return forbiddenResponse()
-            }
-            guard validateCSRF(session: session, request: request) else {
-                return jsonResponse(["error": "csrf_mismatch"], status: "403 Forbidden")
-            }
-            guard let patch = try? decoder.decode(AdminWebSweepScanPatch.self, from: request.body),
-                  await scanSweepSuggestions?(patch) == true else {
-                return jsonResponse(["error": "scan_failed"], status: "400 Bad Request")
-            }
-            return jsonResponse(["ok": true])
-        case ("POST", "/api/sweep/suggestions/dismiss"):
-            guard let session = authenticatedSession(for: request) else {
-                return unauthorizedResponse()
-            }
-            guard requireRole(.admin, session: session) else {
-                return forbiddenResponse()
-            }
-            guard validateCSRF(session: session, request: request) else {
-                return jsonResponse(["error": "csrf_mismatch"], status: "403 Forbidden")
-            }
-            guard let patch = try? decoder.decode(AdminWebSweepSuggestionIDPatch.self, from: request.body) else {
-                return jsonResponse(["error": "invalid_payload"], status: "400 Bad Request")
-            }
-            guard await dismissSweepSuggestion?(patch.suggestionID) == true else {
-                return jsonResponse(["error": "dismiss_failed"], status: "400 Bad Request")
-            }
-            return jsonResponse(["ok": true])
         case ("GET", "/api/aibots"):
             guard authenticatedSession(for: request) != nil else {
                 return unauthorizedResponse()

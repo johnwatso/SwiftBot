@@ -1,3 +1,4 @@
+import OSLog
 import Foundation
 
 struct VoiceSession: Codable, Identifiable {
@@ -479,10 +480,18 @@ actor VoiceSessionStore {
     }
 
     private func persistActive() {
-        try? encoder.encode(activeSessions).write(to: activeURL, options: .atomic)
+        do {
+            try encoder.encode(activeSessions).write(to: activeURL, options: .atomic)
+        } catch {
+            Logger().error("Voice session activeSessions save failed: \(error.localizedDescription)")
+        }
     }
 
     private func persistHistory() {
-        try? encoder.encode(history).write(to: historyURL, options: .atomic)
+        do {
+            try encoder.encode(history).write(to: historyURL, options: .atomic)
+        } catch {
+            Logger().error("Voice session history save failed: \(error.localizedDescription)")
+        }
     }
 }

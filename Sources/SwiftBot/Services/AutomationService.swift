@@ -1,5 +1,6 @@
 import Foundation
 import OSLog
+import Synchronization
 
 /// Matches and executes Automations.Rule against incoming SwiftBotEvents.
 ///
@@ -1445,8 +1446,7 @@ extension AutomationService {
 
     // MARK: - ReDoS-Hardened Regex Helper
 
-    private nonisolated(unsafe) static var regexCache: [String: NSRegularExpression] = [:]
-    private static let regexCacheLock = NSLock()
+    private static let regexCache = Mutex<[String: NSRegularExpression]>([:])
     private static let regexMaxPatternLength = 256
     private static let regexMaxCacheEntries = 128
 
@@ -1514,20 +1514,12 @@ extension AutomationService {
 
     nonisolated static func compiledRegex(for pattern: String) -> NSRegularExpression? {
         guard isSafeRegexPattern(pattern) else { return nil }
-        regexCacheLock.lock()
-        if let cached = regexCache[pattern] {
-            regexCacheLock.unlock()
-            return cached
-        }
-        regexCacheLock.unlock()
-
+        if let cached = regexCache.withLock({ $0[pattern] }) { return cached }
         guard let compiled = try? NSRegularExpression(pattern: pattern) else { return nil }
-        regexCacheLock.lock()
-        if regexCache.count >= regexMaxCacheEntries {
-            regexCache.removeAll(keepingCapacity: true)
+        regexCache.withLock { cache in
+            if cache.count >= regexMaxCacheEntries { cache.removeAll(keepingCapacity: true) }
+            cache[pattern] = compiled
         }
-        regexCache[pattern] = compiled
-        regexCacheLock.unlock()
         return compiled
     }
 }

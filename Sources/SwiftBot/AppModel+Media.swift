@@ -388,30 +388,7 @@ extension AppModel {
     }
 
     func adminWebRecordMediaPlayback(_ patch: AdminWebMediaPlaybackPatch) async -> Bool {
-        let normalizedEvent = patch.event.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let watchedSeconds = max(0, patch.watchedSeconds ?? 0)
-
-        mediaPlaybackViewedItemIDs.insert(patch.itemID)
-        mediaPlaybackUniqueItemCount = mediaPlaybackViewedItemIDs.count
-
-        if normalizedEvent == "started",
-           mediaPlaybackStartedSessionIDs.insert(patch.sessionID).inserted {
-            mediaPlaybackStarts += 1
-        }
-
-        if normalizedEvent == "progress" || normalizedEvent == "completed" {
-            let lastReported = mediaPlaybackLastSecondsBySession[patch.sessionID] ?? 0
-            if watchedSeconds > lastReported {
-                mediaPlaybackTotalSeconds += watchedSeconds - lastReported
-                mediaPlaybackLastSecondsBySession[patch.sessionID] = watchedSeconds
-            }
-        }
-
-        if normalizedEvent == "completed",
-           mediaPlaybackCompletedSessionIDs.insert(patch.sessionID).inserted {
-            mediaPlaybackCompletedViews += 1
-        }
-
+        mediaActivity.record(patch)
         return true
     }
 
@@ -831,7 +808,7 @@ extension AppModel {
 
     func adminWebMediaExportJobs() async -> MediaExportJobsPayload {
         let jobs = await mediaExportCoordinator.listJobs()
-        await MainActor.run { self.mediaExportJobs = jobs }
+        await MainActor.run { self.mediaActivity.exportJobs = jobs }
         return MediaExportJobsPayload(jobs: jobs)
     }
 
