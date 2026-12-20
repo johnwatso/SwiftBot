@@ -203,7 +203,7 @@ actor DiscordService {
         return await engine.wasMessageHandledByRules(messageId: messageId)
     }
 
-    func connect(token: String) async {
+    func connect(token: String, initialStatus: @escaping @Sendable () async -> String = { DiscordBotPresence.idle }) async {
         let normalizedToken = token.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !normalizedToken.isEmpty else {
             discordLogger.warning("Gateway connect called with empty token — aborting")
@@ -212,7 +212,11 @@ actor DiscordService {
         }
         botToken = normalizedToken
         await ensureGatewayCallbacksConfigured()
-        await gatewayConnection.connect(token: normalizedToken)
+        await gatewayConnection.connect(token: normalizedToken) { [writePermit] in
+            guard let generation = try? writePermit.capture() else { return DiscordBotPresence.idle }
+            let text = await initialStatus()
+            return (try? writePermit.capture()) == generation ? text : DiscordBotPresence.idle
+        }
     }
 
     func disconnect() async {
@@ -1554,7 +1558,7 @@ actor DiscordService {
         return "Channel \(channelId.suffix(5))"
     }
 
-    private func updatePresence(text: String) async {
+    func updatePresence(text: String) async {
         guard outputAllowed else {
             discordLogger.warning("[DiscordService] Secondary guard: updatePresence blocked — outputAllowed is false (node is not Primary).")
             return

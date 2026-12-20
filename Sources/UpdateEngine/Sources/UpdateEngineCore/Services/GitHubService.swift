@@ -63,19 +63,45 @@ public struct GitHubUpdateInfo: Sendable {
     }
 }
 
-public struct GitHubService: Sendable {
+/// Each credential gets its own in-memory responses, shared across polling cycles.
+public actor GitHubService {
+    private static let apiSession: URLSession = {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.urlCache = nil
+        configuration.urlCredentialStorage = nil
+        configuration.httpCookieStorage = nil
+        return URLSession(configuration: configuration, delegate: GitHubRedirectPolicy(), delegateQueue: nil)
+    }()
+
+    private let token: String?
+    private let responses = NSCache<NSURL, CachedURLResponse>()
     private let session: URLSession
     private let formatter: EmbedFormatter
 
-    public init(session: URLSession = .shared, formatter: EmbedFormatter = EmbedFormatter()) {
-        self.session = session
+    public init(session: URLSession? = nil, formatter: EmbedFormatter = EmbedFormatter(), token: String? = nil) {
+        self.session = session ?? Self.apiSession
         self.formatter = formatter
+        let trimmed = token?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.token = trimmed?.isEmpty == false ? trimmed : nil
+        responses.countLimit = 1_024
+        responses.totalCostLimit = 16 * 1_024 * 1_024
+    }
+
+    /// Check a draft personal access token without caching account details.
+    public func verifyToken() async throws {
+        guard token != nil else { throw GitHubServiceError.httpError(statusCode: 401) }
+        let url = URL(string: "https://api.github.com/user")!
+        let (data, response) = try await session.data(for: makeRequest(url: url))
+        try validateHTTP(response, data: data)
     }
 
     public func fetchLatest(owner: String, repo: String, mode: GitHubWatchMode) async throws -> GitHubUpdateInfo {
         let trimmedOwner = owner.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedRepo = repo.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedOwner.isEmpty, !trimmedRepo.isEmpty else {
+        guard [trimmedOwner, trimmedRepo].allSatisfy({ part in
+            !part.isEmpty && part != "." && part != ".." &&
+                part.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || "-_.".contains($0)) }
+        }) else {
             throw GitHubServiceError.invalidRepo("\(owner)/\(repo)")
         }
 
@@ -93,11 +119,8 @@ public struct GitHubService: Sendable {
         let urlString = "https://api.github.com/repos/\(owner)/\(repo)/releases/latest"
         guard let url = URL(string: urlString) else { throw GitHubServiceError.invalidURL }
 
-        let (data, response) = try await session.data(for: makeRequest(url: url))
-        try validateHTTP(response)
-
+        let (decoded, data) = try await read(GitHubReleaseResponse.self, from: url)
         let rawJSON = String(data: data, encoding: .utf8) ?? ""
-        let decoded = try JSONDecoder().decode(GitHubReleaseResponse.self, from: data)
 
         let tag = decoded.tagName
         let title = decoded.name?.isEmpty == false ? decoded.name! : tag
@@ -134,25 +157,28 @@ public struct GitHubService: Sendable {
         )
     }
 
-    private func fetchLatestCommit(owner: String, repo: String, branch: String) async throws -> GitHubUpdateInfo {
+    private func fetchLatestCommit(owner: String, repo: String, branch: String, tip: String? = nil) async throws -> GitHubUpdateInfo {
         let trimmedBranch = branch.trimmingCharacters(in: .whitespacesAndNewlines)
         var components = URLComponents(string: "https://api.github.com/repos/\(owner)/\(repo)/commits")
         var items: [URLQueryItem] = [URLQueryItem(name: "per_page", value: "1")]
-        if !trimmedBranch.isEmpty {
-            items.append(URLQueryItem(name: "sha", value: trimmedBranch))
+        let ref = tip ?? trimmedBranch
+        if !ref.isEmpty {
+            items.append(URLQueryItem(name: "sha", value: ref))
         }
         components?.queryItems = items
         guard let url = components?.url else { throw GitHubServiceError.invalidURL }
 
-        let (data, response) = try await session.data(for: makeRequest(url: url))
-        try validateHTTP(response)
-
+        let (decoded, data) = try await read([GitHubCommitResponse].self, from: url, immutable: tip != nil)
         let rawJSON = String(data: data, encoding: .utf8) ?? ""
-        let decoded = try JSONDecoder().decode([GitHubCommitResponse].self, from: data)
         guard let commit = decoded.first else {
+            responses.removeObject(forKey: url as NSURL)
             throw GitHubServiceError.noCommits
         }
 
+        guard tip == nil || commit.sha == tip else {
+            responses.removeObject(forKey: url as NSURL)
+            throw GitHubServiceError.invalidResponse
+        }
         let sha = commit.sha
         let shortSha = String(sha.prefix(7))
         let message = commit.commit.message.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -194,18 +220,19 @@ public struct GitHubService: Sendable {
         components?.queryItems = [URLQueryItem(name: "per_page", value: "20")]
         guard let url = components?.url else { throw GitHubServiceError.invalidURL }
 
-        let (data, response) = try await session.data(for: makeRequest(url: url))
-        try validateHTTP(response)
-
-        let branches = try JSONDecoder().decode([GitHubBranchResponse].self, from: data)
+        let (branches, _) = try await read([GitHubBranchResponse].self, from: url)
         guard !branches.isEmpty else { throw GitHubServiceError.noCommits }
 
-        var newest: (branch: String, info: GitHubUpdateInfo, date: Date?)?
-        for branch in branches {
-            let info = try await fetchLatestCommit(owner: owner, repo: repo, branch: branch.name)
+        var newest: (info: GitHubUpdateInfo, date: Date?)?
+        // Re-evaluate only current tips, including when a branch disappears or is force-pushed.
+        // Fetch by SHA so a concurrent push cannot put the wrong commit under a cached tip.
+        var seen = Set<String>()
+        for branch in branches where seen.insert(branch.commit.sha).inserted {
+            guard !branch.commit.sha.isEmpty else { throw GitHubServiceError.invalidResponse }
+            let info = try await fetchLatestCommit(owner: owner, repo: repo, branch: branch.name, tip: branch.commit.sha)
             let parsedDate = parseISODate(info.dateRaw)
             if newest == nil || compareCommitDate(parsedDate, newest?.date) == .orderedDescending {
-                newest = (branch.name, info, parsedDate)
+                newest = (info, parsedDate)
             }
         }
 
@@ -213,8 +240,40 @@ public struct GitHubService: Sendable {
         return newest.info.withMode(.allCommits)
     }
 
-    private func makeRequest(url: URL) -> URLRequest {
-        var request = URLRequest(url: url)
+    private func read<Value: Decodable>(_ type: Value.Type, from url: URL, immutable: Bool = false) async throws -> (Value, Data) {
+        let key = url as NSURL
+        let cached = responses.object(forKey: key)
+        var request = try makeRequest(url: url)
+        if let cached, let http = cached.response as? HTTPURLResponse {
+            if immutable {
+                return (try JSONDecoder().decode(type, from: cached.data), cached.data)
+            }
+            if let tag = http.value(forHTTPHeaderField: "ETag") {
+                request.setValue(tag, forHTTPHeaderField: "If-None-Match")
+            } else if let modified = http.value(forHTTPHeaderField: "Last-Modified") {
+                request.setValue(modified, forHTTPHeaderField: "If-Modified-Since")
+            }
+        }
+
+        let (data, response) = try await session.data(for: request)
+        if (response as? HTTPURLResponse)?.statusCode == 304, let cached {
+            return (try JSONDecoder().decode(type, from: cached.data), cached.data)
+        }
+        try validateHTTP(response, data: data)
+        let value = try JSONDecoder().decode(type, from: data)
+        let entry = CachedURLResponse(response: response, data: data, storagePolicy: .allowedInMemoryOnly)
+        responses.setObject(entry, forKey: key, cost: data.count)
+        return (value, data)
+    }
+
+    private func makeRequest(url: URL) throws -> URLRequest {
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
+        if let token {
+            guard token.utf8.allSatisfy({ (33...126).contains($0) }) else {
+                throw GitHubServiceError.httpError(statusCode: 401)
+            }
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
         request.timeoutInterval = 30
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         request.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
@@ -222,8 +281,14 @@ public struct GitHubService: Sendable {
         return request
     }
 
-    private func validateHTTP(_ response: URLResponse) throws {
+    private func validateHTTP(_ response: URLResponse, data: Data) throws {
         guard let http = response as? HTTPURLResponse else { throw GitHubServiceError.invalidResponse }
+        if http.statusCode == 403,
+           http.value(forHTTPHeaderField: "X-RateLimit-Remaining") == "0" ||
+            http.value(forHTTPHeaderField: "Retry-After") != nil ||
+            String(data: data.prefix(512), encoding: .utf8)?.localizedCaseInsensitiveContains("rate limit") == true {
+            throw GitHubServiceError.rateLimited
+        }
         guard (200...299).contains(http.statusCode) else {
             throw GitHubServiceError.httpError(statusCode: http.statusCode)
         }
@@ -444,7 +509,19 @@ public struct GitHubService: Sendable {
     }
 }
 
+private final class GitHubRedirectPolicy: NSObject, URLSessionTaskDelegate {
+    func urlSession(
+        _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void
+    ) {
+        let url = request.url
+        let allowed = url?.scheme == "https" && url?.host == "api.github.com" && (url?.port ?? 443) == 443
+        completionHandler(allowed ? request : nil)
+    }
+}
+
 public enum GitHubServiceError: LocalizedError, Sendable {
+    case rateLimited
     case invalidRepo(String)
     case invalidURL
     case invalidResponse
@@ -459,9 +536,12 @@ public enum GitHubServiceError: LocalizedError, Sendable {
             return "Failed to build GitHub API URL."
         case .invalidResponse:
             return "GitHub API returned an invalid response object."
+        case .rateLimited, .httpError(429):
+            return "GitHub API rate limit reached. Try again later."
         case .httpError(let code):
             switch code {
-            case 403: return "GitHub API rate limit reached. Try again later."
+            case 401: return "GitHub rejected the access token. Check whether it has expired or been revoked."
+            case 403: return "GitHub denied access. Check the token’s permissions and repository access."
             case 404: return "GitHub repository or resource not found."
             default:  return "GitHub API request failed with HTTP \(code)."
             }
@@ -525,5 +605,7 @@ private struct GitHubCommitResponse: Codable {
 }
 
 private struct GitHubBranchResponse: Codable {
+    struct Tip: Codable { let sha: String }
+    let commit: Tip
     let name: String
 }

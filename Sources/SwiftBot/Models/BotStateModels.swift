@@ -7,6 +7,95 @@ enum BotStatus: String {
     case reconnecting
 }
 
+/// Discord displays the same activity in every server. Only substitute
+/// aggregate counts, never member, channel, server or message text.
+struct DiscordBotPresence {
+    static let idle = "Hello! Ping me for help"
+    private var currentScene = ""
+    private var nextRotation = ContinuousClock.now
+    private var lineIndices: [String: Int] = [:]
+    private var lastConfig: DiscordStatusSettings?
+
+    private struct Activity {
+        var messages: [ContinuousClock.Instant] = []
+        var lastJoin: ContinuousClock.Instant?
+    }
+
+    private var guilds: [String: Activity] = [:]
+
+    /// Only include voice snapshots received in this gateway session. The
+    /// dashboard can still have cached members while fresh guilds arrive.
+    mutating func receivedSnapshot(guildID: String) {
+        guilds[guildID] = Activity()
+    }
+
+    mutating func removeGuild(_ guildID: String) {
+        guilds[guildID] = nil
+    }
+
+    mutating func recordJoin(_ event: GatewayMemberJoinEvent, now: ContinuousClock.Instant = .now) {
+        guard !event.isBot else { return }
+        guilds[event.guildID]?.lastJoin = now
+    }
+
+    mutating func recordMessage(_ event: GatewayMessageCreateEvent, now: ContinuousClock.Instant = .now) {
+        guard let id = event.guildID, !event.isBot, event.rawMap["webhook_id"] == nil else { return }
+        // Count ordinary messages and replies, excluding Discord system notices.
+        if let type = event.rawMap["type"], type != .int(0), type != .int(19) { return }
+        guilds[id]?.messages.append(now)
+        // The maximum threshold is 100. Keep one more timestamp for "100+".
+        if guilds[id]?.messages.count ?? 0 > 101 {
+            guilds[id]?.messages.removeFirst()
+        }
+    }
+
+    mutating func text(
+        voice: [VoiceMemberPresence], botID: String?, knownBots: Set<String>,
+        settings: [String: GuildSettings], config: DiscordStatusSettings = .init(),
+        now: ContinuousClock.Instant = .now
+    ) -> String {
+        var messages = 0
+        var welcoming = false
+        for guild in guilds.values {
+            if config.welcomeEnabled, let joined = guild.lastJoin, joined + .seconds(config.welcomeSeconds) > now {
+                welcoming = true
+            }
+            // A busy server must meet the threshold on its own.
+            messages = max(messages, guild.messages.count { $0 > now - .seconds(60) })
+        }
+        var people = Set<String>()
+        for member in voice where guilds[member.guildId] != nil {
+            guard member.userId != botID, !knownBots.contains(member.userId),
+                  settings[member.guildId]?.monitorsVoiceChannel(member.channelId) != false else { continue }
+            people.insert(member.userId)
+        }
+        let inVoice = config.voiceEnabled && people.count >= config.minimumVoice
+        let busy = config.chatEnabled && messages >= config.messagesPerMinute
+        let scene: String
+        switch (welcoming, inVoice, busy) {
+        case (true, _, _): scene = "welcome"
+        case (_, true, true): scene = "both"
+        case (_, true, _): scene = "voice"
+        case (_, _, true): scene = "chat"
+        default: scene = "idle"
+        }
+
+        if config != lastConfig {
+            lineIndices.removeAll()
+            lastConfig = config
+        }
+        // A welcome may end before rotation. On its next appearance, advance
+        // from the last line shown instead of always repeating the first.
+        if scene != currentScene || lineIndices[scene] == nil || now >= nextRotation {
+            currentScene = scene
+            nextRotation = now + .seconds(config.rotationSeconds)
+            let count = max(1, config.lines[scene]?.count ?? 0)
+            lineIndices[scene] = ((lineIndices[scene] ?? -1) + 1) % count
+        }
+        return config.render(scene, index: lineIndices[scene] ?? 0, voice: people.count, messages: messages)
+    }
+}
+
 struct StatCounter {
     var commandsRun = 0
     var voiceJoins = 0

@@ -199,6 +199,11 @@ extension AppModel {
         Task { await runPatchyTest(targetID: targetID) }
     }
 
+    private func fetchPatchyItem(for target: PatchySourceTarget) async throws -> any UpdateItem {
+        if target.source == .github { return try await patchyGitHub.fetchLatest(for: target) }
+        return try await PatchyRuntime.makeSource(from: target).fetchLatest()
+    }
+
     /// Posts the latest item for a target and reports what happened, so the
     /// caller can show "sent" or the actual error instead of pointing at a log.
     @discardableResult
@@ -244,8 +249,7 @@ extension AppModel {
                     roleIDs: target.roleIDs
                 )
             } else {
-                let source = try PatchyRuntime.makeSource(from: target)
-                let item = try await source.fetchLatest()
+                let item = try await fetchPatchyItem(for: target)
                 logPatchyItemDiagnostics(item, context: "Test send [\(target.source.rawValue)]")
                 let mapped = PatchyRuntime.map(item: item, change: .unchanged(identifier: item.identifier))
                 delivery = await sendPatchyNotificationDetailed(
@@ -292,8 +296,7 @@ extension AppModel {
                     appendPatchyLog("Pull [SwiftMiner] -> \(status)")
                     return
                 }
-                let source = try PatchyRuntime.makeSource(from: target)
-                let item = try await source.fetchLatest()
+                let item = try await fetchPatchyItem(for: target)
                 logPatchyItemDiagnostics(item, context: "Pull [\(target.source.rawValue)]")
                 let mapped = PatchyRuntime.map(item: item, change: .unchanged(identifier: item.identifier))
 
@@ -361,8 +364,7 @@ extension AppModel {
         let source: PatchySourceKind
         let steamAppID: String
         let githubRepo: String
-        let githubBranch: String
-        let githubWatchAllCommits: Bool
+        let githubMode: GitHubWatchMode?
     }
 
     func runPatchyMonitoringCycle(trigger: String) async {
@@ -398,10 +400,9 @@ extension AppModel {
         let grouped = Dictionary(grouping: dueTargets) { target in
             PatchySourceGroupKey(
                 source: target.source,
-                steamAppID: target.steamAppID.trimmingCharacters(in: .whitespacesAndNewlines),
+                steamAppID: target.source == .github ? "" : target.steamAppID.trimmingCharacters(in: .whitespacesAndNewlines),
                 githubRepo: target.githubRepo.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
-                githubBranch: target.githubBranch.trimmingCharacters(in: .whitespacesAndNewlines),
-                githubWatchAllCommits: target.githubWatchAllCommits
+                githubMode: target.source == .github ? PatchyRuntime.gitHubMode(for: target) : nil
             )
         }
 
@@ -410,8 +411,7 @@ extension AppModel {
 
             do {
                 resolveSteamNameIfNeeded(for: referenceTarget)
-                let source = try PatchyRuntime.makeSource(from: referenceTarget)
-                let item = try await source.fetchLatest()
+                let item = try await fetchPatchyItem(for: referenceTarget)
                 logPatchyItemDiagnostics(item, context: "Patchy cycle [\(referenceTarget.source.rawValue)]")
                 let mapped: PatchyFetchResult
                 if let driverItem = item as? DriverUpdateItem {

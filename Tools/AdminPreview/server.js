@@ -893,7 +893,7 @@ async function handleAPI(req, res, pathname, query) {
           if (policy) {
             policy.lastRunAt = new Date().toISOString();
             const report = projection(policy);
-            report.dryRun = policy.safety.dryRunOnly;
+            report.dryRun = policy.safety.dryRunOnly && !(body.liveOnce && body.simulationID);
             report.executed = report.dryRun ? 0 : report.matched;
             sweep.recentReports.unshift(report);
             return sendJSON(res,{report});
@@ -1453,6 +1453,7 @@ async function handleAPI(req, res, pathname, query) {
       return sendJSON(res, { ok: true, message: 'Highlighter preview completed.' });
     }
     if (pathname === '/api/config') {
+      if (body.discordStatus) config.discordStatus = body.discordStatus;
       // The Commands page reads these from the command catalog.
       const cmds = fixtures.commands;
       if ('commandsEnabled' in body) cmds.commandsEnabled = !!body.commandsEnabled;

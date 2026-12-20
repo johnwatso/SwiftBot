@@ -100,6 +100,9 @@ actor DiscordGatewayConnection {
     private var reconnectAttempts = 0
     private var userInitiatedDisconnect = false
     private var connectionGeneration = 0
+    private var presenceReady = false
+    private var lastPresenceText = DiscordBotPresence.idle
+    private var initialStatus: @Sendable () async -> String = { DiscordBotPresence.idle }
     /// Set only for a replacement socket that can preserve the prior Discord
     /// session. A successful RESUME keeps the bot's voice state intact, so
     /// users do not see a leave/join notification during a brief WS drop.
@@ -141,7 +144,7 @@ actor DiscordGatewayConnection {
         onReconnectDiagnostic = handler
     }
 
-    func connect(token: String) async {
+    func connect(token: String, initialStatus: @escaping @Sendable () async -> String = { DiscordBotPresence.idle }) async {
         let normalizedToken = token.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !normalizedToken.isEmpty else {
             await onConnectionState?(.stopped)
@@ -158,6 +161,7 @@ actor DiscordGatewayConnection {
                 await self?.onPayload?(event)
             }
         }
+        self.initialStatus = initialStatus
         userInitiatedDisconnect = false
         reconnectTask?.cancel()
         _ = await reconnectTask?.value
@@ -183,6 +187,7 @@ actor DiscordGatewayConnection {
     func disconnect() async {
         Self.logger.info("Gateway disconnect requested (user-initiated)")
         userInitiatedDisconnect = true
+        presenceReady = false
         await stopDispatching()
         reconnectTask?.cancel()
         _ = await reconnectTask?.value
@@ -218,17 +223,22 @@ actor DiscordGatewayConnection {
         return await sendRaw(payload, canWrite: canWrite)
     }
 
-    func sendPresence(text: String, canWrite: @Sendable () -> Bool) async {
-        let payload: [String: Any] = [
-            "op": 3,
-            "d": [
-                "since": NSNull(),
-                "activities": [["name": text, "type": 0]],
-                "status": "online",
-                "afk": false
-            ]
+    private static func presence(_ text: String) -> [String: Any] {
+        [
+            "since": NSNull(),
+            "activities": [["name": "Custom Status", "type": 4, "state": text]],
+            "status": "online",
+            "afk": false
         ]
-        _ = await sendRaw(payload, canWrite: canWrite)
+    }
+
+    func sendPresence(text: String, canWrite: @Sendable () -> Bool) async {
+        guard presenceReady, text != lastPresenceText else { return }
+        let generation = connectionGeneration
+        let sent = await sendRaw(["op": 3, "d": Self.presence(text)], canWrite: canWrite)
+        if sent, generation == connectionGeneration {
+            lastPresenceText = text
+        }
     }
 
     private func receiveLoop(token: String, generation: Int) async {
@@ -352,6 +362,7 @@ actor DiscordGatewayConnection {
             }
         default:
             if payload.t == "READY" || payload.t == "RESUMED" {
+                presenceReady = true
                 resumeOnHelloGeneration = nil
                 reconnectAttempts = 0
                 await onConnectionState?(.running)
@@ -360,6 +371,7 @@ actor DiscordGatewayConnection {
     }
 
     private func openGatewayConnection(token: String, isReconnect: Bool) async {
+        presenceReady = false
         awaitingScheduledHeartbeatAck = false
         heartbeatSentAt = nil
         connectionGeneration += 1
@@ -428,6 +440,7 @@ actor DiscordGatewayConnection {
     /// spend IDENTIFY budget on a rejection that can't change. Nothing here
     /// suspends before the state is cleared, so a new `connect` can't be undone.
     private func stopAfterRejection(closeCode: Int) async {
+        presenceReady = false
         Self.logger.error("Gateway rejected with close code \(closeCode); not reconnecting")
         dispatchTask?.cancel()
         dispatchQueue?.finish()
@@ -449,6 +462,7 @@ actor DiscordGatewayConnection {
         guard reconnectTask == nil else { return }
         guard let token = botToken, !token.isEmpty else { return }
 
+        presenceReady = false
         reconnectAttempts += 1
         let baseDelaySeconds = min(30, 1 << min(reconnectAttempts, 5))
         let delaySeconds = max(minimumDelaySeconds, baseDelaySeconds + max(0, dependencies.reconnectJitter(baseDelaySeconds)))
@@ -513,16 +527,12 @@ actor DiscordGatewayConnection {
     }
 
     private func identify(token: String) async -> Bool {
-        let presence: [String: Any] = [
-            "since": NSNull(),
-            "activities": [[
-                "name": "Hello! Ping me for help",
-                "type": 0
-            ]],
-            "status": "online",
-            "afk": false
-        ]
-
+        // A fresh session starts with the latest saved fallback. RESUME keeps
+        // the previous status until the next activity check.
+        let generation = connectionGeneration
+        let greeting = await initialStatus()
+        guard generation == connectionGeneration, !userInitiatedDisconnect, !Task.isCancelled else { return false }
+        lastPresenceText = greeting
         // GUILDS, MEMBERS*, MODERATION, EXPRESSIONS, INVITES, VOICE_STATES,
         // PRESENCES*, MESSAGES, MESSAGE_REACTIONS, MESSAGE_TYPING, DIRECT_MESSAGES,
         // DM_REACTIONS, MESSAGE_CONTENT*, SCHEDULED_EVENTS, MESSAGE_POLLS
@@ -533,7 +543,7 @@ actor DiscordGatewayConnection {
             "token": token,
             "intents": intents,
             "properties": ["$os": "macOS", "$browser": "SwiftBot", "$device": "SwiftBot"],
-            "presence": presence
+            "presence": Self.presence(greeting)
         ]
         return await sendRaw(["op": 2, "d": identify])
     }

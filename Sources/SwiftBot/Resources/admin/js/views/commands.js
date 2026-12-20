@@ -14,7 +14,7 @@
       cluster: 'network', debug: 'stethoscope', notifystatus: 'bell-ring', setchannel: 'hash', ignorechannel: 'volume-x',
       weekly: 'calendar-clock', image: 'image', music: 'music', playlist: 'list-music', miner: 'pickaxe', compare: 'columns-2',
       meta: 'crown', steam: 'gamepad-2', timestamp: 'clock', announce: 'megaphone', randomteams: 'users', rewind: 'history',
-      sweep: 'layers', replay: 'clapperboard', highlighter: 'film'
+      sweep: 'broom', replay: 'clapperboard', highlighter: 'film'
     };
     const COMMAND_GROUPS = [
       ['General', '#0a84ff', 'settings-2'],

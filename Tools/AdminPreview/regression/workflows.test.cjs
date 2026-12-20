@@ -15,6 +15,81 @@ async function overrideRead(p, path, change) {
 
 for (const engine of [undefined, webkit]) {
   const browser = engine ? 'WebKit' : 'Chromium';
+  test('Discord status previews lines, retains drafts and retries only the read ' + browser, async t => {
+    const { open } = await fixture(t, { engine });
+    const p = await open(390, 'dark');
+    await p.goto('/#settings');
+    await p.waitForLoadState('networkidle');
+    await p.click('#botDiscordStatus');
+    const lines = p.locator('#statusLines');
+    const preview = p.locator('#statusPreview');
+    const save = p.locator('#saveDiscordStatus');
+    assert.equal(await preview.textContent(), 'Hello! Ping me for help');
+    await p.click('#statusIdeas');
+    assert.match(await preview.textContent(), /snacks/);
+    await p.click('#statusIdeas');
+    await lines.fill('Taking a nap');
+    await p.selectOption('#statusScene', 'voice');
+    await lines.fill('');
+    assert.ok(await save.isDisabled());
+    await lines.pressSequentially('On air with ');
+    await p.click('[data-status-token="voice"]');
+    assert.equal(await preview.textContent(), 'On air with 4');
+    assert.equal(await p.locator('#statusLines:focus').count(), 1);
+    await p.keyboard.press('Enter');
+    await p.keyboard.type('<b>Guest podcast</b>');
+    assert.equal(await preview.textContent(), '<b>Guest podcast</b>');
+    assert.equal(await preview.locator('b').count(), 0);
+    await p.selectOption('#statusScene', 'idle');
+    assert.equal(await lines.inputValue(), 'Taking a nap');
+    await lines.fill('x'.repeat(129));
+    assert.ok(await save.isDisabled());
+    await lines.fill('Taking a nap');
+    await p.selectOption('#statusRotation', '30');
+    await p.fill('#status-minimumVoice', '0');
+    assert.ok(await save.isDisabled());
+    await p.fill('#status-minimumVoice', '3');
+    await p.locator('#status-chat').focus();
+    await p.keyboard.press('Space');
+    assert.ok(await p.locator('#status-messagesPerMinute').isDisabled());
+    await p.fill('#status-welcomeSeconds', '90');
+    await p.setViewportSize({ width: 320, height: 680 });
+    assert.ok(await p.locator('#modalBody').evaluate(el => el.scrollWidth <= el.clientWidth));
+    assert.equal(p.writes.length, 0);
+    p.writeStatus = 503;
+    await save.click();
+    await p.waitForSelector('#editorError');
+    assert.equal(await lines.inputValue(), 'Taking a nap');
+    assert.equal(await p.isChecked('#status-chat'), false);
+    const submitted = p.writes[0].postDataJSON().discordStatus;
+    assert.deepEqual(submitted.lines.voice, ['On air with {voice}', '<b>Guest podcast</b>']);
+    assert.equal(submitted.minimumVoice, 3);
+    assert.equal(submitted.rotationSeconds, 30);
+    assert.equal(submitted.welcomeSeconds, 90);
+    assert.equal(submitted.chatEnabled, false);
+    p.writeStatus = 0;
+    let reads = 0;
+    await p.route('**/api/config', async route => {
+      if (route.request().method() !== 'GET') return route.fallback();
+      if (++reads === 1) return route.fulfill({ status: 503, json: { error: 'offline' } });
+      const response = await route.fetch();
+      return route.fulfill({ response, json: { ...await response.json(), discordStatus: submitted } });
+    });
+    await save.click();
+    await p.click('#settingsPanelsReadNotice button');
+    await p.waitForSelector('#settingsPanelsReadNotice', { state: 'detached' });
+    assert.equal(reads, 2);
+    assert.equal(p.writes.length, 2);
+    await p.setViewportSize({ width: 1440, height: 940 });
+    await p.click('#botDiscordStatus');
+    assert.equal(await lines.inputValue(), 'Taking a nap');
+    await lines.fill('Unsaved');
+    await p.click('#modalFooter [data-action="hideModal"]');
+    await p.click('#botDiscordStatus');
+    assert.equal(await lines.inputValue(), 'Taking a nap');
+    assert.equal(p.writes.length, 2);
+  });
+
   test('Commands finds slash names and Highlighter subcommands with one scoped switch ' + browser, async t => {
     const { open } = await fixture(t, { engine });
     const p = await open(320);
@@ -3034,6 +3109,80 @@ for (const engine of [undefined, webkit]) {
     assert.equal(await p.isVisible('#modalOverlay'),false);
   });
 
+  test('Sweep offers one confirmed live run for a saved simulation and supports scheduled rows ' + browser, async t => {
+    const {open} = await fixture(t, {engine});
+    const p = await open(engine ? 390 : 1440);
+    await p.goto('/components');
+    await overrideRead(p, '/api/sweep', data => {
+      const clear = data.policies.at(-1);
+      clear.strategies = [{kind:'clearAll', target:{source:'everyone', pattern:'any'}}];
+      clear.revision = 'r1';
+    });
+    const runs = [];
+    await p.route('**/api/sweep/policy/run', route => {
+      const body = route.request().postDataJSON();
+      runs.push(body);
+      return route.fulfill({json:{report:{id:'sample-' + runs.length, policyID:body.policyID, revision:'r1',
+        channelID:'t102', scanned:10, matched:7, suppressed:3, dryRun:!body.liveOnce, executed:body.liveOnce ? 7 : 0}}});
+    });
+    await p.goto('/#sweep');
+    const buttons = p.locator('#sweepRulesList [data-sweep-run]');
+    await buttons.first().waitFor();
+    assert.equal(await buttons.count(), 4);
+    assert.ok(await buttons.nth(1).isDisabled());
+    const clear = buttons.last();
+    const policyID = await clear.getAttribute('data-sweep-run');
+    await clear.focus();
+    await p.keyboard.press('Enter');
+    await p.waitForSelector('#confirmCancel:focus');
+    const prompt = await p.innerText('#confirmOverlay');
+    assert.match(prompt, /Run live once/);
+    assert.match(prompt, /Swift Lounge · #stream-chat/);
+    assert.match(prompt, /Permanently delete 7/);
+    assert.match(prompt, /Simulation only/);
+    await p.keyboard.press('Escape');
+    await p.waitForSelector('#message.success');
+    assert.deepEqual(runs, [{policyID}]);
+    await clear.click();
+    await p.click('#confirmOK');
+    await p.getByText('7 messages deleted.', {exact:true}).waitFor();
+    assert.deepEqual(runs, [{policyID}, {policyID}, {policyID, simulationID:'sample-2', confirmChannelID:'t102', liveOnce:true}]);
+    assert.equal(p.writes.length, 0);
+    assert.match(await clear.locator('..').innerText(), /Simulation/);
+  });
+
+  test('Sweep rejects a stale simulation and never retries a refused live run ' + browser, async t => {
+    const {open} = await fixture(t, {engine});
+    const p = await open(834);
+    const runs = [];
+    await p.route('**/api/sweep/policy/run', route => {
+      const body = route.request().postDataJSON();
+      runs.push(body);
+      if (body.liveOnce) return route.fulfill({status:400, json:{message:'Simulation expired.'}});
+      return route.fulfill({json:{report:{id:'sample-' + runs.length, policyID:body.policyID,
+        channelID:runs.length === 1 ? 'other' : 't102', dryRun:true, scanned:6, matched:0,
+        suppressed:2, groups:[{kind:'keep',count:4}]}}});
+    });
+    await p.goto('/#sweep');
+    const run = p.locator('[data-sweep-run]').last();
+    await run.click();
+    await p.waitForSelector('#message.error');
+    assert.equal(await p.isVisible('#confirmOverlay'), false);
+    await p.waitForLoadState('networkidle');
+    await run.click();
+    await p.waitForSelector('#confirmCancel:focus');
+    assert.match(await p.innerText('#confirmMessage'), /2 protected · 4 retained/);
+    assert.match(await p.innerText('#confirmMessage'), /No messages will be deleted/);
+    await p.click('#confirmOK');
+    await p.getByText('Simulation expired.', {exact:true}).waitFor();
+    await p.waitForLoadState('networkidle');
+    assert.ok(await run.isEnabled());
+    assert.equal(runs.length, 3);
+    assert.equal(runs[2].simulationID, 'sample-2');
+    assert.equal(runs[2].liveOnce, true);
+    assert.equal(p.writes.length, 0);
+  });
+
   test('Sweep keeps the recommended project and source through edits and simulates again before saving ' + browser, async t => {
     const { open } = await fixture(t, { engine });
     const p = await open(engine ? 834 : 1440);
@@ -3690,5 +3839,72 @@ for (const engine of [undefined, webkit]) {
     await p.waitForSelector('#modalOverlay.active', { state: 'detached' });
     // No horizontal overflow
     assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+  });
+}
+
+for (const engine of [undefined, webkit]) {
+  test('Auto-hide sidebar keeps the workspace and keyboard focus stable ' + (engine ? 'WebKit' : 'Chromium'), async t => {
+    const { open } = await fixture(t, { engine });
+    const p = await open(1024);
+    await p.goto('/#userprefs');
+    const toggle = p.getByRole('checkbox', { name: 'Auto-hide sidebar' });
+    const reveal = p.locator('#sidebarReveal');
+    const sidebar = p.locator('#sidebar');
+    const content = p.locator('#appShell > .content');
+    const closed = () => p.locator('#sidebar[inert]:not(.open)').waitFor({ state: 'attached' });
+    assert.equal(await toggle.isChecked(), false);
+    assert.equal(await reveal.isVisible(), false);
+    assert.ok((await content.boundingBox()).x > 0);
+    const track = p.locator('#prefsAutoHideSidebar + .switch-track');
+    const size = () => track.evaluate(el => [el.offsetWidth, el.offsetHeight]);
+    const normal = await size();
+    await toggle.focus();
+    await p.keyboard.press('Space');
+    await closed();
+    assert.deepEqual(await size(), normal);
+    assert.ok(await toggle.evaluate(el => el === document.activeElement));
+    assert.equal((await content.boundingBox()).width, 1024);
+    await p.reload();
+    await reveal.waitFor();
+    assert.equal(await toggle.isChecked(), true);
+    await reveal.focus();
+    await p.keyboard.press('Enter');
+    await p.keyboard.press('Tab');
+    assert.ok(await sidebar.locator(':focus').count());
+    assert.ok(await content.evaluate(el => el.inert));
+    await p.keyboard.press('Escape');
+    assert.ok(await reveal.evaluate(el => el === document.activeElement));
+    await p.mouse.move(1, 400);
+    await p.waitForSelector('#sidebar.open');
+    await p.click('#sidebar [data-view=commands]');
+    await closed();
+    assert.ok(await p.locator('#commandsView h1:focus').count());
+    await p.click('#commandsSearch');
+    await p.keyboard.type('pin');
+    const bounds = await content.boundingBox();
+    await p.mouse.move(1, 420);
+    await p.waitForSelector('#sidebar.open');
+    await p.mouse.move(100, 420);
+    assert.deepEqual(await content.boundingBox(), bounds);
+    assert.ok(await p.locator('#commandsSearch:focus').count());
+    assert.equal(await sidebar.evaluate(el => getComputedStyle(el).transitionDuration), '0s');
+    await p.mouse.move(810, 450);
+    await closed();
+    await p.keyboard.type('g');
+    assert.equal(await p.inputValue('#commandsSearch'), 'ping');
+    await p.setViewportSize({ width: 880, height: 800 });
+    await p.click('#mobileMenu');
+    assert.equal(await reveal.isVisible(), false);
+    await p.click('#sidebarUserSettings');
+    await closed();
+    await p.setViewportSize({ width: 881, height: 800 });
+    await reveal.waitFor();
+    await p.click('#prefsReset');
+    assert.equal(await toggle.isChecked(), false);
+    assert.equal(await sidebar.evaluate(el => el.inert), false);
+    assert.equal(await reveal.isVisible(), false);
+    await p.reload();
+    assert.equal(await toggle.isChecked(), false);
+    assert.equal(p.writes.length, 0);
   });
 }

@@ -995,13 +995,14 @@ extension AppModel {
             swiftMiner: .init(enabled: settings.swiftMiner.enabled, paired: settings.swiftMiner.isPaired),
             highlighter: .init(paired: highlighter.settings.configured && HighlighterReplyBridge.key(for: highlighter.settings) != nil,
                                syncReplies: highlighter.settings.syncReplies == true, announcing: highlighter.settings.notify,
-                               quotes: highlighter.settings.quotes)
+                               quotes: highlighter.settings.quotes),
+            discordStatus: settings.discordStatus
         )
     }
 
     func applyAdminWebConfigPatch(_ patch: AdminWebConfigPatch) -> Bool {
         // Reject stale dashboard switches before applying any part of the patch.
-        guard patch.swiftMinerEnabled == nil else { return false }
+        guard patch.swiftMinerEnabled == nil, patch.discordStatus?.isValid != false else { return false }
         if let value = patch.highlighterSyncReplies {
             var integration = highlighter.settings
             integration.syncReplies = value
@@ -1013,6 +1014,7 @@ extension AppModel {
                                                       hasRuru: MeshWitnessSettingsStore.load().isValid) {
             return false
         }
+        if let value = patch.discordStatus { settings.discordStatus = value }
         if let value = patch.commandsEnabled { settings.commandsEnabled = value }
         if let value = patch.slashCommandsEnabled { settings.slashCommandsEnabled = value }
         if let value = patch.localAIDMReplyEnabled { settings.localAIDMReplyEnabled = value }
@@ -1063,7 +1065,7 @@ extension AppModel {
             )
             return true
         }
-        saveSettings()
+        saveSettings(force: patch.discordStatus != nil)
         return true
     }
 
@@ -2508,8 +2510,10 @@ extension AppModel {
                 return await model.sweepService.setEnabled(enabled, for: policyID)
             },
             runSweepPolicy: { [weak self] patch in
-                guard let model = self, let report = await model.sweepService.run(policyID: patch.policyID, manual: true,
-                                                                                  simulationID: patch.simulationID, confirmChannelID: patch.confirmChannelID) else { return nil }
+                guard let model = self, let report = await model.sweepService.run(
+                    policyID: patch.policyID, manual: true, simulationID: patch.simulationID,
+                    confirmChannelID: patch.confirmChannelID, liveOnce: patch.liveOnce == true
+                ) else { return nil }
                 return AdminWebSweepRunReportPayload(report: report)
             },
             previewSweepPolicy: { [weak self] policyID in

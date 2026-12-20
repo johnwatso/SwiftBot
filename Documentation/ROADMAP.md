@@ -9,6 +9,18 @@
 
 ## Recent Engineering Log
 
+### 2026-12-21 — Dynamic Discord status
+
+- Added **Settings → Bot → Discord status** with configurable voice, chat and welcome triggers, rotating lines, live count placeholders and a preview. The active node checks every 15 seconds. SwiftMesh shares the settings. Working tree based on `0e16c6f5`.
+
+### 2026-12-20 — Patchy GitHub checks
+
+- Added optional per-Mac GitHub authentication under Integrations, conditional requests and a bounded in-memory cache of branch tips. An unchanged repository now needs one request per all-branches check. Working tree based on `0e16c6f5`.
+
+### 2026-12-20 — Sweep icon
+
+- Replaced the paintbrush with Lucide’s broom across Sweep navigation, the page header, the command palette, the `/sweep` row and the Automations prompt. Working tree based on `0e16c6f5`.
+
 ### 2026-12-20 — WebUI Commands
 
 - Added the paired server’s `/highlighter` command and searchable subcommands, with an independent switch and setup guidance. Verified catalogue coverage against Discord registration requests in a local fixture. Working tree based on `a95914c7`.
@@ -1509,6 +1521,14 @@ All implemented types live in `Sources/SwiftBot/Services/SwiftMinerDMEmbedBuilde
 ---
 
 ## Session log
+
+### 2026-12-21 — Sweep manual runs
+
+- Fixed simulation of temporary channel clears and added Run to scheduled rules. A confirmed one-time live run preserves simulation mode and the next scheduled run. Working tree based on `0e16c6f5`.
+
+### 2026-12-20 — WebUI sidebar
+
+- Added optional desktop sidebar auto-hide in Preferences with left-edge reveal and keyboard and touch access. The sidebar stays pinned by default. Working tree based on `0e16c6f5`.
 
 ### 2026-12-20 — YouTube Music track matching
 

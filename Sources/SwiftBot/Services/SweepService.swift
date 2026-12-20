@@ -1441,11 +1441,14 @@ final class SweepService: ObservableObject {
     }
 
     @discardableResult
-    func run(policyID: UUID, manual: Bool, simulationID: UUID? = nil, confirmChannelID: String? = nil) async -> SweepRunReport? {
+    func run(policyID: UUID, manual: Bool, simulationID: UUID? = nil, confirmChannelID: String? = nil,
+             liveOnce: Bool = false) async -> SweepRunReport? {
         guard activePolicyID == nil, let policy = policies.first(where: { $0.id == policyID }),
               manual || policy.schedule != .manual,
-              current(policy), accepts(policy), !policy.isClearAll || (manual && confirmChannelID == policy.channelID) else { return nil }
-        let dry = policy.safety.dryRunOnly
+              current(policy), accepts(policy),
+              !liveOnce || (manual && policy.safety.dryRunOnly) else { return nil }
+        let dry = policy.safety.dryRunOnly && !liveOnce
+        guard !policy.isClearAll || (manual && (dry || confirmChannelID == policy.channelID)) else { return nil }
         let expected = manual && !dry ? consume(simulationID, for: policy) : nil
         guard !manual || dry || expected != nil else { return nil }
         activePolicyID = policyID
@@ -1486,10 +1489,22 @@ final class SweepService: ObservableObject {
             failure = Self.describeFetchError(error, channelName: policy.channelName)
         }
         let result = report(policy, start: start, plan: plan, dry: dry, executed: executed, error: failure, summary: digest)
+        if manual && dry && failure == nil {
+            rememberSimulation(result, policy: policy, baseline: policy.configuration, plan: plan)
+        }
         lastError = failure
         recordReport(result)
-        if current(policy) { markRan(policyID: policy.id, at: Date()) }
+        if current(policy) { markRan(policyID: policy.id, at: Date(), manual: manual) }
         return result
+    }
+
+    private func rememberSimulation(_ report: SweepRunReport, policy: SweepPolicy, baseline: SweepPolicy?, plan: [SweepAction]) {
+        simulations = simulations.filter { report.startedAt.timeIntervalSince($0.value.date) < 300 }
+        if simulations.count >= 64, let oldest = simulations.min(by: { $0.value.date < $1.value.date }) {
+            simulations.removeValue(forKey: oldest.key)
+        }
+        simulations[report.id] = Simulation(policy: policy.configuration, baseline: baseline, date: report.startedAt,
+                                            deletions: Set(plan.filter { $0.kind == .delete }.map(\.messageID)))
     }
 
     func previewDraft(_ policy: SweepPolicy) async -> SweepRunReport? {
@@ -1505,12 +1520,7 @@ final class SweepService: ObservableObject {
         do {
             let plan = try await read(evaluated, generation: generation)
             let preview = report(policy, start: start, plan: plan, dry: true)
-            simulations = simulations.filter { start.timeIntervalSince($0.value.date) < 300 }
-            if simulations.count >= 64, let oldest = simulations.min(by: { $0.value.date < $1.value.date }) {
-                simulations.removeValue(forKey: oldest.key)
-            }
-            simulations[preview.id] = Simulation(policy: policy.configuration, baseline: baseline, date: start,
-                                                 deletions: Set(plan.filter { $0.kind == .delete }.map(\.messageID)))
+            rememberSimulation(preview, policy: policy, baseline: baseline, plan: plan)
             return preview
         } catch {
             return report(policy, start: start, plan: [], dry: true,
@@ -1594,10 +1604,10 @@ final class SweepService: ObservableObject {
         }
     }
 
-    private func markRan(policyID: UUID, at date: Date) {
+    private func markRan(policyID: UUID, at date: Date, manual: Bool) {
         guard let i = policies.firstIndex(where: { $0.id == policyID }) else { return }
         policies[i].lastRunAt = date
-        policies[i].nextRunAt = policies[i].schedule.nextFireDate(after: date)
+        if !manual { policies[i].nextRunAt = policies[i].schedule.nextFireDate(after: date) }
         Task { await persist() }
     }
 

@@ -368,6 +368,14 @@ Object.assign(analytics, {
 });
 
 const config = {
+  discordStatus: {
+    voiceEnabled: true, chatEnabled: true, welcomeEnabled: true,
+    minimumVoice: 1, messagesPerMinute: 5, welcomeSeconds: 60, rotationSeconds: 60,
+    lines: {
+      idle: ['Hello! Ping me for help'], voice: ['{voice} {people} in voice'], chat: ['Chat is buzzing!'],
+      both: ['{voice} {people} in voice · Busy chat'], welcome: ['Welcome to the server!']
+    }
+  },
   commands: { enabled: true, prefixEnabled: true, slashEnabled: true, prefix: '!' },
   appleIntelligence: { localAIDMReplyEnabled: true, useAIInGuildChannels: false, allowDMs: true },
   wikiBridge: { enabled: true, enabledSources: 2, totalSources: 2 },

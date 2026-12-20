@@ -1374,6 +1374,7 @@ struct AdminWebConfigPayload: Codable {
     let userTimezones: UserTimezones
     let swiftMiner: SwiftMiner
     var highlighter: Highlighter?
+    var discordStatus: DiscordStatusSettings?
 
     struct Highlighter: Codable {
         let paired: Bool
@@ -1461,6 +1462,7 @@ struct AdminWebHighlighterRequest: Decodable, Sendable {
 }
 
 struct AdminWebConfigPatch: Codable {
+    var discordStatus: DiscordStatusSettings?
     var commandsEnabled: Bool?
     var prefixCommandsEnabled: Bool?
     var slashCommandsEnabled: Bool?
@@ -2030,6 +2032,7 @@ struct AdminWebSweepPolicyIDPatch: Codable {
     let policyID: UUID
     var simulationID: UUID?
     var confirmChannelID: String?
+    var liveOnce: Bool?
 }
 
 struct AdminWebSweepScanPatch: Codable {
@@ -3762,6 +3765,9 @@ actor AdminWebServer {
             }
             guard let patch = try? decoder.decode(AdminWebConfigPatch.self, from: request.body) else {
                 return jsonResponse(["error": "invalid_payload"], status: "400 Bad Request")
+            }
+            if patch.discordStatus?.isValid == false {
+                return jsonResponse(["error": "invalid_status", "message": "Check the triggers and enter 1–10 lines per situation, up to 128 characters each."], status: "400 Bad Request")
             }
             guard await updateConfig?(patch) == true else {
                 return jsonResponse(["error": "update_failed"], status: "400 Bad Request")

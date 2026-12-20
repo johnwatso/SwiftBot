@@ -40,6 +40,7 @@ extension AppModel {
     }
 
     func handleMemberJoin(_ event: GatewayMemberJoinEvent) async {
+        botPresence.recordJoin(event)
         await communityStatsStore.recordMemberJoin()
         let hasRules = automationStore.rules.contains {
             $0.enabled && $0.trigger.kind == .memberJoined
@@ -225,6 +226,7 @@ extension AppModel {
     }
 
     func handleGuildDelete(_ event: GatewayGuildDeleteEvent) async {
+        botPresence.removeGuild(event.guildID)
         await discordCache.removeGuild(id: event.guildID)
         await syncPublishedDiscordCacheFromService()
         await clearVoicePresence(guildID: event.guildID)
@@ -279,6 +281,7 @@ extension AppModel {
         }
 
         activeVoice = await voicePresenceStore.syncGuildSnapshot(guildId, members: snapshot)
+        botPresence.receivedSnapshot(guildID: guildId)
         await voiceSessionStore.reconcileOnStartup(currentVoiceMembers: snapshot, now: now)
     }
 

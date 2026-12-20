@@ -21,12 +21,56 @@ struct GuildSettings: Codable, Hashable {
     var notificationChannelId: String?
     var ignoredVoiceChannelIds: Set<String> = []
     var monitoredVoiceChannelIds: Set<String> = []
+
     var notifyOnJoin: Bool = true
     var notifyOnLeave: Bool = true
     var notifyOnMove: Bool = true
     var joinNotificationTemplate: String = "🔊 {username} joined {channelName}"
     var leaveNotificationTemplate: String = "🔌 {username} left {channelName}"
     var moveNotificationTemplate: String = "🔁 {username} moved: {fromChannelName} → {toChannelName}"
+
+    func monitorsVoiceChannel(_ id: String) -> Bool {
+        !ignoredVoiceChannelIds.contains(id) &&
+            (monitoredVoiceChannelIds.isEmpty || monitoredVoiceChannelIds.contains(id))
+    }
+}
+
+struct DiscordStatusSettings: Codable, Hashable, Sendable {
+    var voiceEnabled = true
+    var chatEnabled = true
+    var welcomeEnabled = true
+    var minimumVoice = 1
+    var messagesPerMinute = 5
+    var welcomeSeconds = 60
+    var rotationSeconds = 60
+    var lines = [
+        "idle": [DiscordBotPresence.idle],
+        "voice": ["{voice} {people} in voice"],
+        "chat": ["Chat is buzzing!"],
+        "both": ["{voice} {people} in voice · Busy chat"],
+        "welcome": ["Welcome to the server!"]
+    ]
+
+    var isValid: Bool {
+        (1...100).contains(minimumVoice) && (1...100).contains(messagesPerMinute) &&
+            (30...600).contains(welcomeSeconds) && [30, 60, 120, 300].contains(rotationSeconds) &&
+            lines.keys == Self().lines.keys && lines.values.allSatisfy { group in
+                (1...10).contains(group.count) && group.allSatisfy { line in
+                    line.utf16.count <= 128 && !line.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+                        line.rangeOfCharacter(from: .newlines) == nil &&
+                        !line.unicodeScalars.contains { $0.properties.generalCategory == .control }
+                }
+            }
+    }
+
+    func render(_ scene: String, index: Int = 0, voice: Int = 0, messages: Int = 0) -> String {
+        guard let options = lines[scene], !options.isEmpty else { return DiscordBotPresence.idle }
+        return options[index % options.count]
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "{voice}", with: String(voice))
+            .replacingOccurrences(of: "{people}", with: voice == 1 ? "person" : "people")
+            .replacingOccurrences(of: "{messages}", with: messages > 100 ? "100+" : String(messages))
+    }
 }
 
 enum AdminWebUICertificateMode: String, Codable, Hashable, CaseIterable, Identifiable {
@@ -362,6 +406,7 @@ struct BotSettings: Codable, Hashable {
     var disabledCommandKeys: Set<String> = []
     var autoStart: Bool = true
     var presenceMode: AppPresenceMode = .dock
+    var discordStatus = DiscordStatusSettings()
     var guildSettings: [String: GuildSettings] = [:]
     var requiredRuruService: String?
     var clusterMode: ClusterMode = .standalone
@@ -469,6 +514,7 @@ struct BotSettings: Codable, Hashable {
         case disabledCommandKeys
         case autoStart
         case presenceMode
+        case discordStatus
         case guildSettings
         case clusterMode
         case clusterNodeName
@@ -528,6 +574,9 @@ struct BotSettings: Codable, Hashable {
         disabledCommandKeys = try container.decodeIfPresent(Set<String>.self, forKey: .disabledCommandKeys) ?? []
         autoStart = try container.decodeIfPresent(Bool.self, forKey: .autoStart) ?? true
         presenceMode = try container.decodeIfPresent(AppPresenceMode.self, forKey: .presenceMode) ?? .dock
+        if let saved = try container.decodeIfPresent(DiscordStatusSettings.self, forKey: .discordStatus), saved.isValid {
+            discordStatus = saved
+        }
         guildSettings = try container.decodeIfPresent([String: GuildSettings].self, forKey: .guildSettings) ?? [:]
         clusterMode = try container.decodeIfPresent(ClusterMode.self, forKey: .clusterMode) ?? .standalone
         clusterNodeName = try container.decodeIfPresent(String.self, forKey: .clusterNodeName) ?? (Host.current().localizedName ?? "SwiftBot Node")
@@ -596,6 +645,7 @@ struct BotSettings: Codable, Hashable {
         try container.encode(disabledCommandKeys, forKey: .disabledCommandKeys)
         try container.encode(autoStart, forKey: .autoStart)
         try container.encode(presenceMode, forKey: .presenceMode)
+        try container.encode(discordStatus, forKey: .discordStatus)
         try container.encode(guildSettings, forKey: .guildSettings)
         try container.encode(clusterMode, forKey: .clusterMode)
         try container.encode(clusterNodeName, forKey: .clusterNodeName)

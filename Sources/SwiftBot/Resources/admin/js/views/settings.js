@@ -52,6 +52,13 @@
                  <button id="botStop" class="secondary-action is-destructive" type="button" ${busy}><i class="lucide" data-lucide="square"></i> Stop</button>`}
           </div>
         </div>
+        <button id="botDiscordStatus" class="ub-row ub-row-link" type="button" ${dashboardConfig.discordStatus ? '' : 'disabled'}>
+          <div class="ub-row-text">
+            <div class="ub-row-title">Discord status</div>
+            <div class="ub-row-desc">Choose when the line under SwiftBot’s name changes and what it says.</div>
+          </div>
+          <i class="lucide ub-row-chevron" data-lucide="chevron-right"></i>
+        </button>
         <button id="botPermissions" class="ub-row ub-row-link" type="button">
           <div class="ub-row-text">
             <div class="ub-row-title">Permissions</div>
@@ -102,6 +109,143 @@
       panels.querySelector('#botStop')?.addEventListener('click', () => runBotAction('stop'));
       panels.querySelector('#botRestart')?.addEventListener('click', () => runBotAction('restart'));
       panels.querySelector('#botPermissions')?.addEventListener('click', openBotPermissions);
+      panels.querySelector('#botDiscordStatus')?.addEventListener('click', openDiscordStatus);
+    }
+
+    function openDiscordStatus() {
+      const config = dashboardConfig.discordStatus;
+      const scenes = { idle: 'Quiet', voice: 'Voice chat', chat: 'Busy chat', both: 'Voice and busy chat', welcome: 'New member' };
+      const triggers = [
+        ['voice', 'minimumVoice', 'Minimum people in monitored channels', 1, 100],
+        ['chat', 'messagesPerMinute', 'Messages per minute in one server', 1, 100],
+        ['welcome', 'welcomeSeconds', 'Seconds to show the welcome', 30, 600]
+      ];
+      const playful = {
+        idle: ['AFK until someone says snacks', 'Holding down the fort. It’s heavy.'],
+        voice: ['🎙️ {voice} in voice. Who’s eating chips?', 'Podcast in progress · {voice} on air'],
+        chat: ['I blinked. {messages} messages later…', 'My scroll wheel needs a break'],
+        both: ['{voice} in voice and the chat has subtitles', 'Surround sound, now with live commentary'],
+        welcome: ['Quick, act normal. Someone joined!', 'Scoot over, we’ve got company']
+      };
+      const tokens = { voice: 'People in voice', people: 'Person or people', messages: 'Messages in the busiest server over the last minute' };
+      const bot = dashboardStatus.botUsername || 'SwiftBot';
+      const avatar = dashboardStatus.botAvatarURL || '/assets/SwiftBird3.png';
+      const fields = triggers.map(([key, field, hint, min, max]) => `
+        <div class="discord-status-trigger">
+          ${editorToggle('status-' + key, config[key + 'Enabled'], scenes[key], hint)}
+          <input class="field-input" type="number" id="status-${field}" aria-label="${hint}" min="${min}" max="${max}" value="${escapeHTML(String(config[field]))}">
+        </div>`).join('');
+      showModal('Discord status',
+        editorSection('message-square', 'Status lines',
+          editorRow('When', `<select id="statusScene" class="field-select">${Object.entries(scenes).map(([key, name]) =>
+            `<option value="${key}">${name}</option>`).join('')}</select>`, 'statusScene') +
+          `<div class="wf-preview" role="group" aria-label="Discord preview">
+            <div class="wf-message"><img src="${escapeHTML(avatar)}" alt="" class="wf-avatar">
+              <div class="wf-message-main"><div class="wf-author">${escapeHTML(bot)} <span class="wf-bot-tag">APP</span></div>
+                <div class="wf-text" id="statusPreview"></div></div>
+            </div>
+          </div>
+          <div class="discord-status-caption">
+            <label for="statusLines">One status per line</label>
+            <span class="ub-help is-flush" id="statusCounter"></span>
+          </div>
+          <textarea class="field-input wf-template" rows="2" id="statusLines" aria-describedby="statusHelp statusCounter"></textarea>
+          <div class="wf-tokens"><span>Insert</span>${Object.entries(tokens).map(([key, hint]) =>
+            `<button type="button" class="mini-btn" data-status-token="${key}" data-tooltip="${hint}">{${key}}</button>`).join('')}
+          </div>
+          <div class="ub-help" id="statusHelp">Select a line to preview it with sample counts. Add up to 10 lines per situation.</div>` +
+          editorRow('Rotate lines every', `<select class="field-select" id="statusRotation">${[30, 60, 120, 300].map(seconds =>
+            `<option value="${seconds}" ${seconds === config.rotationSeconds ? 'selected' : ''}>${seconds === 30 ? '30 seconds' : seconds === 60 ? '1 minute' : seconds / 60 + ' minutes'}</option>`).join('')}</select>`, 'statusRotation')) +
+        editorSection('zap', 'Triggers', fields +
+          '<p class="ub-help">Welcomes take priority. Voice and busy chat can combine. Quiet is the fallback.</p>'),
+        `<div class="modal-footer-start"><button id="statusIdeas" class="secondary-action" type="button" data-tooltip="Try a new set for every situation"><i class="lucide" data-lucide="sparkles"></i> <span>Try playful lines</span></button></div>
+        <span id="statusError" class="modal-hint"></span>
+        <button class="secondary-action" type="button" data-action="hideModal">Cancel</button>
+        <button class="primary-action" type="button" id="saveDiscordStatus">Save</button>`,
+        { wide: true, subtitle: 'All servers see the same status. SwiftBot checks for changes every 15 seconds.' });
+      const field = id => document.getElementById(id);
+      const scene = field('statusScene');
+      const lines = field('statusLines');
+      const save = field('saveDiscordStatus');
+      const ideas = field('statusIdeas');
+      let drafts = Object.fromEntries(Object.keys(scenes).map(key => [key, config.lines[key].join('\n')]));
+      let original;
+      const split = value => value.split('\n').map(line => line.trim()).filter(Boolean);
+      function update() {
+        const draft = { lines: {}, rotationSeconds: Number(field('statusRotation').value) };
+        let error = '';
+        for (const [key, name] of Object.entries(scenes)) {
+          const group = draft.lines[key] = split(drafts[key]);
+          if (!group.length || group.length > 10) error ||= `${name} needs 1–10 lines.`;
+          if (group.some(line => line.length > 128 || /[\p{Cc}\u2028\u2029]/u.test(line))) error ||= `Check ${name} lines (128 characters max).`;
+        }
+        for (const [key, number, , min, max] of triggers) {
+          const active = draft[key + 'Enabled'] = field('status-' + key).checked;
+          const input = field('status-' + number);
+          input.disabled = !active;
+          draft[number] = input.valueAsNumber;
+          if (!Number.isInteger(draft[number]) || draft[number] < min || draft[number] > max) {
+            if (active) error ||= `${scenes[key]} needs ${min}–${max}.`;
+            else draft[number] = config[number];
+          }
+        }
+        for (const option of scene.options) {
+          const key = option.value;
+          const enabled = key === 'idle' || (key === 'both' ? draft.voiceEnabled && draft.chatEnabled : draft[key + 'Enabled']);
+          option.textContent = scenes[key] + (enabled ? '' : ' · Off');
+        }
+        editorValidity(save, field('statusError'), error);
+        preview();
+        return draft;
+      }
+      function preview() {
+        const index = lines.value.slice(0, lines.selectionStart).split('\n').length - 1;
+        const line = lines.value.split('\n')[index].trim();
+        const voice = ['voice', 'both'].includes(scene.value) ? Math.max(4, Number(field('status-minimumVoice').value)) : 0;
+        const messages = ['chat', 'both'].includes(scene.value) ? Math.max(12, Number(field('status-messagesPerMinute').value)) : 0;
+        field('statusPreview').textContent = line.replaceAll('{voice}', voice).replaceAll('{people}', voice === 1 ? 'person' : 'people')
+          .replaceAll('{messages}', messages) || 'Type a status below';
+        field('statusCounter').textContent = `Line ${index + 1} · ${line.length}/128`;
+      }
+      function selectScene() {
+        lines.value = drafts[scene.value];
+        lines.setSelectionRange(0, 0);
+        update();
+      }
+      scene.onchange = selectScene;
+      lines.oninput = () => { drafts[scene.value] = lines.value; update(); };
+      lines.onkeyup = lines.onclick = lines.onselect = preview;
+      for (const [key, number] of triggers) {
+        field('status-' + key).onchange = field('status-' + number).oninput = update;
+      }
+      for (const button of document.querySelectorAll('#modalBody [data-status-token]')) button.onclick = () => {
+        lines.setRangeText(`{${button.dataset.statusToken}}`, lines.selectionStart, lines.selectionEnd, 'end');
+        lines.focus();
+        lines.oninput();
+      };
+      ideas.onclick = () => {
+        if (original) {
+          drafts = original;
+          original = null;
+          ideas.querySelector('span').textContent = 'Try playful lines';
+          ideas.dataset.tooltip = 'Try a new set for every situation';
+        } else {
+          original = drafts;
+          drafts = Object.fromEntries(Object.entries(playful).map(([key, group]) => [key, group.join('\n')]));
+          ideas.querySelector('span').textContent = 'Undo playful lines';
+          ideas.dataset.tooltip = 'Restore the lines you had before trying the set';
+        }
+        selectScene();
+      };
+      save.onclick = () => {
+        const discordStatus = update();
+        commitEditor(save, async () => {
+          await postJSON('/api/config', { discordStatus });
+          if (dashboardConfig) dashboardConfig.discordStatus = discordStatus;
+        }, () => refreshSettingsData('Discord status', loadConfig));
+      };
+      selectScene();
+      refreshIcons();
     }
 
     async function openBotPermissions() {

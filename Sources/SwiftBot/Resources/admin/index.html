@@ -84,6 +84,7 @@
     </section>
 
     <section id="appShell" class="app-shell">
+      <div id="sidebarEdge" aria-hidden="true" hidden></div>
       <aside id="sidebar" class="sidebar">
         <div class="sidebar-brand">
           <div class="app-icon" aria-hidden="true"><img id="sidebarAppIconImg" class="app-icon-img is-fallback" src="/assets/SwiftBird3.png" alt=""></div>
@@ -144,7 +145,7 @@
                 <span class="nav-text">Patchy</span>
               </button>
               <button class="nav-link" data-view="sweep" type="button">
-                <span class="nav-icon"><i class="lucide" data-lucide="brush"></i></span>
+                <span class="nav-icon"><i class="lucide" data-lucide="broom"></i></span>
                 <span class="nav-text">Sweep</span>
               </button>
               <button class="nav-link" data-view="wikibridge" type="button">
@@ -208,6 +209,7 @@
       <div id="sidebarBackdrop" class="sidebar-backdrop" aria-hidden="true"></div>
 
       <section class="content">
+        <button id="sidebarReveal" type="button" class="icon-btn is-toolbar" aria-label="Show sidebar" aria-controls="sidebar" aria-expanded="false" title="Show sidebar" hidden><i class="lucide" data-lucide="panel-left" aria-hidden="true"></i></button>
         <div class="mobile-topbar glass">
           <button id="mobileMenu" class="mobile-menu" type="button" aria-label="Open menu" aria-controls="sidebar" aria-expanded="false"><i class="lucide" data-lucide="menu" aria-hidden="true"></i></button>
           <div>
@@ -459,7 +461,7 @@
         <section id="sweepView" class="view hidden">
           <div class="section-sticky">
             <div class="section-sticky-row">
-              <h1 class="section-mini-title" tabindex="-1"><i class="lucide" data-lucide="brush"></i> Sweep</h1>
+              <h1 class="section-mini-title" tabindex="-1"><i class="lucide" data-lucide="broom"></i> Sweep</h1>
               <div class="section-actions">
                 <button id="sweepPauseAll" class="secondary-action" type="button"><i class="lucide" data-lucide="pause"></i> Pause All</button>
                 <button id="sweepNewRule" class="primary-action" type="button"><i class="lucide" data-lucide="plus"></i> New Rule</button>
@@ -809,6 +811,7 @@
         theme: ['auto', 'light', 'dark'].includes(parsed.theme) ? parsed.theme : 'auto',
         wallpaper: PREF_WALLPAPERS[parsed.wallpaper] ? parsed.wallpaper : 'aurora',
         accent: PREF_ACCENTS[parsed.accent] ? parsed.accent : 'blue',
+        autoHideSidebar: parsed.autoHideSidebar === true,
         density: parsed.density === 'spacious' ? 'spacious' : parsed.compactMode === true ? 'compact' : 'comfortable',
         // Grid is the default for older profiles. Keep optional library choices account-scoped.
         expressionView: parsed.expressionView === 'list' ? 'list' : 'grid',
@@ -821,19 +824,20 @@
 
     function defaultUserPrefs() {
       return { theme: 'auto', wallpaper: 'aurora', accent: 'blue', density: 'comfortable', startPage: 'last',
-        expressionView: 'grid', dismissedExpressions: [] };
+        autoHideSidebar: false, expressionView: 'grid', dismissedExpressions: [] };
     }
 
-    function saveUserPrefs() {
+    function saveUserPrefs(prefs = userPrefs) {
       const key = prefsStorageKey();
       if (!key) return;
       // Preserve the existing on-disk format for the two original choices.
-      const { density, ...saved } = userPrefs;
+      const { density, ...saved } = prefs;
+      if (!saved.autoHideSidebar) delete saved.autoHideSidebar;
       if (saved.expressionView === 'grid') delete saved.expressionView;
       if (!saved.dismissedExpressions.length) delete saved.dismissedExpressions;
       if (density === 'spacious') saved.density = density;
       else saved.compactMode = density === 'compact';
-      try { localStorage.setItem(key, JSON.stringify(saved)); } catch {}
+      try { localStorage.setItem(key, JSON.stringify(saved)); return true; } catch { return false; }
     }
 
     // Wallpapers: four soft colour blobs over a base gradient, in a light
@@ -927,6 +931,7 @@
       else root.removeAttribute('data-accent');
 
       root.dataset.density = userPrefs.density;
+      sidebarNavigation.sync();
     }
 
     window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
@@ -1274,7 +1279,7 @@
       }
 
       const fromDrawer = document.getElementById('sidebar').classList.contains('open');
-      setSidebarOpen(false, false);
+      sidebarNavigation.sync();
       if (fromDrawer || (changingPage && history === 'none')) focusPageTitle();
       // Views render their own markup; make sure every icon in it is drawn.
       refreshIcons();
@@ -1288,7 +1293,7 @@
         const pending = document.querySelectorAll('i[data-lucide]');
         if (pending.length) {
           pending.forEach(node => node.setAttribute('data-lucide-pending', node.getAttribute('data-lucide')));
-          lucide.createIcons({ nameAttr: 'data-lucide-pending' });
+          lucide.createIcons({ icons: adminIcons, nameAttr: 'data-lucide-pending' });
           document.querySelectorAll('[data-lucide-pending]').forEach(node => node.removeAttribute('data-lucide-pending'));
         }
       }
@@ -1475,8 +1480,6 @@
       link.addEventListener('click', () => selectView(link.dataset.view));
     });
 
-    // Narrow layouts: the sidebar is a drawer over the content. It covers the
-    // menu button, so it also closes from its ✕, the backdrop, or Escape.
     function focusPageTitle() {
       const view = document.querySelector('.content > .view:not(.hidden)');
       const title = view?.querySelector('.home-greeting') || view?.querySelector('h1, .section-mini-title') || view;
@@ -1485,34 +1488,7 @@
       title.focus({ preventScroll: true });
     }
 
-    const drawerWidth = matchMedia('(max-width: 880px)');
-    function setSidebarOpen(open, restore = true) {
-      const drawer = document.getElementById('sidebar');
-      const trigger = document.getElementById('mobileMenu');
-      const wasOpen = drawer.classList.contains('open');
-      open = open && drawerWidth.matches;
-      drawer.inert = drawerWidth.matches && !open;
-      drawer.classList.toggle('open', open);
-      document.querySelector('#appShell > .content').inert = open;
-      trigger.setAttribute('aria-expanded', String(open));
-      if (open) (drawer.querySelector('.nav-link.active') || document.getElementById('sidebarClose')).focus();
-      else if (restore && wasOpen && drawerWidth.matches) trigger.focus();
-    }
-    drawerWidth.addEventListener('change', () => setSidebarOpen(false));
-    setSidebarOpen(false);
-    document.getElementById('mobileMenu').addEventListener('click', () => {
-      setSidebarOpen(!document.getElementById('sidebar').classList.contains('open'));
-    });
-    document.getElementById('sidebarClose')?.addEventListener('click', () => setSidebarOpen(false));
-    document.getElementById('sidebarBackdrop')?.addEventListener('click', () => setSidebarOpen(false));
-    document.addEventListener('keydown', (event) => {
-      const drawer = document.getElementById('sidebar');
-      if (!drawer.classList.contains('open') || document.querySelector('.modal-overlay.active')) return;
-      if (event.key === 'Tab') trapFocus(event, drawer, true);
-      if (event.key === 'Escape') {
-        setSidebarOpen(false);
-      }
-    });
+    const sidebarNavigation = bindSidebarNavigation();
 
     document.querySelectorAll('.automation-new-rule').forEach(btn => {
       btn.addEventListener('click', () => {

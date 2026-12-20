@@ -608,7 +608,7 @@ actor ConfigStore {
 enum MeshBotConfiguration {
     static let sharedKeys: Set<String> = [
         "prefix", "commandsEnabled", "prefixCommandsEnabled", "slashCommandsEnabled", "disabledCommandKeys",
-        "guildSettings", "clusterWorkerOffloadEnabled", "clusterOffloadAIReplies", "clusterOffloadWikiLookups",
+        "guildSettings", "discordStatus", "clusterWorkerOffloadEnabled", "clusterOffloadAIReplies", "clusterOffloadWikiLookups",
         "localAIDMReplyEnabled", "aiActivityAnswersEnabled", "recordingSourceOwners", "recordingGameOverrides",
         "recordingGameAliases", "operators", "userTimezones", "aiMemoryNotes", "localAISystemPrompt",
         "behavior", "welcomeFlow", "wikiBot", "patchy", "musicLinkWatch", "gameTracking",

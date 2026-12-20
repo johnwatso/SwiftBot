@@ -63,11 +63,33 @@ extension AppModel {
     private func recordGatewayEvent(named eventName: String) {
         gatewayEventCount += 1
         lastGatewayEventName = eventName
+        if eventName == "READY" || eventName == "RESUMED" {
+            if eventName == "READY" { botPresence = DiscordBotPresence() }
+            startBotPresenceUpdates()
+        }
         // READY clears the close code in handleReadyDispatch, but most reconnects
         // resume the old session instead and never emit one. Without this a single
         // transient close stayed on the dashboard until the bot was restarted.
         if eventName == "RESUMED" {
             connectionDiagnostics.lastGatewayCloseCode = nil
+        }
+    }
+
+    /// Sample the latest state once per interval, including when no events
+    /// arrive so a welcome or a burst of chat expires on a quiet server.
+    private func startBotPresenceUpdates() {
+        botPresenceTask?.cancel()
+        botPresenceTask = Task { [weak self] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(15)) } catch { return }
+                guard let self, self.status == .running else { return }
+                guard self.shouldProcessPrimaryGatewayActions else { continue }
+                let text = self.botPresence.text(
+                    voice: self.activeVoice, botID: self.botUserId, knownBots: self.knownBotUserIds,
+                    settings: self.settings.guildSettings, config: self.settings.discordStatus
+                )
+                await self.service.updatePresence(text: text)
+            }
         }
     }
 
@@ -260,6 +282,9 @@ extension AppModel {
         let isDMChannel = (channelType == 1 || channelType == 3)
         let isGuildTextChannel = (channelType == 0)
         let guildID = event.guildID
+        if !isDMChannel, userId != botUserId {
+            botPresence.recordMessage(event)
+        }
         await upsertDiscordCacheFromMessage(
             map: map,
             guildID: guildID,
@@ -1798,6 +1823,7 @@ extension AppModel {
     func voiceDisplayName(from map: [String: DiscordJSON], userId: String) async -> String {
         if case let .object(member)? = map["member"] {
             if case let .object(memberUser)? = member["user"], memberUser["bot"] == .bool(true) {
+                knownBotUserIds.insert(userId)
                 await discordCache.markBot(id: userId)
             }
             if case let .string(nick)? = member["nick"], !nick.isEmpty {
@@ -1832,6 +1858,7 @@ extension AppModel {
 
         if case let .object(user)? = map["user"] {
             if user["bot"] == .bool(true) {
+                knownBotUserIds.insert(userId)
                 await discordCache.markBot(id: userId)
             }
             let username: String?
@@ -1892,16 +1919,7 @@ extension AppModel {
               guildSettings.notificationChannelId != nil
         else { return false }
 
-        if guildSettings.ignoredVoiceChannelIds.contains(channelId) {
-            return false
-        }
-
-        if !guildSettings.monitoredVoiceChannelIds.isEmpty,
-           !guildSettings.monitoredVoiceChannelIds.contains(channelId) {
-            return false
-        }
-
-        return true
+        return guildSettings.monitorsVoiceChannel(channelId)
     }
 
     /// Sends a voice activity notification. When using the global voice log channel (no per-guild channel

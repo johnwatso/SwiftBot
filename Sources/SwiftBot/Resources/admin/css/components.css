@@ -203,6 +203,9 @@
 
 
     /* ---- Grouped settings rows (Settings) ---- */
+    .discord-status-trigger { display: grid; grid-template-columns: minmax(0, 1fr) 78px; align-items: center; gap: 12px; }
+    .discord-status-caption { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px; margin: 14px 0 6px; }
+    #statusHelp { margin-bottom: 14px; }
     .ub-settings { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--page-section-gap); }
     .ub-group-head {
       display: flex;

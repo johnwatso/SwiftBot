@@ -71,6 +71,7 @@
 
     let sweepSection = 'channels';
     let sweepBusy = false;
+    let sweepRunPending = false;
     function enterSweep({ initial, changingPage }) {
       // Bootstrap has already read Sweep for Overview alerts.
       renderSweepView();
@@ -79,7 +80,7 @@
     SwiftBotLifecycle.registerView('sweep', {
       activate() {
         SwiftBotLifecycle.setViewInterval('sweep', async () => {
-          if (!sweepData?.isScanningSuggestions || sweepBusy) return;
+          if (!sweepData?.isScanningSuggestions || sweepBusy || sweepRunPending) return;
           sweepBusy = true;
           try { await loadSweep(); } catch { /* The local notice offers Retry. */ } finally { sweepBusy = false; }
         }, 3000);
@@ -191,7 +192,7 @@
         const manual = p.schedule.manual;
         const last = latest(p);
         const detail = ['#' + p.channelName, p.guildName, manual ? (mode === 'Manual only' ? '' : 'Manual') : sweepScheduleLabel(p.schedule), sweepResult(last)].filter(Boolean);
-        const run = manual ? `<button type="button" class="mini-btn" data-sweep-run="${escapeHTML(p.id)}" ${canRun ? '' : 'disabled'}><i class="lucide" data-lucide="play"></i> Run</button>` : '';
+        const run = `<button type="button" class="mini-btn" data-sweep-run="${escapeHTML(p.id)}" ${canRun ? '' : 'disabled'}><i class="lucide" data-lucide="play"></i> Run</button>`;
         const toggle = `<label class="switch"><input type="checkbox" data-policy-enabled aria-label="Enable ${escapeHTML(p.name)} in #${escapeHTML(p.channelName)}" ${p.isEnabled ? 'checked' : ''} ${p.needsReview ? 'disabled' : ''}>
           <span class="switch-track"><span class="switch-knob"></span></span></label>`;
         const tone = last?.error || p.needsReview ? 'degraded' : !canRun ? 'neutral' : 'info';
@@ -200,7 +201,7 @@
       rules.querySelectorAll('[data-policy-id]').forEach(row => {
         row.querySelector('[data-policy-edit]').onclick = () => openSweepPolicyEditor(row.dataset.policyId);
         const run = row.querySelector('[data-sweep-run]');
-        if (run) run.onclick = () => runSweepPolicy(row.dataset.policyId, run);
+        run.onclick = () => runSweepPolicy(row.dataset.policyId, run);
         row.querySelector('[data-policy-enabled]').onchange = e => {
           const input = e.currentTarget;
           const policy = policies.find(p => p.id === row.dataset.policyId);
@@ -217,7 +218,7 @@
             if (!row.isConnected || !sweepData) return;
             const mode = sweepMode(policy);
             row.querySelector('.ub-item-status-text').textContent = mode;
-            if (run) run.disabled = mode === 'Paused';
+            run.disabled = mode === 'Paused';
           }, loadSweep);
         };
       });
@@ -661,28 +662,60 @@
     async function runSweepPolicy(id, button) {
       const policy = sweepData.policies.find(p => p.id === id);
       if (!policy || !button || button.disabled) return;
+      if (sweepRunPending) return setMessage('A Sweep run is already in progress.', 'info');
+      // Keep scan polling from replacing the initiating row during the read or confirmation.
+      sweepRunPending = true;
       button.disabled = true;
+      const simulation = policy.safety.dryRunOnly;
+      let recorded = false;
       try {
         const body = { policyID: id };
-        if (!policy.safety.dryRunOnly) {
-          const response = await postJSON('/api/sweep/policy/preview', body);
-          const report = response.report || response;
-          if (!button.isConnected || currentView !== 'sweep') return;
-          if (report.error || !report.id || report.policyID !== id || report.revision !== policy.revision) throw new Error(report.error || 'Simulation unavailable.');
+        const response = await postJSON(simulation ? '/api/sweep/policy/run' : '/api/sweep/policy/preview', body);
+        recorded = simulation;
+        let report = response.report || response;
+        if (!button.isConnected || currentView !== 'sweep') return;
+        if (report.error) throw new Error(report.error);
+        if (!report.dryRun || !Number.isInteger(report.matched) || report.matched < 0) throw new Error('Simulation unavailable.');
+        const fresh = report.id && report.policyID === id && report.revision === policy.revision &&
+          (!report.channelID || report.channelID === policy.channelID);
+        if (!fresh && (!simulation || report.policyID)) throw new Error('The rule changed. Refresh Sweep and try again.');
+        if (fresh) {
           const clear = policy.strategies.some(s => s.kind === 'clearAll');
-          const target = policy.strategies.map(sweepScope).join(' / ');
-          const message = `${policy.guildName} · #${policy.channelName} · ${policy.name}\n${target}\n${report.scanned} scanned · ${report.suppressed} protected · ${sweepCount(report,'deferred')} deferred. Permanently delete ${report.matched} messages now? This cannot be undone.${policy.notice?.isEnabled ? ' The managed notice will also be updated.' : ''}`;
-          if (!(await confirmDialog({title: clear ? 'Clear this temporary channel?' : 'Run saved rule?', message, confirmLabel: report.matched ? `Delete ${report.matched}` : 'Run', destructive:true }))) return;
-          body.simulationID = report.id;
-          if (clear) body.confirmChannelID = policy.channelID;
+          const counts = [`${report.scanned} scanned`, `${report.suppressed} protected`];
+          for (const [kind, label] of [['keep','retained'], ['outside','outside scope'], ['deferred','deferred']]) {
+            const count = sweepCount(report, kind);
+            if (count) counts.push(`${count} ${label}`);
+          }
+          const message = [
+            `${policy.guildName} · #${policy.channelName} · ${policy.name}`,
+            policy.strategies.map(sweepScope).join(' / '),
+            counts.join(' · '),
+            report.matched ? `Permanently delete ${sweepPlural(report.matched, 'message')} now? This cannot be undone.` : 'No messages will be deleted.',
+            policy.notice?.isEnabled && 'The managed notice will be updated.',
+            simulation && 'The rule will stay in Simulation only mode.'
+          ].filter(Boolean).join('\n');
+          const confirmed = await confirmDialog({
+            title: simulation ? 'Run live once?' : clear ? 'Clear this temporary channel?' : 'Run saved rule?',
+            message, confirmLabel: report.matched ? `Delete ${report.matched}` : 'Run live', destructive:true
+          });
+          if (!button.isConnected || currentView !== 'sweep') return;
+          if (confirmed) {
+            body.simulationID = report.id;
+            if (simulation) body.liveOnce = true;
+            if (clear) body.confirmChannelID = policy.channelID;
+            const result = await postJSON('/api/sweep/policy/run', body);
+            recorded = true;
+            report = result.report || result;
+          } else if (!simulation) return;
         }
-        const response = await postJSON('/api/sweep/policy/run', body);
-        const report = response.report || response;
         if (button.closest('#modalOverlay.active')) hideModal();
-        await loadSweep();
-        setMessage(report.error || (report.dryRun ? `Simulation complete · ${report.matched} candidates. Nothing deleted.` : `${report.executed} messages deleted.`), report.error ? 'error' : 'success');
+        setMessage(report.error || (report.dryRun ? `Simulation complete · ${sweepPlural(report.matched,'candidate')}. Nothing deleted.` : `${sweepPlural(report.executed,'message')} deleted.`), report.error ? 'error' : 'success');
       } catch (error) { setMessage(error.message || 'Could not run this rule. Check the Primary and permissions.', 'error'); }
-      finally { button.disabled = false; }
+      finally {
+        sweepRunPending = false;
+        button.disabled = false;
+        if (recorded && currentView === 'sweep') await loadSweep();
+      }
     }
     async function previewSweepPolicy(id) {
       try {

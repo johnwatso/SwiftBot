@@ -260,7 +260,9 @@ extension AppModel {
 
         startRewindIfNeeded()
 
-        await service.connect(token: token)
+        await service.connect(token: token) { [weak self] in
+            await self?.settings.discordStatus.render("idle") ?? DiscordBotPresence.idle
+        }
         logs.append("Connecting to Discord Gateway")
     }
 

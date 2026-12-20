@@ -2210,40 +2210,71 @@
       #appShell #sidebar .sidebar-user { padding-block: 4px; }
     }
 
-    /* ---- Narrow-layout drawer: close button + backdrop ---- */
+    /* Auto-hide uses the same panel and footer as pinned navigation.
+       The edge fills the gap between the window and the floating panel. */
+    #appShell.auto-hide-sidebar.active {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    #appShell.auto-hide-sidebar #sidebarEdge:not([hidden]) {
+      position: fixed;
+      inset: 0 auto 0 0;
+      width: 14px;
+      z-index: 18;
+    }
+    #appShell.auto-hide-sidebar #sidebar {
+      position: fixed;
+      inset: 0 auto auto 0;
+      width: calc(var(--sidebar-width) - 14px);
+      z-index: 20;
+      transform: translateX(calc(-100% - 32px));
+      background: var(--home-palette-bg);
+    }
+    #appShell.auto-hide-sidebar #sidebar.open { transform: translateX(0); }
+    @media (prefers-reduced-motion: no-preference) {
+      #appShell.auto-hide-sidebar #sidebar { transition: transform 180ms ease; }
+    }
+    #appShell.auto-hide-sidebar .section-sticky:has(> #sidebarReveal) {
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr);
+      align-items: center;
+      gap: var(--space-3);
+    }
+
+    /* Shared drawer close button and backdrop. */
     .sidebar-close,
     #appShell > .sidebar-backdrop { display: none; }
+    #appShell.has-drawer .sidebar-close {
+      display: grid;
+      place-items: center;
+      margin-left: auto;
+      width: 30px;
+      height: 30px;
+      flex: 0 0 auto;
+      border-radius: 999px;
+      border: 1px solid var(--cv-border, var(--glass-stroke));
+      background: var(--cv-surface-1, transparent);
+      color: var(--text);
+      cursor: pointer;
+    }
+    #appShell.has-drawer .sidebar-close svg { width: 16px; height: 16px; }
+    #appShell.has-drawer > .sidebar-backdrop {
+      display: block;
+      position: fixed;
+      inset: 0;
+      z-index: 19;
+      backdrop-filter: blur(2px);
+      -webkit-backdrop-filter: blur(2px);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s ease;
+    }
     @media (max-width: 880px) {
-      #appShell .sidebar-close {
-        display: grid;
-        place-items: center;
-        margin-left: auto;
-        width: 30px;
-        height: 30px;
-        flex: 0 0 auto;
-        border-radius: 999px;
-        border: 1px solid var(--cv-border, var(--glass-stroke));
-        background: var(--cv-surface-1, transparent);
-        color: var(--text);
-        cursor: pointer;
-      }
-      #appShell .sidebar-close svg { width: 16px; height: 16px; }
-      #appShell > .sidebar-backdrop {
-        display: block;
-        position: fixed;
-        inset: 0;
-        z-index: 19;
-        background: rgba(0, 0, 0, 0.35);
-        backdrop-filter: blur(2px);
-        -webkit-backdrop-filter: blur(2px);
-        opacity: 0;
-        pointer-events: none;
-        transition: opacity 0.2s ease;
-      }
-      #appShell .sidebar.open ~ .sidebar-backdrop {
-        opacity: 1;
-        pointer-events: auto;
-      }
+      #appShell > .sidebar-backdrop { background: rgba(0, 0, 0, 0.35); }
+    }
+    #appShell.auto-hide-sidebar > .sidebar-backdrop { background: var(--home-overlay); }
+    #appShell.has-drawer .sidebar.open:not(.peek) ~ .sidebar-backdrop {
+      opacity: 1;
+      pointer-events: auto;
     }
 
     /* Keep navigation fully opaque and avoid compositing an animated mask

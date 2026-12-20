@@ -25,6 +25,11 @@ final class AppModel: ObservableObject {
     @Published var status: BotStatus = .stopped {
         didSet {
             if status != oldValue {
+                if status != .running {
+                    botPresenceTask?.cancel()
+                    botPresenceTask = nil
+                    if status != .reconnecting { botPresence = DiscordBotPresence() }
+                }
                 configurePatchyMonitoring()
                 configureGameTrackingMonitoring()
                 configureReplayDrops()
@@ -108,6 +113,8 @@ final class AppModel: ObservableObject {
     /// used to detect the false→true stream-start edge in VOICE_STATE_UPDATE.
     var streamingMemberKeys: Set<String> = []
     @Published var activeVoice: [VoiceMemberPresence] = []
+    var botPresence = DiscordBotPresence()
+    var botPresenceTask: Task<Void, Never>?
     @Published var uptime: UptimeInfo?
     @Published var connectedServers: [String: String] = [:]
     @Published var guildIconHashes: [String: String] = [:]
@@ -453,6 +460,7 @@ final class AppModel: ObservableObject {
     let swiftMinerLogger = Logger(subsystem: "com.swiftbot", category: "swiftminer")
     let pluginManager: PluginManager
     var weeklyPlugin: WeeklySummaryPlugin?
+    let patchyGitHub = PatchyGitHub()
     let patchyChecker: UpdateChecker?
     let sweepService = SweepService()
     var patchyMonitorTask: Task<Void, Never>?

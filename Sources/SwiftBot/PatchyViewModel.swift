@@ -14,12 +14,69 @@ struct PatchyFetchResult: Sendable {
     let cacheKey: String
 }
 
+/// Local to this Mac. Changing the credential also retires its HTTP and commit caches.
+actor PatchyGitHub {
+    private let account = "patchy-github-token"
+    private let session: URLSession?
+    private var service: GitHubService?
+
+    init(session: URLSession? = nil) {
+        self.session = session
+    }
+
+    var configured: Bool { KeychainHelper.contains(account: account) }
+
+    func save(_ draft: String) async throws {
+        let token = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let candidate = GitHubService(session: session, token: token)
+        try await candidate.verifyToken()
+        try Task.checkCancellation()
+        guard KeychainHelper.save(token, account: account) else { throw CredentialError.keychain }
+        service = candidate
+    }
+
+    func remove() throws {
+        guard KeychainHelper.delete(account: account) else { throw CredentialError.keychain }
+        service = nil
+    }
+
+    func fetchLatest(for target: PatchySourceTarget) async throws -> any UpdateItem {
+        let client: GitHubService
+        if let service {
+            client = service
+        } else {
+            let token = KeychainHelper.load(account: account)
+            client = GitHubService(session: session, token: token)
+            if token == nil && configured { throw CredentialError.keychain }
+            service = client
+        }
+        let source = try PatchyRuntime.makeSource(from: target, github: client)
+        let item = try await source.fetchLatest()
+        guard client === service else { throw CancellationError() }
+        return item
+    }
+
+    enum CredentialError: LocalizedError {
+        case keychain
+        var errorDescription: String? { "Couldn’t update the GitHub token. Check Keychain access on this Mac." }
+    }
+}
+
 enum PatchyRuntime {
     private static let lastPostedDriverVersionKey = "lastPostedDriverVersion"
     private static let lastPostedSteamIdentifierKey = "lastPostedSteamIdentifier"
     private static let lastPostedGitHubIdentifierKey = "lastPostedGitHubIdentifier"
 
-    static func makeSource(from target: PatchySourceTarget) throws -> any UpdateSource {
+    static func gitHubMode(for target: PatchySourceTarget) -> GitHubWatchMode {
+        guard target.githubWatchAllCommits else { return .releases }
+        switch target.githubBranchMode {
+        case .main: return .commits(branch: "")
+        case .specific: return .commits(branch: target.githubBranch.trimmingCharacters(in: .whitespacesAndNewlines))
+        case .all: return .allCommits
+        }
+    }
+
+    static func makeSource(from target: PatchySourceTarget, github: GitHubService? = nil) throws -> any UpdateSource {
         switch target.source {
         case .nvidia:
             return NVIDIAUpdateSource()
@@ -40,20 +97,7 @@ enum PatchyRuntime {
             return SteamNewsUpdateSource(appID: appID)
         case .github:
             let parsed = try parseGitHubRepo(target.githubRepo)
-            let mode: GitHubWatchMode
-            if target.githubWatchAllCommits {
-                switch target.githubBranchMode {
-                case .main:
-                    mode = .commits(branch: "")
-                case .specific:
-                    mode = .commits(branch: target.githubBranch.trimmingCharacters(in: .whitespacesAndNewlines))
-                case .all:
-                    mode = .allCommits
-                }
-            } else {
-                mode = .releases
-            }
-            return GitHubUpdateSource(owner: parsed.owner, repo: parsed.repo, mode: mode)
+            return GitHubUpdateSource(owner: parsed.owner, repo: parsed.repo, mode: gitHubMode(for: target), service: github ?? GitHubService())
         case .swiftMiner:
             throw NSError(domain: "Patchy", code: 0, userInfo: [NSLocalizedDescriptionKey: "SwiftMiner targets are event-driven."])
         }

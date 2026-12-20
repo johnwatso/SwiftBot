@@ -114,6 +114,23 @@ All server configuration lives in the WebUI, organized into five sidebar groups:
 | **System** | **SwiftMesh** | Primary/standby failover across two Macs with live topology, health checks, and an independent **Ruru** witness *(Beta)*. |
 | | **Settings** | Configure AI replies via on-device **Apple Intelligence**, **Ollama**, or **OpenAI**, plus integrations and server defaults. |
 
+### SwiftBot’s Discord status
+
+Open **Settings → Bot → Discord status** in the WebUI. Choose a situation under **When**, then write one status per line. Select a line to preview it with sample counts. **Try playful lines** replaces all five sets in the draft. You can undo it or cancel before saving.
+
+- **Voice chat** counts distinct people in monitored voice channels. **Busy chat** starts at five messages in one server in a minute by default. Set either threshold from 1 to 100. If both match, SwiftBot uses **Voice and busy chat**.
+- **New member** takes priority for 30–600 seconds (default 60). **Quiet** applies when nothing else matches. For a fixed status, turn off all three triggers and write one Quiet line.
+- Insert `{voice}` for the voice count, `{people}` for “person” or “people”, and `{messages}` for the busiest server’s message count over the last minute (up to 100, then “100+”). For example, `🎙️ {voice} on air. Who’s eating chips?` updates as people join or leave.
+- Each situation holds up to 10 lines of 128 characters each. Lines rotate every 30 seconds, 1 minute, 2 minutes or 5 minutes. When a situation returns it picks up with the next line.
+
+All servers see the same status. SwiftBot checks every 15 seconds and sends only changes. It excludes DMs, webhooks, bots and ignored voice channels. No member names, channel titles or message content are inserted automatically.
+
+### GitHub checks in Patchy
+
+Choose repositories and Discord channels in **Web Interface → Patchy**. For a higher request limit, open **Integrations → Patchy → GitHub** in the macOS console. Create a fine-grained personal access token with **Public repositories (read-only)** and select **Verify and Save**. Patchy can post from any repository the token can read. SwiftBot stores the token in this Mac’s Keychain. Configure each failover Mac separately.
+
+Patchy checks public repositories without a token too. **All branches** checks the first 20 branches returned by GitHub. After the first check, only unfamiliar commit hashes need a separate lookup. Restarting SwiftBot or changing the token clears the in-memory cache.
+
 ---
 
 ## Getting started

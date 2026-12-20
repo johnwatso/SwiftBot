@@ -260,6 +260,84 @@ final class SweepPlanningTests: XCTestCase {
         XCTAssertTrue(deleted.isEmpty)
     }
 
+    func testManualClearSimulationRunsWithoutConfirmationAndNeverDeletes() async throws {
+        let service = SweepService(store: SweepStore(filename: UUID().uuidString), start: false)
+        let fixture = SweepFixture(builds)
+        service.setDispatcher(fixture)
+        var policy = rule(.init(kind: .clearAll, target: .init(source: .everyone)))
+        policy.safety.dryRunOnly = true
+        policy.safety.maxMessagesPerRun = 4
+        policy.simulationID = await service.previewDraft(policy)?.id
+        XCTAssertTrue(service.upsert(policy))
+
+        let scheduled = await service.run(policyID: policy.id, manual: false)
+        XCTAssertNil(scheduled)
+        let result = await service.run(policyID: policy.id, manual: true)
+        let report = try XCTUnwrap(result)
+        XCTAssertTrue(report.dryRun)
+        XCTAssertEqual(report.matched, 4)
+        XCTAssertEqual(report.executed, 0)
+        XCTAssertEqual(service.recentReports.first?.id, report.id)
+        let deleted = await fixture.deleted
+        XCTAssertTrue(deleted.isEmpty)
+    }
+
+    func testLiveOnceRequiresFreshSimulationAndMatchingClearChannel() async throws {
+        let service = SweepService(store: SweepStore(filename: UUID().uuidString), start: false)
+        let fixture = SweepFixture(builds)
+        service.setDispatcher(fixture)
+        var policy = rule(.init(kind: .clearAll, target: .init(source: .everyone)))
+        policy.safety.dryRunOnly = true
+        policy.safety.maxMessagesPerRun = 4
+        policy.simulationID = await service.previewDraft(policy)?.id
+        XCTAssertTrue(service.upsert(policy))
+        let saved = try XCTUnwrap(service.policies.first)
+
+        func live(_ id: UUID?, channel: String? = "c") async -> SweepRunReport? {
+            await service.run(policyID: policy.id, manual: true, simulationID: id, confirmChannelID: channel, liveOnce: true)
+        }
+        let missing = await live(nil)
+        XCTAssertNil(missing)
+        let simulation = await service.run(policyID: policy.id, manual: true)
+        let id = try XCTUnwrap(simulation?.id)
+        let wrong = await live(id, channel: "other")
+        XCTAssertNil(wrong)
+        let unconfirmed = await live(id, channel: nil)
+        XCTAssertNil(unconfirmed)
+        let result = await live(id)
+        XCTAssertEqual(result?.dryRun, false)
+        XCTAssertEqual(result?.executed, 4)
+        let replay = await live(id)
+        XCTAssertNil(replay)
+        let next = await service.run(policyID: policy.id, manual: true)
+        XCTAssertEqual(next?.dryRun, true)
+        XCTAssertEqual(service.policies.first?.configuration, saved.configuration)
+        let deleted = await fixture.deleted
+        XCTAssertEqual(deleted.count, 4)
+    }
+
+    func testLiveOncePreservesScheduleAndStopsOnChangedCandidates() async throws {
+        let (service, fixture, original) = try await setupRule()
+        var policy = original
+        policy.safety.dryRunOnly = true
+        policy.schedule = .interval(minutes: 60)
+        policy.simulationID = await service.previewDraft(policy)?.id
+        XCTAssertTrue(service.upsert(policy))
+        let next = try XCTUnwrap(service.policies.first?.nextRunAt)
+        let sample = await service.run(policyID: policy.id, manual: true)
+        let scheduledOverride = await service.run(policyID: policy.id, manual: false, simulationID: sample?.id, liveOnce: true)
+        XCTAssertNil(scheduledOverride)
+        await fixture.changeSample()
+        let changed = await service.run(policyID: policy.id, manual: true, simulationID: sample?.id, liveOnce: true)
+        XCTAssertNotNil(changed?.error)
+        XCTAssertEqual(changed?.executed, 0)
+        XCTAssertEqual(service.policies.first?.nextRunAt, next)
+        let scheduled = await service.run(policyID: policy.id, manual: false)
+        XCTAssertEqual(scheduled?.dryRun, true)
+        let deleted = await fixture.deleted
+        XCTAssertTrue(deleted.isEmpty)
+    }
+
     func testManualClearRequiresExplicitChannelAndOneUseSimulation() async throws {
         let service = SweepService(store: SweepStore(filename: UUID().uuidString), start: false)
         let fixture = SweepFixture(builds)
@@ -271,6 +349,8 @@ final class SweepPlanningTests: XCTestCase {
         let preview = await service.preview(policyID: policy.id)
         let scheduled = await service.run(policyID: policy.id, manual: false)
         XCTAssertNil(scheduled)
+        let missing = await service.run(policyID: policy.id, manual: true, simulationID: preview?.id)
+        XCTAssertNil(missing)
         let wrong = await service.run(policyID: policy.id, manual: true, simulationID: preview?.id, confirmChannelID: "other")
         XCTAssertNil(wrong)
         let result = await service.run(policyID: policy.id, manual: true, simulationID: preview?.id, confirmChannelID: "c")

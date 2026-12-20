@@ -982,7 +982,7 @@ async function offerAnnouncerFollowUps(rule, category) {
       </div>` : ''}
     ${sweep ? `
       <div class="automation-editor-section">
-        <h3><i class="lucide" data-lucide="brush"></i> Keep it tidy</h3>
+        <h3><i class="lucide" data-lucide="broom"></i> Keep it tidy</h3>
         ${editorToggle('followUpSweep', true, 'Set up a Sweep rule', `These posts land in ${escapeHTML(sweep.where)} and pile up quickly on a busy server. Sweep can delete bot posts there once they’re a day old, checking hourly. You’ll review it${sweep.channelID ? '' : ' and pick the channel'} before it’s created.`)}
       </div>` : ''}
   `, `

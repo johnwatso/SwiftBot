@@ -19,6 +19,8 @@ enum CompanionApp: String, CaseIterable, Identifiable {
 
 struct IntegrationsSettingsView: View {
     @EnvironmentObject var app: AppModel
+    @State private var editingGitHub = false
+    @State private var hasGitHubToken = false
     @State private var editingApp: CompanionApp?
     @State private var configuringProvider: GameProviderID?
 
@@ -29,7 +31,7 @@ struct IntegrationsSettingsView: View {
     var body: some View {
         SettingsForm(
             readOnlyBannerText: app.isFailoverManagedNode
-                ? "Game Tracking settings sync from the active Primary. Companion apps and expression providers are local to this Mac."
+                ? "Game Tracking settings sync from the active Primary. Companion apps, expression providers and the GitHub token are local to this Mac."
                 : nil
         ) {
             Section("Companion Apps") {
@@ -60,6 +62,21 @@ struct IntegrationsSettingsView: View {
             .preferencesCardDisabled(when: app.isFailoverManagedNode)
 
             ExpressionProviderSettings()
+
+            Section("Patchy") {
+                IntegrationRow(
+                    title: "GitHub",
+                    subtitle: "Use a personal access token for higher release and commit check limits.",
+                    icon: IntegrationIcon(symbol: "chevron.left.forwardslash.chevron.right"),
+                    status: hasGitHubToken ? .enabled : .notConfigured
+                ) {
+                    editingGitHub = true
+                }
+            }
+        }
+        .task { hasGitHubToken = await app.patchyGitHub.configured }
+        .sheet(isPresented: $editingGitHub) {
+            PatchyGitHubSheet(github: app.patchyGitHub, configured: $hasGitHubToken)
         }
         .sheet(item: $editingApp) { companion in
             switch companion {
@@ -108,6 +125,11 @@ struct IntegrationsSettingsView: View {
 struct IntegrationIcon: View {
     private let asset: String?
     private let symbol: String
+
+    init(symbol: String) {
+        asset = nil
+        self.symbol = symbol
+    }
 
     init(asset: String) {
         self.asset = asset
@@ -235,6 +257,71 @@ struct IntegrationSheet<Content: View, Actions: View>: View {
             .padding(.vertical, 14)
         }
         .frame(width: 540, height: height)
+    }
+}
+
+// MARK: - Patchy
+
+private struct PatchyGitHubSheet: View {
+    let github: PatchyGitHub
+    @Binding var configured: Bool
+    @Environment(\.dismiss) private var dismiss
+    @State private var draft = ""
+    @State private var saving = false
+    @State private var confirmingRemoval = false
+    @State private var issue: String?
+
+    var body: some View {
+        IntegrationSheet(
+            title: "GitHub",
+            subtitle: "Patchy can check public repositories without a token. Adding one raises the hourly request limit.",
+            icon: IntegrationIcon(symbol: "chevron.left.forwardslash.chevron.right"),
+            height: 400
+        ) {
+            Section {
+                SecureField("Personal access token", text: $draft, prompt: Text(configured ? "Enter a replacement token" : "Enter a token"))
+                    .onChange(of: draft) { issue = nil }
+                Link("Create a fine-grained token on GitHub", destination: URL(string: "https://github.com/settings/personal-access-tokens/new")!)
+            } footer: {
+                Text("Choose Public repositories (read-only). Patchy can post updates from any repository the token can read to Discord. The token stays in this Mac’s Keychain.")
+            }
+            if let issue {
+                Text(issue).foregroundStyle(.red).accessibilityLabel("Error. \(issue)")
+            }
+        } actions: {
+            if configured {
+                Button("Remove Token…", role: .destructive) { confirmingRemoval = true }
+                    .confirmationDialog("Remove the GitHub token from this Mac?", isPresented: $confirmingRemoval) {
+                        Button("Remove Token", role: .destructive) { apply(remove: true) }
+                    } message: {
+                        Text("Patchy will return to anonymous checks for public repositories.")
+                    }
+                Spacer()
+            }
+            if saving { ProgressView().controlSize(.small) }
+            Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+            Button("Verify and Save") { apply(remove: false) }
+                .keyboardShortcut(.defaultAction)
+                .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
+        .disabled(saving)
+        .interactiveDismissDisabled(saving)
+    }
+
+    private func apply(remove: Bool) {
+        saving = true
+        issue = nil
+        Task {
+            defer { saving = false }
+            do {
+                if remove { try await github.remove() } else { try await github.save(draft) }
+                configured = !remove
+                draft = ""
+                dismiss()
+            } catch {
+                issue = error.localizedDescription
+            }
+        }
     }
 }
 

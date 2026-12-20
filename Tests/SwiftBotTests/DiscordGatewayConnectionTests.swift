@@ -3,6 +3,244 @@ import XCTest
 @testable import SwiftBot
 
 final class DiscordGatewayConnectionTests: XCTestCase {
+    func testStatusConfigAndRotationSurviveSettingsAndMeshRoundTrips() throws {
+        var settings = BotSettings()
+        settings.discordStatus.lines["idle"] = ["🧑‍🚀 Back soon", "Second line"]
+        settings.discordStatus.rotationSeconds = 30
+        settings.discordStatus.voiceEnabled = false
+        XCTAssertTrue(settings.discordStatus.isValid)
+        let data = try JSONEncoder().encode(settings)
+        let shared = try MeshBotConfiguration.sharedData(from: data)
+        let merged = try MeshBotConfiguration.mergingSharedData(shared, into: JSONEncoder().encode(BotSettings()))
+        for saved in [data, merged] {
+            XCTAssertEqual(try JSONDecoder().decode(BotSettings.self, from: saved).discordStatus, settings.discordStatus)
+        }
+        let legacy = try JSONDecoder().decode(BotSettings.self, from: Data("{}".utf8))
+        XCTAssertEqual(legacy.discordStatus, DiscordStatusSettings())
+        var patch = AdminWebConfigPatch()
+        patch.discordStatus = settings.discordStatus
+        XCTAssertEqual(try JSONDecoder().decode(AdminWebConfigPatch.self, from: JSONEncoder().encode(patch)).discordStatus, settings.discordStatus)
+    }
+
+    @MainActor
+    func testInvalidStatusRejectsEntireWebPatch() {
+        let model = AppModel()
+        let previous = model.settings
+        var patch = AdminWebConfigPatch()
+        patch.commandsEnabled = !previous.commandsEnabled
+        for invalid in [[], ["  "], ["line\nbreak"], [String(repeating: "😀", count: 65)], Array(repeating: "line", count: 11)] {
+            var config = DiscordStatusSettings()
+            config.lines["idle"] = invalid
+            patch.discordStatus = config
+            XCTAssertFalse(model.applyAdminWebConfigPatch(patch))
+        }
+        var config = DiscordStatusSettings()
+        config.rotationSeconds = 0
+        patch.discordStatus = config
+        XCTAssertFalse(model.applyAdminWebConfigPatch(patch))
+        XCTAssertEqual(model.settings, previous)
+        XCTAssertEqual(model.adminWebConfigSnapshot().discordStatus, previous.discordStatus)
+    }
+
+    func testStatusTriggersThresholdsPriorityAndLineRotation() {
+        let start = ContinuousClock.now
+        var presence = DiscordBotPresence()
+        presence.receivedSnapshot(guildID: "g")
+        var config = DiscordStatusSettings()
+        config.minimumVoice = 2
+        config.messagesPerMinute = 2
+        config.welcomeSeconds = 30
+        config.rotationSeconds = 30
+        config.lines = ["idle": ["Quiet", "Still quiet"], "welcome": ["Hi!"], "chat": ["{messages} messages"],
+                        "voice": ["Party of {voice}"], "both": ["{voice} on air · {messages} messages", "Still live"]]
+        let voice = ["a", "b"].map { id in
+            VoiceMemberPresence(id: "g-" + id, userId: id, username: id, guildId: "g", channelId: "v", channelName: "v", joinedAt: Date())
+        }
+        func line(_ second: Int, _ count: Int) -> String {
+            presence.text(voice: Array(voice.prefix(count)), botID: nil, knownBots: [], settings: [:],
+                          config: config, now: start + .seconds(second))
+        }
+        XCTAssertEqual(line(0, 1), "Quiet")
+        XCTAssertEqual(line(30, 1), "Still quiet")
+        XCTAssertEqual(line(60, 1), "Quiet")
+        XCTAssertEqual(line(61, 2), "Party of 2")
+        let message = GatewayMessageCreateEvent(rawMap: [:], content: "secret", author: [:], username: "u", displayName: "u",
+                                                channelID: "c", userID: "u", guildID: "g", messageID: "m", isBot: false, avatarHash: nil)
+        presence.recordMessage(message, now: start + .seconds(62))
+        XCTAssertEqual(line(62, 2), "Party of 2")
+        presence.recordMessage(message, now: start + .seconds(63))
+        XCTAssertEqual(line(63, 2), "2 on air · 2 messages")
+        XCTAssertEqual(line(93, 2), "Still live")
+        presence.recordJoin(.init(guildID: "g", userID: "new", rawUsername: "new", joinedAt: nil), now: start + .seconds(94))
+        XCTAssertEqual(line(94, 2), "Hi!")
+        config.welcomeEnabled = false
+        XCTAssertEqual(line(95, 2), "2 on air · 2 messages")
+        config.voiceEnabled = false
+        XCTAssertEqual(line(96, 2), "2 messages")
+        config.chatEnabled = false
+        XCTAssertEqual(line(97, 2), "Quiet")
+        config.welcomeEnabled = true
+        XCTAssertEqual(line(123, 2), "Hi!")
+        XCTAssertEqual(line(124, 2), "Quiet")
+    }
+
+    func testShortWelcomesCycleAcrossSeparateJoins() {
+        var presence = DiscordBotPresence()
+        presence.receivedSnapshot(guildID: "g")
+        var config = DiscordStatusSettings()
+        config.lines["welcome"] = ["First", "Second"]
+        let start = ContinuousClock.now
+        for (offset, expected) in [(0, "First"), (90, "Second"), (180, "First")] {
+            let now = start + .seconds(offset)
+            presence.recordJoin(.init(guildID: "g", userID: "new", rawUsername: "new", joinedAt: nil), now: now)
+            XCTAssertEqual(presence.text(voice: [], botID: nil, knownBots: [], settings: [:], config: config, now: now), expected)
+            XCTAssertEqual(presence.text(voice: [], botID: nil, knownBots: [], settings: [:], config: config, now: now + .seconds(60)),
+                           DiscordBotPresence.idle)
+        }
+    }
+
+    func testIdentifyUsesSavedQuietLine() async throws {
+        let socket = FakeGatewaySocket(scriptedResults: [.success(#"{"op":10,"d":{"heartbeat_interval":60000}}"#)])
+        let connection = makeConnection(factory: SocketFactoryQueue(sockets: [socket]))
+        await connection.connect(token: "fake") { "Waiting for the squad" }
+        let identified = await waitUntil { await socket.sentTexts().first?.contains("Waiting for the squad") == true }
+        await connection.disconnect()
+        XCTAssertTrue(identified)
+    }
+
+    func testPresenceUsesCustomStatusAndOnlyCachesSuccessfulWrites() async throws {
+        let socket = FakeGatewaySocket(scriptedResults: [
+            .success(#"{"op":10,"d":{"heartbeat_interval":60000}}"#),
+            .success(#"{"op":0,"t":"READY","s":1,"d":{"session_id":"example"}}"#)
+        ])
+        let connection = makeConnection(factory: SocketFactoryQueue(sockets: [socket]))
+        let recorder = EventRecorder()
+        await connection.setOnConnectionState { await recorder.record(state: $0) }
+        await connection.connect(token: "fake")
+        let ready = await waitUntil { await recorder.states().last == .running }
+        XCTAssertTrue(ready)
+
+        await connection.sendPresence(text: DiscordBotPresence.idle) { true }
+        await connection.sendPresence(text: "2 people in voice") { false }
+        let before = await socket.sentTexts()
+        XCTAssertEqual(before.count, 1)
+        await connection.sendPresence(text: "2 people in voice") { true }
+        await connection.sendPresence(text: "2 people in voice") { true }
+        await connection.sendPresence(text: DiscordBotPresence.idle) { true }
+        await connection.disconnect()
+
+        let sent = await socket.sentTexts()
+        let payloads = try sent.map { try JSONDecoder().decode(GatewayPayload.self, from: Data($0.utf8)) }
+        XCTAssertEqual(payloads.map(\.op), [2, 3, 3])
+        guard payloads.count == 3, case let .object(identify)? = payloads[0].d else { return XCTFail() }
+        XCTAssertEqual(identify["presence"], payloads[2].d)
+        XCTAssertEqual(payloads[1].d, .object([
+            "since": .null, "afk": .bool(false), "status": .string("online"),
+            "activities": .array([.object([
+                "name": .string("Custom Status"), "type": .int(4), "state": .string("2 people in voice")
+            ])])
+        ]))
+    }
+
+    func testPresenceSurvivesResumeAndResetsOnNewSession() async throws {
+        let hello = #"{"op":10,"d":{"heartbeat_interval":60000}}"#
+        let ready = #"{"op":0,"s":1,"t":"READY","d":{"session_id":"example"}}"#
+        let first = FakeGatewaySocket(scriptedResults: [
+            .success(hello), .success(ready), .failure(SocketFailure.disconnected)
+        ])
+        let resumed = FakeGatewaySocket(scriptedResults: [
+            .success(hello), .success(#"{"op":0,"s":2,"t":"RESUMED","d":{}}"#)
+        ])
+        let fresh = FakeGatewaySocket(scriptedResults: [.success(hello), .success(ready)])
+        let factory = SocketFactoryQueue(sockets: [first, resumed, fresh])
+        let connection = makeConnection(factory: factory, sleep: { _ in })
+        let recorder = EventRecorder()
+        await connection.setOnConnectionState { [weak connection] state in
+            if state == .running {
+                await connection?.sendPresence(text: "2 people in voice") { true }
+            } else if state == .reconnecting {
+                await connection?.sendPresence(text: "stale") { true }
+            }
+            await recorder.record(state: state)
+        }
+        await connection.connect(token: "fake")
+        let didResume = await waitUntil { await recorder.states().filter { $0 == .running }.count == 2 }
+        XCTAssertTrue(didResume)
+        await connection.disconnect()
+        await connection.connect(token: "fake")
+        let didRestart = await waitUntil { await recorder.states().last == .running }
+        XCTAssertTrue(didRestart)
+        await connection.disconnect()
+
+        for (socket, expected) in [(first, [2, 3]), (resumed, [6]), (fresh, [2, 3])] {
+            let sent = await socket.sentTexts()
+            XCTAssertEqual(try sent.map { try JSONDecoder().decode(GatewayPayload.self, from: Data($0.utf8)).op }, expected)
+        }
+    }
+
+    func testPresenceCountsDistinctPeopleInMonitoredVoiceChannelsOnly() {
+        var presence = DiscordBotPresence()
+        func member(_ id: String, _ channel: String, _ guild: String = "g") -> VoiceMemberPresence {
+            .init(id: "\(guild)-\(id)", userId: id, username: "private", guildId: guild,
+                  channelId: channel, channelName: "private", joinedAt: Date())
+        }
+        let members = [
+            member("bot", "one"), member("other-bot", "one"), member("a", "one"),
+            member("b", "ignored"), member("c", "unmonitored"),
+            member("a", "two", "h"), member("d", "two", "h")
+        ]
+        let settings = GuildSettings(ignoredVoiceChannelIds: ["ignored"], monitoredVoiceChannelIds: ["one", "ignored"])
+        func text() -> String {
+            presence.text(voice: members, botID: "bot", knownBots: ["other-bot"], settings: ["g": settings])
+        }
+        XCTAssertEqual(text(), DiscordBotPresence.idle)
+        presence.receivedSnapshot(guildID: "g")
+        XCTAssertEqual(text(), "1 person in voice")
+        presence.receivedSnapshot(guildID: "h")
+        XCTAssertEqual(text(), "2 people in voice")
+        presence.removeGuild("h")
+        XCTAssertEqual(text(), "1 person in voice")
+        presence.removeGuild("g")
+        XCTAssertEqual(text(), DiscordBotPresence.idle)
+    }
+
+    func testPresenceFiltersChatAndExpiresWithoutMoreEvents() {
+        var presence = DiscordBotPresence()
+        let start = ContinuousClock.now
+        presence.receivedSnapshot(guildID: "g")
+        presence.receivedSnapshot(guildID: "h")
+        func message(_ guild: String?, bot: Bool = false, map: [String: DiscordJSON] = [:]) -> GatewayMessageCreateEvent {
+            .init(rawMap: map, content: "private", author: [:], username: "private", displayName: "private",
+                  channelID: "private", userID: "u", guildID: guild, messageID: "m", isBot: bot, avatarHash: nil)
+        }
+        func text(after seconds: Int) -> String {
+            presence.text(voice: [], botID: nil, knownBots: [], settings: [:], now: start + .seconds(seconds))
+        }
+        let join = GatewayMemberJoinEvent(guildID: "g", userID: "u", rawUsername: "private", joinedAt: nil)
+        var botJoin = join
+        botJoin.isBot = true
+        presence.recordJoin(botJoin, now: start)
+        for _ in 0..<4 { presence.recordMessage(message("g"), now: start) }
+        for event in [message(nil), message("h"), message("g", bot: true),
+                      message("g", map: ["webhook_id": .string("w")]), message("g", map: ["type": .int(7)])] {
+            presence.recordMessage(event, now: start)
+        }
+        XCTAssertEqual(text(after: 0), DiscordBotPresence.idle)
+        presence.recordJoin(join, now: start)
+        for _ in 0..<5 {
+            presence.recordMessage(message("g", map: ["type": .int(19)]), now: start + .seconds(30))
+        }
+        XCTAssertEqual(text(after: 59), "Welcome to the server!")
+        XCTAssertEqual(text(after: 60), "Chat is buzzing!")
+        let member = VoiceMemberPresence(id: "g-u", userId: "u", username: "private", guildId: "g",
+                                         channelId: "channel", channelName: "private", joinedAt: Date())
+        XCTAssertEqual(
+            presence.text(voice: [member], botID: nil, knownBots: [], settings: [:], now: start + .seconds(60)),
+            "1 person in voice · Busy chat"
+        )
+        XCTAssertEqual(text(after: 90), DiscordBotPresence.idle)
+    }
+
     func testConnectWithEmptyTokenStopsWithoutOpeningSocket() async {
         let factory = SocketFactoryQueue(sockets: [FakeGatewaySocket()])
         let recorder = EventRecorder()
