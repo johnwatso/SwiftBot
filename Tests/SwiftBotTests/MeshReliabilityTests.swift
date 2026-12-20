@@ -24,6 +24,67 @@ final class MeshReliabilityTests: XCTestCase {
         Int(String(decoding: response.prefix(40), as: UTF8.self).split(separator: " ")[1]) ?? -1
     }
 
+    func testLeaderNotificationPersistsTermAndAddressBeforeSuccess() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let node = ClusterCoordinator(recoveryURL: url)
+        await node.applySettings(mode: .standalone, nodeName: "Follower", leaderAddress: "", listenPort: 0, sharedSecret: "mesh")
+        let change = MeshLeaderChangedPayload(
+            term: 9, leaderAddress: "http://127.0.0.1:48100", leaderNodeName: "Owner", sharedSecret: "mesh"
+        )
+        let body = try JSONEncoder().encode(change)
+        let path = "/v1/mesh/leader-changed"
+        let reply = await request(node, path: path, body: body)
+        XCTAssertEqual(status(reply), 200)
+        let checkpoint = try MeshRecoveryState.load(from: url)
+        XCTAssertEqual(checkpoint.leaderAddress, change.leaderAddress)
+        XCTAssertEqual(checkpoint.term, 9)
+        await node.stopAll()
+
+        let restarted = ClusterCoordinator(recoveryURL: url)
+        await restarted.applySettings(mode: .standalone, nodeName: "Follower", leaderAddress: "", listenPort: 0, sharedSecret: "mesh", leaderTerm: 1)
+        let repeated = await request(restarted, path: path, body: body)
+        XCTAssertEqual(status(repeated), 409)
+        let term = await restarted.currentLeaderTerm()
+        XCTAssertEqual(term, 9)
+        await restarted.stopAll()
+    }
+
+    func testInterruptedLeaderNotificationCanRetryAfterStorageRepair() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("state.json")
+        let node = ClusterCoordinator(recoveryURL: url)
+        await node.applySettings(mode: .standalone, nodeName: "Follower", leaderAddress: "", listenPort: 0, sharedSecret: "mesh")
+        let change = MeshLeaderChangedPayload(
+            term: 3, leaderAddress: "http://127.0.0.1:48100", leaderNodeName: "Owner", sharedSecret: "mesh"
+        )
+        let body = try JSONEncoder().encode(change)
+        let path = "/v1/mesh/leader-changed"
+        let failed = await request(node, path: path, body: body)
+        XCTAssertEqual(status(failed), 503)
+        let term = await node.currentLeaderTerm()
+        XCTAssertEqual(term, 0)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let accepted = await request(node, path: path, body: body)
+        XCTAssertEqual(status(accepted), 200)
+        XCTAssertEqual(try MeshRecoveryState.load(from: url).term, 3)
+        await node.stopAll()
+    }
+
+    func testUnreadableCheckpointBlocksLeadershipWithoutOverwritingOriginal() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let original = Data(#"{"term":9,"leaderAddress":"#.utf8)
+        try original.write(to: url)
+        let node = ClusterCoordinator(recoveryURL: url)
+        await node.applySettings(mode: .leader, nodeName: "Returning", leaderAddress: "", listenPort: 0, sharedSecret: "mesh")
+        let owns = await node.hasActiveOwnership()
+        XCTAssertFalse(owns)
+        XCTAssertEqual(try Data(contentsOf: url), original)
+        await node.stopAll()
+    }
+
     func testComputePermissionCannotFetchCredentials() async {
         let node = ClusterCoordinator()
         await node.applySettings(mode: .leader, nodeName: "CredentialBoundary", leaderAddress: "", listenPort: 48101, sharedSecret: "mesh")
@@ -134,15 +195,22 @@ final class MeshReliabilityTests: XCTestCase {
         }
         let order = Order()
         let sourcePort = MeshTestPorts.free()
-        let targetPort = MeshTestPorts.free()
-        let source = ClusterCoordinator()
-        let target = ClusterCoordinator()
+        let sourceURL = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let targetURL = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer {
+            try? FileManager.default.removeItem(at: sourceURL)
+            try? FileManager.default.removeItem(at: targetURL)
+        }
+        let source = ClusterCoordinator(recoveryURL: sourceURL)
+        let target = ClusterCoordinator(recoveryURL: targetURL)
         await source.configureHandlers(aiHandler: { _, _, _, _ in nil }, wikiHandler: { _, _ in nil }, onSnapshot: { _ in }, onJobLog: { _ in }, onSync: { _ in }, meshHandler: { _ in nil }, conversationFetcher: { _, _ in ([], false) })
         await source.setHandbackDrainHandler { await order.append("freeze"); return true }
         await source.setDemotionHandler { await order.append("source-closed") }
         await source.applySettings(mode: .leader, nodeName: "Temporary", leaderAddress: "", listenPort: sourcePort, sharedSecret: "mesh", leaderTerm: 4)
         let sourceListening = await source.waitUntilListeningForTesting()
         XCTAssertTrue(sourceListening)
+        let targetPort = MeshTestPorts.free()
+        await target.setPublicMeshAddress("http://127.0.0.1:\(targetPort)")
         await target.configureHandlers(aiHandler: { _, _, _, _ in nil }, wikiHandler: { _, _ in nil }, onSnapshot: { _ in }, onJobLog: { _ in }, onSync: { _ in }, meshHandler: { _ in nil }, conversationFetcher: { _, _ in ([], false) }, onPromotion: { await order.append("target-open") })
         await target.setHandbackCatchupHandler { _, term in await order.append("catchup"); return term == 4 }
         await target.applySettings(mode: .standby, nodeName: "Preferred", leaderAddress: "http://127.0.0.1:\(sourcePort)", listenPort: targetPort, sharedSecret: "mesh", leaderTerm: 4)
@@ -159,6 +227,9 @@ final class MeshReliabilityTests: XCTestCase {
         XCTAssertEqual(sourceRole, .standby)
         XCTAssertEqual(targetRole, .leader)
         XCTAssertEqual(Array(events.prefix(4)), ["freeze", "catchup", "source-closed", "target-open"])
+        XCTAssertEqual(try MeshRecoveryState.load(from: sourceURL).term, 5)
+        XCTAssertEqual(try MeshRecoveryState.load(from: sourceURL).leaderAddress, "http://127.0.0.1:\(targetPort)")
+        XCTAssertEqual(try MeshRecoveryState.load(from: targetURL).term, 5)
         await target.stopAll()
         await source.stopAll()
     }
@@ -186,7 +257,6 @@ final class MeshReliabilityTests: XCTestCase {
         actor Resume { var called = false; func mark() { called = true } }
         let resume = Resume()
         let sourcePort = MeshTestPorts.free()
-        let targetPort = MeshTestPorts.free()
         let source = ClusterCoordinator()
         let target = ClusterCoordinator()
         await source.setHandbackDrainHandler { true }
@@ -194,6 +264,8 @@ final class MeshReliabilityTests: XCTestCase {
         await source.applySettings(mode: .leader, nodeName: "Current", leaderAddress: "", listenPort: sourcePort, sharedSecret: "mesh", leaderTerm: 2)
         let sourceListening = await source.waitUntilListeningForTesting()
         XCTAssertTrue(sourceListening)
+        let targetPort = MeshTestPorts.free()
+        await target.setPublicMeshAddress("http://127.0.0.1:\(targetPort)")
         await target.setHandbackCatchupHandler { _, _ in false }
         await target.applySettings(mode: .standby, nodeName: "Returning", leaderAddress: "http://127.0.0.1:\(sourcePort)", listenPort: targetPort, sharedSecret: "mesh", leaderTerm: 2)
         let targetListening = await target.waitUntilListeningForTesting()
@@ -311,8 +383,7 @@ final class MeshReliabilityTests: XCTestCase {
     func testLeaseDeadlineClosesOutputWithoutRenewalTask() async {
         let service = DiscordService(aiService: DiscordAIService())
         await service.setOutputAllowed(true)
-        await service.setOutputLeaseDeadline(ContinuousClock.now.advanced(by: .milliseconds(30)))
-        try? await Task.sleep(for: .milliseconds(60))
+        await service.setOutputLeaseDeadline(.now - .milliseconds(1))
         let allowed = await service.outputAllowed
         XCTAssertFalse(allowed)
     }
@@ -501,7 +572,7 @@ final class MeshReliabilityTests: XCTestCase {
     func testRuruUnreachablePolicyStandbyAlwaysPausesWhenLeaseExpires() async {
         let coordinator = ClusterCoordinator()
 
-        await coordinator.setOwnershipTimingForTesting(renewal: .milliseconds(25), retry: .milliseconds(20), recovery: .milliseconds(50))
+        await coordinator.setOwnershipTimingForTesting(renewal: .seconds(3600), retry: .seconds(3600), recovery: .seconds(3600))
         await coordinator.setAutoReclaimPolicy(isConfiguredPrimary: false, afterHours: 0, automaticHandbackEnabled: true)
         await coordinator.setDesiredBotRunning(true)
 
@@ -514,7 +585,7 @@ final class MeshReliabilityTests: XCTestCase {
             preservingOwnership: false
         )
 
-        try? await Task.sleep(for: .milliseconds(120))
+        await coordinator.renewOwnershipForTesting()
         let snapshot = await coordinator.currentSnapshot()
         let hasOwnership = await coordinator.hasActiveOwnership()
         XCTAssertEqual(snapshot.mode, .standby)
@@ -525,7 +596,7 @@ final class MeshReliabilityTests: XCTestCase {
     func testRuruUnreachablePolicyDemotesOnExplicitLoss() async {
         let coordinator = ClusterCoordinator()
 
-        await coordinator.setOwnershipTimingForTesting(renewal: .milliseconds(25), retry: .milliseconds(20), recovery: .milliseconds(50))
+        await coordinator.setOwnershipTimingForTesting(renewal: .seconds(3600), retry: .seconds(3600), recovery: .seconds(3600))
         await coordinator.setAutoReclaimPolicy(isConfiguredPrimary: true, afterHours: 0, automaticHandbackEnabled: true)
         await coordinator.setDesiredBotRunning(true)
 
@@ -546,7 +617,7 @@ final class MeshReliabilityTests: XCTestCase {
             preservingOwnership: false
         )
 
-        try? await Task.sleep(for: .milliseconds(100))
+        await coordinator.renewOwnershipForTesting()
         let snapshot = await coordinator.currentSnapshot()
         let hasOwnership = await coordinator.hasActiveOwnership()
         XCTAssertEqual(snapshot.mode, .standby)

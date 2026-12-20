@@ -36,14 +36,8 @@ struct HardwareInfo: Sendable, Hashable {
 }
 
 actor ClusterCoordinator {
-    private struct RecoveryState: Codable {
-        let term: Int
-        let leaderAddress: String
-        let knownPeers: [String: String]
-        /// The owner's Ruru fingerprint when last seen. Absent from older files.
-        var leaderWitness: String?
-    }
     private let recoveryURL: URL?
+    private var recoveryReadFailed = false
     private var recoveredLeaderAddress = ""
     private var knownPeerAddresses: [String: String] = [:]
 
@@ -52,24 +46,49 @@ actor ClusterCoordinator {
         let isTest = NSClassFromString("XCTestCase") != nil
             || ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
         self.recoveryURL = recoveryURL ?? (isTest ? nil : SwiftBotStorage.folderURL().appendingPathComponent(SwiftBotStorage.clusterStateFileName))
-        if let url = self.recoveryURL, let data = try? Data(contentsOf: url),
-           let saved = try? JSONDecoder().decode(RecoveryState.self, from: data) {
-            leaderTerm = max(0, saved.term)
-            recoveredLeaderAddress = saved.leaderAddress
-            knownPeerAddresses = saved.knownPeers
-            leaderWitnessRequirement = saved.leaderWitness
+        if let url = self.recoveryURL {
+            do {
+                let saved = try MeshRecoveryState.load(from: url)
+                leaderTerm = max(0, saved.term)
+                recoveredLeaderAddress = saved.leaderAddress
+                knownPeerAddresses = saved.knownPeers
+                leaderWitnessRequirement = saved.leaderWitness
+            } catch let error as NSError where error.domain == NSCocoaErrorDomain && error.code == NSFileReadNoSuchFileError {
+                // First launch has no recovery snapshot.
+            } catch {
+                recoveryReadFailed = true
+                meshLogger.error("Could not restore SwiftMesh recovery state: \(error.localizedDescription, privacy: .private)")
+            }
         }
     }
 
     @discardableResult
-    private func persistRecoveryState() -> Bool {
+    private func persistRecoveryState(term: Int? = nil, address: String? = nil) -> Bool {
         guard let recoveryURL else { return true }
+        guard !recoveryReadFailed else { return false }
         do {
-            let saved = RecoveryState(term: leaderTerm, leaderAddress: leaderAddress, knownPeers: knownPeerAddresses,
-                                      leaderWitness: leaderWitnessRequirement)
-            try encoder.encode(saved).write(to: recoveryURL, options: .atomic)
+            try MeshRecoveryState(
+                term: term ?? leaderTerm, leaderAddress: address ?? leaderAddress,
+                knownPeers: knownPeerAddresses, leaderWitness: leaderWitnessRequirement
+            ).save(to: recoveryURL)
             return true
-        } catch { return false }
+        } catch {
+            meshLogger.error("Could not persist SwiftMesh recovery state: \(error.localizedDescription, privacy: .private)")
+            return false
+        }
+    }
+
+    /// Persist before exposing a new peer to the registration loop, callbacks
+    /// or HTTP client. A failed write leaves this same term eligible for retry.
+    private func recordNewLeader(term: Int, address: String) -> Bool {
+        guard persistRecoveryState(term: term, address: address) else { return false }
+        ownershipGeneration += 1
+        leaderTerm = term
+        leaderAddress = address
+        snapshot.leaderTerm = term
+        snapshot.leaderAddress = address
+        initialSyncCompletedLeaderBaseURL = nil
+        return true
     }
 
     private let meshLogger = Logger(subsystem: "com.swiftbot", category: "mesh")
@@ -476,6 +495,7 @@ actor ClusterCoordinator {
     }
 
     private func acquireOwnership(minimumTerm: Int) async -> Bool {
+        guard !recoveryReadFailed else { return false }
         let grantedTerm: Int
         if let acquire = ownershipAcquire {
             let generation = ownershipGeneration
@@ -492,7 +512,12 @@ actor ClusterCoordinator {
         }
         leaderTerm = grantedTerm
         snapshot.leaderTerm = grantedTerm
-        guard persistRecoveryState() else { return false }
+        guard persistRecoveryState() else {
+            ownershipGranted = false
+            // A failed promotion stays passive. Do not strand its Ruru grant.
+            if mode == .standby { await ownershipRelease?(grantedTerm) }
+            return false
+        }
         ownershipGranted = true
         return true
     }
@@ -543,6 +568,8 @@ actor ClusterCoordinator {
     }
 
     #if DEBUG
+    func renewOwnershipForTesting() async { _ = await renewOwnership() }
+
     func registeredWorkerNamesForTesting() -> [String] { registeredWorkers.values.map(\.nodeName) }
 
     func setOwnershipTimingForTesting(renewal: Duration, retry: Duration, recovery: Duration) {
@@ -586,7 +613,7 @@ actor ClusterCoordinator {
     }
 
     private func shouldRecoverOwnership() -> Bool {
-        guard mode == .standby, ownershipAcquire != nil, desiredBotRunning, !handbackInProgress else { return false }
+        guard !recoveryReadFailed, mode == .standby, ownershipAcquire != nil, desiredBotRunning, !handbackInProgress else { return false }
         if managedByRuru && serviceDecision == nil { return false }
         if let serviceDecision {
             return selectionCurrent && serviceDecision.running && serviceDecision.selectedNodeID == credentialNodeID
@@ -820,6 +847,11 @@ actor ClusterCoordinator {
         }
         guard phase == "commit" else {
             return httpResponse(status: "400 Bad Request", body: Data(#"{"error":"invalid_phase"}"#.utf8))
+        }
+        // A commit must survive restart before we can relinquish this term.
+        guard leaderTerm < Int.max, persistRecoveryState(term: leaderTerm + 1, address: target) else {
+            await abortPendingHandback(transfer.transferID)
+            return httpResponse(status: "503 Service Unavailable", body: Data(#"{"error":"recovery_unavailable"}"#.utf8))
         }
         let committed = HandbackTransfer(
             transferID: pending.transferID, targetNodeName: pending.targetNodeName,
@@ -1888,6 +1920,11 @@ actor ClusterCoordinator {
         } else if mode == .standby, ownershipAcquire == nil || localWitnessFingerprint == nil {
             snapshot.takeoverReadiness = .blocked("Connect this Mac to Ruru to enable automatic takeover.")
         }
+        if recoveryReadFailed, mode != .standalone {
+            let reason = "Cannot read SwiftMesh recovery state. Restore the checkpoint and restart SwiftBot."
+            snapshot.takeoverReadiness = .blocked(reason)
+            snapshot.diagnostics = reason
+        }
         return snapshot
     }
 
@@ -2416,12 +2453,9 @@ actor ClusterCoordinator {
         connection.start(queue: .global(qos: .utility))
         let remoteHost = remoteHostFromConnection(connection)
         do {
-            // Hard wall-clock cap: `readHTTPRequest` only checks the clock
-            // between chunks, so a peer that connects and then sends nothing
-            // would otherwise block forever inside `receiveChunk`.
-            let requestData = try await withReadTimeout(connection: connection) {
-                try await self.readHTTPRequest(connection)
-            }
+            let requestData = try await HTTPRequestFraming.read(
+                from: connection, limit: Self.maxHTTPRequestSize, timeout: Self.httpReadTimeout
+            )
             let response = await processHTTPRequest(requestData, remoteHost: remoteHost)
             connection.send(content: response, completion: .contentProcessed { _ in
                 connection.cancel()
@@ -2445,27 +2479,6 @@ actor ClusterCoordinator {
         if activeConnectionCount > 0 { activeConnectionCount -= 1 }
     }
 
-    /// Race the read against a wall-clock timeout. On timeout we cancel the
-    /// connection *before* throwing: `NWConnection.receive` does not observe
-    /// Swift task cancellation, so without the explicit cancel the read child
-    /// task would stay suspended on its continuation and the task group could
-    /// never finish tearing down.
-    private func withReadTimeout<T: Sendable>(
-        connection: NWConnection,
-        _ operation: @escaping @Sendable () async throws -> T
-    ) async throws -> T {
-        try await withThrowingTaskGroup(of: T.self) { group in
-            group.addTask { try await operation() }
-            group.addTask {
-                try await Task.sleep(nanoseconds: UInt64(Self.httpReadTimeout * 1_000_000_000))
-                connection.cancel()
-                throw NWError.posix(.ETIMEDOUT)
-            }
-            defer { group.cancelAll() }
-            return try await group.next()!
-        }
-    }
-
     private func remoteHostFromConnection(_ connection: NWConnection) -> String? {
         guard case let .hostPort(host, _) = connection.endpoint else { return nil }
         switch host {
@@ -2478,74 +2491,6 @@ actor ClusterCoordinator {
         @unknown default:
             return nil
         }
-    }
-
-    private func readHTTPRequest(_ connection: NWConnection) async throws -> Data {
-        var buffer = Data()
-        let start = Date()
-
-        while buffer.count < Self.maxHTTPRequestSize {
-            if Date().timeIntervalSince(start) > Self.httpReadTimeout {
-                throw NWError.posix(.ETIMEDOUT)
-            }
-
-            let chunk = try await receiveChunk(from: connection)
-            if chunk.isEmpty { break }
-            buffer.append(chunk)
-
-            if let headerRange = buffer.range(of: Data("\r\n\r\n".utf8)) {
-                let headerData = buffer[..<headerRange.upperBound]
-                let contentLength = parseContentLength(headerData)
-                let bodyLength = buffer.count - headerRange.upperBound
-
-                if contentLength > Self.maxHTTPRequestSize {
-                    throw NWError.posix(.EMSGSIZE)
-                }
-
-                if bodyLength >= contentLength {
-                    return buffer
-                }
-            }
-        }
-
-        if buffer.count >= Self.maxHTTPRequestSize {
-            throw NWError.posix(.EMSGSIZE)
-        }
-
-        return buffer
-    }
-
-    private func receiveChunk(from connection: NWConnection) async throws -> Data {
-        try await withCheckedThrowingContinuation { continuation in
-            connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { data, _, isComplete, error in
-                if let error {
-                    continuation.resume(throwing: error)
-                    return
-                }
-                if let data, !data.isEmpty {
-                    continuation.resume(returning: data)
-                    return
-                }
-                if isComplete {
-                    continuation.resume(returning: Data())
-                    return
-                }
-                continuation.resume(returning: Data())
-            }
-        }
-    }
-
-    private func parseContentLength(_ headerData: Data.SubSequence) -> Int {
-        guard let headerText = String(data: Data(headerData), encoding: .utf8) else { return 0 }
-        for line in headerText.split(separator: "\r\n") {
-            let lower = line.lowercased()
-            if lower.hasPrefix("content-length:"),
-               let value = lower.split(separator: ":").last,
-               let intValue = Int(value.trimmingCharacters(in: .whitespaces)) {
-                return intValue
-            }
-        }
-        return 0
     }
 
     func processHTTPRequest(_ requestData: Data, remoteHost: String? = nil) async -> Data {
@@ -3458,8 +3403,14 @@ actor ClusterCoordinator {
             snapshot.workerState = .connected
             snapshot.workerStatusText = mode == .standby ? "Standby Registered with Primary" : "Worker Registered with Primary"
             if let ack {
+                guard await adoptRegisteredLeaderTerm(ack.leaderTerm, leaderBaseURL: leaderBaseURL) else {
+                    snapshot.workerState = .failed
+                    snapshot.workerStatusText = "Primary registration could not be persisted"
+                    snapshot.diagnostics = "Check SwiftMesh recovery storage before synchronizing"
+                    await publishSnapshot()
+                    return false
+                }
                 currentLeaderNodeName = ack.leaderNodeName
-                await adoptRegisteredLeaderTerm(ack.leaderTerm, leaderBaseURL: leaderBaseURL)
                 snapshot.diagnostics = "\(mode == .standby ? "Standby" : "Worker") registered with Primary \(ack.leaderNodeName) (\(ack.registeredWorkers) nodes total)"
             } else {
                 snapshot.diagnostics = "\(mode == .standby ? "Standby" : "Worker") registered with Primary via \(url.absoluteString)"
@@ -3493,17 +3444,12 @@ actor ClusterCoordinator {
         await onLeaderRegistrationSyncNeeded?(leaderBaseURL)
     }
 
-    private func adoptRegisteredLeaderTerm(_ term: Int, leaderBaseURL: String) async {
-        guard mode == .worker || mode == .standby else { return }
-        guard term > leaderTerm else { return }
-
-        meshLogger.notice("Adopting registered Primary term \(term, privacy: .public) from \(leaderBaseURL, privacy: .public) (was \(self.leaderTerm, privacy: .public))")
-        leaderTerm = term
-        leaderAddress = leaderBaseURL
-        snapshot.leaderTerm = term
-        snapshot.leaderAddress = leaderBaseURL
-        initialSyncCompletedLeaderBaseURL = nil
+    private func adoptRegisteredLeaderTerm(_ term: Int, leaderBaseURL: String) async -> Bool {
+        guard mode == .worker || mode == .standby, term > leaderTerm else { return true }
+        guard recordNewLeader(term: term, address: leaderBaseURL) else { return false }
+        meshLogger.notice("Adopted registered Primary term \(term, privacy: .public)")
         await onTermChanged?(term)
+        return true
     }
 
     private func handleWorkerRegistration(_ body: Data, remoteHost: String?) async -> Data {
@@ -4420,11 +4366,9 @@ actor ClusterCoordinator {
             return httpResponse(status: "400 Bad Request", body: Data(#"{"error":"excessive_term_jump"}"#.utf8))
         }
 
-        leaderTerm = payload.term
-        leaderAddress = validatedAddress
-        initialSyncCompletedLeaderBaseURL = nil
-        snapshot.leaderTerm = leaderTerm
-        snapshot.leaderAddress = leaderAddress
+        guard recordNewLeader(term: payload.term, address: validatedAddress) else {
+            return httpResponse(status: "503 Service Unavailable", body: Data(#"{"error":"recovery_unavailable"}"#.utf8))
+        }
         snapshot.diagnostics = "Primary changed to \(payload.leaderNodeName) at \(payload.leaderAddress) (term \(leaderTerm))"
         snapshot.workerState = .starting
         snapshot.workerStatusText = "Re-registering with new Primary"

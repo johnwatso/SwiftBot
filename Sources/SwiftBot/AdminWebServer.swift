@@ -2987,12 +2987,8 @@ actor AdminWebServer {
     }
 
     private func handleConnection(_ connection: NWConnection) async {
-        defer {
-            connection.cancel()
-            Task { self.releaseConnectionSlot() }
-        }
-
-        guard await acquireConnectionSlot() else {
+        defer { connection.cancel() }
+        guard acquireConnectionSlot() else {
             let response = httpResponse(
                 status: "503 Service Unavailable",
                 body: Data("{\"error\":\"server_busy\"}".utf8),
@@ -3003,11 +2999,12 @@ actor AdminWebServer {
             return
         }
 
+        defer { releaseConnectionSlot() }
         let peerIP = Self.peerIP(of: connection)
         do {
-            let requestData = try await withReadTimeout(connection: connection) {
-                try await self.receiveHTTPRequest(from: connection)
-            }
+            let requestData = try await HTTPRequestFraming.read(
+                from: connection, limit: maxHTTPRequestSize, timeout: requestReadTimeout
+            )
             let response = await process(requestData, peerIP: peerIP, streamSender: { data in
                 try await self.send(data, over: connection)
             })
@@ -3041,7 +3038,7 @@ actor AdminWebServer {
         }
     }
 
-    private func acquireConnectionSlot() async -> Bool {
+    private func acquireConnectionSlot() -> Bool {
         if activeConnectionCount >= maxConcurrentConnections { return false }
         activeConnectionCount += 1
         return true
@@ -3049,68 +3046,6 @@ actor AdminWebServer {
 
     private func releaseConnectionSlot() {
         if activeConnectionCount > 0 { activeConnectionCount -= 1 }
-    }
-
-    /// On timeout we cancel the connection *before* throwing: `NWConnection.receive`
-    /// does not observe Swift task cancellation, so without the explicit cancel the
-    /// read child task would stay suspended on its continuation and the task group
-    /// could never finish tearing down (the caller's `defer` cancel can't run until
-    /// this returns).
-    private func withReadTimeout<T: Sendable>(
-        connection: NWConnection,
-        _ operation: @escaping @Sendable () async throws -> T
-    ) async throws -> T {
-        try await withThrowingTaskGroup(of: T.self) { group in
-            group.addTask { try await operation() }
-            group.addTask { [requestReadTimeout] in
-                try await Task.sleep(nanoseconds: UInt64(requestReadTimeout * 1_000_000_000))
-                connection.cancel()
-                throw NSError(domain: "AdminWebServer", code: 408, userInfo: [NSLocalizedDescriptionKey: "Request read timed out"])
-            }
-            defer { group.cancelAll() }
-            return try await group.next()!
-        }
-    }
-
-    private func receiveHTTPRequest(from connection: NWConnection) async throws -> Data {
-        var buffer = Data()
-
-        while true {
-            let chunk = try await receiveChunk(from: connection)
-            if chunk.isEmpty { break }
-            buffer.append(chunk)
-
-            if buffer.count > maxHTTPRequestSize {
-                throw NSError(domain: "AdminWebServer", code: 1)
-            }
-
-            if let headerRange = buffer.range(of: Data("\r\n\r\n".utf8)) {
-                let headerData = buffer[..<headerRange.upperBound]
-                let contentLength = parseContentLength(headerData)
-                let bodyLength = buffer.count - headerRange.upperBound
-                if bodyLength >= contentLength {
-                    return buffer
-                }
-            }
-        }
-
-        return buffer
-    }
-
-    private func receiveChunk(from connection: NWConnection) async throws -> Data {
-        try await withCheckedThrowingContinuation { continuation in
-            connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { data, _, isComplete, error in
-                if let error {
-                    continuation.resume(throwing: error)
-                } else if let data, !data.isEmpty {
-                    continuation.resume(returning: data)
-                } else if isComplete {
-                    continuation.resume(returning: Data())
-                } else {
-                    continuation.resume(returning: Data())
-                }
-            }
-        }
     }
 
     private func send(_ data: Data, over connection: NWConnection) async throws {
@@ -3123,19 +3058,6 @@ actor AdminWebServer {
                 }
             })
         }
-    }
-
-    private func parseContentLength(_ headerData: Data.SubSequence) -> Int {
-        guard let text = String(data: Data(headerData), encoding: .utf8) else { return 0 }
-        for line in text.split(separator: "\r\n") {
-            let lower = line.lowercased()
-            if lower.hasPrefix("content-length:"),
-               let value = lower.split(separator: ":").last,
-               let count = Int(value.trimmingCharacters(in: .whitespaces)) {
-                return min(max(count, 0), Int(Int32.max))
-            }
-        }
-        return 0
     }
 
     private struct RecordingCommentPatch: Decodable {
@@ -5540,12 +5462,16 @@ actor AdminWebServer {
             let (body, raw) = try await Self.minerSession.data(for: outbound)
             guard let response = raw as? HTTPURLResponse else { throw URLError(.badServerResponse) }
             var headers: [String: String] = [:]
-            for key in ["Content-Type", "Cache-Control", "Location", "Set-Cookie", "Content-Security-Policy", "Referrer-Policy", "Retry-After"] {
+            for key in ["Content-Type", "Cache-Control", "Location", "Content-Security-Policy", "Referrer-Policy", "Retry-After"] {
                 headers[key] = response.value(forHTTPHeaderField: key)
             }
             if request.method == "HEAD" { headers["Content-Length"] = response.value(forHTTPHeaderField: "Content-Length") }
             let code = response.statusCode
-            return httpResponse(status: "\(code) \(HTTPURLResponse.localizedString(forStatusCode: code))", body: body, headers: headers)
+            return httpResponse(
+                status: "\(code) \(HTTPURLResponse.localizedString(forStatusCode: code))",
+                body: body, headers: headers,
+                cookies: HTTPResponseCookies.fields(from: response.value(forHTTPHeaderField: "Set-Cookie"))
+            )
         } catch {
             return httpResponse(status: "502 Bad Gateway", body: Data("SwiftMiner dashboard unavailable".utf8))
         }
@@ -7757,7 +7683,8 @@ actor AdminWebServer {
         status: String,
         body: Data,
         contentType: String = "text/plain; charset=utf-8",
-        headers: [String: String] = [:]
+        headers: [String: String] = [:],
+        cookies: [String] = []
     ) -> Data {
         let normalizedHeaders = Dictionary(uniqueKeysWithValues: headers.map { ($0.key.lowercased(), $0.value) })
         var response = "HTTP/1.1 \(status)\r\n"
@@ -7804,6 +7731,9 @@ actor AdminWebServer {
         headers.forEach { key, value in
             response += "\(key): \(value)\r\n"
         }
+        for cookie in cookies {
+            response += "Set-Cookie: \(cookie)\r\n"
+        }
         if normalizedHeaders["connection"] == nil {
             // Only NIO reads a second request. The loopback NWConnection is
             // cancelled after one response, so proxies must not pool it.
@@ -7817,6 +7747,9 @@ actor AdminWebServer {
     }
 }
 
+/// SwiftNIO confines handler mutations to the channel's event loop. The
+/// processor task captures immutable inputs and hops back to that loop for
+/// all writes. NIOLoopBound enforces this for the non-Sendable context.
 private final class AdminWebNIOHTTPHandler: ChannelInboundHandler, @unchecked Sendable {
     typealias InboundIn = ByteBuffer
     typealias OutboundOut = ByteBuffer
@@ -7837,10 +7770,6 @@ private final class AdminWebNIOHTTPHandler: ChannelInboundHandler, @unchecked Se
     private var hasAcquiredConnectionSlot = false
     private var requestStartDate: Date?
     private var processorTask: Task<Void, Never>?
-
-    private struct SendableContext: @unchecked Sendable {
-        let value: ChannelHandlerContext
-    }
 
     init(
         maxHTTPRequestSize: Int,
@@ -7891,7 +7820,7 @@ private final class AdminWebNIOHTTPHandler: ChannelInboundHandler, @unchecked Se
 
     private func tryProcessNextRequest(context: ChannelHandlerContext) {
         guard !isProcessing, !hasWrittenResponse else { return }
-        switch Self.extractNextHTTPRequest(buffer) {
+        switch HTTPRequestFraming.extract(buffer, limit: maxHTTPRequestSize) {
         case .incomplete:
             return
         case .invalid:
@@ -7904,7 +7833,7 @@ private final class AdminWebNIOHTTPHandler: ChannelInboundHandler, @unchecked Se
             buffer = frame.remainder
             let clientRequestedClose = frame.connectionClose
 
-            let contextBox = SendableContext(value: context)
+            let contextBox = NIOLoopBound(context, eventLoop: context.eventLoop)
             let eventLoop = context.eventLoop
             let processor = processor
             processorTask = Task { [weak self] in
@@ -7967,62 +7896,21 @@ private final class AdminWebNIOHTTPHandler: ChannelInboundHandler, @unchecked Se
         guard !hasWrittenResponse else { return }
         hasWrittenResponse = true
 
-        nonisolated(unsafe) let unsafeContext = context
+        let contextBox = NIOLoopBound(context, eventLoop: context.eventLoop)
         context.eventLoop.execute {
-            var buffer = unsafeContext.channel.allocator.buffer(capacity: response.count)
+            var buffer = contextBox.value.channel.allocator.buffer(capacity: response.count)
             buffer.writeBytes(response)
-            unsafeContext.writeAndFlush(self.wrapOutboundOut(buffer)).whenComplete { _ in
+            contextBox.value.writeAndFlush(self.wrapOutboundOut(buffer)).whenComplete { _ in
                 if closeAfterWrite {
-                    unsafeContext.close(promise: nil)
+                    contextBox.value.close(promise: nil)
                     return
                 }
                 self.hasWrittenResponse = false
                 self.isProcessing = false
                 self.processorTask = nil
-                self.tryProcessNextRequest(context: unsafeContext)
+                self.tryProcessNextRequest(context: contextBox.value)
             }
         }
-    }
-
-    private struct HTTPFrame {
-        let request: Data
-        let remainder: Data
-        let connectionClose: Bool
-    }
-
-    private enum HTTPFrameResult {
-        case incomplete
-        case invalid
-        case frame(HTTPFrame)
-    }
-
-    private static func extractNextHTTPRequest(_ buffer: Data) -> HTTPFrameResult {
-        guard let headerRange = buffer.range(of: Data("\r\n\r\n".utf8)) else {
-            return .incomplete
-        }
-        let headerData = buffer[..<headerRange.upperBound]
-        guard let contentLength = parseValidatedContentLength(headerData) else {
-            return .invalid
-        }
-        let (bodyEnd, overflow) = headerRange.upperBound.addingReportingOverflow(contentLength)
-        guard !overflow, bodyEnd >= headerRange.upperBound else { return .invalid }
-        guard buffer.count >= bodyEnd else { return .incomplete }
-        let request = buffer.subdata(in: 0..<bodyEnd)
-        let remainder = buffer.subdata(in: bodyEnd..<buffer.count)
-        let close = clientRequestedClose(headerData)
-        return .frame(HTTPFrame(request: request, remainder: remainder, connectionClose: close))
-    }
-
-    private static func clientRequestedClose(_ headerData: Data.SubSequence) -> Bool {
-        guard let text = String(data: Data(headerData), encoding: .utf8) else { return false }
-        for line in text.split(separator: "\r\n") {
-            let lower = line.lowercased()
-            if lower.hasPrefix("connection:") {
-                return lower.contains("close")
-            }
-        }
-        // HTTP/1.0 defaults to close, HTTP/1.1 defaults to keep-alive.
-        return text.contains(" HTTP/1.0")
     }
 
     private static func responseRequestsClose(_ response: Data) -> Bool {
@@ -8038,37 +7926,6 @@ private final class AdminWebNIOHTTPHandler: ChannelInboundHandler, @unchecked Se
         return false
     }
 
-    private static func isCompleteHTTPRequest(_ buffer: Data) -> Bool {
-        if case .frame = extractNextHTTPRequest(buffer) { return true }
-        return false
-    }
-
-    /// Rejects `Transfer-Encoding` and duplicate/malformed `Content-Length` headers
-    /// to prevent HTTP request smuggling / desync.
-    private static func parseValidatedContentLength(_ headerData: Data.SubSequence) -> Int? {
-        guard let text = String(data: Data(headerData), encoding: .utf8) else { return nil }
-        var foundLength: Int?
-        for line in text.split(separator: "\r\n").dropFirst() {
-            guard let colon = line.firstIndex(of: ":") else { continue }
-            let name = line[..<colon].trimmingCharacters(in: .whitespaces).lowercased()
-            let value = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
-            if name == "transfer-encoding" {
-                return nil
-            }
-            if name == "content-length" {
-                guard foundLength == nil,
-                      !value.isEmpty,
-                      value.allSatisfy(\.isASCII),
-                      value.allSatisfy(\.isNumber),
-                      let count = Int(value),
-                      count >= 0, count <= Int(Int32.max) else {
-                    return nil
-                }
-                foundLength = count
-            }
-        }
-        return foundLength ?? 0
-    }
 }
 
 #if DEBUG
