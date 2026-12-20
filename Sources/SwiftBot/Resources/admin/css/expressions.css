@@ -212,8 +212,6 @@
 .expr-row :is(.expr-summary-sub, .expr-location, .expr-audio, .expr-sub-line) { color: var(--expr-secondary); }
 .expr-audio { gap: var(--space-3); }
 .expr-selection { cursor: pointer; }
-.expr-stage .expr-waveform { height: 44px; gap: 3px; }
-.expr-stage .expr-wave-bar { width: 4px; }
 .expr-flag { display: inline-flex; }
 .expr-gallery.is-list { grid-template-columns: minmax(0, 1fr); gap: 0; border-radius: var(--panel-radius); }
 .is-list .expr-row {
@@ -488,27 +486,15 @@
 #appShell .expr-list-empty { padding: 32px var(--space-4); }
 .expr-volume-field { margin-top: var(--space-3); }
 .expr-volume { width: 100%; }
-.expr-import-field, .expr-import-fields { margin-top: 10px; }
-.expr-import-fields { display: flex; gap: 10px; }
-.expr-insight-head, .expr-rename-head, .expr-library-head, .expr-rename-edit {
+.expr-rename-head, .expr-library-head, .expr-rename-edit {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
 }
-.expr-insight-head { gap: 10px; }
-.expr-insight-title { font-size: 13.5px; }
-.expr-insight-detail { margin-top: 2px; }
 .expr-swap-warn.is-separated { margin-bottom: 10px; }
 
 /* The upload editor uses the shared modal and form controls. */
-.expr-trim {
-  width: 100%;
-  height: 96px;
-  color: var(--accent-ink);
-  touch-action: none;
-  cursor: ew-resize;
-}
 .expr-image-preview {
   display: flex;
   flex-wrap: wrap;
@@ -518,12 +504,11 @@
 }
 .expr-image-preview canvas { background: var(--ub-fill); }
 .expr-pack { position: relative; display: flex; align-items: center; gap: var(--space-2); }
-.expr-library-head, .expr-insight-head { flex-wrap: wrap; }
+.expr-library-head { flex-wrap: wrap; }
 #exprProgress, #exprDestination, #exprTime { overflow-wrap: anywhere; }
 #exprTime { font-size: 13px; font-variant-numeric: tabular-nums; color: var(--muted); }
 #exprDrop { display: grid; gap: var(--space-2); grid-template-columns: minmax(0, 1fr); }
 #exprEmptyUpload { margin-top: var(--space-3); }
-.expr-playback { margin-block: var(--space-2); }
 .expr-submission { flex-wrap: wrap; }
 .expr-submission-meta { display: grid; gap: var(--space-1); overflow-wrap: anywhere; }
 .expr-discovery {

@@ -282,6 +282,37 @@ final class AdminWebCopyTests: XCTestCase {
                          "Legacy persisted rules must still decode cleanly")
     }
 
+    private static let expectedJS = [
+        ("state", "admin/js", "/js/state.js"),
+        ("api", "admin/js", "/js/api.js"),
+        ("lifecycle", "admin/js", "/js/lifecycle.js"),
+        ("utils", "admin/js", "/js/utils.js"),
+        ("status", "admin/js", "/js/status.js"),
+        ("dialogs", "admin/js/components", "/js/components/dialogs.js"),
+        ("feature-icons", "admin/js/components", "/js/components/feature-icons.js"),
+        ("palette", "admin/js/components", "/js/components/palette.js"),
+        ("discord-picker", "admin/js/components", "/js/components/discord-picker.js"),
+        ("automations-hub", "admin/js/views", "/js/views/automations-hub.js"),
+        ("analytics", "admin/js/views", "/js/views/analytics.js"),
+        ("rewind", "admin/js/views", "/js/views/rewind.js"),
+        ("activity", "admin/js/views", "/js/views/activity.js"),
+        ("expressions", "admin/js/views", "/js/views/expressions.js"),
+        ("swiftmesh", "admin/js/views", "/js/views/swiftmesh.js"),
+        ("preferences", "admin/js/views", "/js/views/preferences.js"),
+        ("sweep", "admin/js/views", "/js/views/sweep.js"),
+        ("announcer", "admin/js/views", "/js/views/announcer.js"),
+        ("patchy", "admin/js/views", "/js/views/patchy.js"),
+        ("wikibridge", "admin/js/views", "/js/views/wikibridge.js"),
+        ("recordings", "admin/js/views", "/js/views/recordings.js"),
+        ("gametracker", "admin/js/views", "/js/views/gametracker.js"),
+        ("commands", "admin/js/views", "/js/views/commands.js"),
+        ("settings", "admin/js/views", "/js/views/settings.js"),
+        ("overview", "admin/js/views", "/js/views/overview.js"),
+        ("auth", "admin/js/views", "/js/views/auth.js"),
+        ("member", "admin/js/views", "/js/views/member.js"),
+        ("welcome", "admin/js/views", "/js/views/welcome.js")
+    ]
+
     func testWebUIProductionPackagingAndModularResources() throws {
         let adminHTML = try XCTUnwrap(
             Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: "admin")
@@ -298,36 +329,7 @@ final class AdminWebCopyTests: XCTestCase {
             )
         }
 
-        let expectedJS = [
-            ("state", "admin/js", "/js/state.js"),
-            ("api", "admin/js", "/js/api.js"),
-            ("lifecycle", "admin/js", "/js/lifecycle.js"),
-            ("utils", "admin/js", "/js/utils.js"),
-            ("status", "admin/js", "/js/status.js"),
-            ("dialogs", "admin/js/components", "/js/components/dialogs.js"),
-            ("feature-icons", "admin/js/components", "/js/components/feature-icons.js"),
-            ("palette", "admin/js/components", "/js/components/palette.js"),
-            ("discord-picker", "admin/js/components", "/js/components/discord-picker.js"),
-            ("automations-hub", "admin/js/views", "/js/views/automations-hub.js"),
-            ("analytics", "admin/js/views", "/js/views/analytics.js"),
-            ("rewind", "admin/js/views", "/js/views/rewind.js"),
-            ("activity", "admin/js/views", "/js/views/activity.js"),
-            ("expressions", "admin/js/views", "/js/views/expressions.js"),
-            ("swiftmesh", "admin/js/views", "/js/views/swiftmesh.js"),
-            ("preferences", "admin/js/views", "/js/views/preferences.js"),
-            ("sweep", "admin/js/views", "/js/views/sweep.js"),
-            ("announcer", "admin/js/views", "/js/views/announcer.js"),
-            ("patchy", "admin/js/views", "/js/views/patchy.js"),
-            ("wikibridge", "admin/js/views", "/js/views/wikibridge.js"),
-            ("recordings", "admin/js/views", "/js/views/recordings.js"),
-            ("gametracker", "admin/js/views", "/js/views/gametracker.js"),
-            ("commands", "admin/js/views", "/js/views/commands.js"),
-            ("settings", "admin/js/views", "/js/views/settings.js"),
-            ("overview", "admin/js/views", "/js/views/overview.js"),
-            ("auth", "admin/js/views", "/js/views/auth.js"),
-            ("member", "admin/js/views", "/js/views/member.js"),
-            ("welcome", "admin/js/views", "/js/views/welcome.js")
-        ]
+        let expectedJS = Self.expectedJS
         // The inspector is imported on demand, outside the cold Overview budget.
         XCTAssertNotNil(Bundle.main.url(forResource: "activity-history", withExtension: "js", subdirectory: "admin/js/components"))
         let linkedScripts = html.matches(of: /<script\s+src="(\/js\/[^"]+\.js)"/).map { String($0.1) }
@@ -406,23 +408,8 @@ final class AdminWebCopyTests: XCTestCase {
             ("/css/components.css", "text/css; charset=utf-8"),
             ("/css/refinements.css", "text/css; charset=utf-8"),
             ("/css/expressions.css", "text/css; charset=utf-8"),
-            ("/js/state.js", "application/javascript; charset=utf-8"),
-            ("/js/api.js", "application/javascript; charset=utf-8"),
-            ("/js/lifecycle.js", "application/javascript; charset=utf-8"),
-            ("/js/utils.js", "application/javascript; charset=utf-8"),
-            ("/js/status.js", "application/javascript; charset=utf-8"),
-            ("/js/components/dialogs.js", "application/javascript; charset=utf-8"),
-            ("/js/components/activity-history.js", "application/javascript; charset=utf-8"),
-            ("/js/components/feature-icons.js", "application/javascript; charset=utf-8"),
-            ("/js/components/palette.js", "application/javascript; charset=utf-8"),
-            ("/js/views/automations-hub.js", "application/javascript; charset=utf-8"),
-            ("/js/views/analytics.js", "application/javascript; charset=utf-8"),
-            ("/js/views/rewind.js", "application/javascript; charset=utf-8"),
-            ("/js/views/activity.js", "application/javascript; charset=utf-8"),
-            ("/js/views/expressions.js", "application/javascript; charset=utf-8"),
-            ("/js/views/swiftmesh.js", "application/javascript; charset=utf-8"),
-            ("/js/views/preferences.js", "application/javascript; charset=utf-8")
-        ]
+            ("/js/components/activity-history.js", "application/javascript; charset=utf-8")
+        ] + Self.expectedJS.map { ($0.2, "application/javascript; charset=utf-8") }
         for (path, expectedMIME) in allowedPaths {
             let raw = Data("GET \(path) HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n".utf8)
             let response = await server.testProcessRequest(raw)

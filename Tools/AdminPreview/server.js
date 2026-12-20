@@ -97,9 +97,11 @@ function buildGamePostRenderer() {
     console.log('[gametracker] live post previews ready');
   });
 }
-if (!process.env.FIXED_NOW) buildGamePostRenderer();
-// Pick up edits to the renderer while the server runs.
-RENDERER_SOURCES.forEach((f) => fs.watchFile(f, { interval: 1500 }, () => { rendererReady = false; buildGamePostRenderer(); }));
+// Regression fixtures always use canned previews and need no filesystem polling.
+if (!process.env.FIXED_NOW) {
+  buildGamePostRenderer();
+  RENDERER_SOURCES.forEach((f) => fs.watchFile(f, { interval: 1500 }, () => { rendererReady = false; buildGamePostRenderer(); }));
+}
 
 function renderGamePostPreview(style) {
   if (rendererReady) {

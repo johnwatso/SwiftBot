@@ -180,7 +180,6 @@
       .wiki-preview .dc-embed-thumb { width: 56px; height: 56px; }
       .wiki-preview .dc-embed-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     }
-    .wiki-actions-spacer { flex: 1; }
     .wiki-advanced > summary {
       display: flex;
       align-items: center;
@@ -266,7 +265,6 @@
       background: color-mix(in srgb, var(--status-degraded-fill) 18%, transparent); color: var(--status-degraded);
     }
     .mesh-notice-icon svg { width: 17px; height: 17px; }
-    .mesh-policy-select { width: auto; min-width: 240px; max-width: 100%; flex: 0 0 auto; }
     .mesh-card-footnote {
       display: flex; align-items: center; gap: 8px;
       padding: 11px 18px; font-size: 12px; line-height: 1.45; color: var(--muted);
@@ -324,7 +322,6 @@
     }
     .expr-thumb img { width: 28px; height: 28px; object-fit: contain; display: block; }
     .icon-btn.is-playing {
-      color: var(--accent, #0a84ff);
       background: color-mix(in srgb, var(--accent, #0a84ff) 14%, transparent);
       border-color: color-mix(in srgb, var(--accent, #0a84ff) 35%, var(--glass-stroke));
     }
@@ -748,7 +745,6 @@
     .rw-sig { font-size: 12px; font-weight: 400; color: var(--muted); margin-left: 6px; font-style: italic; }
     .rw-me-words { display: grid; gap: 6px; margin-top: 12px; }
     .rw-clickable { cursor: pointer; border-radius: 10px; }
-    .rw-clickable:hover .ub-item-title { color: var(--accent, #0a84ff); }
     .rw-clickable:focus-visible { outline: 2px solid var(--ub-focus, rgba(10,132,255,0.5)); }
     .rw-phrase-form { display: flex; gap: 8px; }
     .rw-phrase-search { flex: 1; }
@@ -1177,7 +1173,7 @@
     .media-watch-main .clip-details { display: flex; flex-direction: column; align-items: stretch; gap: 12px; margin: 0; min-width: 0; }
     .media-watch-summary { display: flex; align-items: center; flex-wrap: wrap; gap: 12px 18px; min-width: 0; }
     .media-watch-main .clip-game { flex: 1 1 230px; width: auto; background: transparent; border-color: transparent; padding: 0; border-radius: 10px; }
-    .media-watch-main .clip-game:hover .clip-game-name { color: var(--accent); }
+    .media-watch-main .clip-game:hover .clip-game-name { color: var(--accent-ink); }
     .media-watch-main .clip-game-art { width: 54px; aspect-ratio: 3 / 4; }
     .media-watch-main .clip-game-name { font-size: 21px; font-weight: 700; line-height: 1.3; }
     .media-watch-main .clip-game-chevron { display: none; }
@@ -1904,7 +1900,6 @@
     :is(#modalOverlay, #confirmOverlay) .ac-note.sweep-report-error { margin-top: 4px; }
     :is(#modalOverlay, #confirmOverlay) .sweep-report-section { margin-top: 14px; }
     :is(#modalOverlay, #confirmOverlay) .sweep-report-digest { font-size: 13px; line-height: 1.5; }
-    :is(#modalOverlay, #confirmOverlay) .ub-help.sweep-report-kept { margin-top: 12px; }
     :is(#modalOverlay, #confirmOverlay) .modal-hint.sweep-report-time { color: var(--muted); }
     :is(#modalOverlay, #confirmOverlay) :is(.automation-filter-header, .automation-step-header) {
       justify-content: flex-start;

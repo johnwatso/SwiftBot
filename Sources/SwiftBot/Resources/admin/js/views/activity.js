@@ -263,7 +263,7 @@
           try { await navigator.clipboard.writeText(text); copy.innerHTML = '<i class="lucide" data-lucide="check"></i> Copied'; }
           catch { copy.textContent = 'Copy failed'; }
           refreshIcons();
-          setTimeout(() => { copy.innerHTML = '<i class="lucide" data-lucide="copy"></i> Copy'; refreshIcons(); }, 1500);
+          SwiftBotLifecycle.setViewTimeout('activity', () => { copy.innerHTML = '<i class="lucide" data-lucide="copy"></i> Copy'; refreshIcons(); }, 1500);
         });
       }
       const clear = document.getElementById('activityClear');

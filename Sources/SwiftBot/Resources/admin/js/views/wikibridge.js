@@ -500,7 +500,7 @@
         api.value = wikiStarter(wikiAddress(base.value))?.apiPath || '/api.php';
         if (wikiAddress(base.value)) {
           const id = draft.__checkID;
-          setTimeout(() => { if (base.isConnected && draft.__checkID === id) check(); }, 350);
+          SwiftBotLifecycle.setViewTimeout('wikibridge', () => { if (base.isConnected && draft.__checkID === id) check(); }, 350);
         }
       };
       base.onchange = check;

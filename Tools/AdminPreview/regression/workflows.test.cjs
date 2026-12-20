@@ -3908,3 +3908,25 @@ for (const engine of [undefined, webkit]) {
     assert.equal(p.writes.length, 0);
   });
 }
+
+for (const engine of [undefined, webkit]) {
+  const browser = engine ? 'WebKit' : 'Chromium';
+  test('Channel names and IDs render as text and shell polling stops at logout ' + browser, async t => {
+    const { open } = await fixture(t, { engine });
+    const p = await open();
+    await p.goto('/#patchy');
+    await p.waitForSelector('#patchyView .ub-item');
+    const option = { id: 'abc" data-extra="xyz', name: '<b>Game & events</b>' };
+    assert.deepEqual(await p.evaluate(opt => {
+      const select = document.createElement('select');
+      select.innerHTML = asOptions([opt], opt.id);
+      return { id: select.value, name: select.options[0].textContent, extra: select.options[0].hasAttribute('data-extra') };
+    }, option), { ...option, extra: false });
+    const timers = () => p.evaluate(() => SwiftBotLifecycle.activeTimerCount('admin'));
+    assert.equal(await timers(), 1);
+    await p.evaluate(() => selectView('commands'));
+    assert.equal(await timers(), 1);
+    await p.evaluate(() => endSession(true));
+    assert.equal(await timers(), 0);
+  });
+}

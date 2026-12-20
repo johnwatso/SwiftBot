@@ -1,3 +1,5 @@
+let analyticsSeries = 'voice';
+const { anColumnChart, renderAnalyticsView, loadAnalytics } = (() => {
     let dashboardAnalytics = null;
     // Round axis maximum and step: 0, 10, 20, 30 rather than 0, 9.5, 19…
     function anNiceScale(max, tickCount = 4) {
@@ -31,10 +33,10 @@
             ${ticks.map(t => `<span class="an-gridline${t === 0 ? ' is-base' : ''}" style="--tick:${pct(t)}%;"></span>`).join('')}
             <div class="an-cols" style="--cols:${buckets.length};">
               ${buckets.map((b, i) => `
-                <div tabindex="0" class="an-col${i === highlight ? ' is-highlight' : ''}" data-tooltip="${escapeHTML(b.label)} · ${series.map(sr => `${sr.value(b).toLocaleString()} ${sr.name}`).join(' · ')}">
+                <div tabindex="0" class="an-col${i === highlight ? ' is-highlight' : ''}" data-tooltip="${escapeHTML(b.label)} · ${series.map(sr => `${escapeHTML(sr.value(b).toLocaleString())} ${escapeHTML(sr.name)}`).join(' · ')}">
                   ${series.map(sr => {
                     const v = sr.value(b);
-                    return `<span class="an-col-bar${series.length > 1 ? ' is-paired' : ''}" style="--h:${pct(v)}%;--c:${sr.color};">${showValues && v ? `<em>${anCompact(v)}</em>` : ''}</span>`;
+                    return `<span class="an-col-bar${series.length > 1 ? ' is-paired' : ''}" style="--h:${pct(v)}%;--c:${sr.color};">${showValues && v ? `<em>${escapeHTML(anCompact(v))}</em>` : ''}</span>`;
                   }).join('')}
                 </div>`).join('')}
             </div>
@@ -236,9 +238,6 @@
     let analyticsPeriod = (() => {
       try { const v = localStorage.getItem('swiftbot.analytics.period'); return ['7d', '30d', '365d'].includes(v) ? v : '7d'; } catch { return '7d'; }
     })();
-    let analyticsSeries = 'voice';
-
-
     let analyticsRequest;
     async function loadAnalytics(period = analyticsPeriod) {
       const pulse = document.getElementById('analyticsPulse');
@@ -263,3 +262,6 @@
         readNotice(pulse, 'analytics', { stale: !!dashboardAnalytics, retry: () => loadAnalytics(period) });
       }
     }
+
+    return { anColumnChart, renderAnalyticsView, loadAnalytics };
+})();

@@ -29,7 +29,15 @@
     }
 
     function showSurface(surface) {
-      if (surface !== 'admin') SwiftBotLifecycle.transitionTo(null);
+      SwiftBotLifecycle.clearViewTimers('admin');
+      if (surface === 'admin') {
+        SwiftBotLifecycle.setAdminInterval(() => {
+          if (document.visibilityState === 'visible') updateSidebarAlerts();
+        }, 30000);
+      } else {
+        SwiftBotLifecycle.transitionTo(null);
+        hideSaveStatus();
+      }
       document.getElementById('appShell').classList.toggle('active', surface === 'admin');
       document.getElementById('memberHome').classList.toggle('hidden', surface !== 'member');
       document.getElementById('authScreen').classList.toggle('hidden', surface !== 'auth');

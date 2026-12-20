@@ -1065,7 +1065,7 @@ function renderAutomationEditorBody() {
         <p class="ub-help" id="autoCommandSlug">${automationSlashHint(rule.trigger.commandName)}</p>
       ` : ''}
       ${['messageCreated', 'reactionAdded', 'slashCommand'].includes(rule.trigger.kind) ? `
-        <div class="automation-editor-row"><label>Trigger channel</label><select id="autoTriggerChannel" class="field-select" data-channel-picker><option value="">Any channel</option>${ctx.textChannels.map(channel => `<option value="${channel.id}" ${channel.id === rule.trigger.channelId ? 'selected' : ''}>#${escapeHTML(channel.name)}</option>`).join('')}</select></div>
+        <div class="automation-editor-row"><label>Trigger channel</label><select id="autoTriggerChannel" class="field-select" data-channel-picker><option value="">Any channel</option>${ctx.textChannels.map(channel => `<option value="${escapeHTML(channel.id)}" ${channel.id === rule.trigger.channelId ? 'selected' : ''}>#${escapeHTML(channel.name)}</option>`).join('')}</select></div>
       ` : ''}
       ${rule.trigger.kind === 'reactionAdded' ? `<div class="automation-editor-row"><label>Reaction emoji</label><input id="autoTriggerEmoji" class="field-input" value="${escapeHTML(rule.trigger.reactionEmoji || '')}" placeholder="Any emoji"></div>` : ''}
       ${rule.trigger.kind === 'userLeftVoice' ? `<div class="automation-editor-row"><label>Minimum stay (seconds)</label><input id="autoTriggerVoiceDuration" type="number" min="0" class="field-input" value="${rule.trigger.voiceDurationThreshold ?? ''}" placeholder="Any duration"></div>` : ''}
@@ -1145,7 +1145,7 @@ function renderAutomationFilters(ctx) {
 }
 
 function renderAutomationFilterFields(f, idx, ctx) {
-  const channelOpts = (pool) => pool.map(c => `<option value="${c.id}">${(pool === ctx.voiceChannels ? '' : '#') + escapeHTML(c.name)}</option>`).join('');
+  const channelOpts = (pool) => pool.map(c => `<option value="${escapeHTML(c.id)}">${(pool === ctx.voiceChannels ? '' : '#') + escapeHTML(c.name)}</option>`).join('');
   const selectedSet = (arr) => new Set(arr || []);
   const isSelected = (sel, id) => sel.has(id) ? 'selected' : '';
   const multiList = (label, pool, arr, dataKey) => {
@@ -1153,7 +1153,7 @@ function renderAutomationFilterFields(f, idx, ctx) {
     return `<div class="automation-editor-row">
       <label>${label}</label>
       <select multiple size="${Math.min(6, Math.max(3, pool.length))}" class="field-select auto-filter-multi" ${dataKey === 'channelIds' ? 'data-channel-picker' : ''} data-field="${dataKey}" data-filter-index="${idx}">
-        ${pool.map(o => `<option value="${o.id}" ${isSelected(sel, o.id)}>${(dataKey === 'channelIds' && pool === ctx.textChannels) ? '#' : ''}${escapeHTML(o.name)}</option>`).join('')}
+        ${pool.map(o => `<option value="${escapeHTML(o.id)}" ${isSelected(sel, o.id)}>${(dataKey === 'channelIds' && pool === ctx.textChannels) ? '#' : ''}${escapeHTML(o.name)}</option>`).join('')}
       </select>
     </div>`;
   };
@@ -1314,10 +1314,10 @@ function renderAutomationStepFields(s, idx, ctx) {
   const row = (label, html) => `<div class="automation-editor-row"><label>${label}</label>${html}</div>`;
   const channelOpts = (pool, selectedID) =>
     `<option value="">(any)</option>` +
-    pool.map(c => `<option value="${c.id}" ${c.id === selectedID ? 'selected' : ''}>${pool === ctx.voiceChannels ? '' : '#'}${escapeHTML(c.name)}</option>`).join('');
+    pool.map(c => `<option value="${escapeHTML(c.id)}" ${c.id === selectedID ? 'selected' : ''}>${pool === ctx.voiceChannels ? '' : '#'}${escapeHTML(c.name)}</option>`).join('');
   const roleOpts = (selectedID) =>
     `<option value="">(none)</option>` +
-    ctx.roles.map(r => `<option value="${r.id}" ${r.id === selectedID ? 'selected' : ''}>@${escapeHTML(r.name)}</option>`).join('');
+    ctx.roles.map(r => `<option value="${escapeHTML(r.id)}" ${r.id === selectedID ? 'selected' : ''}>@${escapeHTML(r.name)}</option>`).join('');
 
   switch (s.kind) {
     case 'branch': return `<div id="branchConditions${idx}"></div>`;

@@ -54,7 +54,6 @@
   --summary-padding: 10px;
 
   /* Surface & container radii */
-  --radius-xs: 6px;
   --inset-radius: 12px;
   --panel-radius: 16px;
   --dialog-radius: 18px;
@@ -273,6 +272,11 @@
   width: var(--control-compact);
   padding: 0;
   flex: none;
+}
+
+.icon-btn.is-playing,
+.rw-clickable:hover .ub-item-title {
+  color: var(--accent-ink);
 }
 
 /* Toolbar-sized icon-only buttons match adjacent 38px header controls */
