@@ -4,6 +4,10 @@ import OSLog
 
 /// Produces 48 kHz stereo Float32 PCM buffers from `AVSpeechSynthesizer`,
 /// suitable for feeding straight into `VoicePlaybackService.speak(pcm:)`.
+///
+/// `@unchecked Sendable`: the only stored state is an immutable `let`
+/// `AVAudioFormat`, which is never mutated after `init`. Each `render` builds
+/// its own synthesizer on the main actor and its own collector.
 final class VoiceTTSSource: @unchecked Sendable {
     private static let logger = Logger(subsystem: "com.swiftbot", category: "voice.tts")
 
@@ -357,7 +361,12 @@ private final class SpeechRenderSession {
 
 /// Accumulates partial PCM buffers from `AVSpeechSynthesizer.write` and
 /// resamples them to the target format on completion.
-final class SynthesisCollector {
+///
+/// Created on the main actor, then fed from the synthesizer's own callback
+/// thread. `@unchecked Sendable` because every mutable property is read and
+/// written only while holding `lock` (or in `init`, before it is shared), and
+/// the completion runs once, under that lock, then is cleared.
+final class SynthesisCollector: @unchecked Sendable {
     private static let logger = Logger(subsystem: "com.swiftbot", category: "voice.tts")
 
     private let targetFormat: AVAudioFormat
@@ -504,6 +513,10 @@ final class SynthesisCollector {
             throw VoicePipelineError.audioFormatUnsupported
         }
 
+        // `AVAudioConverter.convert(to:error:withInputFrom:)` calls its input
+        // block synchronously on this thread before returning, so the flag is
+        // never touched concurrently; the conformance only satisfies the
+        // block's `@Sendable` signature.
         final class ConversionState: @unchecked Sendable {
             var sourceConsumed = false
         }
