@@ -223,3 +223,43 @@ extension KeychainIsolationTests {
         XCTAssertFalse(try MeshWitnessSettingsStore.read().isConfigured)
     }
 }
+
+extension KeychainIsolationTests {
+    func testSetupFileFailureRestoresPreviousCredentialsAndAllowsRetry() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let store = ConfigStore(folderURL: folder)
+        let password = "admin-web-local-auth-password"
+        let accounts = [KeychainHelper.account, password]
+        let before = try accounts.map { try KeychainHelper.read(account: $0) }
+        defer {
+            for (name, value) in zip(accounts, before) {
+                if let value { KeychainHelper.save(value, account: name) } else { KeychainHelper.delete(account: name) }
+            }
+            try? FileManager.default.removeItem(at: folder)
+        }
+
+        var previous = BotSettings()
+        previous.token = "prior.token"
+        try KeychainHelper.storeVerified(previous.token, account: KeychainHelper.account)
+        try KeychainHelper.remove(account: password)
+        var draft = previous
+        draft.token = "draft.token"
+        draft.adminWebUI.localAuthPassword = "draft-password"
+        do {
+            try await store.saveSetup(draft, replacing: previous)
+            XCTFail("Saving to a missing folder should fail")
+        } catch is CocoaError {}
+        XCTAssertEqual(try KeychainHelper.read(account: KeychainHelper.account), previous.token)
+        XCTAssertNil(try KeychainHelper.read(account: password))
+
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try await store.saveSetup(draft, replacing: previous)
+        let file = folder.appendingPathComponent(SwiftBotStorage.settingsFileName)
+        let json = try String(contentsOf: file, encoding: .utf8)
+        XCTAssertFalse(json.contains(draft.token))
+        XCTAssertFalse(json.contains(draft.adminWebUI.localAuthPassword))
+        let loaded = try await ConfigStore(folderURL: folder).load()
+        XCTAssertEqual(loaded.token, draft.token)
+        XCTAssertEqual(loaded.adminWebUI.localAuthPassword, draft.adminWebUI.localAuthPassword)
+    }
+}

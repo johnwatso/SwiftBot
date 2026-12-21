@@ -1,6 +1,6 @@
 # SwiftBot remediation report
 
-Local integration branch `codex/remediation` started at clean `main` commit `5de65baa` on 21 December 2026. This report covers all 26 findings. The audit described an earlier working tree. Decisions below use the checked-in sources, generated app and observed tests. Main, remote branches, infrastructure, release version numbers, feeds, keys, billing and runner registration were unchanged.
+Local integration branch `codex/remediation` started at clean `main` commit `5de65baa` on 21 December 2026. This report covers all 26 findings. The audit described an earlier working tree. Decisions below use the checked-in sources, generated app and observed tests. The branch was pushed for [draft PR #23](https://github.com/johnwatso/SwiftBot/pull/23). Main, infrastructure, release version numbers, feeds, keys, billing settings and runner registration were unchanged.
 
 ## Decisions
 
@@ -8,9 +8,9 @@ P0 covers data integrity and authority to write. P1 covers operational, security
 
 | ID | Validated finding | Priority | Owner | Depends on | Status and implementation | Verification and remaining risk |
 |---|---|---|---|---|---|---|
-| C1 | Pages and WebUI had coverage. Native CI was missing. | P1 | CI | M7 | Implemented [routine and manual suites](CI.md), pinned tools, locked resolution, repository cache, logs and result bundles. | Local equivalents below. Hosted image, cache, permissions, artifacts and billing remain unverified. |
+| C1 | Pages and WebUI had coverage. Native CI was missing. | P1 | CI | M7 | Implemented [routine and manual suites](CI.md), pinned tools, locked resolution, repository cache, logs and result bundles. | Routine hosted checks passed at `c8254bec`. See the PR review below. Manual suites and billing remain separate. |
 | C2 | The obsolete wrapper invoked a missing package. Stable shipping already uses ShipHook. | P1 | CI, Lead | H6 | Corrected scope. Retained explicit beta support, rejected stable and ambiguous channels, checked identity and version, and used the same staged ZIP for signing and upload. | Typecheck, help, synthetic archive and mocked beta checks. No real signing, upload or publish. |
-| C3 | The alleged inaccessible libdave revision is available. | P1 | Lead | None | Rejected the publication claim. Kept `941970ae084ff8116e75057a6f00a7eb484a2550`. Corrected the project comment and historical guidance. | Anonymous fresh fetch, component license inventory, locked app build and notices check. An independent native rebuild and cold hosted app build remain open. |
+| C3 | The alleged inaccessible libdave revision is available. | P1 | Lead | None | Rejected the publication claim. Kept `941970ae084ff8116e75057a6f00a7eb484a2550`. Corrected the project comment and historical guidance. | Anonymous fresh fetch, component license inventory, locked app build and notices check. The hosted app build passed. An independent rebuild of the native dependency remains open. |
 | C4 | Coupled configuration and route ownership complicate change. Size alone is insufficient to label a critical defect. | P2 | Lead, Transport | M3, H7 | Scoped. Added route contracts first, 13 typed handler groups, separate payloads, and static, automation, Announcer, Patchy, Game Tracker and Sweep dispatch functions. Kept one actor and existing access gates. | All 169 literal method and path pairs retained, auth and bundle tests passed. Other routes and backing closures remain in the server. Split them feature by feature under contract tests. |
 | C5 | App and package did compile separate implementations. | P1 | Lead | H7 | Consolidated in the local UpdateEngine library, linked from Xcode. Preserved Apple, GitHub, Steam, NVIDIA, Intel and AMD, cache identities and JSON stores. | Package and app suites passed. Live vendor responses can change. Keep representative offline fixtures current. |
 | H1 | Webhook delivery lacked the lease permit at the transport boundary. | P0 | Lead | None | Fixed. Capture the generation before DNS, retain public HTTPS and no-redirect controls, and send with the original permit outside the REST replay loop. | Revocation and regrant during resolution made zero requests. A 429 made one. No client can recall an accepted write. |
@@ -94,7 +94,7 @@ The app succeeded, 1,287 cases including five skips and zero failures. Witness p
 
 ### Integrated checks
 
-Commands ran from the repo root unless grouped in a subshell. The app build used the existing Xcode dependency cache. The package used a separate clean scratch tree. The app lockfile did not change. No cold hosted app installation is claimed.
+Commands ran from the repo root unless grouped in a subshell. The app build used the existing Xcode dependency cache. The package used a separate clean scratch tree. The app lockfile did not change. The hosted runs are recorded separately below.
 
 ```sh
 xcodegen
@@ -149,11 +149,17 @@ xcodebuild "${args[@]}" -test-iterations 3 -test-repetition-relaunch-enabled YES
 
 Integration passed with 65 cases including two native helper skips. Audio recorded 2,000 reads, 20 cycles, 20 resumes, 15,000 packets and 5,000 encoded frames. Three separate recovery processes each passed 114/114. This is shorter than the hosted 20-iteration suite.
 
+### PR review
+
+At `c8254bec`, [SwiftBot checks](https://github.com/johnwatso/SwiftBot/actions/runs/50714134899) passed on Xcode 26.6 and Linux after correcting a Swift 6.3 isolation error in a recording test. [WebUI checks](https://github.com/johnwatso/SwiftBot/actions/runs/50714134850) passed. The hosted comparison flagged 11 of 156 captures. Four showed the intended moderation icon contrast change. The other seven showed minor rendering variation without visible layout or interaction changes.
+
+Review reproduced a failed token replacement stopping a running bot and a failed setup save installing a draft. The fix verifies credentials and the setup file before retiring the previous identity, restores changed credentials on failure and rejects stale autosaves. Tests use the in-memory Keychain, mock Discord responses and a missing settings directory. Restart eligibility is determined before disconnect expires the Ruru lease. Normal startup still requires ownership. Check the latest PR run for the results after these corrections.
+
 ## Manual checks and release decision
 
-**Ready for development review. Hold production release.** Local evidence supports continuing development on this branch. Do not enable new mandatory checks for ShipHook until the hosted runs have been exercised.
+**Hold production release.** Routine PR checks cover development integration. Release preparation and the following manual checks remain separate.
 
-1. After approval to publish the branch, inspect the routine macOS and Linux jobs, package resolution from a cold checkout, logs, xcresult and browser comparison artifact. Check the included runner allowance and keep overages off. Routine native work is estimated at 15–35 macOS minutes plus 5–25 for matching WebUI changes. Leave expensive suites manual. [CI.md](CI.md) lists dispatch names, estimates, artifact locations and isolated ephemeral runner setup. No runner registration is required.
+1. For each revision, check the routine macOS and Linux jobs and review the browser comparison artifact. Use the logs and xcresult to investigate failures. Check the included runner allowance and keep overages off. Routine native work is estimated at 15–35 macOS minutes plus 5–25 for matching WebUI changes. Leave expensive suites manual. [CI.md](CI.md) lists dispatch names, estimates, artifact locations and isolated ephemeral runner setup. No runner registration is required.
 2. Use a trusted ref for the manual address, thread, recovery and integration jobs. Capture sanitizer results on a machine with sufficient disk. Run the optional discovery and model checks only on a provisioned test Mac. Use the matching external-sender helper for the encrypted voice tests per [voice validation](../VOICE_AUDIO_VALIDATION.md).
 3. Rehearse startup with a locked test Keychain, unlock and restart, interruption during migration and shutdown, then coordinated takeover and handback on disposable paired hosts with a test witness. Confirm one writer, durable term advancement and no replay of accepted operations. Verify real passkey, native window and Shortcut behavior with synthetic accounts. Do not exercise destructive paths against a deployed bot.
 4. Only during authorized release preparation, refresh the timestamp build number in `project.yml`, regenerate, build and inspect the archive plist and notices. Rerun Sparkle validation and resolve warnings. Check the signed archive, update installation and release notes through the established ShipHook process. Keep the stable feed under ShipHook ownership.

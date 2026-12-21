@@ -944,6 +944,7 @@ extension AppModel {
     func persistSettingsQuietly() {
         let snapshot = settings
         Task {
+            guard canPersistSettingsSnapshot(snapshot) else { return }
             do {
                 try await store.save(snapshot)
                 try await swiftMeshConfigStore.save(snapshot.swiftMeshSettings)

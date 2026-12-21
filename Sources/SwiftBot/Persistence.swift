@@ -308,18 +308,58 @@ actor ConfigStore {
         return true
     }
 
-    /// Token replacement is independent of debounced preference changes.
-    /// Never queue an empty value before the replacement.
     func persistDiscordToken(_ value: String) throws {
-        guard !loadFailed else { throw CocoaError(.fileReadUnknown) }
-        let name = KeychainHelper.account
-        saved[name] = nil
-        if value.isEmpty {
-            try KeychainHelper.remove(account: name)
-        } else {
-            try KeychainHelper.storeVerified(value, account: name)
+        try commitCredentials([KeychainHelper.account: value]) {}
+    }
+
+    /// Only setup's own edits participate. An unrelated pending preference
+    /// must never clear an account when the operator finishes setup.
+    func saveSetup(_ settings: BotSettings, replacing previous: BotSettings) throws {
+        let before = secrets(previous)
+        let changes = secrets(settings).filter { name, value in
+            name == KeychainHelper.account || before[name] != value
         }
-        saved[name] = value
+        try commitCredentials(changes) { try writeSettingsFile(settings) }
+    }
+
+    /// Keychain and the atomic settings file cannot share a transaction.
+    /// Record each successful mutation before readback so a failed verification
+    /// or file write can restore the previous credentials in reverse order.
+    private func commitCredentials(_ changes: [String: String], finish: () throws -> Void) throws {
+        guard !loadFailed else { throw CocoaError(.fileReadUnknown) }
+        var undo: [(String, String?)] = []
+        do {
+            for (name, value) in changes {
+                let old = try KeychainHelper.read(account: name)
+                let expected = value.isEmpty ? nil : value
+                guard old != expected else { continue }
+                if value.isEmpty {
+                    try KeychainHelper.remove(account: name)
+                } else {
+                    try KeychainHelper.write(Data(value.utf8), account: name)
+                }
+                undo.append((name, old))
+                guard try KeychainHelper.read(account: name) == expected else {
+                    throw KeychainHelper.Failure(status: errSecDecode)
+                }
+            }
+            try finish()
+            for (name, value) in changes { saved[name] = value }
+        } catch {
+            for (name, old) in undo.reversed() {
+                do {
+                    if let old {
+                        try KeychainHelper.storeVerified(old, account: name)
+                    } else {
+                        try KeychainHelper.remove(account: name)
+                    }
+                } catch {
+                    Logger().error("Failed to restore credential: \(error.localizedDescription)")
+                }
+            }
+            for name in changes.keys { saved[name] = nil }
+            throw error
+        }
     }
 
     func save(_ settings: BotSettings) throws {

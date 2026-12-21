@@ -500,7 +500,7 @@ extension AppModel {
     }
 
     func freezeMeshWrites() async -> Bool {
-        guard hasCurrentConfiguration else { return false }
+        guard hasCurrentConfiguration, !changingBotCredentials else { return false }
         meshWritesPaused = true
         await service.setOutputAllowed(false)
         await service.drainDiscordWrites()

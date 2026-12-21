@@ -716,3 +716,114 @@ private final class HeldDiscordRequest: URLProtocol {
     override func startLoading() {}
     override func stopLoading() {}
 }
+
+extension DiscordRESTTransportTests {
+    @MainActor
+    func testRefusedTokenChangesLeaveTheCurrentBotConnected() async throws {
+        let app = makeSetupApp()
+        let previous = KeychainHelper.loadToken()
+        defer { if let previous { KeychainHelper.saveToken(previous) } else { KeychainHelper.deleteToken() } }
+        try KeychainHelper.storeVerified("original.token", account: KeychainHelper.account)
+        app.settings.token = "original.token"
+        app.settings.cachedBotIdentity.username = "Current"
+        app.botUsername = "Current"
+        app.status = .reconnecting
+        TransportMockURLProtocol.setHandler { request in
+            let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            return (response, Data(#"{"id":"200","username":"Replacement"}"#.utf8))
+        }
+        await KeychainHelper.$simulatedFailure.withValue({ operation, name in
+            name == KeychainHelper.account && operation != .read ? errSecInteractionNotAllowed : nil
+        }) {
+            do {
+                try await app.replaceBotToken(with: "replacement.token")
+                XCTFail("A refused token write must fail")
+            } catch AppModel.TokenChangeError.storage {
+                XCTAssertNil(app.lastTokenValidationResult)
+            } catch {
+                XCTFail("Expected a storage error")
+            }
+            XCTAssertEqual(app.status, .reconnecting)
+            XCTAssertEqual(app.settings.cachedBotIdentity.username, "Current")
+            await app.clearAPIKey()
+            XCTAssertEqual(app.status, .reconnecting)
+            XCTAssertEqual(app.botUsername, "Current")
+            XCTAssertEqual(app.settings.token, "original.token")
+            XCTAssertEqual(KeychainHelper.loadToken(), "original.token")
+        }
+    }
+
+    @MainActor
+    func testFailedReplacementReadbackRestoresTheOriginalToken() async throws {
+        let app = makeSetupApp()
+        let previous = KeychainHelper.loadToken()
+        defer { if let previous { KeychainHelper.saveToken(previous) } else { KeychainHelper.deleteToken() } }
+        try KeychainHelper.storeVerified("original.token", account: KeychainHelper.account)
+        app.settings.token = "original.token"
+        TransportMockURLProtocol.setHandler { request in
+            let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            return (response, Data(#"{"id":"200","username":"Replacement"}"#.utf8))
+        }
+        let reads = Counter()
+        await KeychainHelper.$simulatedFailure.withValue({ operation, name in
+            name == KeychainHelper.account && operation == .read && reads.increment() == 2 ? errSecAuthFailed : nil
+        }) {
+            do {
+                try await app.replaceBotToken(with: "replacement.token")
+                XCTFail("Readback should fail")
+            } catch AppModel.TokenChangeError.storage {
+                XCTAssertEqual(app.settings.token, "original.token")
+                XCTAssertEqual(KeychainHelper.loadToken(), "original.token")
+            } catch {
+                XCTFail("Expected a storage error")
+            }
+        }
+        app.clusterSnapshot.mode = .standby
+        do {
+            try await app.replaceBotToken(with: "replacement.token")
+            XCTFail("Standby must refuse local replacement")
+        } catch AppModel.TokenChangeError.unavailable {}
+        await app.clearAPIKey()
+        XCTAssertEqual(KeychainHelper.loadToken(), "original.token")
+    }
+
+    @MainActor
+    func testCredentialCommitExcludesHandoverAndStaleAutosaves() async {
+        let app = makeSetupApp()
+        let old = app.settings
+        XCTAssertTrue(app.canPersistSettingsSnapshot(old))
+        app.settings.token = "updated.token"
+        XCTAssertFalse(app.canPersistSettingsSnapshot(old))
+        let beforeLoginChange = app.settings
+        app.settings.adminWebUI.localAuthPassword = "updated-password"
+        XCTAssertFalse(app.canPersistSettingsSnapshot(beforeLoginChange))
+        app.changingBotCredentials = true
+        let frozen = await app.freezeMeshWrites()
+        XCTAssertFalse(frozen)
+        XCTAssertFalse(app.meshWritesPaused)
+        XCTAssertFalse(app.canPersistSettingsSnapshot(app.settings))
+    }
+
+    @MainActor
+    func testRefusedSetupSaveDoesNotInstallDraft() async throws {
+        let app = makeSetupApp()
+        app.isOnboardingComplete = true
+        app.settings.token = "original.token"
+        app.settings.cachedBotIdentity.username = "Current"
+        TransportMockURLProtocol.setHandler { request in
+            let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            return (response, Data(#"{"id":"200","username":"Replacement"}"#.utf8))
+        }
+        let draft = try await app.verifySetupBot("replacement.token").get()
+        let accepted = await KeychainHelper.$simulatedFailure.withValue({ operation, _ in
+            operation == .write ? errSecInteractionNotAllowed : nil
+        }) {
+            await app.completeOnboarding(bot: draft, username: "new-login", password: "fixture", keepLogin: false)
+        }
+        XCTAssertFalse(accepted)
+        XCTAssertEqual(app.settings.token, "original.token")
+        XCTAssertEqual(app.settings.cachedBotIdentity.username, "Current")
+        XCTAssertFalse(app.settings.adminWebUI.localAuthEnabled)
+        XCTAssertNil(app.resolvedClientID)
+    }
+}

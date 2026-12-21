@@ -195,12 +195,12 @@ struct DiscordPreferencesView: View {
         defer { isVerifyingToken = false }
 
         // The saved token is only replaced once Discord accepts the new one.
-        if await app.replaceBotToken(with: normalized) {
+        do {
+            try await app.replaceBotToken(with: normalized)
             isReplacingToken = false
             showToast("Token verified")
-        } else {
-            tokenVerifyError = app.lastTokenValidationResult?.errorMessage
-                ?? "Discord rejected this token."
+        } catch {
+            tokenVerifyError = error.localizedDescription
         }
     }
 

@@ -214,6 +214,15 @@ final class AppModel: ObservableObject {
     @Published var settingsLoadFailure: String?
     @Published var hasLoadedSettings = false
     var isTerminating = false
+    private var deferredSettingsSave = false
+    var changingBotCredentials = false {
+        didSet {
+            if !changingBotCredentials && deferredSettingsSave {
+                deferredSettingsSave = false
+                saveSettings(force: true)
+            }
+        }
+    }
     var hasCurrentConfiguration: Bool {
         hasLoadedSettings && settingsLoadFailure == nil && !configReloadPending
             && meshConfigurationSyncsInFlight == 0 && !ruruSyncState.importing
@@ -1067,6 +1076,20 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Regular and quiet autosaves must not replay old credentials after
+    /// setup. Fold edits made during the commit into one fresh snapshot.
+    func canPersistSettingsSnapshot(_ snapshot: BotSettings) -> Bool {
+        guard hasCurrentConfiguration, !isTerminating else { return false }
+        if changingBotCredentials {
+            deferredSettingsSave = true
+            return false
+        }
+        return snapshot.token == settings.token
+            && snapshot.adminWebUI.localAuthPassword == settings.adminWebUI.localAuthPassword
+            && snapshot.adminWebUI.cloudflareAPIToken == settings.adminWebUI.cloudflareAPIToken
+            && snapshot.adminWebUI.publicAccessTunnelToken == settings.adminWebUI.publicAccessTunnelToken
+    }
+
     func saveSettings(force: Bool = false) {
         guard hasCurrentConfiguration, !isTerminating else { return }
         let now = Date()
@@ -1125,7 +1148,7 @@ final class AppModel: ObservableObject {
         }
 
         Task {
-            guard hasCurrentConfiguration, !isTerminating else { return }
+            guard canPersistSettingsSnapshot(settingsSnapshot) else { return }
             do {
                 try await store.save(settingsSnapshot)
                 try await swiftMeshConfigStore.save(settingsSnapshot.swiftMeshSettings)
