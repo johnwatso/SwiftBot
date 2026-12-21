@@ -438,8 +438,7 @@ struct BotSettings: Codable, Hashable {
     var clusterNodeIconOverrides: [String: String] = [:]
 
     // AI reply settings for DMs and guild mentions. SwiftBot uses Apple
-    // Intelligence (FoundationModels) exclusively; previous multi-provider
-    // fields are preserved in Archive/MultiProviderAI.swift.
+    // Intelligence (FoundationModels) exclusively.
     var localAIDMReplyEnabled: Bool = false
     /// Lets AI replies answer questions about members' activity ("when is
     /// Sam usually on?" or "what does Max play?") from voice history and the

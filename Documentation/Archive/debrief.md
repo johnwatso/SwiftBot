@@ -67,5 +67,5 @@ Every reliability issue flagged in the audit was triaged to its true source befo
 ## 5. Follow-Ups & Notes
 
 1. **Native `<select>` chevron rendering across browsers:** We added `appearance: none !important` and `select::picker-icon { display: none; }`; if any specific WebView/Chromium build still paints a UA arrow alongside `--ub-chevron`, consider replacing `--ub-chevron` with a wrapper chevron or custom combobox component consistently.
-2. **Long-term maintainability of `index.html`:** At ~22.5k lines, splitting CSS, JS modules, and templates into build-bundled or modular assets under `Resources/admin/` would make future WebUI work significantly easier to maintain and test.
+2. **Maintenance update, December 2026.** The shell now loads separate modules and stylesheets. See the [current design guide](../WEBUI_DESIGN.md).
 3. **Pre-existing untracked workspace duplicates:** `git status` shows pre-existing `* 2.*` duplicate files (e.g., `standby 2.html`, `RecordingCoordinationTests 2.swift`, etc.) unrelated to this audit; they were intentionally left untouched.

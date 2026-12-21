@@ -105,9 +105,9 @@ struct PipelineContext {
 | `ClusterCoordinator.swift` | SwiftMesh cluster: leader election, health monitoring, replication, failover |
 | `Services/RecordingDirectoryClient.swift` / `AppModel+RecordingCoordination.swift` | WebUI pairing carries a local sharing choice into native confirmation, automatic website approval requests to Ruru, stable node routing and combined recordings; independent of Discord ownership. See `RECORDING_COORDINATION.md`. |
 | `Persistence.swift` | ConfigStore, DiscordCacheStore, SwiftMeshConfigStore, MediaLibraryConfigStore, MeshCursorStore (actors). Rules live in `Services/AutomationStore.swift`. Keychain for secrets. |
-| `AdminWebServer.swift` | HTTP REST API for web admin UI. Discord OAuth. |
+| `AdminWebServer.swift` | Owns admin sessions, request policy and route dispatch. Group dependencies in `Services/AdminWebHandlers.swift`, assemble them in `AppModel+AdminWebHandlers.swift` and keep DTOs in `Models/AdminWebPayloads.swift`. |
 | `Resources/admin/` | The admin WebUI and every feature page. `index.html` holds shell markup, bootstrap, routing, appearance and shared helpers. `js/views/` owns Overview, authentication, the member portal, the Automations hub and rule editor, Commands, Settings, Activity, Analytics, Rewind, Expressions, SwiftMesh, Preferences, Sweep, Announcer, Patchy, Welcome Flow, Lookup (`wikibridge.js`), Recordings and Game Tracker. Use `commitEditor` and `bindEditorDelete` for editor mutations. See `js/components/` for shared dialogs, row menus, palette, feature icons and the channel/role picker, `js/api.js` for shared requests (`SwiftBotAPI`, `requestErrorBody`) and `css/design-system.css` for tokens and shared primitives. The native app has no feature pages. Rules: `WEBUI_DESIGN.md`. |
-| `Sources/UpdateEngine` | Standalone Swift package: vendor-agnostic update detection used by Patchy |
+| `Sources/UpdateEngine` | Local package linked by Xcode. Edit Patchy providers in `Sources/UpdateEngine/Sources/UpdateEngineCore`. Run both package and app tests. |
 
 ### Storage
 
@@ -119,11 +119,13 @@ struct PipelineContext {
 | Discord metadata cache | `~/Library/Application Support/SwiftBot/discord-cache.json` |
 | SwiftMesh config | `~/Library/Application Support/SwiftBot/swiftmesh-config.json` |
 | Mesh replication cursors | `~/Library/Application Support/SwiftBot/mesh-cursors.json` |
-| **All secrets** | **macOS Keychain only** — never written to disk |
+| **Credentials** | Keep credentials in Keychain and scrub legacy configuration after verified storage. |
 
 ### Keychain Accounts
 
-`"discord-token"` · `"openai-api-key"` · `"cluster-shared-secret"` · `"admin-discord-client-secret"` · `"admin-web-cloudflare-token"` · `"swiftbot.admin.web.passkeys"` (WebAuthn credentials and Discord refresh grants)
+`ConfigStore` owns `discord-token`, the admin OAuth, local password and tunnel accounts, SwiftMiner pairing and per-provider game and team keys. `openai-api-key` is retired. `SwiftMeshConfigStore` owns `cluster-shared-secret`. Mesh enrollment and Ruru use `swiftmesh-credential-enrollment` and `swiftbot.mesh.witness`. Admin sessions, signing and passkeys use the `swiftbot.admin.web.` namespace.
+
+Use throwing reads for configuration. Only a missing item means absence. Stop startup on unreadable settings or an inaccessible credential, repair access and restart. Keep legacy data until the destination is verified. XCTest uses the in-memory Keychain backend.
 
 Automation webhook URLs (which usually embed the webhook's token) are `"automation-webhook.<credential ID>"`, owned by `AutomationWebhookVault` in `AutomationStore.swift`. Rules everywhere else (memory, `automations.json`, the execution journal, mesh snapshots, the WebUI) carry only `Step.webhookCredentialId`. The WebUI field is write-only: blank keeps the saved URL. Standbys pull the URLs through `MeshCredentialsResponse.automationWebhookURLs`.
 
@@ -140,13 +142,13 @@ Automation webhook URLs (which usually embed the webhook's token) are `"automati
 | **Standby** | ❌ NO — monitoring only, may promote |
 | **Worker** | ❌ NO — processing only, never sends |
 
-**All Discord output is gated through `DiscordService.outputAllowed`. This gate must never be bypassed.**
+**Keep Discord writes behind the output gate.** Carry the original `DiscordWritePermit` across suspension points and check its generation and deadline immediately before sending, including automation webhooks.
 
 ### Cluster Safety Rules
 
-- **Term validation:** All `/v1/mesh/sync/*` routes MUST reject if incoming `leaderTerm` < local `leaderTerm` → `403 Forbidden`
+- **Term validation:** Stale leader notifications, worker registry and conversation sync return HTTP 409. Keep authorization failures separate.
 - **Monotonic cursors:** Replication cursors only advance forward. Never regress.
-- **Startup split-brain reconciliation:** A node configured as leader probes `/cluster/status` and demotes to standby if an active remote leader is found.
+- **Startup ownership:** Restore the checkpoint before accepting leadership. Ruru arbitrates managed ownership. The configured role and peer status alone cannot guarantee exclusivity. See [recovery](SWIFTMESH_RELIABILITY.md).
 - **Auth is fail-closed:** All non-`/health` mesh routes require valid HMAC when `sharedSecret` is set.
 - **Cursor keying:** Use stable `nodeName`, NOT endpoint URL. URL changes during failover must not orphan replication state.
 - **Promotion side-effects:** `promoteToLeader()` preserves `replicationCursors` and advances their term so promotion does not force a full replay.
@@ -246,7 +248,7 @@ Simulate (`/api/automations/simulate`, `AutomationService.simulate`).
 ### Never Do
 
 - ❌ Pre-populate new rules with default trigger or actions
-- ❌ Change `Models.swift` structure without cross-agent approval
+- Keep shared types under `Models/`. The main actor owns the observable `MediaActivity` counters and export jobs.
 - ❌ Add new SwiftPM dependencies without explicit justification
 - ❌ Convert the main app target into a Swift package or add a repo-root `Package.swift`
 - ❌ Break existing UI layouts or split-pane behaviors
@@ -300,8 +302,7 @@ struct Rule: Codable, Identifiable, Hashable, Sendable, Validatable {
 `sendMessage` · `modifyMember` · `modifyMessage` · `log` · `webhook` · `delay` · `aiTransform` · `branch` · `otherwise` · `endBranch` · `incrementCounter` · `resetCounter`
 
 The active pipeline is `Automations.Rule` → `AutomationService`, edited in the
-WebUI. The §2 diagram shows this active pipeline; RuleEngine and processedActions
-are legacy. Conditions support nested flat-ID groups using all/any/none; If/Otherwise
+WebUI. See the event pipeline in §2. Conditions support nested flat-ID groups using all/any/none; If/Otherwise
 steps may nest and persist their selected branch across delayed recovery. Named
 counters expire per occurrence and can be shared across rules by user/channel/guild
 scope, or isolated to one rule. Cooldowns, counter effects and schedule cursors
@@ -351,7 +352,7 @@ success/failure audit entries, searchable rules, and enforcement summaries.
 - [ ] No regressions in unrelated features
 - [ ] If the WebUI changed, the contract tests, drift guard and browser regression suite pass, and shared changes have before/after screenshots in Light and Dark at desktop and phone widths (`WEBUI_DESIGN.md` §11)
 - [ ] If `project.yml` changed, regenerate with `xcodegen`
-- [ ] If versioning or release metadata changed, verify `project.yml`, `SwiftBot.xcodeproj/project.pbxproj`, and `Website/public/` stay aligned
+- [ ] If versioning or release metadata changed, verify `project.yml`, `SwiftBot.xcodeproj/project.pbxproj`, and the ShipHook stable feed in `docs/appcast.xml` stay aligned
 - [ ] **Update `ROADMAP.md`** — tick off any item this work closed, strike items that became invalid, and add a one-line entry under the session log with the commit hash(es) and key decisions. Don't let the roadmap drift out of sync with the codebase.
 
 ---

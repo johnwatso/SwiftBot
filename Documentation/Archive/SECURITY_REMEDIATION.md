@@ -2,7 +2,7 @@
 
 **Remediation Date:** 2026-12-11  
 **Authoritative Backlog:** Independent Security Audit (`AUD-01` through `AUD-22`)  
-**Deployment Model Retained:** Native macOS applications running under the existing macOS administrator account on the Mac Studio with automatic login, OrbStack, shared Cloudflare Tunnel via SwiftBot, and existing SwiftBot ↔ SwiftMiner integration.
+The original deployment retained a shared macOS account and tunnel. Review the current deployment before acting on historical guidance.
 
 ---
 
@@ -54,7 +54,7 @@
 - **Remediation Status:** **Accepted residual risk** (partially mitigated at the application layer; intentionally NOT marked `Resolved`).
 - **Files Changed:** Application-layer blast-radius reductions across `SwiftBot`, `SwiftMiner`, and `ruru` (see `AUD-02` through `AUD-22`).
 - **Technical Explanation:** Per architectural decision, SwiftBot and SwiftMiner remain native unsandboxed macOS apps under the existing administrator account. Application-level controls were hardened (`AUD-02` blocks exposing arbitrary localhost ports, `AUD-04` blocks SSRF into localhost/LAN services, `AUD-07` restores Hardened Runtime library validation on Ruru Release builds, `AUD-13` binds SwiftMiner to loopback by default, `AUD-14`/`AUD-20` restrict DB/private-key file permissions to `0600`, `AUD-18` removes unverified Homebrew `cloudflared` execution).
-- **Remaining Risks:** Any future RCE or compromised software update executing under this macOS administrator account can still reach `127.0.0.1` services (local Akahu banking app, SABnzbd, `*arr`), OrbStack's Docker socket (`~/.orbstack/run/docker.sock`), and non-TCC-protected user files.
+- **Remaining risks** include access to other local services, container management and user files under the same login.
 - **Required Operator Actions:** Confirm SwiftBot/SwiftMiner do not have macOS Full Disk Access; ensure the local Akahu banking app binds strictly to `127.0.0.1` and requires authentication if supported; consider Cloudflare Access in front of SwiftBot's admin hostname.
 
 ---
@@ -88,7 +88,7 @@
   1. Ruru's `saveProvisionedTunnel` no longer persists `cloudflare-api-token` in Keychain and explicitly deletes any previously saved copy (`try? WitnessKeychain.delete("cloudflare-api-token")`), retaining only the single-tunnel `cloudflare-connector-token`.
   2. SwiftBot's `KeychainHelper` switched from `kSecAttrAccessibleWhenUnlocked` to `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`, preventing iCloud Keychain synchronization of host-local secrets (`admin-web-cloudflare-token`, `publicAccessTunnelToken`, `clusterSharedSecret`, etc.).
 - **Compatibility Considerations:** SwiftBot continues to keep `admin-web-cloudflare-token` locally in Keychain when configured so existing tunnel ingress updates and DNS-01 ACME renewals do not break silently.
-- **Required Operator Actions:** In Cloudflare Dashboard, restrict the API token's Zone Resources strictly to `roon.nz` (never "All Zones"), and revoke/clear the API token in SwiftBot once initial tunnel hostnames are stable if dynamic updates are not needed.
+- Limit the API token to the intended zone. Revoke it after provisioning when dynamic updates are unnecessary.
 
 ---
 
@@ -349,10 +349,10 @@
 
 1. **Coordinated Upgrade:** Deploy updated **SwiftBot** and **SwiftMiner** together so SwiftMiner sends HMAC-signed requests on `/v1/users` and `/v1/users/:id/dm/test` as soon as SwiftBot enforces them (`AUD-05`).
 2. **Expect One-Time SwiftMiner Web Sign-In:** Existing SwiftMiner dashboard users will sign in once after upgrade due to SHA-256 session ID hashing (`AUD-14`).
-3. **Cloudflare Token Scope Check:** In Cloudflare Dashboard, verify the API token used by SwiftBot is restricted strictly to the `roon.nz` zone (not "All Zones"). On any future Ruru setup, `cloudflare-api-token` is automatically purged from Keychain after provisioning (`AUD-03`).
+3. Verify the tunnel token scope and remove obsolete provisioning credentials.
 4. **Verify SwiftBot `localAuthEnabled == false`** and `restrictAccessToSpecificUsers == true` in production settings.
-5. **Verify Mac Studio Exposure:** Confirm SwiftMiner binds `127.0.0.1:8080` (`lsof -iTCP:8080 -sTCP:LISTEN -nP`), confirm the local Akahu banking app binds strictly to `127.0.0.1`, and confirm SwiftBot/SwiftMiner do not have macOS Full Disk Access.
-6. **Optional Defense-in-Depth:** Enable **Cloudflare Access** in front of SwiftBot's admin hostname on `roon.nz`.
+5. Confirm local-only listeners are restricted to loopback and review access to shared services after deployment.
+6. Consider an additional access policy in front of the admin hostname.
 
 ## Remaining Residual Risks (Existing Mac Studio Admin Account)
 
