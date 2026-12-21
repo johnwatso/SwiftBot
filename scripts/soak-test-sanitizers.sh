@@ -30,6 +30,11 @@ args=(-project SwiftBot.xcodeproj -scheme SwiftBot -configuration Debug
       -destination 'platform=macOS,arch=arm64' -parallel-testing-enabled NO
       -derivedDataPath "$PWD/.deriveddata-soak/$mode"
       -onlyUsePackageVersionsFromResolvedFile "$sanitizer" YES)
+if [[ "$mode" == thread ]]; then
+    # Match the pinned libdave-swift TSan job. TSan cannot observe Swift's
+    # custom serial executor handoff. Exercise that executor separately in CI.
+    args+=('OTHER_SWIFT_FLAGS=$(inherited) -DDAVE_DEFAULT_ACTOR_EXECUTOR')
+fi
 if [[ -n "${SWIFTBOT_PACKAGES:-}" ]]; then
     args+=(-clonedSourcePackagesDirPath "$SWIFTBOT_PACKAGES")
 fi
