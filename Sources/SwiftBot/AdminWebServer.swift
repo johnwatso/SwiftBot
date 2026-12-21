@@ -566,6 +566,9 @@ actor AdminWebServer {
         self.config = config
         revokeSessionsOutsideAllowList(previous: previous.allowedUserIDs)
         if !config.memberAccessEnabled {
+            if !sessionStorageReady && previous.memberAccessEnabled {
+                sessionDefaults?.set(true, forKey: sessionsDefaultsKey + ".revoked")
+            }
             let members = sessions.values.filter { $0.role == .member }
             if !members.isEmpty {
                 members.forEach { sessions[$0.id] = nil }
@@ -4155,7 +4158,11 @@ actor AdminWebServer {
         }
 
         let allowed = normalizedIDs(config.allowedUserIDs)
-        guard allowed != normalizedIDs(previous) else { return }
+        let policyChanged = allowed != normalizedIDs(previous)
+        if !sessionStorageReady && policyChanged {
+            sessionDefaults?.set(true, forKey: sessionsDefaultsKey + ".revoked")
+        }
+        guard policyChanged || !allowed.isEmpty else { return }
         let revoked = sessions.values.filter {
             $0.role != .member
                 && !$0.userID.hasPrefix("local:")
@@ -4791,6 +4798,8 @@ actor AdminWebServer {
         case GameProviderCredentialResult.saved.rawValue:
             audit(source: "Web Config", actor: actorLabel(session), action: removing ? "Removed \(label)" : "Replaced \(label)", level: "ok")
             return jsonResponse(["ok": true])
+        case GameProviderCredentialResult.storageUnavailable.rawValue:
+            return storageUnavailable()
         case GameProviderCredentialResult.rejected.rawValue:
             audit(source: "Web Config", actor: actorLabel(session), action: "Tried a \(label) that was rejected", level: "warning")
             return jsonResponse(["error": "rejected", "message": "\(providerID.displayName) didn’t accept that key. Nothing was changed."], status: "400 Bad Request")

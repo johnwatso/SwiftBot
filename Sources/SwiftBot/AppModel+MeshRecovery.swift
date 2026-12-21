@@ -385,7 +385,7 @@ extension AppModel {
     }
 
     func meshPromotionReadiness(verifyingCheckpointFor incomingTerm: Int64? = nil) async -> String? {
-        guard meshConfigurationSyncsInFlight == 0 else { return "shared configuration or credentials are being installed" }
+        guard !configReloadPending, meshConfigurationSyncsInFlight == 0 else { return "shared configuration or credentials are being installed" }
         guard !automationStore.hasLoadFailure else { return "automation rules could not be loaded" }
         guard automationStore.isLoaded else { return "automation rules are not loaded" }
         guard !settings.token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return "Discord token has not been paired" }
@@ -404,7 +404,7 @@ extension AppModel {
         guard await store.meshSnapshotVersion() != nil else { return "shared configuration has not completed its first sync" }
         guard let enrollment = try? await meshCredentialStore.loadOrCreateLocalEnrollment(),
               await meshCredentialStore.authorizedPublicKey(nodeID: enrollment.nodeID) != nil else { return "this failover has no credential approval" }
-        guard meshConfigurationSyncsInFlight == 0 else { return "shared configuration or credentials are being installed" }
+        guard !configReloadPending, meshConfigurationSyncsInFlight == 0 else { return "shared configuration or credentials are being installed" }
         return nil
     }
 
@@ -601,11 +601,12 @@ extension AppModel {
         guard local.mode == .standby, local.runtimeState != .promoting, local.runtimeState != .demoting else { return false }
         do {
             try await meshCredentialStore.replaceGrants(grants)
-            settings.token = token
-            settings.adminWebUI.discordOAuth.clientSecret = payload.discordOAuthClientSecret ?? ""
+            var staged = settings
+            staged.token = token
+            staged.adminWebUI.discordOAuth.clientSecret = payload.discordOAuthClientSecret ?? ""
             for id in GameProviderID.allCases {
-                settings.gameProviders.setToken(payload.gameProviderTokens[id.rawValue] ?? "", for: id)
-                settings.gameProviders.setTeamToken(payload.gameProviderTokens[id.rawValue + ".team"] ?? "", for: id)
+                staged.gameProviders.setToken(payload.gameProviderTokens[id.rawValue] ?? "", for: id)
+                staged.gameProviders.setTeamToken(payload.gameProviderTokens[id.rawValue + ".team"] ?? "", for: id)
             }
             for (id, url) in payload.automationWebhookURLs ?? [:] where !url.isEmpty {
                 guard AutomationWebhookVault.store(url, id: id), AutomationWebhookVault.url(for: id) == url else {
@@ -613,8 +614,15 @@ extension AppModel {
                 }
             }
             // Companion credentials and tunnel routes belong to their host Mac.
-            try await store.save(settings)
-            guard await store.verifySyncedSecrets(settings) else { return false }
+            try await store.save(staged)
+            guard await store.verifySyncedSecrets(staged) else { return false }
+            guard await cluster.currentLeaderTerm() == term else { return false }
+            settings.token = token
+            settings.adminWebUI.discordOAuth.clientSecret = payload.discordOAuthClientSecret ?? ""
+            for id in GameProviderID.allCases {
+                settings.gameProviders.setToken(payload.gameProviderTokens[id.rawValue] ?? "", for: id)
+                settings.gameProviders.setTeamToken(payload.gameProviderTokens[id.rawValue + ".team"] ?? "", for: id)
+            }
             // Each Mac pairs with Ruru itself. A connection sent by an older
             // Primary is never saved: its token can be bound to that Primary.
             meshLastSuccessfulSync = Date()

@@ -486,9 +486,8 @@ extension AppModel {
     }
 
     /// Verifies `rawToken` with Discord before touching the saved token, so a
-    /// typo or Cancel never signs out a working bot. On success the old token
-    /// is cleared as in `clearAPIKey()`, the new one is saved, and a running
-    /// bot reconnects with it.
+    /// typo or Cancel never signs out a working bot. On success, replace the
+    /// token in place before reconnecting a running bot.
     func replaceBotToken(with rawToken: String) async -> Bool {
         let token = normalizedDiscordToken(from: rawToken)
         guard !token.isEmpty else { return false }
@@ -500,10 +499,16 @@ extension AppModel {
         let wasRunning = status != .stopped
             || ConnectionDiagnostics.isUnrecoverableGatewayCloseCode(connectionDiagnostics.lastGatewayCloseCode)
         if !normalizedDiscordToken(from: settings.token).isEmpty {
-            await clearAPIKey()
+            await disconnectForTokenChange()
+        }
+        do {
+            try await store.persistDiscordToken(token)
+        } catch {
+            logs.append("Could not save the replacement Discord token: \(error.localizedDescription)")
+            return false
         }
         settings.token = token
-        saveSettings()
+        saveSettings(force: true)
         lastTokenValidationResult = result
         resolvedClientID = await resolveClientID(token: token, fallbackUserID: result.userId)
         if wasRunning {
@@ -519,9 +524,14 @@ extension AppModel {
     /// 4. Clears invite/token validation cache so setup can be run again on demand.
     func clearAPIKey() async {
         await disconnectForTokenChange()
-        // Step 3: secure token erase — empty token triggers KeychainHelper.deleteToken() in ConfigStore.
+        do {
+            try await store.persistDiscordToken("")
+        } catch {
+            logs.append("Could not remove the Discord token: \(error.localizedDescription)")
+            return
+        }
         settings.token = ""
-        saveSettings()
+        saveSettings(force: true)
         // Step 4: clear onboarding caches; caller decides whether to reopen setup flow.
         resolvedClientID = nil
         lastTokenValidationResult = nil

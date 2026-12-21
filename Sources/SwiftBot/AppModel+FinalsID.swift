@@ -507,6 +507,14 @@ extension AppModel {
 
         connection.normalize()
         connection.credentialUpdatedAt = Date()
+        var staged = settings
+        staged.gameProviders[providerID] = connection
+        do {
+            try await store.save(staged)
+        } catch {
+            logs.append("Could not persist game provider credentials: \(error.localizedDescription)")
+            return .storageUnavailable
+        }
         settings.gameProviders[providerID] = connection
         gameProviderConnectionFailures[providerID] = nil
         gameTrackingSettingsDidChange()
@@ -533,6 +541,14 @@ extension AppModel {
 
         connection.normalize()
         connection.teamCredentialUpdatedAt = Date()
+        var staged = settings
+        staged.gameProviders[providerID] = connection
+        do {
+            try await store.save(staged)
+        } catch {
+            logs.append("Could not persist game provider credentials: \(error.localizedDescription)")
+            return .storageUnavailable
+        }
         settings.gameProviders[providerID] = connection
         gameProviderConnectionFailures[providerID] = nil
         gameTrackingSettingsDidChange()

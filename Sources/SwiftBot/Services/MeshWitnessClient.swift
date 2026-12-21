@@ -65,7 +65,7 @@ enum MeshWitnessSettingsStore {
         if !config.isConfigured { return KeychainHelper.delete(account: account) }
         guard config.isValid, let data = try? JSONEncoder().encode(config),
               let value = String(data: data, encoding: .utf8) else { return false }
-        return KeychainHelper.update(Data(value.utf8), account: account)
+        return KeychainHelper.save(value, account: account)
     }
 
     /// Whether a connection sent by an older Primary is compatible with this

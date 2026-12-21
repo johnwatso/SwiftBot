@@ -374,6 +374,7 @@ struct GameProviderConnectionSettings: Codable, Hashable, Sendable {
 
 /// What happened to a credential entered in the WebUI.
 enum GameProviderCredentialResult: String, Sendable {
+    case storageUnavailable
     case saved
     /// The provider answered 401: the key is wrong or revoked.
     case rejected

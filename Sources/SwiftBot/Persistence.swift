@@ -220,8 +220,10 @@ actor ConfigStore {
         saved.removeAll()
         try MeshSnapshotDisk.recover(in: url.deletingLastPathComponent())
         guard let data = try existingConfiguration(at: url) else {
+            var initial = BotSettings()
+            initial.clusterSharedSecret = try KeychainHelper.read(account: "cluster-shared-secret") ?? ""
             loadFailed = false
-            return BotSettings()
+            return initial
         }
         var settings = try decoder.decode(BotSettings.self, from: data)
         var needsScrub = false
@@ -264,9 +266,9 @@ actor ConfigStore {
                                                  swiftMinerAPIKeyAccount, preferDisk: true)
         settings.swiftMiner.webhookSecret = try resolve(settings.swiftMiner.webhookSecret.trimmingCharacters(in: .whitespacesAndNewlines),
                                                         swiftMinerWebhookSecretAccount, preferDisk: true)
-        if !settings.clusterSharedSecret.isEmpty {
-            settings.clusterSharedSecret = try resolve(settings.clusterSharedSecret, "cluster-shared-secret")
-        }
+        // A restart may fall between scrubbing settings.json and seeding the
+        // dedicated mesh file. Hydrate the seed even after the scrub.
+        settings.clusterSharedSecret = try resolve(settings.clusterSharedSecret, "cluster-shared-secret")
         if needsScrub { try writeSettingsFile(settings, migrating: true) }
         if try KeychainHelper.read(account: openAIAPIKeyAccount) != nil {
             try KeychainHelper.remove(account: openAIAPIKeyAccount)
@@ -307,12 +309,31 @@ actor ConfigStore {
         return true
     }
 
+    /// Token replacement is independent of debounced preference changes.
+    /// Never queue an empty value before the replacement.
+    func persistDiscordToken(_ value: String) throws {
+        guard !loadFailed else { throw CocoaError(.fileReadUnknown) }
+        let name = KeychainHelper.account
+        saved[name] = nil
+        if value.isEmpty {
+            try KeychainHelper.remove(account: name)
+        } else {
+            try KeychainHelper.storeVerified(value, account: name)
+        }
+        saved[name] = value
+    }
+
     func save(_ settings: BotSettings) throws {
         guard !loadFailed else { throw CocoaError(.fileReadUnknown) }
         let values = secrets(settings)
         do {
             for (name, value) in values where value != saved[name] {
                 if value.isEmpty {
+                    // Explicit removal also retires a superseded pre-provider
+                    // token so it cannot be reimported on the next launch.
+                    if name == gameProviderTokenAccount(.finalsID) {
+                        try KeychainHelper.remove(account: legacyFinalsIDAPITokenAccount)
+                    }
                     try KeychainHelper.remove(account: name)
                 } else {
                     try KeychainHelper.storeVerified(value, account: name)

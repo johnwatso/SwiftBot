@@ -720,10 +720,6 @@ final class AppModel: ObservableObject {
             await service.setOutputAllowed(false)
             await startRateLimitCleanupTask()
 
-            await voiceSessionStore.load()
-            let analyticsRuntimeSnapshot = await analyticsRuntimeStore.load()
-            restoreAnalyticsRuntime(analyticsRuntimeSnapshot)
-            await communityStatsStore.backfillIfNeeded(from: analyticsRuntimeSnapshot.commandLog)
             var loadedSettings: BotSettings
             do {
                 loadedSettings = try await store.load()
@@ -737,6 +733,10 @@ final class AppModel: ObservableObject {
                 logs.append("Settings unavailable. Startup stopped: \(error.localizedDescription)")
                 return
             }
+            await voiceSessionStore.load()
+            let analyticsRuntimeSnapshot = await analyticsRuntimeStore.load()
+            restoreAnalyticsRuntime(analyticsRuntimeSnapshot)
+            await communityStatsStore.backfillIfNeeded(from: analyticsRuntimeSnapshot.commandLog)
             let loadedMediaSettings = await mediaLibraryConfigStore.load()
             mediaLibrarySettings = loadedMediaSettings
             await reconcileMediaFastStartCachePolicy(for: loadedMediaSettings)

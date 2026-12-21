@@ -111,3 +111,65 @@ extension KeychainIsolationTests {
         XCTAssertEqual(loaded.prefix, "!")
     }
 }
+
+extension KeychainIsolationTests {
+    func testRestartBetweenSettingsScrubAndMeshSeedPreservesSecret() async throws {
+        let account = "cluster-shared-secret"
+        let before = try KeychainHelper.read(account: account)
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer {
+            if let before { KeychainHelper.save(before, account: account) } else { KeychainHelper.delete(account: account) }
+            try? FileManager.default.removeItem(at: folder)
+        }
+        try KeychainHelper.remove(account: account)
+        var original = BotSettings()
+        original.clusterSharedSecret = "legacy-mesh-fixture"
+        original.clusterMode = .standby
+        let url = folder.appendingPathComponent(SwiftBotStorage.settingsFileName)
+        try JSONEncoder().encode(original).write(to: url)
+        _ = try await ConfigStore(folderURL: folder).load()
+        XCTAssertFalse(try String(contentsOf: url, encoding: .utf8).contains(original.clusterSharedSecret))
+        let recovered = try await ConfigStore(folderURL: folder).load()
+        let mesh = SwiftMeshConfigStore(folderURL: folder)
+        try await mesh.save(recovered.swiftMeshSettings)
+        let restarted = try await SwiftMeshConfigStore(folderURL: folder).load()
+        XCTAssertEqual(restarted?.mode, .standby)
+        XCTAssertEqual(restarted?.sharedSecret, original.clusterSharedSecret)
+    }
+
+    func testEnrollmentReadbackFailureCannotRestoreRevokedGrantFromCache() async throws {
+        let account = UUID().uuidString
+        defer { KeychainHelper.delete(account: account) }
+        let store = MeshCredentialEnrollmentStore(account: account)
+        let enrollment = try await store.issueGrant(nodeName: "Fixture")
+        do {
+            try await KeychainHelper.$simulatedFailure.withValue({ op, key in
+                op == .read && key == account ? errSecInteractionNotAllowed : nil
+            }) { try await store.revoke(nodeID: enrollment.nodeID) }
+            XCTFail("Expected readback failure")
+        } catch let error as KeychainHelper.Failure {
+            XCTAssertEqual(error.status, errSecInteractionNotAllowed)
+        }
+        let recovered = await store.authorizedPublicKey(nodeID: enrollment.nodeID)
+        XCTAssertNil(recovered)
+    }
+
+    func testReplacementWriteFailureNeverErasesExistingDiscordToken() async throws {
+        let old = KeychainHelper.loadToken()
+        defer { if let old { KeychainHelper.saveToken(old) } else { KeychainHelper.deleteToken() } }
+        let store = ConfigStore(filename: UUID().uuidString)
+        try await store.persistDiscordToken("initial")
+        do {
+            try await KeychainHelper.$simulatedFailure.withValue({ op, _ in
+                op == .write ? errSecAuthFailed : nil
+            }) { try await store.persistDiscordToken("replacement") }
+            XCTFail("Expected rejected replacement")
+        } catch let error as KeychainHelper.Failure {
+            XCTAssertEqual(error.status, errSecAuthFailed)
+        }
+        XCTAssertEqual(KeychainHelper.loadToken(), "initial")
+        try await store.persistDiscordToken("replacement")
+        XCTAssertEqual(KeychainHelper.loadToken(), "replacement")
+    }
+}

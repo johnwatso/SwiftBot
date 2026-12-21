@@ -85,7 +85,8 @@ extension AppModel {
                         appleIntelligence: .init(localAIDMReplyEnabled: false, useAIInGuildChannels: false, allowDMs: false),
                         wikiBridge: .init(enabled: false, enabledSources: 0, totalSources: 0),
                         patchy: .init(monitoringEnabled: false, enabledTargets: 0, totalTargets: 0),
-                        swiftMesh: .init(mode: ClusterMode.standalone.rawValue, nodeName: "SwiftBot", leaderAddress: "", leaderPort: 38787, listenPort: 38787, workerOffloadEnabled: false, offloadAIReplies: true, offloadWikiLookups: true, autoReclaimAfterHours: 0),
+                        swiftMesh: .init(mode: ClusterMode.standalone.rawValue, nodeName: "SwiftBot", leaderAddress: "", leaderPort: 38787, listenPort: 38787,
+                                         workerOffloadEnabled: false, offloadAIReplies: true, offloadWikiLookups: true, autoReclaimAfterHours: 0),
                         general: .init(autoStart: false, webUIEnabled: false, webUIBaseURL: ""),
                         userTimezones: .init(mappings: [:]),
                         swiftMiner: .init(enabled: false, paired: false)

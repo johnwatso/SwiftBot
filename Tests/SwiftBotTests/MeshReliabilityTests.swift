@@ -734,3 +734,22 @@ extension ClusterCoordinator {
         return currentSnapshot().serverState == .listening
     }
 }
+
+extension MeshReliabilityTests {
+    func testInitialLeaderReleasesGrantIfCheckpointCannotBeCreated() async throws {
+        let missingFolder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let node = ClusterCoordinator(recoveryURL: missingFolder.appendingPathComponent("state.json"))
+        let released = OSAllocatedUnfairLock(initialState: [Int]())
+        await node.setOwnershipTimingForTesting(renewal: .seconds(3600), retry: .seconds(3600), recovery: .seconds(3600))
+        await node.setOwnershipHandlers(
+            acquire: { _ in 19 }, renew: { _ in .lost },
+            release: { term in released.withLock { $0.append(term) } }
+        )
+        await node.setDesiredBotRunning(true)
+        await node.applySettings(mode: .leader, nodeName: "Fixture", leaderAddress: "", listenPort: 0, sharedSecret: "fixture")
+        let owned = await node.hasActiveOwnership()
+        XCTAssertFalse(owned)
+        XCTAssertTrue(released.withLock { $0.contains(19) })
+        await node.stopAll()
+    }
+}

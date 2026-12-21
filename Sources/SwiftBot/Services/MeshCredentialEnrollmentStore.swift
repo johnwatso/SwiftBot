@@ -94,6 +94,7 @@ actor MeshCredentialEnrollmentStore {
     private func persist(_ copy: State) throws {
         let data = try JSONEncoder().encode(copy)
         guard let encoded = String(data: data, encoding: .utf8) else { throw CocoaError(.fileWriteInapplicableStringEncoding) }
+        loadedState = nil // Readback may fail after a successful write.
         try KeychainHelper.storeVerified(encoded, account: account)
         loadedState = copy
     }

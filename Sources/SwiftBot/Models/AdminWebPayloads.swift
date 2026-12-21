@@ -1908,7 +1908,6 @@ struct AdminWebAnnouncerSettingsPatch: Codable {
     var autoConnect: Bool?
 }
 
-
 struct AdminWebMediaSourcePayload: Codable {
     let id: String
     let nodeName: String

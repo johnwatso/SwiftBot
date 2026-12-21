@@ -515,7 +515,7 @@ actor ClusterCoordinator {
         guard persistRecoveryState() else {
             ownershipGranted = false
             // A failed promotion stays passive. Do not strand its Ruru grant.
-            if mode == .standby { await ownershipRelease?(grantedTerm) }
+            if ownershipAcquire != nil { await ownershipRelease?(grantedTerm) }
             return false
         }
         ownershipGranted = true
