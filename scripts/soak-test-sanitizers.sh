@@ -26,9 +26,13 @@ logs="${SWIFTBOT_RESULTS:-$PWD/soak-logs}"
 mkdir -p "$logs"
 run=$(mktemp -d "$logs/$mode.XXXXXX")
 echo "Sanitizer results: $run"
+# File Provider can add FinderInfo to bundles under synced Documents,
+# which breaks the XCTest host's code signing. Keep each checkout isolated.
+checkout=$(pwd -P | shasum -a 256 | cut -c1-16)
+derived="${RUNNER_TEMP:-$HOME/Library/Developer/Xcode/DerivedData}/SwiftBot-Soak-$checkout"
 args=(-project SwiftBot.xcodeproj -scheme SwiftBot -configuration Debug
       -destination 'platform=macOS,arch=arm64' -parallel-testing-enabled NO
-      -derivedDataPath "$PWD/.deriveddata-soak/$mode"
+      -derivedDataPath "$derived/$mode"
       -onlyUsePackageVersionsFromResolvedFile "$sanitizer" YES)
 if [[ "$mode" == thread ]]; then
     # Match the pinned libdave-swift TSan job. TSan cannot observe Swift's

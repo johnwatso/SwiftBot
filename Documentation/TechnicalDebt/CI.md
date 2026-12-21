@@ -43,7 +43,7 @@ These are planning estimates, pending hosted measurements. Allow another 5–25 
 
 The release check intentionally fails when the checkout reuses the published build number. It belongs after release version preparation. Review its warnings before publishing. ShipHook remains independent.
 
-Local sanitizer runs use the real SwiftBot scheme and synthetic XCTest peers. Pass `0` minutes for one pass or a positive window to repeat complete passes after building. The script keeps separate build trees per sanitizer and writes logs and result bundles to `soak-logs/`. It never launches a configured standby for a live drill.
+Local sanitizer runs use the real SwiftBot scheme and synthetic XCTest peers. Pass `0` minutes for one pass or a positive window to repeat complete passes after building. The script keeps per-checkout build trees for each sanitizer in Xcode’s DerivedData directory locally and in the runner’s temporary directory on CI. This keeps signed bundles out of synced Documents folders. Local logs and result bundles go to `soak-logs/`. It never launches a configured standby for a live drill.
 
 ```sh
 scripts/soak-test-sanitizers.sh address 0
