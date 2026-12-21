@@ -42,6 +42,10 @@ The configured role is a preference; the elected runtime role controls output, r
 
 A leader change or higher registration term is saved atomically before acceptance. A stale leader notification or stale worker-registry or conversation sync gets HTTP 409. A failed checkpoint write returns HTTP 503 for a leader notification, leaving the same term eligible for a fresh signed request. A handback commit also requires a durable checkpoint before the old owner relinquishes its role. If the checkpoint exists but cannot be read at startup, SwiftBot preserves it and blocks takeover. Restore access or recover a valid checkpoint before restarting SwiftBot.
 
+If startup reports a missing `swiftmesh-config.json` with a retained mesh secret, restore **this Mac’s own** known-good role file. The placeholder standalone role in shared settings cannot identify an old standby. Legacy files with an explicit mesh role can still seed the dedicated file. Keep the node stopped while repairing local state. Never copy another Mac’s enrollment or Ruru token.
+
+A denied enrollment or witness read closes output and disables acquisition. Restore Keychain access, then retry Start. If the settings screen reports a load failure, restore the affected file or access and reopen SwiftBot. Quitting before configuration loads or while an imported snapshot needs reloading skips the unsafe flush. A failed drain leaves an outstanding grant to expire. Check ownership and the last durable term before retrying a handback.
+
 Automatic return to the preferred Primary is enabled by default. It waits for 60 seconds of stable health, or the longer window configured in SwiftMesh. Return works as follows:
 
 1. The returning Primary requests a transfer from the active owner.
