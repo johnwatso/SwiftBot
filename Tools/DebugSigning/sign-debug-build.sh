@@ -11,6 +11,8 @@
 set -eu
 
 [ "${CONFIGURATION:-}" = "Debug" ] || exit 0
+# Xcode also invokes scheme post-actions after Clean has removed the bundle.
+[ "${ACTION:-}" != "clean" ] || exit 0
 
 IDENTITY="SwiftBot Local Development"
 if ! security find-identity -v -p codesigning | grep -q "\"$IDENTITY\""; then

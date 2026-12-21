@@ -47,9 +47,17 @@ cp "$src"/Services/{SwiftBotRecovery,DiscordGatewayConnection}.swift "$here/Simu
 {
     echo 'import Foundation'
     sed -n '/^enum BotStatus:/,/^}/p' "$src/Models/BotStateModels.swift"
+    # Gateway startup needs the real idle text, but not the guild activity tracker.
+    echo 'enum DiscordBotPresence {'
+    sed -n '/^struct DiscordBotPresence {$/,/^}$/ { /^    static let idle = /p; }' "$src/Models/BotStateModels.swift"
+    echo '}'
     sed -n '/^struct GatewayPayload:/,/^}/p; /^enum DiscordJSON:/,/^}/p' "$src/Models/GatewayModels.swift"
     sed -n '/^struct GatewayReconnectDiagnostic /,/^}/p; /^struct ConnectionDiagnostics /,/^}/p' "$src/AppModelTypes.swift"
 } > "$participant/GatewayTypes.swift"
+[[ $(grep -c '^    static let idle = ' "$participant/GatewayTypes.swift") == 1 ]] || {
+    echo "Missing or ambiguous DiscordBotPresence.idle in BotStateModels.swift" >&2
+    exit 1
+}
 # Fail closed if the generic worker hook ever changes.
 hook='try await client.confirmApplicationReady(for: lease)'
 [[ $(grep -Fc "$hook" "$participant/main.swift") == 1 ]]
