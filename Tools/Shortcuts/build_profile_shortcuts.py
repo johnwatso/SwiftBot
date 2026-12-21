@@ -17,7 +17,7 @@ NOTICE = (
 
 PROFILES = [
     {
-        "name": "SwiftBot Gaming Patch Update",
+        "name": "SwiftBot Gaming Patch Update v2",
         "glyph": 61581,
         "color": 3679049983,
         "purpose": (
@@ -43,7 +43,7 @@ Write 45–110 words in one or two compact paragraphs. Do not use a heading or b
         ],
     },
     {
-        "name": "SwiftBot Software Update",
+        "name": "SwiftBot Software Update v2",
         "glyph": 61581,
         "color": 3679049983,
         "purpose": (
@@ -69,7 +69,7 @@ Write 45–110 words in one or two compact paragraphs. Do not use a heading or b
         ],
     },
     {
-        "name": "SwiftBot General Patch",
+        "name": "SwiftBot General Patch v2",
         "glyph": 61581,
         "color": 3679049983,
         "purpose": (
@@ -140,6 +140,12 @@ def build(profile):
     u = profile["uuids"]
     outer_group, inner_group = u[4], u[9]
     prompt = "\ufffc\n\n" + profile["instructions"]
+    # Shortcut Input is an ExtensionInput token, not an action output.
+    shortcut_input = {
+        "Value": {"attachmentsByRange": {"{0, 1}": {"Type": "ExtensionInput"}}, "string": "\ufffc"},
+        "WFSerializationType": "WFTextTokenString",
+    }
+
     actions = [
         comment(u[0], f"{profile['name']}\n\n{profile['purpose']}\n\nThis workflow is fully configured by SwiftBot. No prompts or settings need to be edited."),
         comment(u[1], NOTICE),
@@ -151,7 +157,7 @@ def build(profile):
                 "AppIntentIdentifier": "SwiftBotWorkflowAttributionIntent",
             },
         }),
-        action("is.workflow.actions.gettext", {"UUID": u[2], "WFTextActionText": token_string("EXTENSION", output_name="Text")}),
+        action("is.workflow.actions.gettext", {"UUID": u[2], "WFTextActionText": shortcut_input}),
         comment(u[3], "- Input uses the update notes received from SwiftBot\n- If Input is empty, return a clear bridge error"),
         action("is.workflow.actions.conditional", {
             "UUID": u[5], "GroupingIdentifier": outer_group, "WFControlFlowMode": 0, "WFCondition": 100,
@@ -181,12 +187,6 @@ def build(profile):
         comment(u[19], "Return the finished summary or bridge error to SwiftBot as plain text."),
         action("is.workflow.actions.gettext", {"UUID": u[20], "WFTextActionText": variable_token("Bridge Result")}),
     ]
-
-    # Shortcut Input is an ExtensionInput token, not an action output.
-    actions[2]["WFWorkflowActionParameters"]["WFTextActionText"] = {
-        "Value": {"attachmentsByRange": {"{0, 1}": {"Type": "ExtensionInput"}}, "string": "\ufffc"},
-        "WFSerializationType": "WFTextTokenString",
-    }
 
     return {
         "WFWorkflowActions": actions,

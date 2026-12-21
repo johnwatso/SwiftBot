@@ -12,7 +12,7 @@
 				<key>UUID</key>
 				<string>15F1E388-81AE-4358-8B90-4F2258E28F21</string>
 				<key>WFCommentActionText</key>
-				<string>SwiftBot Gaming Patch Update
+				<string>SwiftBot Gaming Patch Update v2
 
 Receives game patch notes from SwiftBot and returns a concise player-facing summary. Its editorial rules are built in: balance and gameplay first, exact tuning values preserved, then modes, maps, progression, important fixes, and known regressions.
 
@@ -50,24 +50,6 @@ This shortcut was created via the following user prompt:
 					<key>AppIntentIdentifier</key>
 					<string>SwiftBotWorkflowAttributionIntent</string>
 				</dict>
-				<key>WFTextActionText</key>
-				<dict>
-					<key>Value</key>
-					<dict>
-						<key>attachmentsByRange</key>
-						<dict>
-							<key>{0, 1}</key>
-							<dict>
-								<key>Type</key>
-								<string>ExtensionInput</string>
-							</dict>
-						</dict>
-						<key>string</key>
-						<string>￼</string>
-					</dict>
-					<key>WFSerializationType</key>
-					<string>WFTextTokenString</string>
-				</dict>
 			</dict>
 		</dict>
 		<dict>
@@ -85,12 +67,8 @@ This shortcut was created via the following user prompt:
 						<dict>
 							<key>{0, 1}</key>
 							<dict>
-								<key>OutputName</key>
-								<string>Text</string>
-								<key>OutputUUID</key>
-								<string>EXTENSION</string>
 								<key>Type</key>
-								<string>ActionOutput</string>
+								<string>ExtensionInput</string>
 							</dict>
 						</dict>
 						<key>string</key>
@@ -480,7 +458,7 @@ Write 45–110 words in one or two compact paragraphs. Do not use a heading or b
 		<integer>3679049983</integer>
 	</dict>
 	<key>WFWorkflowName</key>
-	<string>SwiftBot Gaming Patch Update</string>
+	<string>SwiftBot Gaming Patch Update v2</string>
 	<key>WFWorkflowHasOutputFallback</key>
 	<false/>
 	<key>WFWorkflowHasShortcutInputVariables</key>

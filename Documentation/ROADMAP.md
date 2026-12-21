@@ -9,6 +9,11 @@
 
 ## Recent Engineering Log
 
+### 2026-12-21 — Release rehearsal
+
+- On base `ce2c2d7d`, restored the Gateway participant build and verified two signed participants on loopback. The standby confirmed takeover in 30.99 seconds with no overlap or late effects. A paired-host drill remains open.
+- Fixed dropped update notes in the three Apple Intelligence Shortcuts. The v2 profiles install alongside older copies and require a fresh sample summary in Settings. All three returned the supplied version and changes with the Apple Development test build. Also fixed the Debug signing post-action on Clean.
+
 ### 2026-12-21 — Dynamic Discord status
 
 - Added **Settings → Bot → Discord status** with configurable voice, chat and welcome triggers, rotating lines, live count placeholders and a preview. The active node checks every 15 seconds. SwiftMesh shares the settings. Working tree based on `0e16c6f5`.

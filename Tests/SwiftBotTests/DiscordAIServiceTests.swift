@@ -428,6 +428,12 @@ final class DiscordAIServiceTests: XCTestCase {
         )
     }
 
+    func testShortcutReadinessRequiresTheSampleProduct() {
+        XCTAssertFalse(ShortcutIntelligenceBridge.matchesTestNotes("No content was provided in your prompt to summarise."))
+        XCTAssertFalse(ShortcutIntelligenceBridge.matchesTestNotes("An unrelated game has a new update."))
+        XCTAssertTrue(ShortcutIntelligenceBridge.matchesTestNotes("JUNIPERFALL 1.2.3 restores offline saves."))
+    }
+
     func testBundledIntelligenceBridgeShortcutsExist() throws {
         for profile in ShortcutIntelligenceBridge.Profile.allCases {
             let url = try XCTUnwrap(

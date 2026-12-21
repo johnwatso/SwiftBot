@@ -17,9 +17,9 @@ actor ShortcutIntelligenceBridge {
 
         var shortcutName: String {
             switch self {
-            case .gamingPatch: "SwiftBot Gaming Patch Update"
-            case .softwareUpdate: "SwiftBot Software Update"
-            case .generalPatch: "SwiftBot General Patch"
+            case .gamingPatch: "SwiftBot Gaming Patch Update v2"
+            case .softwareUpdate: "SwiftBot Software Update v2"
+            case .generalPatch: "SwiftBot General Patch v2"
             }
         }
 
@@ -119,7 +119,8 @@ actor ShortcutIntelligenceBridge {
         let timedOut: Bool
     }
 
-    private static let readinessRevision = 2
+    // Older workflows dropped the notes. Never reuse their authorization check.
+    private static let readinessRevision = 3
     private static let errorPrefix = "SWIFTBOT_BRIDGE_ERROR:"
     private static let maximumPromptCharacters = 60_000
     private static let maximumResponseCharacters = 16_000
@@ -128,7 +129,6 @@ actor ShortcutIntelligenceBridge {
 
     private struct PendingRequest {
         let id: String
-        let profile: Profile
         let continuation: CheckedContinuation<String, Error>
         var timeoutTask: Task<Void, Never>?
     }
@@ -165,10 +165,18 @@ actor ShortcutIntelligenceBridge {
     /// ready for later headless runs.
     @discardableResult
     func testAndAuthorize(profile: Profile) async throws -> String {
-        let prompt = "SwiftBot Bridge Test 1.0 confirms the \(profile.title) workflow can run unattended."
-        _ = try await generate(prompt: prompt, profile: profile, timeout: 90)
+        // A disconnected Shortcut Input can still yield convincing, unrelated prose.
+        let prompt = "Juniperfall 1.2.3 restores offline saves in Juniperfall and fixes a crash on startup."
+        let reply = try await generate(prompt: prompt, profile: profile, timeout: 90)
+        guard Self.matchesTestNotes(reply) else {
+            throw BridgeError.executionFailed("The summary omitted the test product. Check the Shortcut Input and retry.")
+        }
         defaults.set(Self.readinessRevision, forKey: Self.readinessKey(for: profile))
         return "\(profile.title) is ready."
+    }
+
+    nonisolated static func matchesTestNotes(_ reply: String) -> Bool {
+        reply.localizedCaseInsensitiveContains("Juniperfall")
     }
 
     func generate(
@@ -196,7 +204,6 @@ actor ShortcutIntelligenceBridge {
             try await withCheckedThrowingContinuation { continuation in
                 pendingRequest = PendingRequest(
                     id: requestID,
-                    profile: profile,
                     continuation: continuation,
                     timeoutTask: nil
                 )
@@ -251,9 +258,6 @@ actor ShortcutIntelligenceBridge {
                     result: .failure(BridgeError.executionFailed(message))
                 )
                 return
-            }
-            if let profile = pendingRequest?.profile {
-                defaults.set(Self.readinessRevision, forKey: Self.readinessKey(for: profile))
             }
             finish(requestID: requestID, result: .success(response))
         case "/error":

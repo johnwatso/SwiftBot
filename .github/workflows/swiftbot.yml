@@ -41,6 +41,8 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 Tools/SwiftMeshWitness/test_server.py
+      - name: Verify Shortcut inputs and generated profiles
+        run: python3 Tools/Shortcuts/test_profile_shortcuts.py
 
   mac:
     if: inputs.suite != 'release-check'

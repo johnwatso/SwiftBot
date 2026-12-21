@@ -37,6 +37,14 @@ cd Sources/UpdateEngine && swift test
 
 [CI and manual diagnostics](TechnicalDebt/CI.md) lists pinned versions, locked commands, runner costs and artifact retention. For Finder metadata errors while signing package tests, use a fresh local build directory with `swift test --scratch-path "$(mktemp -d)" --force-resolved-versions` inside the package. Keep generated build products out of synced folders.
 
+### Testing the Apple Intelligence Shortcuts
+
+On macOS 27 or newer, use a build signed with an Apple team identity for the live test. The local self-signed Debug certificate has no team ID and can cause App Intents registration to fail. Leave the development Keychain and any deployed bot isolated from the test.
+
+Open **Settings → General → Set Up Shortcuts**. Add the three v2 profiles and run **Test & Authorize Shortcuts**. SwiftBot checks that each response names the synthetic product. The original profiles could lose their input, so SwiftBot leaves them installed and uses only the v2 names. The on-device fallback remains available on supported Macs. To display the app logo, open each v2 workflow in Shortcuts, click its icon and choose the SwiftBot app icon.
+
+After changing `Tools/Shortcuts/build_profile_shortcuts.py`, run the generator and `python3 Tools/Shortcuts/test_profile_shortcuts.py`. Validate and sign each XML file for sharing with its matching name, then replace the three signed resources in `Sources/SwiftBot/Resources/Shortcuts`. Test with synthetic notes and verify the product, version and changes in the output.
+
 ## Dependencies and notices
 
 Keep app pins in the Xcode workspace lockfile and standalone tests in `Sources/UpdateEngine/Package.resolved`. Use locked resolution for verification. Review changes to both graphs, bundled frameworks and their license inventories. The local UpdateEngine library provides Patchy sources, parsers and stores. Scheduling, credentials and Discord delivery remain in SwiftBot.
