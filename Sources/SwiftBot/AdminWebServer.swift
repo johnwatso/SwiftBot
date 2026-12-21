@@ -560,7 +560,7 @@ actor AdminWebServer {
         self.swiftMinerPairedProvider = companions.swiftMinerPairedProvider
         self.logger = log
 
-        loadPersistedSessions()
+        loadPersistedSessions(defaults: sessionDefaults)
         loadPasskeys()
         let previous = self.config
         self.config = config
@@ -5080,11 +5080,11 @@ actor AdminWebServer {
         KeychainHelper.isRunningUnderXCTest ? nil : .standard
     }
 
-    private func loadPersistedSessions() {
+    private func loadPersistedSessions(defaults: UserDefaults?) {
         guard persistAuthenticationState else { return }
         do {
             let stored = try KeychainHelper.read(account: sessionsKeychainAccount)
-            let legacy = sessionDefaults?.data(forKey: sessionsDefaultsKey)
+            let legacy = defaults?.data(forKey: sessionsDefaultsKey)
             var decoded: [String: Session] = [:]
             if let data = stored.map({ Data($0.utf8) }) ?? legacy {
                 decoded = try decoder.decode([String: Session].self, from: data)
@@ -5094,14 +5094,14 @@ actor AdminWebServer {
                     }
                     // A previously committed Keychain snapshot takes precedence
                     // over stale legacy sessions, including revoked ones.
-                    sessionDefaults?.removeObject(forKey: sessionsDefaultsKey)
+                    defaults?.removeObject(forKey: sessionsDefaultsKey)
                 }
             }
             sessionStorageReady = true
-            if sessionDefaults?.bool(forKey: sessionsDefaultsKey + ".revoked") == true {
+            if defaults?.bool(forKey: sessionsDefaultsKey + ".revoked") == true {
                 decoded.removeAll()
                 try KeychainHelper.remove(account: sessionsKeychainAccount)
-                sessionDefaults?.removeObject(forKey: sessionsDefaultsKey + ".revoked")
+                defaults?.removeObject(forKey: sessionsDefaultsKey + ".revoked")
             }
             let now = Date()
             sessions = decoded.filter { $0.value.expiresAt > now }
@@ -5862,6 +5862,12 @@ private final class AdminWebNIOHTTPHandler: ChannelInboundHandler, @unchecked Se
 // tests drive real HTTP bytes through the real router and assert on real
 // responses, so they keep holding after a refactor of anything behind them.
 extension AdminWebServer {
+    func testSessionSnapshot() throws -> Data { try encoder.encode(sessions) }
+
+    func testRestoreSessions(suite: String) {
+        loadPersistedSessions(defaults: UserDefaults(suiteName: suite))
+    }
+
     func testSetCustomVoiceEditor(_ editor: @escaping CustomVoiceEditor) {
         editCustomVoice = editor
     }

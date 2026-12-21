@@ -219,13 +219,8 @@ actor ConfigStore {
         loadFailed = true
         saved.removeAll()
         try MeshSnapshotDisk.recover(in: url.deletingLastPathComponent())
-        guard let data = try existingConfiguration(at: url) else {
-            var initial = BotSettings()
-            initial.clusterSharedSecret = try KeychainHelper.read(account: "cluster-shared-secret") ?? ""
-            loadFailed = false
-            return initial
-        }
-        var settings = try decoder.decode(BotSettings.self, from: data)
+        let data = try existingConfiguration(at: url)
+        var settings = try data.map { try decoder.decode(BotSettings.self, from: $0) } ?? BotSettings()
         var needsScrub = false
         func resolve(_ legacy: String, _ name: String, preferDisk: Bool = false) throws -> String {
             let stored = try KeychainHelper.read(account: name)
@@ -237,6 +232,10 @@ actor ConfigStore {
         }
 
         settings.token = try resolve(settings.token, KeychainHelper.account)
+        // An absent settings file can coexist with the previous installation's
+        // Keychain. Preserve those credentials on the next preferences save,
+        // but never start a recovered bot with an unconfigured identity.
+        if data == nil && !settings.token.isEmpty { settings.autoStart = false }
         var admin = settings.adminWebUI
         admin.discordOAuth.clientSecret = try resolve(admin.discordOAuth.clientSecret, adminDiscordClientSecretAccount)
         admin.localAuthPassword = try resolve(admin.localAuthPassword, adminWebLocalAuthPasswordAccount)
@@ -270,7 +269,7 @@ actor ConfigStore {
         // dedicated mesh file. Hydrate the seed even after the scrub.
         settings.clusterSharedSecret = try resolve(settings.clusterSharedSecret, "cluster-shared-secret")
         if needsScrub { try writeSettingsFile(settings, migrating: true) }
-        if try KeychainHelper.read(account: openAIAPIKeyAccount) != nil {
+        if data != nil, try KeychainHelper.read(account: openAIAPIKeyAccount) != nil {
             try KeychainHelper.remove(account: openAIAPIKeyAccount)
         }
         saved = secrets(settings)

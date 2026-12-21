@@ -173,3 +173,21 @@ extension KeychainIsolationTests {
         XCTAssertEqual(KeychainHelper.loadToken(), "replacement")
     }
 }
+
+extension KeychainIsolationTests {
+    func testMissingSettingsRetainsCredentialsWithoutStartingBotWithDefaults() async throws {
+        let old = KeychainHelper.loadToken()
+        let filename = UUID().uuidString
+        defer {
+            if let old { KeychainHelper.saveToken(old) } else { KeychainHelper.deleteToken() }
+            try? FileManager.default.removeItem(at: SwiftBotStorage.folderURL().appendingPathComponent(filename))
+        }
+        try KeychainHelper.storeVerified("recovery-fixture", account: KeychainHelper.account)
+        let store = ConfigStore(filename: filename)
+        let recovered = try await store.load()
+        XCTAssertFalse(recovered.autoStart)
+        XCTAssertEqual(recovered.token, "recovery-fixture")
+        try await store.save(recovered)
+        XCTAssertEqual(KeychainHelper.loadToken(), "recovery-fixture")
+    }
+}

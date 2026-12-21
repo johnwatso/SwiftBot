@@ -1646,3 +1646,34 @@ extension AdminWebServerAuthTests {
         }
     }
 }
+
+extension AdminWebServerAuthTests {
+    func testLegacySessionsSurviveRefusedMigrationAndRetry() async throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let account = "swiftbot.admin.web.sessions"
+        let old = try KeychainHelper.read(account: account)
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            if let old { KeychainHelper.save(old, account: account) } else { KeychainHelper.delete(account: account) }
+        }
+        try KeychainHelper.remove(account: account)
+        let original = AdminWebServer()
+        let session = await original.testSeedSession()
+        let snapshot = try await original.testSessionSnapshot()
+        defaults.set(snapshot, forKey: account)
+        let server = AdminWebServer()
+        await KeychainHelper.$simulatedFailure.withValue({ op, key in
+            op == .write && key == account ? errSecInteractionNotAllowed : nil
+        }) { await server.testRestoreSessions(suite: suite) }
+        let request = makeRequest(path: "/api/media/access-token", cookie: session.id)
+        let refused = await server.testProcessRequest(request)
+        XCTAssertEqual(statusCode(from: refused), 401)
+        XCTAssertEqual(defaults.data(forKey: account), snapshot)
+        await server.testRestoreSessions(suite: suite)
+        XCTAssertNil(defaults.data(forKey: account))
+        XCTAssertEqual(try KeychainHelper.read(account: account), String(decoding: snapshot, as: UTF8.self))
+        let recovered = await server.testProcessRequest(request)
+        XCTAssertEqual(statusCode(from: recovered), 200)
+    }
+}
