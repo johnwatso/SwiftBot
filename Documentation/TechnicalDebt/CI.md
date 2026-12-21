@@ -43,12 +43,16 @@ These are planning estimates, pending hosted measurements. Allow another 5–25 
 
 The release check intentionally fails when the checkout reuses the published build number. It belongs after release version preparation. Review its warnings before publishing. ShipHook remains independent.
 
-Local sanitizer runs use the real SwiftBot scheme and synthetic XCTest peers. Pass `0` minutes for one pass or a positive window to repeat complete passes after building. The script keeps separate build trees per sanitizer and writes logs and result bundles to `soak-logs/`. It never launches a configured standby for a live drill.
+Local sanitizer runs use the real SwiftBot scheme and synthetic XCTest peers. Pass `0` minutes for one pass or a positive window to repeat complete passes after building. The script keeps per-checkout build trees for each sanitizer in Xcode’s DerivedData directory locally and in the runner’s temporary directory on CI. This keeps signed bundles out of synced Documents folders. Local logs and result bundles go to `soak-logs/`. It never launches a configured standby for a live drill.
 
 ```sh
 scripts/soak-test-sanitizers.sh address 0
 scripts/soak-test-sanitizers.sh thread 20
 ```
+
+The ThreadSanitizer workflow checks the pinned libdave-swift coordinator on both executors. It first runs the dependency’s `ExecutorSerializationTests` with the shipping dispatch queue, checking that 200 concurrent callers stay on that queue with no overlap or lost increments. For the instrumented app it follows the dependency’s [TSan configuration](https://github.com/johnwatso/libdave-swift/blob/941970ae084ff8116e75057a6f00a7eb484a2550/.github/workflows/ci.yml#L104-L121). Swift’s custom executor handoff is invisible to the sanitizer, so this build uses `DAVE_DEFAULT_ACTOR_EXECUTOR`. Race detection and halt-on-error remain enabled. AddressSanitizer, ordinary tests and shipping builds keep the production executor.
+
+AddressSanitizer instruments the app and its dependencies. SwiftSoup uses its shipping Swift optimization level because the unoptimized, instrumented HTML tree builder exhausts the cooperative thread stack on short wiki fragments. The speech regression measures live allocation growth under ASan, which quarantines freed audio buffers. It reports both that value and physical footprint growth. Other configurations check the physical footprint. Both use the same 400,000-byte limit per render.
 
 ## Optional development Mac runner
 

@@ -87,6 +87,8 @@ final class TextChannelAnnouncerTests: XCTestCase {
     func testTextChannelAnnouncerHandlesMultipleChannels() async throws {
         let playback = VoicePlaybackService()
         let announcer = try VoiceAnnouncementService(playback: playback)
+        // Observe routing without leaving an AVSpeech render running into the next test.
+        await announcer.setPaused(true)
         
         let expectation = XCTestExpectation(description: "Announcement enqueued")
         expectation.expectedFulfillmentCount = 2
@@ -166,6 +168,8 @@ final class TextChannelAnnouncerTests: XCTestCase {
         XCTAssertEqual(texts.count, 2)
         XCTAssertTrue(texts.contains("Alice: Hello from channel 1"))
         XCTAssertTrue(texts.contains("Bob: Hello from channel 2"))
+        let queued = await announcer.pending
+        XCTAssertEqual(queued.map(\.text), ["Alice: Hello from channel 1", "Bob: Hello from channel 2"])
     }
 
     func testTextChannelAnnouncerSkipsRepeatedSpeakerNameUntilTwoMinuteGap() async throws {

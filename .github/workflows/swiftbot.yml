@@ -102,6 +102,13 @@ jobs:
         run: |
           swift test --force-resolved-versions --xunit-output "$SWIFTBOT_RESULTS/package.xml" \
             2>&1 | tee "$SWIFTBOT_RESULTS/package.log"
+      - name: Verify the pinned voice coordinator on its production serial executor
+        if: env.SUITE == 'thread'
+        run: |
+          swift test --package-path "$SWIFTBOT_PACKAGES/checkouts/libdave-swift" \
+            --scratch-path "$RUNNER_TEMP/dave-executor" --filter ExecutorSerializationTests \
+            2>&1 | tee "$SWIFTBOT_RESULTS/dave-executor.log"
+          grep -Eq 'testConcurrentActorWorkIsSerializedOnTheDedicatedQueue.*passed' "$SWIFTBOT_RESULTS/dave-executor.log"
       - name: Run selected sanitizer
         if: env.SUITE == 'address' || env.SUITE == 'thread'
         run: scripts/soak-test-sanitizers.sh "$SUITE" 0

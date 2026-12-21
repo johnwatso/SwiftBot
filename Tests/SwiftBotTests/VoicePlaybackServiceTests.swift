@@ -1726,3 +1726,43 @@ extension VoicePlaybackServiceTests {
         await service.disconnect()
     }
 }
+
+extension VoicePlaybackServiceTests {
+    func testConsecutiveDeparturesDuringSilenceKeepTheSameRead() async throws {
+        let gateway = FakeVoiceGateway(server: makeVoiceServerInfo())
+        let transport = FakeVoiceTransport()
+        let (bursts, trigger) = AsyncStream<Void>.makeStream()
+        let changes = Task {
+            for await _ in bursts {
+                // A duplicate departure is still an ordered gateway event.
+                // A new receipt can arrive as the preceding waiter wakes up.
+                for _ in 0..<24 {
+                    await gateway.emitClientDisconnect("401")
+                    await Task.yield()
+                }
+            }
+        }
+        defer { trigger.finish() }
+        let service = VoicePlaybackService(
+            gatewayFactory: { _, _ in gateway },
+            transportFactory: { _, _ in transport },
+            packetClock: VoicePacketClock(sleepUntil: { _ in
+                if await transport.sentPackets.count % 7 == 3 {
+                    trigger.yield()
+                    await gateway.emitClientDisconnect("401")
+                }
+            })
+        )
+        try await connect(service, gateway)
+        for _ in 0..<12 {
+            try await service.speak(pcm: makeRenderedBuffer())
+        }
+        trigger.finish()
+        await changes.value
+        let packets = await transport.sentPackets
+        let diagnostics = await service.diagnosticsSnapshot()
+        XCTAssertEqual(packets.count, 12 * 7)
+        XCTAssertEqual(diagnostics.encodedAudioPacketCount, 12 * 2)
+        await service.disconnect()
+    }
+}
