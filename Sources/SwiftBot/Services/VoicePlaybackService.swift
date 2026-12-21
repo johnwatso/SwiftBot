@@ -921,12 +921,7 @@ actor VoicePlaybackService {
         guard isCurrentConnection(generation) else {
             throw VoicePipelineError.notConnected
         }
-        guard await isDaveMediaReadyForCurrentSession() else {
-            throw VoicePipelineError.daveNotReady
-        }
-        guard isCurrentConnection(generation) else {
-            throw VoicePipelineError.notConnected
-        }
+        try await requirePacketReadiness(generation: generation)
         // Keep scratch storage local to this utterance across actor suspensions.
         guard buffer.format.sampleRate == opus.format.sampleRate,
               buffer.format.channelCount == opus.format.channelCount,
@@ -1073,13 +1068,28 @@ actor VoicePlaybackService {
     /// completion only wakes the task. The coordinator still has to authorize
     /// the next frame. Disconnect, cancellation and a stuck callback are bounded.
     private func requirePacketReadiness(generation: UInt64) async throws {
-        if pendingRemovalReceipt != nil {
+        // A second departure can close the gate between a wake-up and
+        // resuming this actor. Keep the same frame and a single timeout for
+        // the entire burst instead of requeuing the utterance from frame zero.
+        let deadline = ContinuousClock.now + .seconds(1)
+        while true {
+            try Task.checkCancellation()
+            guard isCurrentConnection(generation), canWrite else { throw VoicePipelineError.notConnected }
+            if pendingRemovalReceipt == nil {
+                let ready = await isDaveMediaReadyForCurrentSession()
+                guard isCurrentConnection(generation), canWrite else { throw VoicePipelineError.notConnected }
+                if pendingRemovalReceipt == nil {
+                    guard ready else { throw VoicePipelineError.daveNotReady }
+                    return
+                }
+            }
+            guard ContinuousClock.now < deadline else { throw VoicePipelineError.daveNotReady }
             let id = UUID()
             let (stream, continuation) = AsyncStream<Void>.makeStream()
             removalWaiters[id] = continuation
             audioMetrics.rosterPauses += 1
             let timeout = Task {
-                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
                 continuation.finish()
             }
             defer {
@@ -1089,10 +1099,6 @@ actor VoicePlaybackService {
             var iterator = stream.makeAsyncIterator()
             _ = await iterator.next()
         }
-        try Task.checkCancellation()
-        guard isCurrentConnection(generation), canWrite else { throw VoicePipelineError.notConnected }
-        guard await isDaveMediaReadyForCurrentSession() else { throw VoicePipelineError.daveNotReady }
-        guard isCurrentConnection(generation), canWrite else { throw VoicePipelineError.notConnected }
     }
 
     /// Send `count` Opus silence frames at the end of an utterance. This is the
