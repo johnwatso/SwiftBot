@@ -532,7 +532,9 @@ private final class SwiftBotAppDelegate: NSObject, NSApplicationDelegate {
             guard let self else { return }
             if let appModel {
                 let safeToRelease = await appModel.prepareForApplicationTermination(systemEnding: systemSessionEnding)
-                await appModel.stopBot(releaseWitnessOwnership: safeToRelease)
+                if appModel.hasLoadedSettings && appModel.settingsLoadFailure == nil {
+                    await appModel.stopBot(releaseWitnessOwnership: safeToRelease)
+                }
             }
             await TunnelManager.shared.stopForAppTermination()
             sender.reply(toApplicationShouldTerminate: true)
@@ -551,7 +553,7 @@ private extension NSUserInterfaceItemIdentifier {
 }
 
 private struct WindowAccessor: NSViewRepresentable {
-    let onResolve: (NSWindow) -> Void
+    let onResolve: @MainActor (NSWindow) -> Void
 
     func makeCoordinator() -> Coordinator {
         Coordinator(onResolve: onResolve)
@@ -559,9 +561,11 @@ private struct WindowAccessor: NSViewRepresentable {
 
     func makeNSView(context: Context) -> NSView {
         let view = NSView()
+        let coordinator = context.coordinator
+        // Deferred one turn: the view has no window until SwiftUI inserts it.
         DispatchQueue.main.async {
             if let window = view.window {
-                context.coordinator.attach(to: window)
+                coordinator.attach(to: window)
                 onResolve(window)
             }
         }
@@ -569,24 +573,29 @@ private struct WindowAccessor: NSViewRepresentable {
     }
 
     func updateNSView(_ nsView: NSView, context: Context) {
+        let coordinator = context.coordinator
         DispatchQueue.main.async {
             if let window = nsView.window {
-                context.coordinator.attach(to: window)
+                coordinator.attach(to: window)
                 onResolve(window)
             }
         }
     }
 
-    final class Coordinator: @unchecked Sendable {
-        private let onResolve: (NSWindow) -> Void
+    /// Main-actor isolated: it is only touched from the representable's
+    /// callbacks, main-queue blocks and a `.main`-queue observer, so no
+    /// `@unchecked Sendable` is needed.
+    @MainActor
+    final class Coordinator {
+        private let onResolve: @MainActor (NSWindow) -> Void
         private weak var window: NSWindow?
         private var resizeObserver: NSObjectProtocol?
 
-        init(onResolve: @escaping (NSWindow) -> Void) {
+        init(onResolve: @escaping @MainActor (NSWindow) -> Void) {
             self.onResolve = onResolve
         }
 
-        deinit {
+        isolated deinit {
             if let resizeObserver {
                 NotificationCenter.default.removeObserver(resizeObserver)
             }
@@ -604,9 +613,14 @@ private struct WindowAccessor: NSViewRepresentable {
                 forName: NSWindow.didResizeNotification,
                 object: window,
                 queue: .main
-            ) { [weak self] notification in
-                guard let resizedWindow = notification.object as? NSWindow else { return }
-                self?.onResolve(resizedWindow)
+            ) { [weak self] _ in
+                // Registered with `queue: .main`, so this block runs on the main
+                // thread. The observed object is `self.window`, which avoids
+                // sending the non-Sendable notification across isolation.
+                MainActor.assumeIsolated {
+                    guard let self, let window = self.window else { return }
+                    self.onResolve(window)
+                }
             }
         }
     }

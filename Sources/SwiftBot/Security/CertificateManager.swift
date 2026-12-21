@@ -849,7 +849,7 @@ actor CertificateManager {
             withIntermediateDirectories: true,
             attributes: [.posixPermissions: 0o700]
         )
-        try? fileManager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: certificatesDirectoryURL.path)
+        try fileManager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: certificatesDirectoryURL.path)
     }
 
     private func concatenatePEMBlocks(primary: String, additional: String) -> String {

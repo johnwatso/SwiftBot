@@ -219,13 +219,13 @@
 
     function channelSelect(id, selected) {
       const options = `<option value="">-- Pick a text channel --</option>` + (welcomeContext().textChannels || [])
-        .map(c => `<option value="${c.id}" ${c.id === selected ? 'selected' : ''}>#${escapeHTML(c.name)}</option>`).join('');
+        .map(c => `<option value="${escapeHTML(c.id)}" ${c.id === selected ? 'selected' : ''}>#${escapeHTML(c.name)}</option>`).join('');
       return `<select id="${id}" class="field-select" data-channel-picker>${options}</select>`;
     }
 
     function roleSelect(cls, selected, index) {
       const options = `<option value="">-- Pick a role --</option>` + (welcomeContext().roles || [])
-        .map(r => `<option value="${r.id}" ${r.id === selected ? 'selected' : ''}>@${escapeHTML(r.name)}</option>`).join('');
+        .map(r => `<option value="${escapeHTML(r.id)}" ${r.id === selected ? 'selected' : ''}>@${escapeHTML(r.name)}</option>`).join('');
       return `<select class="field-select ${cls}" data-index="${index}">${options}</select>`;
     }
 

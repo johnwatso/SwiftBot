@@ -714,7 +714,6 @@
     }
 
     .view {
-      display: block;
       padding: 0 40px 40px;
     }
 
@@ -1195,8 +1194,6 @@
       position: fixed;
       pointer-events: none;
       z-index: 0;
-      filter: blur(120px);
-      opacity: 0.22;
       border-radius: 9999px;
       width: 40vw;
       height: 40vw;
@@ -1222,12 +1219,10 @@
       --cv-shell-bg: #0a0c14;
       --cv-glass-bg: rgba(15, 23, 42, 0.42);
       --cv-sidebar-bg: rgba(28, 28, 30, 0.76);
-      --cv-section-sticky-bg: rgba(2, 6, 23, 0.35);
       --cv-content-bg: rgba(255, 255, 255, 0.01);
       --cv-surface-1: rgba(255, 255, 255, 0.055);
       --cv-surface-1-strong: rgba(255, 255, 255, 0.105);
       --cv-surface-2: rgba(255, 255, 255, 0.04);
-      --cv-surface-3: rgba(255, 255, 255, 0.03);
       --cv-scrollbar: rgba(255, 255, 255, 0.05);
       --cv-scrollbar-hover: rgba(255, 255, 255, 0.10);
       /* Borders */
@@ -1241,8 +1236,6 @@
       --cv-text-muted: rgb(148, 163, 184);
       --cv-text-subtle: rgb(100, 116, 139);
       /* Chart accent */
-      --cv-sidebar-active: rgba(255, 255, 255, 0.08);
-      --cv-sidebar-active-border: rgba(255, 255, 255, 0.075);
       --cv-sidebar-accent: #64d2ff;
 
       --text: rgba(255, 255, 255, 0.94);
@@ -1268,12 +1261,10 @@
       --cv-shell-bg: #f4f5f7;
       --cv-glass-bg: rgba(255, 255, 255, 0.73);
       --cv-sidebar-bg: rgba(255, 255, 255, 0.82);
-      --cv-section-sticky-bg: rgba(255, 255, 255, 0.7);
       --cv-content-bg: rgba(0, 0, 0, 0.01);
       --cv-surface-1: rgba(0, 0, 0, 0.05);
       --cv-surface-1-strong: rgba(0, 0, 0, 0.09);
       --cv-surface-2: rgba(0, 0, 0, 0.04);
-      --cv-surface-3: rgba(0, 0, 0, 0.03);
       --cv-scrollbar: rgba(0, 0, 0, 0.12);
       --cv-scrollbar-hover: rgba(0, 0, 0, 0.22);
       --cv-border: var(--ub-divider);
@@ -1284,8 +1275,6 @@
       --cv-text-body: #1d1d1f;
       --cv-text-muted: rgb(82, 92, 110);
       --cv-text-subtle: rgb(110, 120, 138);
-      --cv-sidebar-active: rgba(0, 0, 0, 0.055);
-      --cv-sidebar-active-border: rgba(0, 0, 0, 0.075);
       --cv-sidebar-accent: #007aff;
       --text: #1d1d1f;
       --muted: rgba(0, 0, 0, 0.68);
@@ -1299,12 +1288,10 @@
         --cv-shell-bg: #f4f5f7;
         --cv-glass-bg: rgba(255, 255, 255, 0.73);
         --cv-sidebar-bg: rgba(255, 255, 255, 0.82);
-        --cv-section-sticky-bg: rgba(255, 255, 255, 0.7);
         --cv-content-bg: rgba(0, 0, 0, 0.01);
         --cv-surface-1: rgba(0, 0, 0, 0.05);
         --cv-surface-1-strong: rgba(0, 0, 0, 0.09);
         --cv-surface-2: rgba(0, 0, 0, 0.04);
-        --cv-surface-3: rgba(0, 0, 0, 0.03);
         --cv-scrollbar: rgba(0, 0, 0, 0.12);
         --cv-scrollbar-hover: rgba(0, 0, 0, 0.22);
         --cv-border: var(--ub-divider);
@@ -1315,8 +1302,6 @@
         --cv-text-body: #1d1d1f;
         --cv-text-muted: rgb(82, 92, 110);
         --cv-text-subtle: rgb(110, 120, 138);
-        --cv-sidebar-active: rgba(0, 0, 0, 0.055);
-        --cv-sidebar-active-border: rgba(0, 0, 0, 0.075);
         --cv-sidebar-accent: #007aff;
         --text: #1d1d1f;
         --muted: rgba(0, 0, 0, 0.68);
@@ -1348,22 +1333,12 @@
     /* Sidebar */
     #appShell .sidebar {
       background: var(--cv-sidebar-bg);
-      height: calc(100vh - 28px);
-      margin: 14px 0 14px 14px;
-      padding: 26px 22px 18px;
-      border: 1px solid var(--cv-border);
-      border-radius: 30px;
-      box-shadow:
-        inset 0 1px 0 rgba(255, 255, 255, 0.07),
-        0 24px 70px rgba(0, 0, 0, 0.24);
       backdrop-filter: blur(34px) saturate(150%);
       -webkit-backdrop-filter: blur(34px) saturate(150%);
       overflow: hidden;
     }
-    #appShell .sidebar-inner { gap: 16px; }
     #appShell .sidebar-scroll {
       padding: 0 0 8px;
-      scrollbar-gutter: stable;
     }
     #appShell .sidebar-user {
       padding: 14px 0 0;
@@ -1371,26 +1346,13 @@
       border-top: 1px solid var(--cv-border-soft);
       border-bottom: 0;
       display: grid;
-      gap: 14px;
       flex-shrink: 0;
     }
     #appShell .sidebar-brand {
-      gap: 10px;
-      padding: 0 14px 22px;
       min-width: 0;
     }
     #appShell .sidebar-brand .app-icon {
-      width: 44px;
-      height: 44px;
-      border-radius: 14px;
-      background: linear-gradient(135deg, #3b82f6 0%, #6366f1 100%);
-      box-shadow: 0 10px 25px -5px rgba(59, 130, 246, 0.35);
-      overflow: hidden;
       flex: 0 0 44px;
-    }
-    #appShell .sidebar-brand .app-icon-img {
-      object-fit: contain;
-      border-radius: inherit;
     }
     #appShell .sidebar-brand > div:last-child {
       min-width: 0;
@@ -1398,8 +1360,6 @@
     }
     #appShell .brand-title {
       max-width: 100%;
-      font-size: clamp(20px, 11cqw, 28px);
-      line-height: 1.05;
       font-weight: 760;
       letter-spacing: -0.03em;
       white-space: nowrap;
@@ -1410,13 +1370,8 @@
       display: none;
     }
     #appShell .nav-heading {
-      font-size: 13px;
-      line-height: 18px;
-      font-weight: 680;
       letter-spacing: 0;
       text-transform: none;
-      color: var(--cv-text-subtle);
-      padding: 0 18px;
       margin-bottom: 8px;
     }
     #appShell .nav-section { margin-top: 18px; }
@@ -1508,24 +1463,18 @@
     #appShell .sidebar-user-card {
       background: transparent;
       border: 0;
-      border-radius: 13px;
-      padding: 8px 4px 8px 16px;
       transition: background 0.16s ease;
     }
     #appShell .sidebar-user-card:hover { background: var(--cv-surface-1); }
     #appShell .user-avatar {
-      width: 36px;
-      height: 36px;
       border-radius: 999px;
       border: 1px solid var(--cv-border-softer);
     }
     #appShell .user-display {
-      font-size: 15px;
       font-weight: 680;
       color: var(--cv-text-body);
     }
     #appShell .user-handle {
-      font-size: 12px;
       color: var(--cv-text-subtle);
     }
     @media (max-width: 880px) {
@@ -1562,40 +1511,25 @@
     }
 
     /* Sticky header strip on each view */
-    #appShell .section-sticky {
-      background: var(--cv-section-sticky-bg);
-      backdrop-filter: blur(16px) saturate(140%);
-      -webkit-backdrop-filter: blur(16px) saturate(140%);
-      border-bottom: 1px solid var(--cv-border-soft);
-    }
     #appShell .section-mini-title {
-      font-size: 18px;
-      font-weight: 700;
       color: var(--cv-text-strong);
-      letter-spacing: -0.01em;
     }
 
 
     /* Panel titles inside overview/diagnostics cards */
     #appShell .panel-title {
-      font-size: 13px;
       font-weight: 700;
       color: var(--cv-text-strong);
       letter-spacing: 0.01em;
-      padding: 4px 0 14px;
       border-bottom: 1px solid var(--cv-border-soft);
-      margin-bottom: 14px;
       display: flex;
       align-items: center;
-      gap: 10px;
     }
     #appShell .panel-title i.lucide { color: rgb(96, 165, 250); }
 
     /* Event lists inside cards */
     #appShell .event-list > * {
       transition: background 0.2s ease;
-      border-radius: 10px;
-      padding: 8px 10px;
     }
     #appShell .event-list > *:hover {
       background: var(--cv-surface-2);
@@ -1608,8 +1542,6 @@
     #appShell .cv-overview-top {
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 16px;
-      margin-bottom: 20px;
       align-items: stretch;
     }
     @media (max-width: 760px) {
@@ -1618,7 +1550,6 @@
       }
     }
     #appShell .cv-overview-top > .diagnostics-panel {
-      min-height: 280px;
       display: flex;
       flex-direction: column;
     }
@@ -1654,34 +1585,6 @@
 
     #appShell .event-list { padding: 0; }
 
-    /* Empty state for "Currently in Voice" when no one is online */
-    #appShell .cv-empty-voice {
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      gap: 6px;
-      padding: 24px 12px;
-      text-align: center;
-    }
-    #appShell .cv-empty-voice-icon {
-      font-size: 36px;
-      filter: drop-shadow(0 2px 8px rgba(0, 0, 0, 0.4));
-      animation: cv-empty-bob 3s ease-in-out infinite;
-    }
-    #appShell .cv-empty-voice-title {
-      font-size: 14px;
-      font-weight: 600;
-      color: var(--cv-text-body);
-    }
-    #appShell .cv-empty-voice-sub {
-      font-size: 12px;
-      color: var(--cv-text-subtle);
-    }
-    @keyframes cv-empty-bob {
-      0%, 100% { transform: translateY(0); }
-      50% { transform: translateY(-3px); }
-    }
 
     .ac-note {
       font-size: 11.5px; line-height: 1.5; color: var(--cv-text-muted);
@@ -1942,18 +1845,9 @@
     #appShell .section-sticky {
       position: static;
       z-index: auto;
-      margin: 0 0 12px;
-      padding: 0;
-      background: transparent;
       border-bottom: 0;
-      backdrop-filter: none;
-      -webkit-backdrop-filter: none;
     }
     #appShell .section-mini-title {
-      font-size: 15px;
-      line-height: 20px;
-      font-weight: 720;
-      letter-spacing: 0;
       text-transform: none;
     }
     #appShell .section-mini-title .lucide {
@@ -1968,12 +1862,6 @@
     }
     #appShell .cv-overview-top > .diagnostics-panel {
       min-height: 230px;
-    }
-    #appShell .panel-title {
-      padding: 0 0 9px;
-      margin-bottom: 8px;
-      font-size: 12px;
-      gap: 8px;
     }
     #appShell #overviewPanelActiveVoice .panel-title i.lucide {
       width: 24px;

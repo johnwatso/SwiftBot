@@ -1,3 +1,3 @@
 import Foundation
 
-// AITestOverrides is defined in Models.swift
+// AITestOverrides is defined in Models/BotSettings.swift

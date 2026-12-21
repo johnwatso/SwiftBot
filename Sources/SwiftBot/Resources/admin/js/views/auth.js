@@ -29,7 +29,15 @@
     }
 
     function showSurface(surface) {
-      if (surface !== 'admin') SwiftBotLifecycle.transitionTo(null);
+      SwiftBotLifecycle.clearViewTimers('admin');
+      if (surface === 'admin') {
+        SwiftBotLifecycle.setAdminInterval(() => {
+          if (document.visibilityState === 'visible') updateSidebarAlerts();
+        }, 30000);
+      } else {
+        SwiftBotLifecycle.transitionTo(null);
+        hideSaveStatus();
+      }
       document.getElementById('appShell').classList.toggle('active', surface === 'admin');
       document.getElementById('memberHome').classList.toggle('hidden', surface !== 'member');
       document.getElementById('authScreen').classList.toggle('hidden', surface !== 'auth');
@@ -38,6 +46,7 @@
       } else {
         document.getElementById('bgSymbols').replaceChildren();
         clearPasswordWait();
+        resetDiscordSignIn();
       }
       refreshIcons();
     }
@@ -195,6 +204,13 @@
     document.getElementById('authScreen').addEventListener('keydown', event => {
       if (event.key === 'Escape' && !event.isComposing) closeLocalSignIn();
     });
+    let discordResetTimer;
+    function resetDiscordSignIn() {
+      SwiftBotLifecycle.cancelViewTimer(null, discordResetTimer);
+      const button = document.getElementById('discordAuthButton');
+      button.classList.remove('is-loading');
+      button.querySelector('span').textContent = 'Continue with Discord';
+    }
     document.getElementById('discordAuthButton')?.addEventListener('click', (e) => {
       setAuthFeedback();
       const button = e.currentTarget;
@@ -202,10 +218,8 @@
       button.classList.add('is-loading');
       button.querySelector('span').textContent = 'Opening Discord…';
       // Coming back with the browser's back button shouldn't leave it stuck.
-      setTimeout(() => {
-        button.classList.remove('is-loading');
-        button.querySelector('span').textContent = 'Continue with Discord';
-      }, 8000);
+      SwiftBotLifecycle.cancelViewTimer(null, discordResetTimer);
+      discordResetTimer = SwiftBotLifecycle.setViewTimeout(null, resetDiscordSignIn, 8000);
     });
 
     let sessionEndedMidUse = false;
@@ -217,6 +231,7 @@
       csrfToken = null;
       currentUser = null;
       clearMediaAccess();
+      clearBotStatusWatch();
       // Never carry a paused inspector or a cached report into another session.
       document.querySelectorAll('[data-run-history]').forEach(host => host.replaceChildren());
       for (const category of Object.keys(automationData)) automationData[category] = null;

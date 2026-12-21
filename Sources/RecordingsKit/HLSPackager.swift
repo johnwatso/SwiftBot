@@ -449,8 +449,8 @@ public actor HLSPackager {
         var timing = Array(repeating: CMSampleTimingInfo(), count: count)
         guard CMSampleBufferGetSampleTimingInfoArray(sample, entryCount: count, arrayToFill: &timing, entriesNeededOut: nil) == noErr else { return nil }
         for index in timing.indices {
-            timing[index].presentationTimeStamp = timing[index].presentationTimeStamp - start
-            if timing[index].decodeTimeStamp.isNumeric { timing[index].decodeTimeStamp = timing[index].decodeTimeStamp - start }
+            timing[index].presentationTimeStamp = CMTimeSubtract(timing[index].presentationTimeStamp, start)
+            if timing[index].decodeTimeStamp.isNumeric { timing[index].decodeTimeStamp = CMTimeSubtract(timing[index].decodeTimeStamp, start) }
         }
         var output: CMSampleBuffer?
         guard CMSampleBufferCreateCopyWithNewTiming(allocator: kCFAllocatorDefault, sampleBuffer: sample,

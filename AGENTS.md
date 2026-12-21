@@ -8,7 +8,7 @@ This file exists to capture the practical guardrails that agents are most likely
 
 - SwiftBot is a native macOS Xcode app built with SwiftUI.
 - The app project is generated from `project.yml` using XcodeGen.
-- This repo also contains one nested Swift package at `Sources/UpdateEngine`.
+- The app links the local Swift package in `Sources/UpdateEngine`. Keep Patchy providers and stores there.
 - Do not convert the main app into a Swift package.
 - Do not introduce a repo-root `Package.swift`.
 - Do not move app files into a package-style layout.
@@ -36,6 +36,8 @@ swift test
 ```
 
 Do not use `swift build` or `swift test` as a substitute for validating the app target.
+
+Use [the CI guide](Documentation/TechnicalDebt/CI.md) for locked resolution, lint, notices, witness and manual diagnostic checks. Keep release validation separate from ordinary development. Preserve existing macOS bundle and Keychain identities.
 
 ## Scope Discipline
 
@@ -70,7 +72,7 @@ Treat these as release-critical whenever touched:
 `.github/workflows/deploy-website.yml` overlays `docs/` onto `Website/public/`
 (`rsync -a docs/ Website/public/`) and publishes the merged folder to GitHub
 Pages, so `docs/` wins wherever both contain the same path. `SUFeedURL` points
-at `https://johnwatso.github.io/SwiftBot/appcast.xml`, which is served from
+at `https://swiftbot.dev/appcast.xml`, which is served from
 `docs/appcast.xml`. Do not reintroduce `Website/public/appcast.xml`: it is
 always shadowed by the `docs/` copy, so an edit there has no effect on what
 users fetch.

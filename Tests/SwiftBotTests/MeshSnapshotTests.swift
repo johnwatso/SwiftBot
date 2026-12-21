@@ -42,7 +42,7 @@ final class MeshSnapshotTests: XCTestCase {
         XCTAssertFalse(shared.contains("primary-companion-secret"))
         let imported = await destination.importMeshSnapshot(snapshot, minimumLeaderTerm: 3)
         XCTAssertTrue(imported.accepted)
-        let loaded = await destination.load()
+        let loaded = try await destination.load()
         XCTAssertEqual(loaded.prefix, "?")
         XCTAssertEqual(loaded.adminWebUI.discordOAuth.clientID, "shared-discord-app")
         XCTAssertEqual(loaded.adminWebUI.hostname, "swiftbot2.example.com")
@@ -113,7 +113,7 @@ final class MeshSnapshotTests: XCTestCase {
         conflicting.revision = try JSONDecoder().decode(MeshSyncedFilesPayload.self, from: second).revision
         let conflict = await target.importMeshSnapshot(try JSONEncoder().encode(conflicting), minimumLeaderTerm: 7)
         XCTAssertFalse(conflict.accepted)
-        let loaded = await target.load()
+        let loaded = try await target.load()
         XCTAssertEqual(loaded.prefix, "new")
         let replay = await target.importMeshSnapshot(second, minimumLeaderTerm: 7)
         XCTAssertTrue(replay.accepted)

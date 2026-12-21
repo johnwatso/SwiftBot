@@ -38,7 +38,7 @@ final class SwiftMinerSecretStorageTests: XCTestCase {
 
     func testSaveKeepsSecretsOutOfTheFile() async throws {
         let store = ConfigStore(filename: filename)
-        _ = await store.load()
+        _ = try await store.load()
         try await store.save(pairedSettings())
 
         let text = try fileText()
@@ -47,7 +47,7 @@ final class SwiftMinerSecretStorageTests: XCTestCase {
         XCTAssertEqual(KeychainHelper.load(account: apiKeyAccount), "miner-api-key-123")
         XCTAssertEqual(KeychainHelper.load(account: webhookSecretAccount), "miner-hmac-secret-456")
 
-        let reloaded = await ConfigStore(filename: filename).load()
+        let reloaded = try await ConfigStore(filename: filename).load()
         XCTAssertEqual(reloaded.swiftMiner.apiKey, "miner-api-key-123")
         XCTAssertEqual(reloaded.swiftMiner.webhookSecret, "miner-hmac-secret-456")
         XCTAssertTrue(reloaded.swiftMiner.isPaired)
@@ -59,7 +59,7 @@ final class SwiftMinerSecretStorageTests: XCTestCase {
         try legacy.write(to: fileURL)
         XCTAssertTrue(try fileText().contains("miner-hmac-secret-456"))
 
-        let loaded = await ConfigStore(filename: filename).load()
+        let loaded = try await ConfigStore(filename: filename).load()
 
         XCTAssertEqual(loaded.swiftMiner.apiKey, "miner-api-key-123")
         XCTAssertEqual(loaded.swiftMiner.webhookSecret, "miner-hmac-secret-456")
@@ -74,7 +74,7 @@ final class SwiftMinerSecretStorageTests: XCTestCase {
         KeychainHelper.save("old-key", account: apiKeyAccount)
         try JSONEncoder().encode(pairedSettings()).write(to: fileURL)
 
-        let loaded = await ConfigStore(filename: filename).load()
+        let loaded = try await ConfigStore(filename: filename).load()
 
         XCTAssertEqual(loaded.swiftMiner.apiKey, "miner-api-key-123")
         XCTAssertEqual(KeychainHelper.load(account: apiKeyAccount), "miner-api-key-123")
@@ -82,7 +82,7 @@ final class SwiftMinerSecretStorageTests: XCTestCase {
 
     func testDisconnectingRemovesTheKeychainItems() async throws {
         let store = ConfigStore(filename: filename)
-        _ = await store.load()
+        _ = try await store.load()
         try await store.save(pairedSettings())
 
         var disconnected = pairedSettings()

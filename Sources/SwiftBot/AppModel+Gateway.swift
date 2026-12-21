@@ -1513,14 +1513,14 @@ extension AppModel {
         // Commands that should also work in user DMs with the bot. Registered globally with
         // `contexts: [0, 1]` (GUILD + BOT_DM) instead of per-guild.
         let dmEnabledCommandNames: Set<String> = ["miner"]
-        nonisolated(unsafe) let dmEnabledCommands: [[String: Any]] = allCommands
+        let dmEnabledCommands: [[String: Any]] = allCommands
             .filter { ($0["name"] as? String).map { dmEnabledCommandNames.contains($0) } ?? false }
             .map { cmd in
                 var enriched = cmd
                 enriched["contexts"] = [0, 1] // GUILD, BOT_DM
                 return enriched
             }
-        nonisolated(unsafe) let guildOnlyCommands = allCommands
+        let guildOnlyCommands = allCommands
             .filter { !(($0["name"] as? String).map { dmEnabledCommandNames.contains($0) } ?? false) }
 
         let now = Date()
@@ -1528,11 +1528,11 @@ extension AppModel {
 
         // Push DM-enabled commands globally (also propagates to every guild the bot is in,
         // so we exclude them from guild registration to avoid duplicates).
-        if lastSlashRegistrationAt == nil || now.timeIntervalSince(lastSlashRegistrationAt!) >= 300 {
+        if lastSlashRegistrationAt.map({ now.timeIntervalSince($0) >= 300 }) ?? true {
             do {
                 try await service.registerGlobalApplicationCommands(
                     applicationID: appID,
-                    commands: dmEnabledCommands,
+                    commands: DiscordCommandPayload(dmEnabledCommands),
                     token: token
                 )
                 clearedGlobalSlashCommands = true
@@ -1553,7 +1553,7 @@ extension AppModel {
                 continue
             }
             do {
-                nonisolated(unsafe) let guildCommands = guildOnlyCommands
+                let guildCommands = guildOnlyCommands
                     + highlighter.settings.command(
                         for: guildId, commandsEnabled: slashEnabled,
                         controlEnabled: isCommandEnabled(name: HighlighterReplyBridge.commandName, surface: "slash")
@@ -1561,7 +1561,7 @@ extension AppModel {
                 try await service.registerGuildApplicationCommands(
                     applicationID: appID,
                     guildID: guildId,
-                    commands: guildCommands,
+                    commands: DiscordCommandPayload(guildCommands),
                     token: token
                 )
                 lastSlashGuildRegistrationAt[guildId] = now

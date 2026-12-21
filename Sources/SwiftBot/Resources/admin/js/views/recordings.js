@@ -318,7 +318,7 @@
         } catch { if (isCurrent(serial)) fallback(); }
       } else {
         if (desiredPosition !== null) { playOriginal(desiredPosition, ''); return; }
-        video.src = `${item.streamURL}&quality=${encodeURIComponent(quality || 'original')}${mediaAccessQuery()}`; video.load();
+        video.src = mediaMP4URL(item, quality || 'original'); video.load();
         if (preparing) note('Playing the original while its lighter copy is prepared.');
       }
     }
@@ -525,7 +525,7 @@
         video._disposeControls?.();
         // A released player no longer owns its clip. Re-entry must attach a fresh source.
         delete video.dataset.itemID;
-        if (video._hoverTimer) { clearTimeout(video._hoverTimer); video._hoverTimer = null; }
+        if (video._hoverTimer) { SwiftBotLifecycle.cancelViewTimer('recordings', video._hoverTimer); video._hoverTimer = null; }
         try { video.pause(); } catch {}
         video.removeAttribute('src');
         try { video.load(); } catch {}
@@ -535,7 +535,7 @@
     function stopHoverPreview(video) {
       if (!video) return;
       if (video._hoverTimer) {
-        clearTimeout(video._hoverTimer);
+        SwiftBotLifecycle.cancelViewTimer('recordings', video._hoverTimer);
         video._hoverTimer = null;
       }
       video.pause();
@@ -656,7 +656,7 @@
             ${latest.map((item, index) => `
               <button class="media-strip-item" type="button" data-latest-index="${index}" title="${escapeHTML(item.gameName)}">
                 <span class="media-thumb">
-                  <img src="${escapeHTML(item.thumbnailURL)}${thumbQuery}" alt="" loading="lazy" data-fallback="next-sibling">
+                  <img src="${escapeHTML(localMediaURL(item.thumbnailURL, thumbQuery))}" alt="" loading="lazy" data-fallback="next-sibling">
                   <span class="media-thumb-fallback"><i class="lucide" data-lucide="film"></i></span>
                   <span class="media-play"><i class="lucide" data-lucide="play"></i></span>
                 </span>
@@ -847,7 +847,7 @@
       };
 
       const cancelSearch = () => {
-        clearTimeout(searchTimer);
+        SwiftBotLifecycle.cancelViewTimer('recordings', searchTimer);
         searchRequest?.abort();
       };
       modalDismissHandler = cancelSearch;
@@ -858,7 +858,7 @@
         if (term.length < 2) return;
         const request = new AbortController();
         searchRequest = request;
-        searchTimer = setTimeout(async () => {
+        searchTimer = SwiftBotLifecycle.setViewTimeout('recordings', async () => {
           const games = await SwiftBotAPI.getJSON(`/api/media/game-search?q=${encodeURIComponent(term)}`, {
             signal: request.signal
           }).catch(() => []);
@@ -1010,7 +1010,7 @@
         return `
           <button class="media-card" type="button" data-clip-index="${index}">
             <span class="media-thumb">
-              <img src="${escapeHTML(item.thumbnailURL)}" alt="" loading="lazy" data-fallback="next-sibling">
+              <img src="${escapeHTML(localMediaURL(item.thumbnailURL))}" alt="" loading="lazy" data-fallback="next-sibling">
               <span class="media-thumb-fallback"><i class="lucide" data-lucide="film"></i></span>
               <span class="media-play"><i class="lucide" data-lucide="play"></i></span>
             </span>
@@ -1124,7 +1124,7 @@
       const refresh = section.querySelector('[data-comments-refresh]');
       const status = section.querySelector('[role="status"]');
       const list = section.querySelector('.recording-comments-list');
-      const token = new URL(item.streamURL, location.href).searchParams.get('id');
+      const token = mediaTokenFromURL(item.streamURL);
       if (!token) { status.textContent = 'Comments aren’t available for this recording.'; refresh.disabled = true; return; }
       const endpoint = `/api/media/comments?id=${encodeURIComponent(token)}`;
       let comments = [], request = null, generation = 0, pending = false, retryID = null, retryText = null;
@@ -1426,7 +1426,7 @@
         return `
           <button class="media-suggestion" type="button" data-media-switch="${escapeHTML(item.id)}" title="${escapeHTML(recordingLabel(item))}" ${item.available === false ? 'disabled' : ''}>
             <span class="media-thumb">
-              ${item.thumbnailURL ? `<img src="${escapeHTML(item.thumbnailURL + mediaAccessQuery())}" alt="" loading="lazy" decoding="async" data-fallback="next-sibling">` : ''}
+              ${item.thumbnailURL ? `<img src="${escapeHTML(localMediaURL(item.thumbnailURL, mediaAccessQuery()))}" alt="" loading="lazy" decoding="async" data-fallback="next-sibling">` : ''}
               <span class="media-thumb-fallback"><i class="lucide" data-lucide="film"></i></span>
               <span class="media-badge${duration ? '' : ' hidden'}" data-media-duration>${duration}</span>
             </span>
@@ -1521,7 +1521,7 @@
       const request = new AbortController();
       mediaSuggestionRequest = request;
       const panels = document.getElementById('mediaPanels');
-      panels._disposeSuggestions = () => { request.abort(); clearTimeout(mediaSuggestionSearchTimer); panels._disposeSuggestionDurations?.(); };
+      panels._disposeSuggestions = () => { request.abort(); SwiftBotLifecycle.cancelViewTimer('recordings', mediaSuggestionSearchTimer); panels._disposeSuggestionDurations?.(); };
       const initial = mediaLibraryData?.items || [];
       renderRecordingSuggestions(selected, initial, { loading: true });
       const query = new URLSearchParams({ page: '1', pageSize: '12', dateRange: 'all' });
@@ -1621,8 +1621,8 @@
       panels.querySelector('#mediaSuggestionSearch')?.addEventListener('input', event => {
         mediaSuggestionSearch = event.target.value;
         mediaSuggestionRequest?.abort();
-        clearTimeout(mediaSuggestionSearchTimer);
-        if (selected) mediaSuggestionSearchTimer = setTimeout(() => loadRecordingSuggestions(mediaWatchItem), 250);
+        SwiftBotLifecycle.cancelViewTimer('recordings', mediaSuggestionSearchTimer);
+        if (selected) mediaSuggestionSearchTimer = SwiftBotLifecycle.setViewTimeout('recordings', () => loadRecordingSuggestions(mediaWatchItem), 250);
       });
 
       panels.querySelector('[data-media-view-all]')?.addEventListener('click', async () => {
@@ -1774,7 +1774,7 @@
         return `
           <button class="media-card" type="button" data-media-id="${escapeHTML(item.id)}" title="${escapeHTML(item.fileName)}" ${item.available === false ? 'disabled aria-label="Recording unavailable"' : ''}>
             <span class="media-thumb">
-              <img src="${item.thumbnailURL}${accessQuery}" alt="" loading="lazy" data-fallback="next-sibling">
+              <img src="${escapeHTML(localMediaURL(item.thumbnailURL, accessQuery))}" alt="" loading="lazy" data-fallback="next-sibling">
               <span class="media-thumb-fallback"><i class="lucide" data-lucide="film"></i></span>
               <video class="hover-preview" muted playsinline loop preload="none"></video>
               ${item.available === false ? '<span class="media-badge">Unavailable</span>' : isRecent ? '<span class="media-badge is-new">New</span>' : ''}
@@ -1928,12 +1928,12 @@
           if (!video || video.dataset.active === 'true') return;
           const item = items.find(entry => entry.id === node.dataset.mediaId);
           if (!item) return;
-          video._hoverTimer = setTimeout(() => {
+          video._hoverTimer = SwiftBotLifecycle.setViewTimeout('recordings', () => {
             if (!mediaPreviewAllowed()) return;
             video.dataset.active = 'true';
             video.style.display = 'block';
             // Uses the lighter prepared copy when there is one.
-            video.src = `${item.streamURL}&quality=standard${mediaAccessQuery()}`;
+            video.src = mediaMP4URL(item, 'standard');
             video.play().catch(() => {
               stopHoverPreview(video);
             });

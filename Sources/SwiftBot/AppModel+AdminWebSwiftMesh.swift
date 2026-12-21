@@ -176,7 +176,10 @@ extension AppModel {
     /// approval goes straight to Keychain. Only a first connection is allowed
     /// here; changing or removing Ruru stays on this Mac.
     private func startAdminWebRuruPairing(_ text: String) -> String? {
-        guard !MeshWitnessSettingsStore.load().isConfigured else {
+        guard let existing = try? MeshWitnessSettingsStore.read() else {
+            return "Cannot verify the current Ruru connection. Check Keychain access on this Mac."
+        }
+        guard !existing.isConfigured else {
             return "Ruru is already connected. Change it on this Mac in SwiftMesh → Ruru."
         }
         guard ruruWebPairingTask == nil else { return "A pairing request is already waiting for approval in Ruru." }
@@ -193,8 +196,8 @@ extension AppModel {
                                                         nodeID: nodeID, nodeName: nodeName)
                 let saved = MeshWitnessConfiguration(endpoint: config.endpoint.absoluteString,
                                                      clusterID: config.clusterID, token: config.token)
-                if MeshWitnessSettingsStore.save(saved) {
-                    await self?.configureMeshRecovery()
+                if (try? MeshWitnessSettingsStore.read()) == existing, MeshWitnessSettingsStore.save(saved),
+                   await self?.configureMeshRecovery() == true {
                     result = .init(state: "connected")
                 } else {
                     result = .init(state: "failed", message: "Ruru approved this Mac, but its settings couldn't be saved to Keychain.")

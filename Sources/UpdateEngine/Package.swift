@@ -5,7 +5,7 @@ import PackageDescription
 let package = Package(
     name: "UpdateEngine",
     platforms: [
-        .macOS(.v13)
+        .macOS("26.0")
     ],
     products: [
         .library(
@@ -22,7 +22,7 @@ let package = Package(
         )
     ],
     dependencies: [
-        .package(url: "https://github.com/scinfu/SwiftSoup.git", from: "2.9.6"),
+        .package(url: "https://github.com/scinfu/SwiftSoup.git", exact: "2.13.5"),
         .package(url: "https://github.com/swiftlang/swift-markdown.git", from: "0.8.0")
     ],
     targets: [

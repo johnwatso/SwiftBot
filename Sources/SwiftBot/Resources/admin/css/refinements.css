@@ -73,7 +73,7 @@
     }
     .auto-template-disclosure summary::-webkit-details-marker { display: none; }
     .auto-template-disclosure summary:hover { color: var(--text); }
-    .auto-template-disclosure summary .lucide { width: 15px; height: 15px; color: var(--accent, #0a84ff); }
+    .auto-template-disclosure summary .lucide { width: 15px; height: 15px; color: var(--accent-ink); }
     .auto-inline-action {
       margin-right: var(--space-1); flex-shrink: 0;
     }
@@ -112,8 +112,6 @@
 
     /* Mobile responsiveness fixes */
     @media (max-width: 720px) {
-      .ub-row.mesh-policy-row { flex-direction: column; align-items: stretch; gap: 10px; }
-      .ub-row.mesh-policy-row .mesh-policy-select { width: 100%; min-width: 0; }
     }
     @media (max-width: 600px) {
       .mesh-item { flex-wrap: wrap; gap: 10px; }

@@ -1,3 +1,4 @@
+import OSLog
 import Foundation
 import KokoroCoreML
 
@@ -40,6 +41,7 @@ final class SpeechService: NSObject, KokoroProtocol {
                   samples.allSatisfy(\.isFinite) else { return reply(nil) }
             reply(samples.withUnsafeBytes { Data($0) })
         } catch {
+            Logger().error("Speech synthesis failed: \(error.localizedDescription, privacy: .private)")
             reply(nil)
         }
     }

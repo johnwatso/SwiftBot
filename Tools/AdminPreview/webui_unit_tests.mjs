@@ -491,3 +491,11 @@ test('Shared notices, scope and dialog switches keep one style owner', () => {
   }
   assert.doesNotMatch(read('base'), /\.automation-editor-row\s*>|\.ac-toggle\s*>\s*input/);
 });
+
+test('Recording streams never pass access tokens to a different origin', () => {
+  const ctx = loadBrowserScript('js/utils.js', { mediaAccessQuery: () => '&token=abc' });
+  for (const streamURL of ['//outside.invalid/stream', 'https://outside.invalid/api/media/stream?id=1',
+    '/\\outside.invalid/test', 'data:text/plain,test', 'blob:http://localhost/id', '/api/media/stream#fragment']) {
+    assert.equal(ctx.mediaMP4URL({ streamURL }), '');
+  }
+});

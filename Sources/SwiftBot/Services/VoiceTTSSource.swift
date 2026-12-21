@@ -1,9 +1,14 @@
 @preconcurrency import AVFoundation
 import Foundation
 import OSLog
+import Synchronization
 
 /// Produces 48 kHz stereo Float32 PCM buffers from `AVSpeechSynthesizer`,
 /// suitable for feeding straight into `VoicePlaybackService.speak(pcm:)`.
+///
+/// `@unchecked Sendable`: the only stored state is an immutable `let`
+/// `AVAudioFormat`, which is never mutated after `init`. Each `render` builds
+/// its own synthesizer on the main actor and its own collector.
 final class VoiceTTSSource: @unchecked Sendable {
     private static let logger = Logger(subsystem: "com.swiftbot", category: "voice.tts")
 
@@ -357,7 +362,12 @@ private final class SpeechRenderSession {
 
 /// Accumulates partial PCM buffers from `AVSpeechSynthesizer.write` and
 /// resamples them to the target format on completion.
-final class SynthesisCollector {
+///
+/// Created on the main actor, then fed from the synthesizer's own callback
+/// thread. `@unchecked Sendable` because every mutable property is read and
+/// written only while holding `lock` (or in `init`, before it is shared), and
+/// the completion runs once, under that lock, then is cleared.
+final class SynthesisCollector: @unchecked Sendable {
     private static let logger = Logger(subsystem: "com.swiftbot", category: "voice.tts")
 
     private let targetFormat: AVAudioFormat
@@ -504,17 +514,14 @@ final class SynthesisCollector {
             throw VoicePipelineError.audioFormatUnsupported
         }
 
-        final class ConversionState: @unchecked Sendable {
-            var sourceConsumed = false
-        }
+        final class ConversionState: Sendable { let consumed = Atomic<Bool>(false) }
         let state = ConversionState()
         var conversionError: NSError?
         let status = converter.convert(to: output, error: &conversionError) { _, status in
-            if state.sourceConsumed {
+            if state.consumed.exchange(true, ordering: .relaxed) {
                 status.pointee = .endOfStream
                 return nil
             }
-            state.sourceConsumed = true
             status.pointee = .haveData
             return source
         }

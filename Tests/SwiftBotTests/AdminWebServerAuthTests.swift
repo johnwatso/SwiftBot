@@ -1599,3 +1599,81 @@ extension AdminWebServerAuthTests {
         XCTAssertTrue(bodyString(from: allowed).contains(#""uses30d":4"#))
     }
 }
+
+extension AdminWebServerAuthTests {
+    func testSigningFailureDoesNotCacheAnEphemeralKey() async {
+        let server = AdminWebServer()
+        let session = await server.testSeedSession()
+        let request = makeRequest(path: "/api/media/access-token", cookie: session.id)
+        for _ in 0..<2 {
+            let response = await KeychainHelper.$simulatedFailure.withValue({ op, _ in
+                op == .write ? errSecInteractionNotAllowed : nil
+            }) { await server.testProcessRequest(request) }
+            XCTAssertEqual(statusCode(from: response), 503)
+        }
+        let recovered = await server.testProcessRequest(request)
+        XCTAssertEqual(statusCode(from: recovered), 200)
+    }
+
+    func testRefusedLogoutPreservesSessionForRetry() async {
+        let server = AdminWebServer()
+        let session = await server.testSeedSession()
+        let logout = makeRequest(method: "POST", path: "/auth/logout", cookie: session.id, csrf: session.csrf)
+        let failed = await KeychainHelper.$simulatedFailure.withValue({ op, _ in
+            op == .delete ? errSecInteractionNotAllowed : nil
+        }) { await server.testProcessRequest(logout) }
+        XCTAssertEqual(statusCode(from: failed), 503)
+        let probe = makeRequest(path: "/api/media/access-token", cookie: session.id)
+        let valid = await server.testProcessRequest(probe)
+        XCTAssertEqual(statusCode(from: valid), 200)
+        let retried = await server.testProcessRequest(logout)
+        XCTAssertEqual(statusCode(from: retried), 200)
+        let invalid = await server.testProcessRequest(probe)
+        XCTAssertEqual(statusCode(from: invalid), 401)
+    }
+}
+
+extension AdminWebServerAuthTests {
+    func testFeatureRouteAuthenticationContracts() async {
+        let server = AdminWebServer()
+        let member = await server.testSeedSession(memberRole: true)
+        for path in ["/api/commands", "/api/automations", "/api/events", "/api/announcer",
+                     "/api/patchy", "/api/gametracker", "/api/sweep"] {
+            let anonymous = await server.testProcessRequest(makeRequest(path: path))
+            XCTAssertEqual(statusCode(from: anonymous), 401, path)
+            let forbidden = await server.testProcessRequest(makeRequest(path: path, cookie: member.id))
+            XCTAssertEqual(statusCode(from: forbidden), 403, path)
+        }
+    }
+}
+
+extension AdminWebServerAuthTests {
+    func testLegacySessionsSurviveRefusedMigrationAndRetry() async throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let account = "swiftbot.admin.web.sessions"
+        let old = try KeychainHelper.read(account: account)
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            if let old { KeychainHelper.save(old, account: account) } else { KeychainHelper.delete(account: account) }
+        }
+        try KeychainHelper.remove(account: account)
+        let original = AdminWebServer()
+        let session = await original.testSeedSession()
+        let snapshot = try await original.testSessionSnapshot()
+        defaults.set(snapshot, forKey: account)
+        let server = AdminWebServer()
+        await KeychainHelper.$simulatedFailure.withValue({ op, key in
+            op == .write && key == account ? errSecInteractionNotAllowed : nil
+        }) { await server.testRestoreSessions(suite: suite) }
+        let request = makeRequest(path: "/api/media/access-token", cookie: session.id)
+        let refused = await server.testProcessRequest(request)
+        XCTAssertEqual(statusCode(from: refused), 401)
+        XCTAssertEqual(defaults.data(forKey: account), snapshot)
+        await server.testRestoreSessions(suite: suite)
+        XCTAssertNil(defaults.data(forKey: account))
+        XCTAssertEqual(try KeychainHelper.read(account: account), String(decoding: snapshot, as: UTF8.self))
+        let recovered = await server.testProcessRequest(request)
+        XCTAssertEqual(statusCode(from: recovered), 200)
+    }
+}

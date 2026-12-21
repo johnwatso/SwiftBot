@@ -112,7 +112,7 @@ actor ShortcutIntelligenceBridge {
         }
     }
 
-    fileprivate struct CommandResult: Sendable {
+    struct CommandResult: Sendable {
         let terminationStatus: Int32
         let standardOutput: String
         let standardError: String
@@ -177,7 +177,9 @@ actor ShortcutIntelligenceBridge {
         timeout: TimeInterval = 120
     ) async throws -> String {
         guard Self.isSupported else { throw BridgeError.unsupported }
-        guard await installedProfiles().contains(profile) else {
+        let installed = await installedProfiles()
+        try Task.checkCancellation()
+        guard installed.contains(profile) else {
             throw BridgeError.shortcutNotInstalled(profile)
         }
         guard pendingRequest == nil else { throw BridgeError.requestInProgress }
@@ -334,100 +336,139 @@ actor ShortcutIntelligenceBridge {
         return components.url
     }
 
-    private nonisolated static func runCommand(
+    nonisolated static func runCommand(
         arguments: [String],
-        timeout: TimeInterval
+        timeout: TimeInterval,
+        executable: URL = URL(fileURLWithPath: "/usr/bin/shortcuts")
     ) async throws -> CommandResult {
-        let execution = ShortcutProcessExecution(arguments: arguments)
-        do {
-            try execution.start()
-        } catch {
-            throw BridgeError.launchFailed(error.localizedDescription)
+        try Task.checkCancellation()
+        let execution = ShortcutProcessExecution()
+        let result = try await withTaskCancellationHandler {
+            try await execution.run(executable: executable, arguments: arguments, timeout: timeout)
+        } onCancel: {
+            execution.cancel()
         }
-
-        let timeoutTask = Task.detached {
-            let nanoseconds = UInt64(max(1, timeout) * 1_000_000_000)
-            try? await Task.sleep(nanoseconds: nanoseconds)
-            guard !Task.isCancelled else { return }
-            execution.terminateForTimeout()
-        }
-        let result = await execution.result()
-        timeoutTask.cancel()
+        try Task.checkCancellation()
         return result
     }
 }
 
-/// `Process` predates Swift concurrency. This small locked wrapper guarantees a
-/// continuation is resumed once and lets the timeout task terminate the child.
+/// All Process access, output collection, and continuation state are confined
+/// to one serial queue. Both pipes are nonblocking so a burst on either one
+/// cannot stall progress on the other or prevent cancellation.
 private final class ShortcutProcessExecution: @unchecked Sendable {
+    private typealias CommandResult = ShortcutIntelligenceBridge.CommandResult
+    private let queue = DispatchQueue(label: "com.swiftbot.shortcuts.list", qos: .utility)
     private let process = Process()
-    private let outputPipe = Pipe()
-    private let errorPipe = Pipe()
-    private let lock = NSLock()
-    private var continuation: CheckedContinuation<ShortcutIntelligenceBridge.CommandResult, Never>?
-    private var completedResult: ShortcutIntelligenceBridge.CommandResult?
-    private var didTimeOut = false
+    private let output = Pipe()
+    private let errors = Pipe()
+    private var sources: [ObjectIdentifier: DispatchSourceRead] = [:]
+    private var stdout = Data()
+    private var stderr = Data()
+    private var continuation: CheckedContinuation<CommandResult, Error>?
+    private var cancelled = false
+    private var timedOut = false
 
-    init(arguments: [String]) {
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/shortcuts")
-        process.arguments = arguments
-        process.standardOutput = outputPipe
-        process.standardError = errorPipe
-        process.standardInput = FileHandle.nullDevice
-        process.terminationHandler = { [weak self] process in
-            self?.finish(status: process.terminationStatus)
-        }
-    }
-
-    func start() throws {
-        try process.run()
-    }
-
-    func result() async -> ShortcutIntelligenceBridge.CommandResult {
-        await withCheckedContinuation { continuation in
-            lock.lock()
-            if let completedResult {
-                lock.unlock()
-                continuation.resume(returning: completedResult)
-            } else {
+    func run(executable: URL, arguments: [String], timeout: TimeInterval) async throws -> ShortcutIntelligenceBridge.CommandResult {
+        try await withCheckedThrowingContinuation { continuation in
+            queue.async { [self] in
+                guard !cancelled else {
+                    continuation.resume(throwing: CancellationError())
+                    return
+                }
                 self.continuation = continuation
-                lock.unlock()
+                process.executableURL = executable
+                process.arguments = arguments
+                process.standardOutput = output
+                process.standardError = errors
+                process.standardInput = FileHandle.nullDevice
+                process.terminationHandler = { [self] _ in queue.async { self.finish() } }
+                do {
+                    try monitor(output)
+                    try monitor(errors)
+                    try process.run()
+                } catch {
+                    cleanUp()
+                    continuation.resume(throwing: ShortcutIntelligenceBridge.BridgeError.launchFailed(error.localizedDescription))
+                    return
+                }
+                queue.asyncAfter(deadline: .now() + timeout) { [weak self] in
+                    self?.stop(timeout: true)
+                }
             }
         }
     }
 
-    func terminateForTimeout() {
-        lock.lock()
-        guard completedResult == nil else {
-            lock.unlock()
-            return
+    private func monitor(_ pipe: Pipe) throws {
+        let reader = pipe.fileHandleForReading
+        let descriptor = reader.fileDescriptor
+        let flags = fcntl(descriptor, F_GETFL)
+        guard flags >= 0, fcntl(descriptor, F_SETFL, flags | O_NONBLOCK) >= 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
         }
-        didTimeOut = true
-        lock.unlock()
-        if process.isRunning {
-            process.terminate()
+        let source = DispatchSource.makeReadSource(fileDescriptor: descriptor, queue: queue)
+        source.setEventHandler { [weak self] in self?.drain(pipe) }
+        source.setCancelHandler { reader.closeFile() }
+        sources[ObjectIdentifier(pipe)] = source
+        source.resume()
+    }
+
+    private func drain(_ pipe: Pipe) {
+        let key = ObjectIdentifier(pipe)
+        guard sources[key] != nil else { return }
+        var bytes = [UInt8](repeating: 0, count: 16_384)
+        let descriptor = pipe.fileHandleForReading.fileDescriptor
+        // Limit work per event so continuous output cannot starve the timer.
+        for _ in 0..<64 {
+            let count = Darwin.read(descriptor, &bytes, bytes.count)
+            if count < 0, errno == EINTR { continue }
+            if count == 0 { sources.removeValue(forKey: key)?.cancel() }
+            guard count > 0 else { break }
+            if pipe === output {
+                stdout.append(contentsOf: bytes.prefix(count))
+            } else {
+                stderr.append(contentsOf: bytes.prefix(count))
+            }
         }
     }
 
-    private func finish(status: Int32) {
-        let output = String(data: outputPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-        let error = String(data: errorPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-
-        lock.lock()
-        guard completedResult == nil else {
-            lock.unlock()
-            return
+    func cancel() {
+        queue.async { [self] in
+            cancelled = true
+            stop(timeout: false)
         }
-        let result = ShortcutIntelligenceBridge.CommandResult(
-            terminationStatus: status,
-            standardOutput: output,
-            standardError: error,
-            timedOut: didTimeOut
+    }
+
+    private func stop(timeout: Bool) {
+        guard continuation != nil, process.isRunning else { return }
+        timedOut = timedOut || timeout
+        process.terminate()
+        queue.asyncAfter(deadline: .now() + .milliseconds(500)) { [weak self] in
+            guard let self, continuation != nil, process.isRunning else { return }
+            kill(process.processIdentifier, SIGKILL)
+        }
+    }
+
+    private func cleanUp() {
+        process.terminationHandler = nil
+        sources.values.forEach { $0.cancel() }
+        sources.removeAll()
+        continuation = nil
+    }
+
+    private func finish() {
+        guard let continuation else { return }
+        // Child exit can be delivered before the final readability events.
+        // Drain only bytes already available, never wait for a descendant's EOF.
+        drain(output)
+        drain(errors)
+        let result = CommandResult(
+            terminationStatus: process.terminationStatus,
+            standardOutput: String(data: stdout, encoding: .utf8) ?? "",
+            standardError: String(data: stderr, encoding: .utf8) ?? "",
+            timedOut: timedOut
         )
-        completedResult = result
-        let continuation = self.continuation
-        self.continuation = nil
-        lock.unlock()
-        continuation?.resume(returning: result)
+        cleanUp()
+        continuation.resume(returning: result)
     }
 }

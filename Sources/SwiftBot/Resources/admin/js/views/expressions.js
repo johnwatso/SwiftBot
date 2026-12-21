@@ -717,6 +717,85 @@
     return mono;
   }
 
+  function computeAppliedFadeSamples(state, len) {
+    if (!state.fadeEnabled) return 0;
+    return Math.min(Math.round(state.fadeMs * SAMPLE_RATE / 1000), Math.floor(len / 2));
+  }
+
+  function renderSamples(mono, state, mode) {
+    const out = mono.slice(state.start, state.end);
+    if (mode === 'original') return out;
+    let peak = 0;
+    for (let i = 0; i < out.length; i++) {
+      const a = out[i] < 0 ? -out[i] : out[i];
+      if (a > peak) peak = a;
+    }
+    // Safe peak normalisation: leave silence unchanged and cap extreme gain.
+    const mult = state.normalise && peak > 0.001 ? Math.min(16, 0.9 / peak) : 1;
+    const fade = computeAppliedFadeSamples(state, out.length);
+    for (let i = 0; i < out.length; i++) {
+      let env = 1;
+      if (fade > 0) {
+        if (i < fade) env = Math.sin((i / fade) * Math.PI * 0.5);
+        else if (i >= out.length - fade) env = Math.sin(((out.length - 1 - i) / fade) * Math.PI * 0.5);
+      }
+      const v = out[i] * mult * env;
+      out[i] = v > 1 ? 1 : v < -1 ? -1 : v;
+    }
+    return out;
+  }
+
+  function waveformPeaks(mono, barCount) {
+    const count = mono.length;
+    const peaks = new Float32Array(barCount);
+    for (let i = 0; i < barCount; i++) {
+      const lo = Math.floor(i * count / barCount);
+      const hi = Math.max(lo + 1, Math.floor((i + 1) * count / barCount));
+      let max = 0;
+      // Stride for very long files so peak binning remains instant.
+      const stride = Math.max(1, Math.floor((hi - lo) / 256));
+      for (let j = lo; j < hi && j < count; j += stride) {
+        const a = mono[j] < 0 ? -mono[j] : mono[j];
+        if (a > max) max = a;
+      }
+      peaks[i] = max;
+    }
+    return peaks;
+  }
+
+  function waveformPalette(wave) {
+    const dark = document.documentElement.dataset.theme === 'dark'
+      || (!document.documentElement.dataset.theme && matchMedia('(prefers-color-scheme: dark)').matches);
+    const cs = getComputedStyle(wave);
+    const accent = cs.getPropertyValue('--accent').trim() || '#2f7cf6';
+    const purple = cs.getPropertyValue('--feature-sparkles').trim() || '#a855f7';
+    return {
+      dark,
+      accent,
+      purple,
+      barSelected: dark ? '#4aa3ff' : accent,
+      barMuted: dark ? 'rgba(148, 163, 184, 0.45)' : 'rgba(60, 60, 67, 0.28)',
+      surface: dark ? 'rgba(13, 17, 23, 0.56)' : 'rgba(0, 0, 0, 0.03)',
+      border: dark ? 'rgba(255, 255, 255, 0.11)' : 'rgba(0, 0, 0, 0.10)',
+      grid: dark ? 'rgba(255, 255, 255, 0.075)' : 'rgba(0, 0, 0, 0.07)',
+      gridMinor: dark ? 'rgba(255, 255, 255, 0.035)' : 'rgba(0, 0, 0, 0.035)',
+      centerLine: dark ? 'rgba(255, 255, 255, 0.06)' : 'rgba(0, 0, 0, 0.05)',
+      selFill: dark ? 'rgba(47, 124, 246, 0.16)' : 'rgba(0, 122, 255, 0.11)',
+      selStroke: dark ? 'rgba(74, 163, 255, 0.36)' : 'rgba(0, 122, 255, 0.32)',
+      fadeFill: dark ? 'rgba(168, 85, 247, 0.16)' : 'rgba(168, 85, 247, 0.14)',
+      playhead: dark ? '#ffffff' : '#1d1d1f',
+      rulerText: dark ? 'rgba(235, 235, 245, 0.62)' : 'rgba(60, 60, 67, 0.68)',
+      rulerTick: dark ? 'rgba(255, 255, 255, 0.20)' : 'rgba(0, 0, 0, 0.18)',
+      grip: '#ffffff'
+    };
+  }
+
+  function pickTickStep(durationSec, plotW) {
+    const steps = [0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60];
+    const maxTicks = Math.max(2, Math.floor(plotW / 64));
+    return steps.find(step => durationSec / step <= maxTicks) || 60;
+  }
+
   function soundDraft(mono, host, item, meta) {
     const count = mono.length;
     const MAX_SAMPLES = 249600; // Discord allows 5.2 seconds at 48 kHz.
@@ -889,11 +968,6 @@
     let disposed = false;
 
     const fmtSec = n => (n / SAMPLE_RATE).toFixed(2);
-    const computeAppliedFadeSamples = len => {
-      if (!state.fadeEnabled) return 0;
-      return Math.min(Math.round(state.fadeMs * SAMPLE_RATE / 1000), Math.floor(len / 2));
-    };
-
     function syncEmojiUI() {
       emojiHidden.value = state.emoji;
       emojiFace.textContent = state.emoji || '🔊';
@@ -925,7 +999,7 @@
 
     function syncFade() {
       fadeSelect.disabled = !state.fadeEnabled;
-      const ms = computeAppliedFadeSamples(state.end - state.start) * 1000 / SAMPLE_RATE;
+      const ms = computeAppliedFadeSamples(state, state.end - state.start) * 1000 / SAMPLE_RATE;
       byID('exprFadeLimit').textContent = state.fadeEnabled && ms < state.fadeMs
         ? `Limited to ${Number(ms.toFixed(2))} ms per side for this selection.` : '';
     }
@@ -958,47 +1032,12 @@
       if (document.activeElement !== volText) volText.value = `${state.volume}%`;
     }
 
-    function renderSamples(mode) {
-      const out = mono.slice(state.start, state.end);
-      if (mode === 'original') return out;
-      let peak = 0;
-      for (let i = 0; i < out.length; i++) {
-        const a = out[i] < 0 ? -out[i] : out[i];
-        if (a > peak) peak = a;
-      }
-      // Safe peak normalisation: leave silence unchanged and cap extreme gain.
-      const mult = state.normalise && peak > 0.001 ? Math.min(16, 0.9 / peak) : 1;
-      const fade = computeAppliedFadeSamples(out.length);
-      for (let i = 0; i < out.length; i++) {
-        let env = 1;
-        if (fade > 0) {
-          if (i < fade) env = Math.sin((i / fade) * Math.PI * 0.5);
-          else if (i >= out.length - fade) env = Math.sin(((out.length - 1 - i) / fade) * Math.PI * 0.5);
-        }
-        const v = out[i] * mult * env;
-        out[i] = v > 1 ? 1 : v < -1 ? -1 : v;
-      }
-      return out;
-    }
-
     function rebuildPeaks() {
       const plotW = Math.max(80, cssW - padX * 2);
       const barCount = Math.max(40, Math.min(260, Math.floor(plotW / 5)));
       if (barCount === peaksBarCount && peaks.length) return;
       peaksBarCount = barCount;
-      peaks = new Float32Array(barCount);
-      for (let i = 0; i < barCount; i++) {
-        const lo = Math.floor(i * count / barCount);
-        const hi = Math.max(lo + 1, Math.floor((i + 1) * count / barCount));
-        let max = 0;
-        // Stride for very long files so peak binning remains instant.
-        const stride = Math.max(1, Math.floor((hi - lo) / 256));
-        for (let j = lo; j < hi && j < count; j += stride) {
-          const a = mono[j] < 0 ? -mono[j] : mono[j];
-          if (a > max) max = a;
-        }
-        peaks[i] = max;
-      }
+      peaks = waveformPeaks(mono, barCount);
     }
 
     function geometry() {
@@ -1013,43 +1052,10 @@
       return { plotW, plotTop, plotH, midY, boxTop, boxBot, boxH: boxBot - boxTop, startX, endX };
     }
 
-    function themePalette() {
-      const dark = document.documentElement.dataset.theme === 'dark'
-        || (!document.documentElement.dataset.theme && matchMedia('(prefers-color-scheme: dark)').matches);
-      const cs = getComputedStyle(wave);
-      const accent = cs.getPropertyValue('--accent').trim() || '#2f7cf6';
-      const purple = cs.getPropertyValue('--feature-sparkles').trim() || '#a855f7';
-      return {
-        dark,
-        accent,
-        purple,
-        barSelected: dark ? '#4aa3ff' : accent,
-        barMuted: dark ? 'rgba(148, 163, 184, 0.45)' : 'rgba(60, 60, 67, 0.28)',
-        surface: dark ? 'rgba(13, 17, 23, 0.56)' : 'rgba(0, 0, 0, 0.03)',
-        border: dark ? 'rgba(255, 255, 255, 0.11)' : 'rgba(0, 0, 0, 0.10)',
-        grid: dark ? 'rgba(255, 255, 255, 0.075)' : 'rgba(0, 0, 0, 0.07)',
-        gridMinor: dark ? 'rgba(255, 255, 255, 0.035)' : 'rgba(0, 0, 0, 0.035)',
-        centerLine: dark ? 'rgba(255, 255, 255, 0.06)' : 'rgba(0, 0, 0, 0.05)',
-        selFill: dark ? 'rgba(47, 124, 246, 0.16)' : 'rgba(0, 122, 255, 0.11)',
-        selStroke: dark ? 'rgba(74, 163, 255, 0.36)' : 'rgba(0, 122, 255, 0.32)',
-        fadeFill: dark ? 'rgba(168, 85, 247, 0.16)' : 'rgba(168, 85, 247, 0.14)',
-        playhead: dark ? '#ffffff' : '#1d1d1f',
-        rulerText: dark ? 'rgba(235, 235, 245, 0.62)' : 'rgba(60, 60, 67, 0.68)',
-        rulerTick: dark ? 'rgba(255, 255, 255, 0.20)' : 'rgba(0, 0, 0, 0.18)',
-        grip: '#ffffff'
-      };
-    }
-
-    function pickTickStep(durationSec, plotW) {
-      const steps = [0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60];
-      const maxTicks = Math.max(2, Math.floor(plotW / 64));
-      return steps.find(step => durationSec / step <= maxTicks) || 60;
-    }
-
     function draw() {
       if (disposed || !wave.isConnected) return;
       const g = geometry();
-      const p = themePalette();
+      const p = waveformPalette(wave);
       rebuildPeaks();
       const dpr = Math.min(window.devicePixelRatio || 1, 3);
       const targetW = Math.round(cssW * dpr);
@@ -1105,7 +1111,7 @@
       ctx.stroke();
 
       // 3. Mathematically scaled fade envelope geometry
-      const appliedFade = state.previewMode === 'edited' ? computeAppliedFadeSamples(state.end - state.start) : 0;
+      const appliedFade = state.previewMode === 'edited' ? computeAppliedFadeSamples(state, state.end - state.start) : 0;
       const fadePx = appliedFade > 0 ? Math.min(selW / 2, (appliedFade / count) * g.plotW) : 0;
 
       // 4. Rounded vertical waveform bars from real source PCM peaks
@@ -1332,7 +1338,7 @@
       stopAudioOnly();
       audio ||= new AudioContext();
       if (audio.state === 'suspended') audio.resume().catch(() => {});
-      const samples = renderSamples(mode);
+      const samples = renderSamples(mono, state, mode);
       if (!samples.length) return;
       const clip = audio.createBuffer(1, samples.length, SAMPLE_RATE);
       clip.copyToChannel(samples, 0);
@@ -1782,7 +1788,7 @@
         if (audio) { audio.close().catch(() => {}); audio = null; }
       },
       async read() {
-        const samples = renderSamples('edited');
+        const samples = renderSamples(mono, state, 'edited');
         const pcm = new DataView(new ArrayBuffer(samples.length * 2));
         for (let i = 0; i < samples.length; i++) {
           pcm.setInt16(i * 2, Math.round(samples[i] * 32767), true);

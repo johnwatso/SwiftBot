@@ -98,3 +98,10 @@ buildServer.json
 
 # AdminPreview: compiled Game Tracker post renderer
 Tools/AdminPreview/.build/
+
+# Local previews, runtime state and sanitizer runs
+/output/
+/state/
+/.deriveddata-soak/
+/soak-logs/
+/SwiftBot [2-9].xcodeproj/

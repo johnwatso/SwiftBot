@@ -559,7 +559,13 @@
       let index = 0, timer = null;
       // Reduced motion: no timed advance; the reader steps through (audit M11).
       const autoAdvance = !prefersReducedMotion();
-      const schedule = () => { clearTimeout(timer); if (autoAdvance) timer = setTimeout(() => go(1), 7000); };
+      // The member portal uses the null route and explicitly closes Replay on exit.
+      const owner = SwiftBotLifecycle.getActiveView();
+      const cancelAdvance = () => SwiftBotLifecycle.cancelViewTimer(owner, timer);
+      const schedule = () => {
+        cancelAdvance();
+        if (autoAdvance) timer = SwiftBotLifecycle.setViewTimeout(owner, () => go(1), 7000);
+      };
       const opener = document.activeElement;
       const overlay = document.createElement('div');
       overlay.className = 'rs-overlay';
@@ -608,12 +614,12 @@
         if (Math.abs(dx) > 40) go(dx < 0 ? 1 : -1);
         touchX = null;
       });
-      overlay.addEventListener('mouseenter', () => clearTimeout(timer));
+      overlay.addEventListener('mouseenter', cancelAdvance);
       overlay.addEventListener('mouseleave', schedule);
       rewindState.closeStory = close;
       function close() {
         rewindState.closeStory = null;
-        clearTimeout(timer);
+        cancelAdvance();
         document.removeEventListener('keydown', onKey);
         overlay.remove();
         const target = opener?.isConnected ? opener : document.getElementById(opener?.id);

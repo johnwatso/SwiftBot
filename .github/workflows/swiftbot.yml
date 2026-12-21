@@ -1,0 +1,146 @@
+name: SwiftBot checks
+
+on:
+  pull_request:
+    paths: &inputs
+      - 'Sources/**'
+      - 'Tests/**'
+      - 'Tools/**'
+      - 'scripts/**'
+      - 'SwiftBot.xcodeproj/**'
+      - 'SwiftBot.icon/**'
+      - 'project.yml'
+      - 'THIRD-PARTY-NOTICES.md'
+      - '.swiftlint*.yml'
+      - '.github/workflows/swiftbot.yml'
+  push:
+    branches: [main]
+    paths: *inputs
+  workflow_dispatch:
+    inputs:
+      suite:
+        type: choice
+        description: Select one suite (extended checks are manual only)
+        default: routine
+        options: [routine, address, thread, recovery, integration, release-check]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: swiftbot-${{ github.ref }}-${{ inputs.suite || 'routine' }}
+  cancel-in-progress: true
+
+jobs:
+  witness:
+    if: (inputs.suite || 'routine') == 'routine'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - run: python3 Tools/SwiftMeshWitness/test_server.py
+
+  mac:
+    if: inputs.suite != 'release-check'
+    runs-on: macos-26
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: bash
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      SUITE: ${{ inputs.suite || 'routine' }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Check Apple toolchain and install pinned tools
+        run: |
+          mkdir -p "$RUNNER_TEMP/results"
+          echo "SWIFTBOT_RESULTS=$RUNNER_TEMP/results" >> "$GITHUB_ENV"
+          echo "SWIFTBOT_PACKAGES=$RUNNER_TEMP/SourcePackages" >> "$GITHUB_ENV"
+          xcodebuild -version
+          [[ "$(uname -m)" == arm64 ]]
+          [[ "$(xcrun --sdk macosx --show-sdk-version)" == 26.* ]]
+          scripts/ci-install-tools.sh
+      - name: Cache SwiftPM repositories
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            ${{ runner.temp }}/SourcePackages/repositories
+            ~/Library/Caches/org.swift.swiftpm/repositories
+          key: swiftpm-macos-arm64-26.6-${{ hashFiles('SwiftBot.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved', 'Sources/UpdateEngine/Package.resolved') }}
+      - name: Generate project and resolve pinned dependencies
+        id: resolve
+        run: |
+          xcrun swiftc -swift-version 6 -typecheck Tools/SparklePublisher/main.swift
+          xcodegen
+          xcodebuild -project SwiftBot.xcodeproj -scheme SwiftBot -resolvePackageDependencies \
+            -onlyUsePackageVersionsFromResolvedFile -clonedSourcePackagesDirPath "$SWIFTBOT_PACKAGES" \
+            2>&1 | tee "$SWIFTBOT_RESULTS/resolve.log"
+          git diff --exit-code -- SwiftBot.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
+      - name: Build and run SwiftBotTests
+        if: env.SUITE == 'routine'
+        run: |
+          args=(-project SwiftBot.xcodeproj -scheme SwiftBot -configuration Debug
+                -destination 'platform=macOS,arch=arm64' -parallel-testing-enabled NO
+                -clonedSourcePackagesDirPath "$SWIFTBOT_PACKAGES" -onlyUsePackageVersionsFromResolvedFile)
+          xcodebuild "${args[@]}" build 2>&1 | tee "$SWIFTBOT_RESULTS/build.log"
+          xcodebuild "${args[@]}" test -resultBundlePath "$SWIFTBOT_RESULTS/app.xcresult" \
+            2>&1 | tee "$SWIFTBOT_RESULTS/test.log"
+      - name: Check third-party notices
+        if: "!cancelled() && env.SUITE == 'routine' && steps.resolve.outcome == 'success'"
+        run: python3 scripts/generate_third_party_notices.py --check --checkouts "$SWIFTBOT_PACKAGES/checkouts"
+      - name: Lint against existing warning ceiling
+        if: "!cancelled() && env.SUITE == 'routine'"
+        run: swiftlint lint --config .swiftlint-ci.yml 2>&1 | tee "$SWIFTBOT_RESULTS/lint.log"
+      - name: Test the UpdateEngine package
+        if: "!cancelled() && env.SUITE == 'routine'"
+        working-directory: Sources/UpdateEngine
+        run: |
+          swift test --force-resolved-versions --xunit-output "$SWIFTBOT_RESULTS/package.xml" \
+            2>&1 | tee "$SWIFTBOT_RESULTS/package.log"
+      - name: Run selected sanitizer
+        if: env.SUITE == 'address' || env.SUITE == 'thread'
+        run: scripts/soak-test-sanitizers.sh "$SUITE" 0
+      - name: Repeat failover drills or run audio endurance and integration tests
+        if: env.SUITE == 'recovery' || env.SUITE == 'integration'
+        run: |
+          if [[ "$SUITE" == recovery ]]; then
+            extra=(-test-iterations 20 -test-repetition-relaunch-enabled YES
+                   -only-testing:SwiftBotTests/MeshFailoverTests
+                   -only-testing:SwiftBotTests/MeshFailoverIntegrationTests
+                   -only-testing:SwiftBotTests/OrdinaryStandbyTakeoverTests
+                   -only-testing:SwiftBotTests/MeshPrimaryPreferenceHandbackTests
+                   -only-testing:SwiftBotTests/MeshReliabilityTests
+                   -only-testing:SwiftBotTests/AutomationRecoveryTests)
+          else
+            export TEST_RUNNER_SWIFTBOT_AUDIO_ENDURANCE=1
+            extra=(-only-testing:SwiftBotTests/VoicePlaybackServiceTests
+                   -only-testing:SwiftBotTests/SwiftMinerE2EIntegrationTests
+                   -only-testing:SwiftBotTests/MeshJobReliabilityTests)
+          fi
+          xcodebuild -project SwiftBot.xcodeproj -scheme SwiftBot -configuration Debug \
+            -destination 'platform=macOS,arch=arm64' -parallel-testing-enabled NO \
+            -clonedSourcePackagesDirPath "$SWIFTBOT_PACKAGES" -onlyUsePackageVersionsFromResolvedFile \
+            test "${extra[@]}" -resultBundlePath "$SWIFTBOT_RESULTS/$SUITE.xcresult" \
+            2>&1 | tee "$SWIFTBOT_RESULTS/$SUITE.log"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: always()
+        with:
+          name: swiftbot-${{ env.SUITE }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/results/
+          retention-days: 7
+          if-no-files-found: warn
+
+  release-validation:
+    if: github.event_name == 'workflow_dispatch' && inputs.suite == 'release-check'
+    runs-on: macos-26
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - run: bash scripts/validate_sparkle.sh

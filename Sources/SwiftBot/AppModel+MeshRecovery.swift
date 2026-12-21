@@ -7,6 +7,8 @@ extension AppModel {
     /// The lease is released only if local work and settings drain successfully;
     /// otherwise it expires under its existing deadline after this process exits.
     func prepareForApplicationTermination(systemEnding: Bool) async -> Bool {
+        isTerminating = true
+        guard hasLoadedSettings, settingsLoadFailure == nil else { return false }
         let relay = ruruSyncTask
         relay?.cancel()
         ruruSyncTask = nil
@@ -29,7 +31,7 @@ extension AppModel {
                 power: power.source != .unknown ? power : nil, sessionEnding: true)
         }
 
-        guard await freezeMeshWrites() else { return false }
+        guard automationStore.isLoaded, await freezeMeshWrites() else { return false }
         if settings.requiredRuruService != nil, let client = ruruLeaseClient {
             if let lease = currentRuruLease, lease.isValid {
                 do {
@@ -47,13 +49,14 @@ extension AppModel {
 
     /// The witness settings live in the Keychain; read them off the main
     /// thread so a Keychain prompt can't freeze the app during launch.
-    nonisolated static func loadWitnessSettingsOffMain() async -> MeshWitnessConfiguration {
-        await Task.detached(priority: .userInitiated) { MeshWitnessSettingsStore.load() }.value
+    @concurrent nonisolated static func loadWitnessSettingsOffMain() async throws -> MeshWitnessConfiguration {
+        try MeshWitnessSettingsStore.read()
     }
 
     /// Install recovery hooks before applying the configured placement. The
     /// coordinator, rather than saved preferences, owns the live output role.
-    func configureMeshRecovery() async {
+    @discardableResult
+    func configureMeshRecovery() async -> Bool {
         let previousWitness = recordingWitnessConfiguration
         let previousNodeID = meshLocalNodeID
         await cluster.setPromotionReadinessHandler { [weak self] in
@@ -68,7 +71,7 @@ extension AppModel {
             await cluster.setCredentialAuthorization(provider: { [weak self] id in
                 await self?.meshCredentialStore.authorizedPublicKey(nodeID: id)
             }, localNodeID: enrollment.nodeID, localToken: enrollment.token)
-            let witness = await Self.loadWitnessSettingsOffMain()
+            let witness = try await Self.loadWitnessSettingsOffMain()
             let managed = settings.requiredRuruService != nil || witness.initialSource != nil
             await cluster.setRuruManaged(managed)
             if managed {
@@ -154,15 +157,16 @@ extension AppModel {
             recordingWitnessConfiguration = .init()
             ruruSyncTask?.cancel()
             ruruSyncTask = nil
-            let saved = await Self.loadWitnessSettingsOffMain()
-            if settings.requiredRuruService != nil || saved.initialSource != nil || (saved.isConfigured && settings.clusterMode != .standalone) {
-                await cluster.setRuruManaged(settings.requiredRuruService != nil || saved.initialSource != nil)
-                await cluster.setOwnershipHandlers(acquire: { _ in nil }, renew: { _ in .lost }, release: { _ in },
-                                                   witnessFingerprint: (await Self.loadWitnessSettingsOffMain()).ownershipFingerprint)
-                await updateMeshOwnershipDeadline(ContinuousClock.now)
-                await service.setOutputAllowed(false)
-            }
+            // The local role cannot prove that no witness was configured.
+            // Invalidate even an existing lease on enrollment or read failure.
+            await service.setOutputAllowed(false)
+            await updateMeshOwnershipDeadline(.now)
+            await cluster.setRuruManaged(true)
+            await cluster.setOwnershipHandlers(acquire: { _ in nil }, renew: { _ in .lost },
+                                               release: { _ in }, preservingOwnership: false)
+            updateMeshWitnessMonitoring(.init())
             logs.append("SwiftMesh credential setup failed: \(error.localizedDescription)")
+            return false
         }
         await cluster.setServiceHealthProvider { [weak self] in
             await self?.status == .running
@@ -185,6 +189,7 @@ extension AppModel {
         )
         await applyRuruUnreachablePolicy()
         await configureRecordingCoordination()
+        return true
     }
 
     /// Polls Ruru's `/health` for the SwiftMesh map. Display only: ownership
@@ -385,7 +390,7 @@ extension AppModel {
     }
 
     func meshPromotionReadiness(verifyingCheckpointFor incomingTerm: Int64? = nil) async -> String? {
-        guard meshConfigurationSyncsInFlight == 0 else { return "shared configuration or credentials are being installed" }
+        guard !configReloadPending, meshConfigurationSyncsInFlight == 0 else { return "shared configuration or credentials are being installed" }
         guard !automationStore.hasLoadFailure else { return "automation rules could not be loaded" }
         guard automationStore.isLoaded else { return "automation rules are not loaded" }
         guard !settings.token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return "Discord token has not been paired" }
@@ -404,7 +409,7 @@ extension AppModel {
         guard await store.meshSnapshotVersion() != nil else { return "shared configuration has not completed its first sync" }
         guard let enrollment = try? await meshCredentialStore.loadOrCreateLocalEnrollment(),
               await meshCredentialStore.authorizedPublicKey(nodeID: enrollment.nodeID) != nil else { return "this failover has no credential approval" }
-        guard meshConfigurationSyncsInFlight == 0 else { return "shared configuration or credentials are being installed" }
+        guard !configReloadPending, meshConfigurationSyncsInFlight == 0 else { return "shared configuration or credentials are being installed" }
         return nil
     }
 
@@ -451,7 +456,7 @@ extension AppModel {
         let term = await cluster.currentLeaderTerm()
         _ = await store.exportMeshSyncedFiles(excludingFileNames: [], leaderTerm: term)
         let version = await store.meshSnapshotVersion()
-        let grants = await meshCredentialStore.allGrants()
+        let grants = try? await meshCredentialStore.verifiedGrants()
         return MeshCredentialsResponse(
             // Team keys ride along under "<provider>.team"; older nodes ignore them.
             gameProviderTokens: Dictionary(uniqueKeysWithValues: GameProviderID.allCases.flatMap { id -> [(String, String)] in
@@ -495,6 +500,7 @@ extension AppModel {
     }
 
     func freezeMeshWrites() async -> Bool {
+        guard hasCurrentConfiguration, !changingBotCredentials else { return false }
         meshWritesPaused = true
         await service.setOutputAllowed(false)
         await service.drainDiscordWrites()
@@ -504,9 +510,14 @@ extension AppModel {
         gameTrackingMonitorTask?.cancel()
         gameTrackingMonitorTask = nil
         cancelGameSessionSweeper()
-        await communityStatsStore.flush()
-        await automationStore.saveNow()
-        do { try await store.save(settings) } catch { return false }
+        guard hasCurrentConfiguration, await communityStatsStore.flush(), hasCurrentConfiguration else { return false }
+        if automationStore.isLoaded {
+            guard await automationStore.saveNow(), hasCurrentConfiguration else { return false }
+        }
+        do { try await store.save(settings) } catch {
+            logs.append("SwiftMesh could not save settings before handover: \(error.localizedDescription)")
+            return false
+        }
         return true
     }
 
@@ -591,8 +602,9 @@ extension AppModel {
               revision >= version.revision, let grants = payload.authorizedCredentialGrants,
               let token = payload.discordToken, !token.isEmpty,
               payload.ruruWitness?.isValid ?? true else { return false }
-        guard MeshWitnessSettingsStore.canInherit(payload.ruruWitness, existing: MeshWitnessSettingsStore.load()) else {
-            logs.append("SwiftMesh credential sync stopped: this Mac is paired with a different Ruru service.")
+        guard let existing = try? await Self.loadWitnessSettingsOffMain(),
+              MeshWitnessSettingsStore.canInherit(payload.ruruWitness, existing: existing) else {
+            logs.append("SwiftMesh credential sync stopped: cannot verify the local Ruru pairing.")
             return false
         }
         meshConfigurationSyncsInFlight += 1
@@ -601,11 +613,12 @@ extension AppModel {
         guard local.mode == .standby, local.runtimeState != .promoting, local.runtimeState != .demoting else { return false }
         do {
             try await meshCredentialStore.replaceGrants(grants)
-            settings.token = token
-            settings.adminWebUI.discordOAuth.clientSecret = payload.discordOAuthClientSecret ?? ""
+            var staged = settings
+            staged.token = token
+            staged.adminWebUI.discordOAuth.clientSecret = payload.discordOAuthClientSecret ?? ""
             for id in GameProviderID.allCases {
-                settings.gameProviders.setToken(payload.gameProviderTokens[id.rawValue] ?? "", for: id)
-                settings.gameProviders.setTeamToken(payload.gameProviderTokens[id.rawValue + ".team"] ?? "", for: id)
+                staged.gameProviders.setToken(payload.gameProviderTokens[id.rawValue] ?? "", for: id)
+                staged.gameProviders.setTeamToken(payload.gameProviderTokens[id.rawValue + ".team"] ?? "", for: id)
             }
             for (id, url) in payload.automationWebhookURLs ?? [:] where !url.isEmpty {
                 guard AutomationWebhookVault.store(url, id: id), AutomationWebhookVault.url(for: id) == url else {
@@ -613,8 +626,15 @@ extension AppModel {
                 }
             }
             // Companion credentials and tunnel routes belong to their host Mac.
-            try await store.save(settings)
-            guard await store.verifySyncedSecrets(settings) else { return false }
+            try await store.save(staged)
+            guard await store.verifySyncedSecrets(staged) else { return false }
+            guard await cluster.currentLeaderTerm() == term else { return false }
+            settings.token = token
+            settings.adminWebUI.discordOAuth.clientSecret = payload.discordOAuthClientSecret ?? ""
+            for id in GameProviderID.allCases {
+                settings.gameProviders.setToken(payload.gameProviderTokens[id.rawValue] ?? "", for: id)
+                settings.gameProviders.setTeamToken(payload.gameProviderTokens[id.rawValue + ".team"] ?? "", for: id)
+            }
             // Each Mac pairs with Ruru itself. A connection sent by an older
             // Primary is never saved: its token can be bound to that Primary.
             meshLastSuccessfulSync = Date()

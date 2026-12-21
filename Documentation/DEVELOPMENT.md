@@ -35,6 +35,25 @@ For the nested `UpdateEngine` Swift package only:
 cd Sources/UpdateEngine && swift test
 ```
 
+[CI and manual diagnostics](TechnicalDebt/CI.md) lists pinned versions, locked commands, runner costs and artifact retention. For Finder metadata errors while signing package tests, use a fresh local build directory with `swift test --scratch-path "$(mktemp -d)" --force-resolved-versions` inside the package. Keep generated build products out of synced folders.
+
+## Dependencies and notices
+
+Keep app pins in the Xcode workspace lockfile and standalone tests in `Sources/UpdateEngine/Package.resolved`. Use locked resolution for verification. Review changes to both graphs, bundled frameworks and their license inventories. The local UpdateEngine library provides Patchy sources, parsers and stores. Scheduling, credentials and Discord delivery remain in SwiftBot.
+
+After resolving packages, run `python3 scripts/generate_third_party_notices.py --check`. For approved dependency updates, regenerate without `--check`, inspect the diff and run `ThirdPartyNoticesTests`. Verify the libdave wrapper inventory at the exact pinned revision, including libdave, mlspp, nlohmann/json and OpenSSL.
+
+### Bundled cloudflared
+
+The arm64 executable ships with the app for offline availability. The [2026.12.2 upstream Darwin arm64 archive](https://github.com/cloudflare/cloudflared/releases/download/2026.12.2/cloudflared-darwin-arm64.tgz) matched the bundled file on 2026-12-21. SHA-256 values follow.
+
+| File | SHA-256 |
+|---|---|
+| Upstream .tgz | `9a01239dc2fbdb1af4b7ea7230db612069ae2e6a2ca4466ee70e18b04b7156e3` |
+| `Sources/SwiftBot/Resources/cloudflared` | `fc141a98e7ea45a691b9c5b72fde614b1e5f17bf4ae3e499084a8da6d6595082` |
+
+For an approved update, download the matching Darwin arm64 release into a temporary directory. Check its published digest with `shasum -a 256`, inspect the archive and extract the executable. Check `file`, `--version` and its hash before replacing the resource. Keep its executable bit, update this record and notices, rebuild, and verify the bundled copy. Run `scripts/validate_sparkle.sh` during release preparation. Review [ShipHook ownership and beta publishing](../Website/README.md#release-ownership) first.
+
 ## Apple silicon archives
 
 Run the archive from the repository root. The app and speech service target

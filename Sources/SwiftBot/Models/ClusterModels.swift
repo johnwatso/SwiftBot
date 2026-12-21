@@ -1,3 +1,4 @@
+import UpdateEngine
 import Foundation
 
 // MARK: - Patchy Settings
@@ -42,33 +43,6 @@ enum PatchySourceKind: String, Codable, CaseIterable, Identifiable {
             return true
         case .nvidia, .amd, .intel:
             return false
-        }
-    }
-}
-
-enum PatchyAppleProduct: String, Codable, CaseIterable, Identifiable {
-    case macOS = "macOS"
-    case iOS = "iOS"
-    case iPadOS = "iPadOS"
-    case tvOS = "tvOS"
-    case watchOS = "watchOS"
-    case visionOS = "visionOS"
-    case xcode = "Xcode"
-    case safari = "Safari"
-
-    var id: String { rawValue }
-
-    /// Tokens used to match the product against the Apple releases RSS feed item title.
-    var matchTokens: [String] {
-        switch self {
-        case .macOS: return ["macOS"]
-        case .iOS: return ["iOS"]
-        case .iPadOS: return ["iPadOS"]
-        case .tvOS: return ["tvOS"]
-        case .watchOS: return ["watchOS"]
-        case .visionOS: return ["visionOS"]
-        case .xcode: return ["Xcode"]
-        case .safari: return ["Safari"]
         }
     }
 }

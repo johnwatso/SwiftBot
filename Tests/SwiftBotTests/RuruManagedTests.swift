@@ -31,8 +31,8 @@ final class RuruManagedTests: XCTestCase {
         let old = MeshWitnessSettingsStore.load()
         defer { MeshWitnessSettingsStore.save(old) }
         let model = AppModel()
-        let previousMesh = await model.swiftMeshConfigStore.load()
-        let previousSettings = await model.store.load()
+        let previousMesh = try await model.swiftMeshConfigStore.load()
+        let previousSettings = try await model.store.load()
         model.settings.token = ""
         model.settings.clusterListenPort = 0
         model.settings.adminWebUI.enabled = false
@@ -45,8 +45,8 @@ final class RuruManagedTests: XCTestCase {
         XCTAssertTrue(model.settings.token.isEmpty)
         XCTAssertFalse(model.shouldProcessPrimaryGatewayActions)
         XCTAssertNil(model.currentRuruLease)
-        var reloaded = await model.store.load()
-        let persistedMesh = await model.swiftMeshConfigStore.load()
+        var reloaded = try await model.store.load()
+        let persistedMesh = try await model.swiftMeshConfigStore.load()
         reloaded.swiftMeshSettings = try XCTUnwrap(persistedMesh)
         XCTAssertTrue(model.onboardingCompleted(for: reloaded))
         XCTAssertEqual(reloaded.requiredRuruService, connection.clusterID)

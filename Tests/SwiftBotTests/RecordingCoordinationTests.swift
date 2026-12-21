@@ -498,28 +498,32 @@ private final class RecordingWireProtocol: URLProtocol {
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func startLoading() {
-        let body: Data
-        if let data = request.httpBody { body = data }
-        else if let stream = request.httpBodyStream {
-            stream.open()
-            defer { stream.close() }
-            var data = Data()
-            var buffer = [UInt8](repeating: 0, count: 4096)
-            while stream.hasBytesAvailable {
-                let count = stream.read(&buffer, maxLength: buffer.count)
-                if count <= 0 { break }
-                data.append(contentsOf: buffer.prefix(count))
-            }
-            body = data
-        } else { body = Data() }
-        let completion = RecordingProtocolCompletion(self)
+        guard let fixture = Self.state.get() else { return }
         let request = self.request
-        Task { [completion, request, body] in
-            guard let fixture = Self.state.get() else { return }
+        let body = Self.readBody(request)
+        let completion = RecordingProtocolCompletion(self)
+        Task { @Sendable in
             let (status, data, headers) = await fixture.respond(request, body: body)
             completion.deliver(status: status, data: data, headers: headers, request: request)
         }
     }
+
+    // Consume the stream synchronously so the task only captures the finished bytes.
+    private static func readBody(_ request: URLRequest) -> Data {
+        if let data = request.httpBody { return data }
+        guard let stream = request.httpBodyStream else { return Data() }
+        stream.open()
+        defer { stream.close() }
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        while stream.hasBytesAvailable {
+            let count = stream.read(&buffer, maxLength: buffer.count)
+            if count <= 0 { break }
+            data.append(contentsOf: buffer.prefix(count))
+        }
+        return data
+    }
+
     override func stopLoading() {}
 }
 

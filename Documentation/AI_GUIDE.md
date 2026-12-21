@@ -453,6 +453,6 @@ Before marking changes complete:
 
 ### Implementation Guardrails for New Features:
 - **API Checking**: Ensure the bot token is never logged. Use `KeychainHelper` for all retrieval.
-- **Welcome Actions**: Implement a burst-guard in the `RuleEngine` to prevent spam during member raids.
+- **Welcome Actions**: Implement a burst-guard in `AutomationService` to prevent spam during member raids.
 - **Onboarding**: The `OnboardingView` must be part of the `RootView` navigation or a full-screen cover, gated by a `hasCompletedOnboarding` flag.
 - **App Icon**: Wrap `NSApp` calls in `targetEnvironment(macOS)` or similar guards if cross-platform expansion is ever considered.

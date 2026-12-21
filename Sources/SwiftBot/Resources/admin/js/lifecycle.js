@@ -36,6 +36,11 @@ const SwiftBotLifecycle = (() => {
     return trackTimer(viewName, id, true);
   }
 
+  // A shell interval survives route changes, but never an account change.
+  function setAdminInterval(fn, ms) {
+    return trackTimer('admin', setInterval(fn, ms), true);
+  }
+
   function cancelViewTimer(viewName, entry) {
     if (!timers.get(viewName)?.delete(entry)) return;
     if (entry.isInterval) clearInterval(entry.id);
@@ -80,6 +85,7 @@ const SwiftBotLifecycle = (() => {
     registerView,
     setViewTimeout,
     setViewInterval,
+    setAdminInterval,
     cancelViewTimer,
     clearViewTimers,
     deactivateView,

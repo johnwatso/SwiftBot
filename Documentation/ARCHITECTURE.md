@@ -7,9 +7,9 @@ This document provides a high-level overview of the SwiftBot application archite
 **Type:** Native macOS Application  
 **Framework:** SwiftUI  
 **Language:** Swift with Concurrency (async/await, actors)  
-**Platform:** macOS 13+  
+**Platform:** macOS 26+
 **Build System:** Xcode Project + Swift Package Manager
-**Standalone Package (Not Integrated):** `Sources/UpdateEngine`
+**Local package linked by SwiftBot:** `Sources/UpdateEngine`
 
 ## Core Components
 
@@ -124,6 +124,7 @@ its automatic preferred-primary scheduling trigger is still outstanding.
   - `AMDUpdateSource` (summary extraction prioritizes Highlights, then Fixed Issues, then first meaningful paragraph)
   - `IntelUpdateSource` (`cacheKey`/`sourceKey` = `intel-default`, identifier = vendor version)
   - `SteamNewsUpdateSource`
+  - Apple releases and GitHub monitoring. The app supplies local GitHub credentials and applies repository and branch preferences.
 - **Architectural decisions:**
   - Vendor-agnostic source abstraction via protocols.
   - Identifier-based caching (stable item IDs) instead of version-only comparisons.
@@ -156,26 +157,13 @@ AppModel.handlePayload()
     └→ handleGuildCreate()
 ```
 
-### Rule Engine Flow
-```
-Gateway Event
-    ↓
-DiscordService.processRuleActionsIfNeeded()
-    ↓
-DiscordService.parseVoiceRuleEvent() / parseMessageRuleEvent() (yielding SwiftBotEvent)
-    ↓
-RuleEngine.evaluateRules(event) [MainActor]
-    ↓
-Rule.processedActions (Runtime Migration)
-    ↓
-Pipeline Loop [for action in actions]
-    ↓
-DiscordService.execute(action, context)
-    ├→ Update PipelineContext (Modifiers/AI)
-    ├→ sendMessage(context)
-    ├→ updatePresence()
-    └→ REST Actions (Roles, Moderation, etc.)
-```
+### Automation flow
+
+`AutomationService.dispatch` evaluates `Automations.Rule` for a gateway or scheduled event. Moderation runs first. A destructive moderation action suppresses ordinary rules. Delays checkpoint progress and release the receive loop. Webhook delivery rechecks the original output permit after URL validation.
+
+### Admin and media ownership
+
+`AdminWebServer` keeps session, authorization, CSRF, rate and failover checks ahead of feature routing. Network and TLS listeners share framing checks. The app supplies typed feature handlers. `MediaActivity` isolates playback counter and export job observation from application-wide state. Recording scans and artwork resolution run outside view code.
 
 ### EventBus Flow (Plugins)
 ```
@@ -210,7 +198,7 @@ Update voiceDurations dictionary
 ### MVVM Pattern
 - `AppModel` = ViewModel
 - SwiftUI Views = View layer
-- Model types in `Models.swift` and `RootView.swift`
+- Shared model types in `Sources/SwiftBot/Models/`
 
 ## Important Implementation Details
 
@@ -247,14 +235,14 @@ SwiftMesh is undergoing stabilization to improve reliability and comply with new
   - **Phase 3:** Wiki cache replication.
 - **Stabilization Guardrails:**
   - **Standby Server:** Standby nodes MUST run an HTTP server and register with the leader. This allows the leader to push conversation sync and worker registry updates to the standby in real-time.
-  - **Strict Term Validation:** All mesh endpoints must verify `leaderTerm` to prevent split-brain.
+  - **Strict Term Validation:** Stale leader notifications, worker registry and conversation sync return HTTP 409.
   - **Replication Monotonicity:** Cursors must advance forward and only forward to prevent data regressions.
   - **Clean Build Targets:** All test helpers and non-production logic are being moved out of the production targets.
 - **Current Mesh Networking Policy (2026-03-07):**
   - Internet hosts are allowed for peer addresses (not LAN-only), with unsafe targets blocked (metadata/wildcard hosts).
   - Peer URLs without explicit port normalize to configured mesh port (`clusterListenPort`, default `38787`), not implicit `:80`/`:443`.
   - Mesh auth stays fail-closed: non-`/health` routes require valid HMAC when a shared secret is configured.
-  - Startup leader reconciliation prevents returning-primary split brain by probing configured leader `/cluster/status` and demoting to standby when an active leader exists.
+  - The coordinator owns live leadership and restores the durable term. Ruru arbitrates managed ownership. Legacy peer-only deployments remain vulnerable to partitions. See [SwiftMesh reliability](SWIFTMESH_RELIABILITY.md).
   - Leader registration path stores callback address from observed source host plus declared listen port for better real-world reachability.
 
 ## Coding Standards & Performance
@@ -310,7 +298,7 @@ protocol BotPlugin {
 - **WeeklySummaryPlugin** - Accumulates voice duration by userId
 
 ### Adding New Plugins
-1. Create class conforming to `BotPlugin` in `Models.swift`
+1. Create class conforming to `BotPlugin` alongside the other plugins
 2. Implement `register()` to subscribe to events
 3. Store subscription tokens for cleanup
 4. Implement `unregister()` to clean up
@@ -343,7 +331,7 @@ SwiftBot.xcodeproj
     │   ├── Resources/
     │   │   └── cloudflared (bundled dependency for Cloudflare Tunnel)
     │   └── [Views].swift (RootView, ConsolePages, ConsoleOverview/, SwiftMeshView, etc.)
-    └── Sources/UpdateEngine (nested isolated update monitor package)
+    └── Sources/UpdateEngine (local Patchy library)
 ```
 
 ## Testing Strategy
@@ -400,24 +388,20 @@ SwiftBot.xcodeproj
 - Logs errors to stats.errors counter
 
 ### File I/O
-- Returns defaults on load failure
-- Logs but doesn't crash on save failure
+
+A missing settings file starts configuration recovery. Existing credentials are retained, with automatic startup disabled for a recovered bot token. An unreadable file, malformed JSON or inaccessible credential stops startup and blocks default saves. Recover access or restore a known-good file and restart. Mesh snapshot recovery runs before loading dependent stores.
 
 ## Security Notes
 
 ### Token Storage
-- Stored in Keychain via `KeychainHelper` (migrated automatically from any legacy disk-stored token on first load)
-- Settings JSON on disk always has token cleared (`token = ""`) — only Keychain holds the live value
-- `openAIAPIKey` → Keychain account `"openai-api-key"` (migrated 2026-03-08)
-- `clusterSharedSecret` → Keychain account `"cluster-shared-secret"` (migrated 2026-03-08)
-- `settings.json` on disk stores empty strings for all three secrets; Keychain is the sole source of truth
-- User responsible for token security
+
+`ConfigStore` and `SwiftMeshConfigStore` write scrubbed settings atomically after credential storage. Migration verifies destination values before removing legacy data. Keychain updates across accounts and file writes are separate operations. A failed batch invalidates cached values for retry. See [account ownership](AI_CONTEXT.md#keychain-accounts).
 
 ### Permissions
 - Requires bot token with appropriate intents (37,767)
-- No OAuth flow (manual token entry)
+- Bot setup uses a bot token. Web administration supports Discord OAuth.
 
-**Last Updated:** 2026-05-26  
+**Last Updated:** 2026-12-21
 **Maintained By:** AI Assistant  
 **Purpose:** Context for code modifications and architectural decisions
 

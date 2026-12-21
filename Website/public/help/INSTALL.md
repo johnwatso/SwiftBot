@@ -20,8 +20,8 @@ How to install SwiftBot on macOS.
 
 Future updates are delivered in-app through Sparkle. You can choose between the stable and beta channels in **Settings → Updates**.
 
-- Stable appcast: <https://johnwatso.github.io/SwiftBot/appcast.xml>
-- Beta appcast: <https://johnwatso.github.io/SwiftBot/beta/appcast.xml>
+- Stable appcast: <https://swiftbot.dev/appcast.xml>
+- Beta appcast: <https://swiftbot.dev/beta/appcast.xml>
 
 ## Releases vs. development builds
 

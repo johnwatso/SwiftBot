@@ -56,7 +56,8 @@ extension AppModel {
         }
 
         // Install credentials and the preflight before enabling candidacy.
-        await configureMeshRecovery()
+        guard hasCurrentConfiguration, !isTerminating, await configureMeshRecovery(),
+              hasCurrentConfiguration, !isTerminating else { return }
         await cluster.setDesiredBotRunning(true)
         await cluster.applySettings(
             mode: settings.clusterMode,
@@ -444,6 +445,10 @@ extension AppModel {
         return guilds.isEmpty ? .missing : .joined
     }
 
+    private var canEditBotCredentials: Bool {
+        hasCurrentConfiguration && !isTerminating && !isFailoverManagedNode && !changingBotCredentials
+    }
+
     /// Commit a single settings snapshot. A recent autosave must not swallow
     /// Finish, and reviewing an existing setup must respect a deliberate Stop.
     func completeOnboarding(
@@ -452,32 +457,48 @@ extension AppModel {
     ) async -> Bool {
         let username = username.trimmingCharacters(in: .whitespacesAndNewlines)
         let password = password.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !isFailoverManagedNode, bot.identity.isValid,
+        guard canEditBotCredentials, bot.identity.isValid,
               remoteAccess == nil || !settings.adminWebUI.internetAccessEnabled,
               keepLogin ? settings.adminWebUI.hasSetupLogin : (!username.isEmpty && !password.isEmpty)
         else { return false }
 
         let firstRun = !isOnboardingComplete
         let replacing = !settings.token.isEmpty && normalizedDiscordToken(from: settings.token) != bot.token
-        let shouldStart = firstRun || (replacing && status != .stopped)
-        if replacing {
-            await disconnectForTokenChange()
-            guard !isFailoverManagedNode, remoteAccess == nil || !settings.adminWebUI.internetAccessEnabled else { return false }
+        func applySetup(to draft: inout BotSettings) {
+            if firstRun {
+                draft.launchMode = .standaloneBot
+                draft.autoStart = true
+            }
+            draft.token = bot.token
+            draft.adminWebUI.enabled = true
+            if !keepLogin {
+                draft.adminWebUI.localAuthEnabled = true
+                draft.adminWebUI.localAuthUsername = username
+                draft.adminWebUI.localAuthPassword = password
+            }
+            remoteAccess?.apply(to: &draft.adminWebUI)
         }
-        if firstRun {
-            settings.launchMode = .standaloneBot
-            settings.autoStart = true
+
+        changingBotCredentials = true
+        defer { changingBotCredentials = false }
+        var draft = settings
+        applySetup(to: &draft)
+        if replacing { draft.cachedBotIdentity = CachedBotIdentity() }
+        do {
+            try await store.saveSetup(draft, replacing: settings)
+        } catch {
+            logs.append("Could not save setup: \(error.localizedDescription)")
+            return false
         }
-        settings.token = bot.token
+        // Preserve unrelated preferences edited during the save and let
+        // disconnect retire the previous identity only after the commit.
+        // Decide before disconnect, which expires this node's Ruru lease.
+        // startBot() must reacquire ownership before opening the gateway.
+        let shouldStart = !isFailoverManagedNode && (firstRun || (replacing && status != .stopped))
+        applySetup(to: &settings)
+        if replacing { await disconnectForTokenChange() }
         lastTokenValidationResult = bot.identity
         resolvedClientID = bot.clientID
-        settings.adminWebUI.enabled = true
-        if !keepLogin {
-            settings.adminWebUI.localAuthEnabled = true
-            settings.adminWebUI.localAuthUsername = username
-            settings.adminWebUI.localAuthPassword = password
-        }
-        remoteAccess?.apply(to: &settings.adminWebUI)
         saveSettings(force: true)
         if shouldStart {
             Task { await startBot() }
@@ -485,53 +506,72 @@ extension AppModel {
         return true
     }
 
-    /// Verifies `rawToken` with Discord before touching the saved token, so a
-    /// typo or Cancel never signs out a working bot. On success the old token
-    /// is cleared as in `clearAPIKey()`, the new one is saved, and a running
-    /// bot reconnects with it.
-    func replaceBotToken(with rawToken: String) async -> Bool {
-        let token = normalizedDiscordToken(from: rawToken)
-        guard !token.isEmpty else { return false }
-        let result = await identityRESTClient.validateBotTokenRich(token)
-        lastTokenValidationResult = result
-        guard result.isValid else { return false }
+    enum TokenChangeError: LocalizedError {
+        case unavailable, rejected(String), storage
 
-        // A rejected gateway has stopped itself, and a new token is the fix.
-        let wasRunning = status != .stopped
-            || ConnectionDiagnostics.isUnrecoverableGatewayCloseCode(connectionDiagnostics.lastGatewayCloseCode)
-        if !normalizedDiscordToken(from: settings.token).isEmpty {
-            await clearAPIKey()
+        var errorDescription: String? {
+            switch self {
+            case .unavailable: "Token changes are unavailable. Check the active node and try again."
+            case .rejected(let reason): reason
+            case .storage: "Discord accepted the token, but SwiftBot couldn’t save it. Check Keychain access and try again."
+            }
         }
-        settings.token = token
-        saveSettings()
-        lastTokenValidationResult = result
-        resolvedClientID = await resolveClientID(token: token, fallbackUserID: result.userId)
-        if wasRunning {
-            await startBot()
-        }
-        return true
     }
 
-    /// Performs a safe API key reset with deterministic ordering:
-    /// 1. Awaits gateway disconnect (cancels reconnect task, sets userInitiatedDisconnect).
-    /// 2. Clears all bot runtime state.
-    /// 3. Clears the token and persists via the Keychain-backed path (disk settings.json stays redacted).
-    /// 4. Clears invite/token validation cache so setup can be run again on demand.
+    /// Verify with Discord and commit to Keychain before retiring the current session.
+    func replaceBotToken(with rawToken: String) async throws {
+        let token = normalizedDiscordToken(from: rawToken)
+        guard !token.isEmpty else { throw TokenChangeError.rejected("Enter a bot token.") }
+        guard canEditBotCredentials else { throw TokenChangeError.unavailable }
+        let original = settings.token
+        let result = await identityRESTClient.validateBotTokenRich(token)
+        guard result.isValid else { throw TokenChangeError.rejected(result.errorMessage) }
+        guard canEditBotCredentials, settings.token == original else { throw TokenChangeError.unavailable }
+
+        changingBotCredentials = true
+        defer { changingBotCredentials = false }
+        do {
+            try await store.persistDiscordToken(token)
+        } catch {
+            logs.append("Could not save the replacement Discord token: \(error.localizedDescription)")
+            throw TokenChangeError.storage
+        }
+        // A rejected gateway has stopped itself, and a new token is the fix.
+        let shouldRestart = !isFailoverManagedNode && (status != .stopped
+            || ConnectionDiagnostics.isUnrecoverableGatewayCloseCode(connectionDiagnostics.lastGatewayCloseCode))
+        settings.token = token
+        if !normalizedDiscordToken(from: original).isEmpty {
+            await disconnectForTokenChange()
+        }
+        saveSettings(force: true)
+        lastTokenValidationResult = result
+        resolvedClientID = await resolveClientID(token: token, fallbackUserID: result.userId)
+        if shouldRestart {
+            await startBot()
+        }
+    }
+
+    /// A refused deletion must leave the existing session and voice identity intact.
     func clearAPIKey() async {
-        await disconnectForTokenChange()
-        // Step 3: secure token erase — empty token triggers KeychainHelper.deleteToken() in ConfigStore.
+        guard canEditBotCredentials else { return }
+        changingBotCredentials = true
+        defer { changingBotCredentials = false }
+        do {
+            try await store.persistDiscordToken("")
+        } catch {
+            logs.append("Could not remove the Discord token: \(error.localizedDescription)")
+            return
+        }
         settings.token = ""
-        saveSettings()
-        // Step 4: clear onboarding caches; caller decides whether to reopen setup flow.
+        await disconnectForTokenChange()
+        saveSettings(force: true)
         resolvedClientID = nil
         lastTokenValidationResult = nil
         logs.append("API key cleared. Please enter a new token to reconnect.")
     }
 
     private func disconnectForTokenChange() async {
-        // Step 1: deterministic gateway disconnect — awaited before any state mutation.
         await service.disconnect()
-        // Step 2: clear runtime state (mirrors stopBot without fire-and-forget disconnect).
         uptimeTask?.cancel()
         uptime = nil
         await clearVoicePresence()
@@ -550,7 +590,7 @@ extension AppModel {
         botDiscriminator = nil
         botAvatarHash = nil
         settings.cachedBotIdentity = CachedBotIdentity()
-        Task { await pluginManager.removeAll() }
+        await pluginManager.removeAll()
         await cluster.stopAll()
         await meshDidStop()
         connectionDiagnostics.lastGatewayCloseCode = nil

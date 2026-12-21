@@ -70,16 +70,32 @@
 
     // Start and restart return before Discord finishes connecting, so follow
     // the status for a little while.
-    async function followBotStatus() {
-      for (let i = 0; i < 12; i++) {
-        await new Promise(resolve => setTimeout(resolve, 1500));
-        try { await loadStatus(); } catch { /* keep trying */ }
-        if (currentView === 'settings') renderSettingsView();
-        if (['running', 'stopped'].includes(dashboardStatus?.botStatus)) break;
-      }
+    let statusWatch;
+    function clearBotStatusWatch() {
+      statusWatch?.request?.abort();
+      SwiftBotLifecycle.cancelViewTimer('settings', statusWatch?.timer);
+      statusWatch = null;
+      botActionPending = false;
+    }
+
+    function followBotStatus(watch) {
+      if (statusWatch !== watch || SwiftBotLifecycle.getActiveView() !== 'settings') return;
+      watch.timer = SwiftBotLifecycle.setViewTimeout('settings', async () => {
+        const request = watch.request = new AbortController();
+        let status;
+        try { status = await loadStatus(request.signal); } catch { /* bounded status reads only */ }
+        if (request.signal.aborted || statusWatch !== watch) return;
+        renderSettingsView();
+        if (['running', 'stopped'].includes(status?.botStatus) || --watch.remaining === 0) {
+          statusWatch = null;
+          return;
+        }
+        followBotStatus(watch);
+      }, 1500);
     }
 
     async function runBotAction(action) {
+      const session = currentUser;
       if (action !== 'start') {
         const leader = dashboardStatus?.clusterMode === 'Leader';
         const message = action === 'stop'
@@ -92,16 +108,21 @@
           destructive: action === 'stop'
         }))) return;
       }
+      if (session !== currentUser) return;
+      clearBotStatusWatch();
       botActionPending = true;
       if (currentView === 'settings') renderSettingsView();
       try {
         await postJSON(`/api/bot/${action}`, {});
+        if (session !== currentUser) return;
         setMessage(({ start: 'Starting the bot…', stop: 'Bot stopped.', restart: 'Restarting the bot…' })[action], 'success');
       } catch (error) {
+        if (session !== currentUser) return;
         setMessage(hostErrorMessage(error, 'Couldn’t do that. Check Activity for details.'), 'error');
       }
       botActionPending = false;
-      await followBotStatus();
+      statusWatch = { remaining: 12 };
+      followBotStatus(statusWatch);
     }
 
     function bindBotGroup(panels) {
@@ -353,7 +374,11 @@
     let updateTimer = null;
     let updateRead = 0;
     SwiftBotLifecycle.registerView('settings', {
+      activate() {
+        if (statusWatch) followBotStatus(statusWatch);
+      },
       deactivate() {
+        statusWatch?.request?.abort();
         updateRead++;
         updateTimer = null;
         updatesData = null;

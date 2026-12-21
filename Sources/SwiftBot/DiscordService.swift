@@ -327,17 +327,16 @@ actor DiscordService {
 
     func registerGlobalApplicationCommands(
         applicationID: String,
-        commands: [[String: Any]],
+        commands: DiscordCommandPayload,
         token: String
     ) async throws {
         guard outputAllowed else {
             discordLogger.warning("[DiscordService] Secondary guard: registerGlobalApplicationCommands blocked — outputAllowed is false (node is not Primary).")
             throw NSError(domain: "DiscordService", code: 403, userInfo: [NSLocalizedDescriptionKey: "Output blocked: node is not Primary."])
         }
-        nonisolated(unsafe) let safeCommands = commands
         try await interactionRESTClient.registerGlobalApplicationCommands(
             applicationID: applicationID,
-            commands: safeCommands,
+            commands: commands,
             token: token
         )
     }
@@ -345,18 +344,17 @@ actor DiscordService {
     func registerGuildApplicationCommands(
         applicationID: String,
         guildID: String,
-        commands: [[String: Any]],
+        commands: DiscordCommandPayload,
         token: String
     ) async throws {
         guard outputAllowed else {
             discordLogger.warning("[DiscordService] Secondary guard: registerGuildApplicationCommands blocked — outputAllowed is false (node is not Primary).")
             throw NSError(domain: "DiscordService", code: 403, userInfo: [NSLocalizedDescriptionKey: "Output blocked: node is not Primary."])
         }
-        nonisolated(unsafe) let safeCommands = commands
         try await interactionRESTClient.registerGuildApplicationCommands(
             applicationID: applicationID,
             guildID: guildID,
-            commands: safeCommands,
+            commands: commands,
             token: token
         )
     }

@@ -7,12 +7,22 @@ function escapeHTML(s) {
   }[c]));
 }
 
-function mediaMP4URL(item) {
-  const base = String(item?.streamURL || '').trim();
+// Only the serving node may receive a recording access token. Keep URLs
+// relative and serialize them before interpolating into an HTML attribute.
+function localMediaURL(value, accessQuery = '', quality = '') {
+  const base = String(value || '').trim();
   if (!base) return '';
-  const sep = base.includes('?') ? '&' : '?';
+  let url;
+  try { url = new URL(base, location.href); } catch { return ''; }
+  if (!['http:', 'https:'].includes(url.protocol) || url.origin !== location.origin
+      || url.username || url.password || url.hash || url.pathname.startsWith('//')) return '';
+  if (quality) url.searchParams.set('quality', quality);
+  return url.pathname + url.search + accessQuery;
+}
+
+function mediaMP4URL(item, quality = 'original') {
   const accessQuery = typeof mediaAccessQuery === 'function' ? mediaAccessQuery() : '';
-  return `${base}${sep}quality=original${accessQuery}`;
+  return localMediaURL(item?.streamURL, accessQuery, quality);
 }
 
 function revealImageFallback(img) {

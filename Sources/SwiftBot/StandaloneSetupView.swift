@@ -482,7 +482,7 @@ struct StandaloneSetupView: View {
             let saved = await app.completeOnboarding(bot: bot, username: username, password: password,
                                                      keepLogin: keepLogin, remoteAccess: access)
             if !saved {
-                error = "Setup changed. Check your sign-in details and try again."
+                error = "Couldn’t save setup. Check your sign-in details, Keychain access and available storage, then try again."
             } else {
                 if enableRemote { app.requestedSidebarItem = .webInterface }
                 if isRerun { dismiss() }

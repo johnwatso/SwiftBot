@@ -684,114 +684,6 @@
     let dashboardStatus = null;
     let dashboardConfig = null;
 
-    // Get Lucide icon for SF Symbol name (best-effort mapping)
-    function sfSymbolToLucide(sfName) {
-      const map = {
-        // Actions
-        'paperplane.fill': 'send',
-        'list.bullet.clipboard': 'clipboard-list',
-        'list.bullet.clipboard.fill': 'clipboard-list',
-        'dot.radiowaves.left.and.right': 'rss',
-        'envelope.fill': 'mail',
-        'envelope': 'mail',
-        'trash.fill': 'trash-2',
-        'trash': 'trash-2',
-        'face.smiling': 'smile',
-        'face.smiling.inverse': 'smile-plus',
-        'person.crop.circle.badge.plus': 'user-plus',
-        'person.crop.circle.badge.minus': 'user-minus',
-        'person.crop.circle.badge.xmark': 'user-x',
-        'person.crop.circle.badge.checkmark': 'user-check',
-        'clock.badge.exclamationmark': 'alarm-clock',
-        'door.left.hand.open': 'log-out',
-        'door.right.hand.open': 'door-open',
-        'arrow.right.circle': 'arrow-right-circle',
-        'plus.rectangle': 'square-plus',
-        'link': 'link',
-        'clock.arrow.circlepath': 'history',
-        'character.textbox': 'type',
-        'shuffle': 'shuffle',
-        'arrowshape.turn.up.left.fill': 'reply',
-        'at': 'at-sign',
-        'at.badge.plus': 'at-sign',
-        'at.badge.minus': 'at-sign',
-        'number.circle.fill': 'hash',
-        'sparkles': 'sparkles',
-        'sparkles.rectangle.stack.fill': 'sparkles',
-        'text.alignleft': 'align-left',
-        'tag.fill': 'tag',
-        'pencil': 'pencil',
-        // Triggers
-        'arrow.left.arrow.right.circle': 'repeat',
-        'text.bubble': 'message-square',
-        'text.bubble.fill': 'message-circle',
-        'person.badge.plus': 'user-plus',
-        'person.badge.minus': 'user-minus',
-        'slash.circle': 'slash',
-        'video': 'video',
-        'video.fill': 'video',
-        // Conditions
-        'building.2': 'building-2',
-        'waveform': 'audio-waveform',
-        'waveform.badge.plus': 'mic',
-        'waveform.badge.minus': 'mic-off',
-        'text.magnifyingglass': 'search',
-        'timer': 'timer',
-        'number': 'hash',
-        'number.square': 'hash',
-        'folder': 'folder',
-        'text.quote': 'quote',
-        'asterisk.circle': 'asterisk',
-        'envelope.badge.shield.half.filled': 'shield-alert',
-        'bot': 'bot',
-        'person': 'user',
-        // Categories
-        'bolt.fill': 'zap',
-        'bolt.badge.automatic.fill': 'zap',
-        'line.3.horizontal.decrease.circle': 'filter',
-        'shield.fill': 'shield',
-        // Recipe templates (browse list)
-        'hand.wave.fill': 'hand',
-        'bell.badge.fill': 'bell-ring',
-        'book.pages.fill': 'book-open',
-        'rectangle.and.text.magnifyingglass': 'scan-search',
-        'square.grid.2x2.fill': 'layout-grid',
-        'square.and.arrow.down.badge.checkmark': 'shield-check',
-        'terminal.fill': 'terminal',
-        'chart.line.uptrend.xyaxis': 'trending-up',
-        'point.3.connected.trianglepath.dotted': 'share-2',
-        // Template symbols (previously a second, shadowing copy of this function).
-        'mail': 'mail',
-        'speaker.wave.2.fill': 'volume-2',
-        'link.badge.plus': 'link',
-        'exclamationmark.bubble.fill': 'message-square-warning',
-        'speaker.slash.fill': 'volume-x',
-        'textformat.size.larger': 'type',
-        'person.crop.square.badge.camera': 'user',
-        'person.fill.xmark': 'user-x',
-        'shield.lefthalf.filled': 'shield',
-        'doc.text.below.ecg': 'file-text',
-        'music.note': 'music',
-        'arrow.left.arrow.right': 'arrow-left-right',
-        'at.circle.fill': 'at-sign',
-        'character.bubble.fill': 'languages',
-        'exclamationmark.shield.fill': 'shield-alert',
-        'flag.fill': 'flag',
-        'hands.clap.fill': 'handshake',
-        'key.slash.fill': 'key-round',
-        'list.bullet.rectangle': 'scroll-text',
-        'movieclapper.fill': 'clapperboard',
-        'network': 'network',
-        'party.popper.fill': 'party-popper',
-        'person.2.badge.minus': 'user-minus',
-        'speaker.wave.3.fill': 'volume-2',
-        'star.fill': 'star',
-        'trophy.fill': 'trophy',
-        'scope': 'crosshair',
-      };
-      return map[sfName] || 'circle-help';
-    }
-
     function prefsStorageKey() {
       // Before sign-in, use the last person's look for the sign-in page.
       const id = currentUser?.id || lastSignedInUser()?.id;
@@ -978,9 +870,10 @@
         if (name && name.trim()) localStorage.setItem(BOT_NAME_CACHE_KEY, name.trim());
       } catch (_) { /* storage full or disabled — ignore */ }
     }
-    async function loadStatus() {
-      const response = await SwiftBotAPI.request('/api/status');
-      const data = await response.json();
+    async function loadStatus(signal) {
+      const session = currentUser;
+      const data = await SwiftBotAPI.getJSON('/api/status', { signal, timeoutMs: 10000 });
+      if (signal?.aborted || session !== currentUser) return;
       dashboardStatus = data;
 
       // Persist the bot name the moment we see it so a later reload (or any
@@ -1021,25 +914,11 @@
       return SwiftBotAPI.postJSON(path, payload || {}, { csrfToken, fallbackError: '' });
     }
 
-    function asOptions(options, selectedID) {
-      return (options || []).map(opt => `<option value="${opt.id}" ${opt.id === selectedID ? 'selected' : ''}>${opt.name}</option>`).join('');
-    }
-
     function formatTime(value) {
       if (!value) return 'Never';
       const date = new Date(value);
       if (Number.isNaN(date.getTime())) return 'Never';
       return date.toLocaleString();
-    }
-
-    function asRoleNames(serverID, roleIDs) {
-      const roles = patchyData?.rolesByServer?.[serverID] || [];
-      const names = (roleIDs || []).map(roleID => roles.find(role => role.id === roleID)?.name || roleID);
-      return names.length ? names.join(', ') : 'None';
-    }
-
-    function textChannelsForServer(serverID) {
-      return patchyData?.textChannelsByServer?.[serverID] || [];
     }
 
     // ---- Announcement style ----
@@ -1414,11 +1293,6 @@
       if (eventsPage) eventsPage.style.cssText += homeGradientStyle('automations');
     }
     colorSidebarIcons();
-
-    setInterval(() => {
-      if (!currentUser || currentUser.role === 'member' || document.visibilityState !== 'visible') return;
-      updateSidebarAlerts();
-    }, 30000);
 
     // ---- Sidebar attention dots ----
     // Reuses the per-section status (also the palette hints); only warn/error

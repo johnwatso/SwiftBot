@@ -1,3 +1,4 @@
+import UpdateEngine
 import AppKit
 import RecordingsKit
 import AVFoundation
@@ -209,7 +210,23 @@ final class AppModel: ObservableObject {
     @Published var isOnboardingComplete: Bool = false
 
     /// False until saved settings have loaded; the dashboard waits for it.
+    var configReloadPending = false
+    @Published var settingsLoadFailure: String?
     @Published var hasLoadedSettings = false
+    var isTerminating = false
+    private var deferredSettingsSave = false
+    var changingBotCredentials = false {
+        didSet {
+            if !changingBotCredentials && deferredSettingsSave {
+                deferredSettingsSave = false
+                saveSettings(force: true)
+            }
+        }
+    }
+    var hasCurrentConfiguration: Bool {
+        hasLoadedSettings && settingsLoadFailure == nil && !configReloadPending
+            && meshConfigurationSyncsInFlight == 0 && !ruruSyncState.importing
+    }
 
     /// OAuth2 client ID resolved from a validated token; used to build the invite URL.
     @Published var resolvedClientID: String?
@@ -537,11 +554,7 @@ final class AppModel: ObservableObject {
     }
 
     @Published var mediaLibrarySettings = MediaLibrarySettings()
-    @Published var mediaExportJobs: [MediaExportJob] = []
-    @Published var mediaPlaybackStarts = 0
-    @Published var mediaPlaybackCompletedViews = 0
-    @Published var mediaPlaybackTotalSeconds = 0
-    @Published var mediaPlaybackUniqueItemCount = 0
+    let mediaActivity = MediaActivity()
     var lastSlashRegistrationAt: Date?
     var lastSlashGuildRegistrationAt: [String: Date] = [:]
     /// Automation command names in the last registration, so a rule edit that
@@ -552,10 +565,6 @@ final class AppModel: ObservableObject {
     var pendingMusicSelectionsByUserID: [String: PendingMusicSelection] = [:]
     var musicInteractionSessionsByID: [String: MusicInteractionSession] = [:]
     var playlistTrackCardsByKey: [String: PlaylistTrackCardState] = [:]
-    var mediaPlaybackStartedSessionIDs: Set<String> = []
-    var mediaPlaybackCompletedSessionIDs: Set<String> = []
-    var mediaPlaybackLastSecondsBySession: [String: Int] = [:]
-    var mediaPlaybackViewedItemIDs: Set<String> = []
 
     var botAvatarURL: URL? {
         let cachedUserId = settings.cachedBotIdentity.userId.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -706,12 +715,12 @@ final class AppModel: ObservableObject {
             }
         }
 
+        if Self.isRunningUnderXCTest {
+            isOnboardingComplete = onboardingCompleted(for: settings)
+            hasLoadedSettings = true
+            return
+        }
         Task { [self] in
-            guard !Self.isRunningUnderXCTest else {
-                isOnboardingComplete = onboardingCompleted(for: settings)
-                hasLoadedSettings = true
-                return
-            }
             #if DEBUG
             guard !ScreenshotDemo.isEnabled else {
                 applyScreenshotDemo()
@@ -725,19 +734,21 @@ final class AppModel: ObservableObject {
             await service.setOutputAllowed(false)
             await startRateLimitCleanupTask()
 
+            var loadedSettings: BotSettings
+            do {
+                loadedSettings = try await store.load()
+                loadedSettings.swiftMeshSettings = try await swiftMeshConfigStore.loadOrSeed(from: loadedSettings.swiftMeshSettings)
+            } catch {
+                settingsLoadFailure = error.localizedDescription
+                logs.append("Settings unavailable. Startup stopped: \(error.localizedDescription)")
+                return
+            }
+            guard !isTerminating else { return }
             await voiceSessionStore.load()
             let analyticsRuntimeSnapshot = await analyticsRuntimeStore.load()
             restoreAnalyticsRuntime(analyticsRuntimeSnapshot)
             await communityStatsStore.backfillIfNeeded(from: analyticsRuntimeSnapshot.commandLog)
-            var loadedSettings = await store.load()
-            let loadedMeshSettings = await swiftMeshConfigStore.load()
             let loadedMediaSettings = await mediaLibraryConfigStore.load()
-            if let loadedMeshSettings {
-                loadedSettings.swiftMeshSettings = loadedMeshSettings
-            } else {
-                // Seed dedicated mesh config once so later synced settings imports can't drift mesh identity.
-                try? await swiftMeshConfigStore.save(loadedSettings.swiftMeshSettings)
-            }
             mediaLibrarySettings = loadedMediaSettings
             await reconcileMediaFastStartCachePolicy(for: loadedMediaSettings)
             var migrated = false
@@ -762,8 +773,9 @@ final class AppModel: ObservableObject {
                 migrated = true
             }
 
+            guard !isTerminating else { return }
             settings = loadedSettings
-            lastPersistedSettingsSnapshot = loadedSettings
+            lastPersistedSettingsSnapshot = migrated ? nil : loadedSettings
             lastPersistedMediaLibrarySettingsSnapshot = loadedMediaSettings
             restoreCachedBotIdentity()
             isOnboardingComplete = onboardingCompleted(for: loadedSettings)
@@ -782,9 +794,13 @@ final class AppModel: ObservableObject {
             }
 
             if migrated {
-                try? await store.save(loadedSettings)
-                try? await swiftMeshConfigStore.save(loadedSettings.swiftMeshSettings)
-                lastPersistedSettingsSnapshot = loadedSettings
+                do {
+                    try await store.save(loadedSettings)
+                    try await swiftMeshConfigStore.save(loadedSettings.swiftMeshSettings)
+                    lastPersistedSettingsSnapshot = loadedSettings
+                } catch {
+                    logs.append("Settings migration could not be saved: \(error.localizedDescription)")
+                }
             }
 
             await service.setAutomationService(automationService, store: automationStore)
@@ -879,7 +895,12 @@ final class AppModel: ObservableObject {
             await aiService.configureLocalAIDMReplies(
                 enabled: settings.localAIDMReplyEnabled || settings.behavior.useAIInGuildChannels
             )
-            await configureMeshRecovery()
+            guard !isTerminating else { return }
+            // Failed credential recovery installs denying ownership handlers.
+            // Finish passive setup so a later manual Start has sync and admin
+            // callbacks after the Keychain becomes accessible.
+            let recoveryReady = await configureMeshRecovery()
+            guard !isTerminating else { return }
             await cluster.applySettings(
                 mode: settings.clusterMode,
                 nodeName: settings.clusterNodeName,
@@ -1049,13 +1070,28 @@ final class AppModel: ObservableObject {
             configurePatchyMonitoring()
             configureGameTrackingMonitoring()
             configureReplayDrops()
-            if settings.autoStart, !settings.token.isEmpty || settings.isManagedStandby {
+            if recoveryReady, !isTerminating, settings.autoStart, !settings.token.isEmpty || settings.isManagedStandby {
                 await startBot()
             }
         }
     }
 
+    /// Regular and quiet autosaves must not replay old credentials after
+    /// setup. Fold edits made during the commit into one fresh snapshot.
+    func canPersistSettingsSnapshot(_ snapshot: BotSettings) -> Bool {
+        guard hasCurrentConfiguration, !isTerminating else { return false }
+        if changingBotCredentials {
+            deferredSettingsSave = true
+            return false
+        }
+        return snapshot.token == settings.token
+            && snapshot.adminWebUI.localAuthPassword == settings.adminWebUI.localAuthPassword
+            && snapshot.adminWebUI.cloudflareAPIToken == settings.adminWebUI.cloudflareAPIToken
+            && snapshot.adminWebUI.publicAccessTunnelToken == settings.adminWebUI.publicAccessTunnelToken
+    }
+
     func saveSettings(force: Bool = false) {
+        guard hasCurrentConfiguration, !isTerminating else { return }
         let now = Date()
         let throttleInterval: TimeInterval = 3
         if !force && now.timeIntervalSince(lastSettingsSaveAt) < throttleInterval {
@@ -1112,6 +1148,7 @@ final class AppModel: ObservableObject {
         }
 
         Task {
+            guard canPersistSettingsSnapshot(settingsSnapshot) else { return }
             do {
                 try await store.save(settingsSnapshot)
                 try await swiftMeshConfigStore.save(settingsSnapshot.swiftMeshSettings)
@@ -1206,8 +1243,10 @@ final class AppModel: ObservableObject {
         uptime = nil
         await clearVoicePresence()
         await stopRewind()
-        await communityStatsStore.flush()
-        await expressionUsageStore.flush()
+        if hasCurrentConfiguration {
+            await communityStatsStore.flush()
+            await expressionUsageStore.flush()
+        }
         userAvatarHashById.removeAll()
         guildAvatarHashByMemberKey.removeAll()
         lastGatewayEventName = "-"

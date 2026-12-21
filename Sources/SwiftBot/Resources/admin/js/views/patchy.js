@@ -1,5 +1,19 @@
     let patchyData = null;
 
+    function asOptions(options, selectedID) {
+      return (options || []).map(opt => `<option value="${escapeHTML(opt.id)}" ${opt.id === selectedID ? 'selected' : ''}>${escapeHTML(opt.name)}</option>`).join('');
+    }
+
+    function asRoleNames(serverID, roleIDs) {
+      const roles = patchyData?.rolesByServer?.[serverID] || [];
+      const names = (roleIDs || []).map(roleID => roles.find(role => role.id === roleID)?.name || roleID);
+      return names.length ? names.join(', ') : 'None';
+    }
+
+    function textChannelsForServer(serverID) {
+      return patchyData?.textChannelsByServer?.[serverID] || [];
+    }
+
     async function loadPatchy() {
       return readWithNotice('patchyTargets', 'Patchy targets', async () => {
         patchyData = await SwiftBotAPI.getJSON('/api/patchy', { channel: 'patchy' });
@@ -585,12 +599,13 @@
           updatePatchyEditorValidity(draft);
         };
         const checkGame = (delay = 350) => {
-          clearTimeout(timer);
+          SwiftBotLifecycle.cancelViewTimer('patchy', timer);
           const query = gameInput.value.trim();
           draft.swiftMinerGameName = query;
           showCheck();
           if (query.length < 2 || draft.swiftMinerCheck?.query === query) return;
-          timer = setTimeout(async () => {
+          timer = SwiftBotLifecycle.setViewTimeout('patchy', async () => {
+            if (!gameInput.isConnected) return;
             let check;
             try {
               const response = await SwiftBotAPI.request(`/api/patchy/swiftminer/games?q=${encodeURIComponent(query)}`);
@@ -602,7 +617,7 @@
               check = { query, state: 'error', message: error.message || 'request failed', games: [] };
             }
             // A newer keystroke owns the result now.
-            if ((draft.swiftMinerGameName || '').trim() !== query) return;
+            if (!gameInput.isConnected || (draft.swiftMinerGameName || '').trim() !== query) return;
             draft.swiftMinerCheck = check;
             showCheck();
           }, delay);

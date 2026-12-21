@@ -707,3 +707,19 @@ private struct SamplePumpTestSession: @unchecked Sendable {
     let videoInput: AVAssetWriterInput
     let audioInput: AVAssetWriterInput
 }
+
+extension RecordingReliabilityTests {
+    @MainActor
+    func testMediaActivityDeduplicatesProgressAndCompletion() {
+        let activity = MediaActivity()
+        for (event, time) in [("started", 0), ("started", 0), ("progress", 10), ("progress", 6),
+                              ("completed", 15), ("completed", 15)] {
+            activity.record(.init(sessionID: "first", itemID: "clip", event: event, watchedSeconds: time))
+        }
+        activity.record(.init(sessionID: "second", itemID: "clip", event: "started", watchedSeconds: nil))
+        XCTAssertEqual(activity.starts, 2)
+        XCTAssertEqual(activity.uniqueItemCount, 1)
+        XCTAssertEqual(activity.totalSeconds, 15)
+        XCTAssertEqual(activity.completedViews, 1)
+    }
+}

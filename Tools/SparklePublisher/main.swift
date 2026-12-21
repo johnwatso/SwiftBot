@@ -8,30 +8,27 @@ struct CommandError: LocalizedError {
 
 struct ProcessResult {
     let status: Int32
-    let stdout: String
-    let stderr: String
-}
-
-enum ReleaseChannel: String {
-    case stable
-    case beta
+    let data: Data
+    var stdout: String { String(data: data, encoding: .utf8) ?? "" }
 }
 
 struct PublisherArguments {
     var version: String
     var artifactPath: String
     var releaseNotesPath: String?
-    var channel: ReleaseChannel
 }
 
 func usage() {
     let text = """
+    Beta releases only. ShipHook exclusively publishes stable releases.
+    When gh is authenticated this command creates or updates a GitHub prerelease.
+
     Usage:
-      swift run --package-path . SparklePublisher <version> <exported-app-or-zip> [release-notes-html] [--channel stable|beta]
-      swift run --package-path . SparklePublisher --version <version> --artifact <exported-app-or-zip> [--release-notes <release-notes-html>] [--channel stable|beta]
+      scripts/publish_sparkle_release.sh <version> <exported-app-or-zip> [release-notes-html] --channel beta
+      scripts/publish_sparkle_release.sh --version <version> --artifact <exported-app-or-zip> [--release-notes <release-notes-html>] --channel beta
 
     Example:
-      swift run --package-path . SparklePublisher 1.0.1 ~/Desktop/SwiftBot.app Website/public/release-notes/1.0.1.html --channel beta
+      scripts/publish_sparkle_release.sh 1.0.1 ~/Desktop/SwiftBot.app ~/Desktop/1.0.1.html --channel beta
 
     Environment:
       SPARKLE_GENERATE_APPCAST   Optional absolute path to generate_appcast
@@ -46,7 +43,7 @@ func parseArguments(_ rawArgs: [String]) throws -> PublisherArguments {
     var version = ""
     var artifactPath = ""
     var releaseNotesPath: String?
-    var channel: ReleaseChannel = .stable
+    var betaRequested = false
 
     if args.count >= 2, !args[0].hasPrefix("--") {
         version = args.removeFirst()
@@ -75,13 +72,11 @@ func parseArguments(_ rawArgs: [String]) throws -> PublisherArguments {
             }
             releaseNotesPath = args.removeFirst()
         case "--channel":
-            guard !args.isEmpty else {
-                throw CommandError(message: "Missing value for --channel")
+            guard !betaRequested, args.first?.lowercased() == "beta" else {
+                throw CommandError(message: "Specify --channel beta exactly once. ShipHook owns stable releases.")
             }
-            guard let parsedChannel = ReleaseChannel(rawValue: args.removeFirst().lowercased()) else {
-                throw CommandError(message: "Unsupported channel. Use --channel stable or --channel beta.")
-            }
-            channel = parsedChannel
+            betaRequested = true
+            args.removeFirst()
         case "-h", "--help":
             usage()
             exit(0)
@@ -90,7 +85,10 @@ func parseArguments(_ rawArgs: [String]) throws -> PublisherArguments {
         }
     }
 
-    guard !version.isEmpty, !artifactPath.isEmpty else {
+    guard betaRequested else {
+        throw CommandError(message: "Explicit --channel beta required. ShipHook owns stable releases.")
+    }
+    guard version.wholeMatch(of: /^[0-9][A-Za-z0-9._-]*$/) != nil, !artifactPath.isEmpty else {
         usage()
         throw CommandError(message: "Invalid arguments.")
     }
@@ -98,8 +96,7 @@ func parseArguments(_ rawArgs: [String]) throws -> PublisherArguments {
     return PublisherArguments(
         version: version,
         artifactPath: artifactPath,
-        releaseNotesPath: releaseNotesPath,
-        channel: channel
+        releaseNotesPath: releaseNotesPath
     )
 }
 
@@ -109,8 +106,7 @@ func runProcess(
     _ arguments: [String],
     cwd: URL? = nil,
     captureOutput: Bool = true,
-    allowFailure: Bool = false,
-    extraEnvironment: [String: String] = [:]
+    allowFailure: Bool = false
 ) throws -> ProcessResult {
     let process = Process()
     process.executableURL = URL(fileURLWithPath: executable)
@@ -120,20 +116,10 @@ func runProcess(
         process.currentDirectoryURL = cwd
     }
 
-    if !extraEnvironment.isEmpty {
-        var env = ProcessInfo.processInfo.environment
-        for (key, value) in extraEnvironment {
-            env[key] = value
-        }
-        process.environment = env
-    }
-
-    let stdoutPipe = Pipe()
-    let stderrPipe = Pipe()
-
+    let output = Pipe()
     if captureOutput {
-        process.standardOutput = stdoutPipe
-        process.standardError = stderrPipe
+        process.standardOutput = output
+        if allowFailure { process.standardError = output }
     }
 
     do {
@@ -142,23 +128,13 @@ func runProcess(
         throw CommandError(message: "Failed to start \(executable): \(error.localizedDescription)")
     }
 
+    // Drain before waiting so a verbose command cannot block on a full pipe.
+    let data = captureOutput ? output.fileHandleForReading.readDataToEndOfFile() : Data()
     process.waitUntilExit()
-
-    let status = process.terminationStatus
-    let stdoutData = captureOutput ? stdoutPipe.fileHandleForReading.readDataToEndOfFile() : Data()
-    let stderrData = captureOutput ? stderrPipe.fileHandleForReading.readDataToEndOfFile() : Data()
-    let stdout = String(data: stdoutData, encoding: .utf8) ?? ""
-    let stderr = String(data: stderrData, encoding: .utf8) ?? ""
-
-    if status != 0 && !allowFailure {
-        let message = stderr.trimmingCharacters(in: .whitespacesAndNewlines)
-        if message.isEmpty {
-            throw CommandError(message: "Command failed (\(status)): \(executable) \(arguments.joined(separator: " "))")
-        }
-        throw CommandError(message: message)
+    guard process.terminationStatus == 0 || allowFailure else {
+        throw CommandError(message: "Command failed (\(process.terminationStatus)): \(executable)")
     }
-
-    return ProcessResult(status: status, stdout: stdout, stderr: stderr)
+    return ProcessResult(status: process.terminationStatus, data: data)
 }
 
 func findExecutable(named name: String) -> String? {
@@ -206,26 +182,11 @@ func firstNonEmptyLine(_ text: String) -> String? {
         .first(where: { !$0.isEmpty })
 }
 
-func escapeForShellSingleQuotes(_ value: String) -> String {
-    let escaped = value.replacingOccurrences(of: "'", with: "'\\''")
-    return "'\(escaped)'"
-}
-
 func parseOwnerRepo(from remoteURL: String) -> (owner: String, repo: String)? {
-    let pattern = "github\\\\.com[:/]([^/]+)/([^/.]+)(\\\\.git)?$"
-    guard let regex = try? NSRegularExpression(pattern: pattern) else {
-        return nil
-    }
-
-    let range = NSRange(remoteURL.startIndex..<remoteURL.endIndex, in: remoteURL)
-    guard let match = regex.firstMatch(in: remoteURL, range: range), match.numberOfRanges >= 3,
-          let ownerRange = Range(match.range(at: 1), in: remoteURL),
-          let repoRange = Range(match.range(at: 2), in: remoteURL)
-    else {
-        return nil
-    }
-
-    return (String(remoteURL[ownerRange]), String(remoteURL[repoRange]))
+    let remote = remoteURL.hasSuffix(".git") ? String(remoteURL.dropLast(4)) : remoteURL
+    let github = /(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([A-Za-z0-9-]+)\/([A-Za-z0-9_-][A-Za-z0-9_.-]*)/
+    guard let match = remote.wholeMatch(of: github) else { return nil }
+    return (String(match.1), String(match.2))
 }
 
 func findGenerateAppcast(env: [String: String]) throws -> String {
@@ -234,6 +195,7 @@ func findGenerateAppcast(env: [String: String]) throws -> String {
         if FileManager.default.isExecutableFile(atPath: expanded) {
             return expanded
         }
+        throw CommandError(message: "SPARKLE_GENERATE_APPCAST must point to an executable.")
     }
 
     let derivedData = URL(fileURLWithPath: NSHomeDirectory())
@@ -268,90 +230,74 @@ func makeArchiveIfNeeded(
     inputURL: URL,
     appName: String,
     version: String,
-    channel: ReleaseChannel,
     releaseArtifactsDir: URL
 ) throws -> URL {
-    try FileManager.default.createDirectory(at: releaseArtifactsDir, withIntermediateDirectories: true)
-    let channelSuffix = channel == .beta ? "-beta" : ""
-
     if isDirectory(inputURL), inputURL.pathExtension.lowercased() == "app" {
-        let outputURL = releaseArtifactsDir.appendingPathComponent("\(appName)-\(version)\(channelSuffix).zip")
-        if pathExists(outputURL) {
-            try FileManager.default.removeItem(at: outputURL)
-        }
+        try FileManager.default.createDirectory(at: releaseArtifactsDir, withIntermediateDirectories: true)
+        let outputURL = releaseArtifactsDir.appendingPathComponent("\(appName)-\(version)-beta.zip")
+        let staged = releaseArtifactsDir.appendingPathComponent("\(UUID().uuidString).zip")
+        defer { try? FileManager.default.removeItem(at: staged) }
 
         print("Packaging exported app into \(outputURL.lastPathComponent)...")
         _ = try runProcess(
             "/usr/bin/ditto",
-            ["-c", "-k", "--sequesterRsrc", "--keepParent", inputURL.path, outputURL.path],
+            ["-c", "-k", "--sequesterRsrc", "--keepParent", inputURL.path, staged.path],
             captureOutput: false
         )
+        try validateBundleVersionInArchive(staged, version: version)
+        if pathExists(outputURL) {
+            _ = try FileManager.default.replaceItemAt(outputURL, withItemAt: staged)
+        } else {
+            try FileManager.default.moveItem(at: staged, to: outputURL)
+        }
         return outputURL
     }
 
-    if pathExists(inputURL), inputURL.pathExtension.lowercased() == "zip" {
+    if pathExists(inputURL), inputURL.lastPathComponent.wholeMatch(of: /[A-Za-z0-9][A-Za-z0-9._-]*\.[zZ][iI][pP]/) != nil {
+        try validateBundleVersionInArchive(inputURL, version: version)
         return inputURL
     }
 
     throw CommandError(message: "Input must be a signed .app bundle or a .zip archive: \(inputURL.path)")
 }
 
-func validateBundleVersionInArchive(_ archiveURL: URL) throws {
-    let command = "unzip -p \(escapeForShellSingleQuotes(archiveURL.path)) '*/Contents/Info.plist' | plutil -extract CFBundleVersion raw -o - -"
-    let versionResult = try runProcess(
-        "/bin/bash",
-        ["-lc", command],
-        allowFailure: true
-    )
-
-    let bundleVersion = versionResult.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
-    if versionResult.status != 0 || bundleVersion.isEmpty {
-        throw CommandError(message: "Archive is missing CFBundleVersion. Sparkle requires a numeric build version.")
+func validateBundleVersionInArchive(_ archiveURL: URL, version: String) throws {
+    // Match only the outer app, never embedded frameworks or XPC services.
+    let listing = try runProcess("/usr/bin/unzip", ["-Z1", archiveURL.path, "*/Contents/Info.plist"])
+    let plists = listing.stdout.split(whereSeparator: \.isNewline).filter {
+        $0.wholeMatch(of: /[^\/]+\.app\/Contents\/Info\.plist/) != nil
     }
-
-    let numericPattern = "^[0-9]+([.][0-9]+)*$"
-    let regex = try NSRegularExpression(pattern: numericPattern)
-    let range = NSRange(bundleVersion.startIndex..<bundleVersion.endIndex, in: bundleVersion)
-    let matches = regex.firstMatch(in: bundleVersion, range: range) != nil
-    if !matches {
-        throw CommandError(message: "CFBundleVersion must be numeric for Sparkle updates. Found: \(bundleVersion)")
+    guard plists.count == 1, let plist = plists.first else {
+        throw CommandError(message: "Expected one top-level app bundle in the archive.")
+    }
+    let result = try runProcess("/usr/bin/unzip", ["-p", archiveURL.path, String(plist)])
+    let info = try PropertyListSerialization.propertyList(from: result.data, format: nil) as? [String: Any]
+    guard info?["CFBundleIdentifier"] as? String == "com.example.swiftbot" else {
+        throw CommandError(message: "Expected a SwiftBot app bundle.")
+    }
+    guard let build = info?["CFBundleVersion"] as? String,
+          build.wholeMatch(of: /[0-9]+(?:\.[0-9]+)*/) != nil,
+          info?["CFBundleShortVersionString"] as? String == version else {
+        throw CommandError(message: "Expected a numeric build and marketing version \(version) in the archive.")
     }
 }
 
-func copyReplacingIfNeeded(from source: URL, to destination: URL) throws {
-    if pathExists(destination) {
-        try FileManager.default.removeItem(at: destination)
+func betaAppcast(from source: URL, downloadURL: String, notesURL: String?) throws -> Data {
+    let document = try XMLDocument(contentsOf: source, options: [.nodeLoadExternalEntitiesNever])
+    let items = try document.nodes(forXPath: "/rss/channel/item")
+    guard items.count == 1, let item = items.first as? XMLElement,
+          let enclosure = item.elements(forName: "enclosure").first,
+          let url = enclosure.attribute(forName: "url"),
+          let signature = enclosure.attribute(forName: "sparkle:edSignature")?.stringValue,
+          !signature.isEmpty else {
+        throw CommandError(message: "Expected one signed Sparkle item in the generated appcast.")
     }
-    try FileManager.default.copyItem(at: source, to: destination)
-}
-
-func replaceRegex(_ pattern: String, in input: String, with replacement: String) throws -> String {
-    let regex = try NSRegularExpression(pattern: pattern)
-    let range = NSRange(input.startIndex..<input.endIndex, in: input)
-    return regex.stringByReplacingMatches(in: input, options: [], range: range, withTemplate: replacement)
-}
-
-func upsertReleaseNotesLink(in appcast: String, releaseNotesURL: String) throws -> String {
-    let linkPattern = "sparkle:releaseNotesLink=\"[^\"]*\""
-    let regex = try NSRegularExpression(pattern: linkPattern)
-    let range = NSRange(appcast.startIndex..<appcast.endIndex, in: appcast)
-
-    if regex.firstMatch(in: appcast, options: [], range: range) != nil {
-        return regex.stringByReplacingMatches(
-            in: appcast,
-            options: [],
-            range: range,
-            withTemplate: "sparkle:releaseNotesLink=\"\(releaseNotesURL)\""
-        )
+    url.stringValue = downloadURL
+    if let notesURL {
+        for existing in item.elements(forName: "sparkle:releaseNotesLink") { existing.detach() }
+        item.addChild(XMLElement(name: "sparkle:releaseNotesLink", stringValue: notesURL))
     }
-
-    if let itemRange = appcast.range(of: "<item>") {
-        var output = appcast
-        output.replaceSubrange(itemRange, with: "<item sparkle:releaseNotesLink=\"\(releaseNotesURL)\">")
-        return output
-    }
-
-    return appcast
+    return document.xmlData(options: [.nodePrettyPrint])
 }
 
 func publishReleaseIfPossible(
@@ -360,7 +306,6 @@ func publishReleaseIfPossible(
     repo: String,
     tag: String,
     releaseTitle: String,
-    isPrerelease: Bool,
     archiveURL: URL,
     releaseNotesPath: URL?
 ) throws {
@@ -378,7 +323,7 @@ func publishReleaseIfPossible(
     let repoRef = "\(owner)/\(repo)"
     let releaseView = try runProcess(
         ghPath,
-        ["release", "view", tag, "--repo", repoRef],
+        ["release", "view", tag, "--repo", repoRef, "--json", "isPrerelease", "--jq", ".isPrerelease"],
         allowFailure: true
     )
 
@@ -390,11 +335,12 @@ func publishReleaseIfPossible(
         } else {
             createArgs += ["--notes", releaseTitle]
         }
-        if isPrerelease {
-            createArgs.append("--prerelease")
-        }
+        createArgs.append("--prerelease")
         _ = try runProcess(ghPath, createArgs, captureOutput: false)
     } else {
+        guard releaseView.stdout.trimmingCharacters(in: .whitespacesAndNewlines) == "true" else {
+            throw CommandError(message: "Refusing to change a release that is not a prerelease.")
+        }
         print("Uploading asset to existing GitHub Release \(tag)...")
     }
 
@@ -427,8 +373,6 @@ func resolveRepoRoot() throws -> URL {
 func main() throws {
     let parsed = try parseArguments(Array(CommandLine.arguments.dropFirst()))
     let version = parsed.version
-    let channel = parsed.channel
-    let channelSuffix = channel == .beta ? "-beta" : ""
     let appName = "SwiftBot"
     let currentDir = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
     let inputURL = absoluteURL(parsed.artifactPath, relativeTo: currentDir)
@@ -444,7 +388,7 @@ func main() throws {
 
     let rootDir = try resolveRepoRoot()
     let websitePublicDir = rootDir.appendingPathComponent("Website/public", isDirectory: true)
-    let appcastDir = channel == .beta ? websitePublicDir.appendingPathComponent("beta", isDirectory: true) : websitePublicDir
+    let appcastDir = websitePublicDir.appendingPathComponent("beta", isDirectory: true)
     let appcastPath = appcastDir.appendingPathComponent("appcast.xml")
     let releaseArtifactsDir = rootDir.appendingPathComponent("release-artifacts", isDirectory: true)
 
@@ -455,74 +399,39 @@ func main() throws {
     let remoteURL = remoteResult.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
 
     guard let (owner, repo) = parseOwnerRepo(from: remoteURL) else {
-        throw CommandError(message: "Could not parse GitHub owner/repo from origin: \(remoteURL)")
+        throw CommandError(message: "Could not parse GitHub owner/repo from origin")
     }
 
-    let tag = "v\(version)\(channelSuffix)"
-    let releaseTitle = channel == .beta ? "\(appName) \(version) Beta" : "\(appName) \(version)"
-    let pagesBaseURL = "https://\(owner).github.io/\(repo)"
-    let channelPagesBaseURL = channel == .beta ? "\(pagesBaseURL)/beta" : pagesBaseURL
-
+    let tag = "v\(version)-beta"
+    let releaseTitle = "\(appName) \(version) Beta"
     let archiveURL = try makeArchiveIfNeeded(
         inputURL: inputURL,
         appName: appName,
         version: version,
-        channel: channel,
         releaseArtifactsDir: releaseArtifactsDir
     )
-    try validateBundleVersionInArchive(archiveURL)
 
     let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("sparkle-publish-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: tempDir) }
 
     let tempArchiveURL = tempDir.appendingPathComponent(archiveURL.lastPathComponent)
-    try copyReplacingIfNeeded(from: archiveURL, to: tempArchiveURL)
-
-    var releaseNotesPublishedURL: String?
-    var releaseNotesCopiedURL: URL?
-    if let releaseNotesInputURL {
-        let releaseNotesDir = channel == .beta
-            ? websitePublicDir.appendingPathComponent("beta/release-notes", isDirectory: true)
-            : websitePublicDir.appendingPathComponent("release-notes", isDirectory: true)
-        try FileManager.default.createDirectory(at: releaseNotesDir, withIntermediateDirectories: true)
-        let targetName = "\(version).html"
-        let releaseNotesOutputURL = releaseNotesDir.appendingPathComponent(targetName)
-        try copyReplacingIfNeeded(from: releaseNotesInputURL, to: releaseNotesOutputURL)
-        releaseNotesCopiedURL = releaseNotesInputURL
-        releaseNotesPublishedURL = "\(channelPagesBaseURL)/release-notes/\(targetName)"
-    }
-
+    try FileManager.default.copyItem(at: archiveURL, to: tempArchiveURL)
+    try validateBundleVersionInArchive(tempArchiveURL, version: version)
     var generateArgs = [tempDir.path]
     if let privateKeyPath = env["SPARKLE_PRIVATE_KEY_PATH"], !privateKeyPath.isEmpty {
-        let help = try runProcess(generateAppcastPath, ["-h"], allowFailure: true)
-        if help.stdout.contains("--ed-key-file") || help.stderr.contains("--ed-key-file") {
-            generateArgs += ["--ed-key-file", expandedPath(privateKeyPath)]
-        }
+        generateArgs += ["--ed-key-file", expandedPath(privateKeyPath)]
     }
+    try runProcess(generateAppcastPath, generateArgs, captureOutput: false)
 
-    _ = try runProcess(generateAppcastPath, generateArgs, captureOutput: false)
-
-    let generatedFiles = try FileManager.default.contentsOfDirectory(at: tempDir, includingPropertiesForKeys: nil)
-    guard let generatedAppcast = generatedFiles.first(where: { $0.pathExtension.lowercased() == "xml" }) else {
-        throw CommandError(message: "generate_appcast did not produce an XML file in \(tempDir.path)")
-    }
-
-    try copyReplacingIfNeeded(from: generatedAppcast, to: appcastPath)
-
-    var appcastContents = try String(contentsOf: appcastPath, encoding: .utf8)
-    let escapedAssetName = NSRegularExpression.escapedPattern(for: archiveURL.lastPathComponent)
-    appcastContents = try replaceRegex(
-        "url=\\\"[^\\\"]*\(escapedAssetName)\\\"",
-        in: appcastContents,
-        with: "url=\\\"https://github.com/\(owner)/\(repo)/releases/download/\(tag)/\(archiveURL.lastPathComponent)\\\""
+    let downloadURL = "https://github.com/\(owner)/\(repo)/releases/download/\(tag)/\(archiveURL.lastPathComponent)"
+    let notes = try releaseNotesInputURL.map { try Data(contentsOf: $0) }
+    let notesURL = notes.map { _ in "https://swiftbot.dev/beta/release-notes/\(version).html" }
+    let feed = try betaAppcast(
+        from: tempDir.appendingPathComponent("appcast.xml"),
+        downloadURL: downloadURL,
+        notesURL: notesURL
     )
-
-    if let releaseNotesPublishedURL {
-        appcastContents = try upsertReleaseNotesLink(in: appcastContents, releaseNotesURL: releaseNotesPublishedURL)
-    }
-
-    try appcastContents.write(to: appcastPath, atomically: true, encoding: .utf8)
 
     try publishReleaseIfPossible(
         ghPath: findExecutable(named: "gh"),
@@ -530,26 +439,20 @@ func main() throws {
         repo: repo,
         tag: tag,
         releaseTitle: releaseTitle,
-        isPrerelease: channel == .beta,
-        archiveURL: archiveURL,
-        releaseNotesPath: releaseNotesCopiedURL
+        archiveURL: tempArchiveURL,
+        releaseNotesPath: releaseNotesInputURL
     )
 
-    let downloadURL = "https://github.com/\(owner)/\(repo)/releases/download/\(tag)/\(archiveURL.lastPathComponent)"
-    print("Updated appcast: \(appcastPath.path)")
-    print("Archive: \(archiveURL.path)")
-    print("Release channel: \(channel.rawValue)")
-    print("Release asset URL: \(downloadURL)")
-    if let releaseNotesPublishedURL {
-        print("Release notes URL: \(releaseNotesPublishedURL)")
+    try FileManager.default.createDirectory(at: appcastDir, withIntermediateDirectories: true)
+    if let notes {
+        let notesDir = appcastDir.appendingPathComponent("release-notes", isDirectory: true)
+        try FileManager.default.createDirectory(at: notesDir, withIntermediateDirectories: true)
+        try notes.write(to: notesDir.appendingPathComponent("\(version).html"), options: .atomic)
     }
-    print()
-    print("Next:")
-    print("1. Verify GitHub Release \(tag) exists and contains \(archiveURL.lastPathComponent)")
-    let notesPath = channel == .beta ? "Website/public/beta/release-notes/*.html" : "Website/public/release-notes/*.html"
-    let appcastRelativePath = channel == .beta ? "Website/public/beta/appcast.xml" : "Website/public/appcast.xml"
-    print("2. Commit \(appcastRelativePath) and any \(notesPath) changes")
-    print("3. Push main so GitHub Pages publishes the updated appcast")
+    try feed.write(to: appcastPath, options: .atomic)
+    print("Updated beta feed: \(appcastPath.path)")
+    print("Verify the prerelease asset at \(downloadURL) before committing Website/public/beta/.")
+    if let notesURL { print("Release notes URL: \(notesURL)") }
 }
 
 do {

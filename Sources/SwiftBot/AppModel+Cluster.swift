@@ -251,13 +251,10 @@ extension AppModel {
     // MARK: - Cluster / SwiftMesh
 
     func refreshClusterStatus() {
-        print("[DEBUG] AppModel.refreshClusterStatus() called")
         Task {
-            print("[DEBUG] AppModel.refreshClusterStatus() Task started")
             await pollClusterStatus()
             let snapshot = await cluster.currentSnapshot()
             await MainActor.run {
-                print("[DEBUG] AppModel.refreshClusterStatus() UI update")
                 self.clusterSnapshot = snapshot
                 self.lastClusterStatusRefreshAt = Date()
                 self.logSwiftMeshStatus(snapshot, context: "Refresh")
@@ -269,9 +266,7 @@ extension AppModel {
         let address = leaderAddress ?? settings.clusterLeaderAddress
         let port = leaderPort ?? settings.clusterLeaderPort
 
-        print("[DEBUG] AppModel.testWorkerLeaderConnection() called with address=\(address), port=\(port)")
         Task {
-            print("[DEBUG] AppModel.testWorkerLeaderConnection() Task started")
             await MainActor.run {
                 self.workerConnectionTestInProgress = true
                 self.workerConnectionTestIsSuccess = false
@@ -283,7 +278,6 @@ extension AppModel {
                 leaderAddress: address,
                 leaderPort: port
             )
-            print("[DEBUG] AppModel.testWorkerLeaderConnection() outcome: \(outcome.isSuccess)")
 
             await MainActor.run {
                 self.workerConnectionTestInProgress = false
@@ -574,22 +568,31 @@ extension AppModel {
         }
         if result.importedFileCount > 0 {
             logs.append("SwiftMesh: \(sourceDescription) \(result.importedFileCount) shared files")
-            await reloadSyncedConfigFromDisk()
+            configReloadPending = true
+        }
+        if configReloadPending {
+            do {
+                try await reloadSyncedConfigFromDisk()
+                configReloadPending = false
+            } catch {
+                logs.append("SwiftMesh configuration reload failed: \(error.localizedDescription)")
+                return false
+            }
         }
         return true
     }
 
-    func reloadSyncedConfigFromDisk() async {
+    func reloadSyncedConfigFromDisk() async throws {
         // Keep local mesh identity authoritative on this node.
         let currentLocalMesh = settings.swiftMeshSettings
         let currentLocalMedia = mediaLibrarySettings
-        var reloaded = await store.load()
-        let meshFromFile = await swiftMeshConfigStore.load()
+        var reloaded = try await store.load()
+        let meshFromFile = try await swiftMeshConfigStore.load()
         let effectiveLocalMesh = meshFromFile ?? currentLocalMesh
         reloaded.swiftMeshSettings = effectiveLocalMesh
         if meshFromFile == nil {
             // Self-heal missing mesh file so future reloads remain stable.
-            try? await swiftMeshConfigStore.save(effectiveLocalMesh)
+            try await swiftMeshConfigStore.save(effectiveLocalMesh)
         }
         reloaded.wikiBot.normalizeSources()
         settings = reloaded

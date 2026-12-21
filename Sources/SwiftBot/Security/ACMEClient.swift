@@ -151,7 +151,7 @@ actor ACMEClient {
         let response: HTTPURLResponse
     }
 
-    private let directoryURL: URL
+    private let directoryURL: URL?
     private let storageDirectoryURL: URL
     private let session: URLSession
     private let encoder: JSONEncoder
@@ -164,7 +164,7 @@ actor ACMEClient {
 
     init(
         storageDirectoryURL: URL,
-        directoryURL: URL = URL(string: ProcessInfo.processInfo.environment["SWIFTBOT_ACME_DIRECTORY_URL"] ?? "https://acme-v02.api.letsencrypt.org/directory")!,
+        directoryURL: URL? = URL(string: ProcessInfo.processInfo.environment["SWIFTBOT_ACME_DIRECTORY_URL"] ?? "https://acme-v02.api.letsencrypt.org/directory"),
         session: URLSession = .shared
     ) {
         self.storageDirectoryURL = storageDirectoryURL
@@ -520,6 +520,8 @@ actor ACMEClient {
             return directoryCache
         }
 
+        guard let directoryURL, let scheme = directoryURL.scheme?.lowercased(),
+              ["https", "http"].contains(scheme), directoryURL.host != nil else { throw URLError(.badURL) }
         var request = URLRequest(url: directoryURL)
         request.httpMethod = "GET"
         request.setValue("application/json", forHTTPHeaderField: "Accept")
@@ -708,12 +710,12 @@ actor ACMEClient {
             withIntermediateDirectories: true,
             attributes: [.posixPermissions: 0o700]
         )
-        try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: storageDirectoryURL.path)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: storageDirectoryURL.path)
     }
 
     private func loadOrCreateAccountKey() throws -> P256.Signing.PrivateKey {
         if FileManager.default.fileExists(atPath: accountKeyURL.path) {
-            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: accountKeyURL.path)
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: accountKeyURL.path)
             let pem = try String(contentsOf: accountKeyURL, encoding: .utf8)
             return try P256.Signing.PrivateKey(pemRepresentation: pem)
         }
