@@ -532,7 +532,9 @@ private final class SwiftBotAppDelegate: NSObject, NSApplicationDelegate {
             guard let self else { return }
             if let appModel {
                 let safeToRelease = await appModel.prepareForApplicationTermination(systemEnding: systemSessionEnding)
-                await appModel.stopBot(releaseWitnessOwnership: safeToRelease)
+                if appModel.hasLoadedSettings && appModel.settingsLoadFailure == nil {
+                    await appModel.stopBot(releaseWitnessOwnership: safeToRelease)
+                }
             }
             await TunnelManager.shared.stopForAppTermination()
             sender.reply(toApplicationShouldTerminate: true)

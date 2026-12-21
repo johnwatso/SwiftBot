@@ -191,3 +191,35 @@ extension KeychainIsolationTests {
         XCTAssertEqual(KeychainHelper.loadToken(), "recovery-fixture")
     }
 }
+
+extension KeychainIsolationTests {
+    func testAmbiguousStandaloneSeedCannotDiscardAStandbyRole() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        var legacy = BotSettings().swiftMeshSettings
+        legacy.sharedSecret = "retained-fixture"
+        let store = SwiftMeshConfigStore(folderURL: folder)
+        do {
+            _ = try await store.loadOrSeed(from: legacy)
+            XCTFail("A placeholder cannot establish ownership")
+        } catch let error as CocoaError {
+            XCTAssertEqual(error.code, .fileReadNoSuchFile)
+        }
+        do {
+            try await store.save(legacy)
+            XCTFail("Refused seed must block subsequent default writes")
+        } catch is CocoaError {}
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.appendingPathComponent(SwiftBotStorage.swiftMeshConfigFileName).path))
+    }
+
+    func testMalformedWitnessCannotBecomeAnUnconfiguredAuthority() throws {
+        let name = "swiftbot.mesh.witness"
+        let old = try KeychainHelper.read(account: name)
+        defer { if let old { KeychainHelper.save(old, account: name) } else { KeychainHelper.delete(account: name) } }
+        try KeychainHelper.storeVerified("{", account: name)
+        XCTAssertThrowsError(try MeshWitnessSettingsStore.read())
+        try KeychainHelper.remove(account: name)
+        XCTAssertFalse(try MeshWitnessSettingsStore.read().isConfigured)
+    }
+}

@@ -243,3 +243,45 @@ private final class TakeoverLeaseFixtureProtocol: URLProtocol {
     }
     override func stopLoading() {}
 }
+
+extension PrimaryStopRoleTests {
+    func testTerminationRefusesDefaultOrStaleFlushes() async {
+        for state in 0..<5 {
+            let model = AppModel()
+            switch state {
+            case 0: model.hasLoadedSettings = false
+            case 1: model.settingsLoadFailure = "mesh config unavailable"
+            case 2: model.configReloadPending = true
+            case 3: model.meshConfigurationSyncsInFlight = 1
+            default: model.ruruSyncState.importing = true
+            }
+            let frozen = await model.freezeMeshWrites()
+            XCTAssertFalse(frozen)
+            XCTAssertFalse(model.meshWritesPaused)
+            let ready = await model.prepareForApplicationTermination(systemEnding: false)
+            XCTAssertFalse(ready)
+            XCTAssertTrue(model.isTerminating)
+        }
+    }
+
+    func testRefusedWitnessOrEnrollmentReadCannotElectALegacyPrimary() async {
+        for account in ["swiftbot.mesh.witness", "swiftmesh-credential-enrollment"] {
+            let model = AppModel()
+            model.settings.clusterMode = .leader
+            let configured = await KeychainHelper.$simulatedFailure.withValue({ op, name in
+                op == .read && name == account ? errSecInteractionNotAllowed : nil
+            }) { await model.configureMeshRecovery() }
+            XCTAssertFalse(configured)
+            XCTAssertTrue(model.meshOwnershipExpired)
+            let owns = await model.cluster.hasActiveOwnership()
+            XCTAssertFalse(owns)
+            XCTAssertFalse(model.shouldProcessPrimaryGatewayActions)
+            await model.cluster.applySettings(mode: .leader, nodeName: "Retry", leaderAddress: "", listenPort: 0, sharedSecret: "fixture")
+            let passive = await model.cluster.currentSnapshot()
+            XCTAssertEqual(passive.mode, .standby)
+            let recovered = await model.configureMeshRecovery()
+            XCTAssertTrue(recovered)
+            await model.cluster.stopAll()
+        }
+    }
+}

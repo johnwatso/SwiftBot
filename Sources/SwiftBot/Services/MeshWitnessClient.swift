@@ -56,10 +56,17 @@ struct MeshWitnessConfiguration: Codable, Equatable, Sendable {
 
 enum MeshWitnessSettingsStore {
     private static let account = "swiftbot.mesh.witness"
-    static func load() -> MeshWitnessConfiguration {
-        guard let value = KeychainHelper.load(account: account), let data = value.data(using: .utf8),
-              let config = try? JSONDecoder().decode(MeshWitnessConfiguration.self, from: data) else { return .init() }
+    static func read() throws -> MeshWitnessConfiguration {
+        guard let value = try KeychainHelper.read(account: account) else { return .init() }
+        let config = try JSONDecoder().decode(MeshWitnessConfiguration.self, from: Data(value.utf8))
+        guard config.isValid else { throw RuruError.invalidRequest }
         return config
+    }
+
+    /// Presentation only. Ownership and pairing must distinguish a missing
+    /// witness from an inaccessible or damaged credential.
+    static func load() -> MeshWitnessConfiguration {
+        (try? read()) ?? .init()
     }
     @discardableResult static func save(_ config: MeshWitnessConfiguration) -> Bool {
         if !config.isConfigured { return KeychainHelper.delete(account: account) }

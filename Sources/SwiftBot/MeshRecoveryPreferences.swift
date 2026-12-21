@@ -461,7 +461,7 @@ struct BackupJoinSheet: View {
             let local = try await app.meshCredentialStore.loadOrCreateLocalEnrollment()
             let connection = try request.open(reply.trimmingCharacters(in: .whitespacesAndNewlines),
                                               check: check.trimmingCharacters(in: .whitespacesAndNewlines), enrollment: local)
-            guard MeshWitnessSettingsStore.canInherit(connection, existing: MeshWitnessSettingsStore.load()),
+            guard MeshWitnessSettingsStore.canInherit(connection, existing: try MeshWitnessSettingsStore.read()),
                   let config = connection.toRuruConfiguration(nodeID: local.nodeID, nodeName: app.settings.clusterNodeName) else {
                 problem = "This Mac is configured for a different service. Review its Ruru settings first."
                 return

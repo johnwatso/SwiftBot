@@ -1,4 +1,5 @@
 import Foundation
+import OSLog
 
 /// Per-day community counters for Analytics: commands (by name, person and
 /// channel), member joins and leaves, and Game Tracker rank readings.
@@ -91,6 +92,7 @@ actor CommunityStatsStore {
     private let calendar: Calendar
     private var contents = FileContents()
     private var isLoaded = false
+    private var loadFailed = false
     private var saveTask: Task<Void, Never>?
     private let retainedDays = 400
     private let maxRankPointsPerPlayer = 500
@@ -103,9 +105,14 @@ actor CommunityStatsStore {
 
     func load() {
         guard !isLoaded else { return }
-        if let data = try? Data(contentsOf: url),
-           let decoded = try? Self.decoder.decode(FileContents.self, from: data) {
-            contents = decoded
+        loadFailed = false
+        do {
+            contents = try Self.decoder.decode(FileContents.self, from: Data(contentsOf: url))
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            contents = FileContents()
+        } catch {
+            loadFailed = true
+            Logger().error("Community statistics unavailable: \(error.localizedDescription)")
         }
         isLoaded = true
     }
@@ -253,10 +260,11 @@ actor CommunityStatsStore {
         }
     }
 
-    func flush() {
+    @discardableResult
+    func flush() -> Bool {
         saveTask?.cancel()
         saveTask = nil
-        persist()
+        return persist()
     }
 
     // MARK: - Private
@@ -286,22 +294,31 @@ actor CommunityStatsStore {
 
     /// Writes are batched: a busy server can log many commands a minute.
     private func scheduleSave() {
-        guard saveTask == nil else { return }
+        guard !loadFailed, saveTask == nil else { return }
         saveTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 5_000_000_000)
+            do { try await Task.sleep(for: .seconds(5)) } catch { return }
             await self?.saveNow()
         }
     }
 
     private func saveNow() {
+        guard !Task.isCancelled else { return }
         saveTask = nil
         persist()
     }
 
-    private func persist() {
+    @discardableResult
+    private func persist() -> Bool {
+        guard isLoaded else { return true }
+        guard !loadFailed else { return false }
         prune()
-        guard let data = try? Self.encoder.encode(contents) else { return }
-        try? data.write(to: url, options: .atomic)
+        do {
+            try Self.encoder.encode(contents).write(to: url, options: .atomic)
+            return true
+        } catch {
+            Logger().error("Community statistics save failed: \(error.localizedDescription)")
+            return false
+        }
     }
 
     private func prune() {

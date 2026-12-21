@@ -213,6 +213,11 @@ final class AppModel: ObservableObject {
     var configReloadPending = false
     @Published var settingsLoadFailure: String?
     @Published var hasLoadedSettings = false
+    var isTerminating = false
+    var hasCurrentConfiguration: Bool {
+        hasLoadedSettings && settingsLoadFailure == nil && !configReloadPending
+            && meshConfigurationSyncsInFlight == 0 && !ruruSyncState.importing
+    }
 
     /// OAuth2 client ID resolved from a validated token; used to build the invite URL.
     @Published var resolvedClientID: String?
@@ -701,12 +706,12 @@ final class AppModel: ObservableObject {
             }
         }
 
+        if Self.isRunningUnderXCTest {
+            isOnboardingComplete = onboardingCompleted(for: settings)
+            hasLoadedSettings = true
+            return
+        }
         Task { [self] in
-            guard !Self.isRunningUnderXCTest else {
-                isOnboardingComplete = onboardingCompleted(for: settings)
-                hasLoadedSettings = true
-                return
-            }
             #if DEBUG
             guard !ScreenshotDemo.isEnabled else {
                 applyScreenshotDemo()
@@ -723,16 +728,13 @@ final class AppModel: ObservableObject {
             var loadedSettings: BotSettings
             do {
                 loadedSettings = try await store.load()
-                if let mesh = try await swiftMeshConfigStore.load() {
-                    loadedSettings.swiftMeshSettings = mesh
-                } else {
-                    try await swiftMeshConfigStore.save(loadedSettings.swiftMeshSettings)
-                }
+                loadedSettings.swiftMeshSettings = try await swiftMeshConfigStore.loadOrSeed(from: loadedSettings.swiftMeshSettings)
             } catch {
                 settingsLoadFailure = error.localizedDescription
                 logs.append("Settings unavailable. Startup stopped: \(error.localizedDescription)")
                 return
             }
+            guard !isTerminating else { return }
             await voiceSessionStore.load()
             let analyticsRuntimeSnapshot = await analyticsRuntimeStore.load()
             restoreAnalyticsRuntime(analyticsRuntimeSnapshot)
@@ -762,6 +764,7 @@ final class AppModel: ObservableObject {
                 migrated = true
             }
 
+            guard !isTerminating else { return }
             settings = loadedSettings
             lastPersistedSettingsSnapshot = migrated ? nil : loadedSettings
             lastPersistedMediaLibrarySettingsSnapshot = loadedMediaSettings
@@ -883,7 +886,12 @@ final class AppModel: ObservableObject {
             await aiService.configureLocalAIDMReplies(
                 enabled: settings.localAIDMReplyEnabled || settings.behavior.useAIInGuildChannels
             )
-            await configureMeshRecovery()
+            guard !isTerminating else { return }
+            // Failed credential recovery installs denying ownership handlers.
+            // Finish passive setup so a later manual Start has sync and admin
+            // callbacks after the Keychain becomes accessible.
+            let recoveryReady = await configureMeshRecovery()
+            guard !isTerminating else { return }
             await cluster.applySettings(
                 mode: settings.clusterMode,
                 nodeName: settings.clusterNodeName,
@@ -1053,14 +1061,14 @@ final class AppModel: ObservableObject {
             configurePatchyMonitoring()
             configureGameTrackingMonitoring()
             configureReplayDrops()
-            if settings.autoStart, !settings.token.isEmpty || settings.isManagedStandby {
+            if recoveryReady, !isTerminating, settings.autoStart, !settings.token.isEmpty || settings.isManagedStandby {
                 await startBot()
             }
         }
     }
 
     func saveSettings(force: Bool = false) {
-        guard settingsLoadFailure == nil else { return }
+        guard hasCurrentConfiguration, !isTerminating else { return }
         let now = Date()
         let throttleInterval: TimeInterval = 3
         if !force && now.timeIntervalSince(lastSettingsSaveAt) < throttleInterval {
@@ -1117,6 +1125,7 @@ final class AppModel: ObservableObject {
         }
 
         Task {
+            guard hasCurrentConfiguration, !isTerminating else { return }
             do {
                 try await store.save(settingsSnapshot)
                 try await swiftMeshConfigStore.save(settingsSnapshot.swiftMeshSettings)
@@ -1211,8 +1220,10 @@ final class AppModel: ObservableObject {
         uptime = nil
         await clearVoicePresence()
         await stopRewind()
-        await communityStatsStore.flush()
-        await expressionUsageStore.flush()
+        if hasCurrentConfiguration {
+            await communityStatsStore.flush()
+            await expressionUsageStore.flush()
+        }
         userAvatarHashById.removeAll()
         guildAvatarHashByMemberKey.removeAll()
         lastGatewayEventName = "-"

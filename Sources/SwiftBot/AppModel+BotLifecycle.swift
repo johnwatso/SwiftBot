@@ -56,7 +56,8 @@ extension AppModel {
         }
 
         // Install credentials and the preflight before enabling candidacy.
-        await configureMeshRecovery()
+        guard hasCurrentConfiguration, !isTerminating, await configureMeshRecovery(),
+              hasCurrentConfiguration, !isTerminating else { return }
         await cluster.setDesiredBotRunning(true)
         await cluster.applySettings(
             mode: settings.clusterMode,

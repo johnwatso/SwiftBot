@@ -111,3 +111,21 @@ final class CommunityStatsStoreTests: XCTestCase {
     }
 
 }
+
+extension CommunityStatsStoreTests {
+    func testFlushPreservesUnreadAndMalformedSnapshots() async throws {
+        let original = Data("{".utf8)
+        try original.write(to: url)
+        let store = CommunityStatsStore(url: url)
+        await store.flush()
+        XCTAssertEqual(try Data(contentsOf: url), original)
+        await store.backfillIfNeeded(from: [])
+        let saved = await store.flush()
+        XCTAssertFalse(saved)
+        XCTAssertEqual(try Data(contentsOf: url), original)
+        try Data("{}".utf8).write(to: url)
+        await store.reloadFromDisk()
+        let recovered = await store.flush()
+        XCTAssertTrue(recovered)
+    }
+}

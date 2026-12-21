@@ -552,6 +552,20 @@ actor SwiftMeshConfigStore {
         return settings
     }
 
+    func loadOrSeed(from legacy: SwiftMeshSettings) throws -> SwiftMeshSettings {
+        if let stored = try load() { return stored }
+        // Modern settings.json deliberately stores a placeholder role. A
+        // retained secret makes that role ambiguous if the mesh file vanished.
+        if legacy.mode == .standalone && !legacy.sharedSecret.isEmpty {
+            loadFailed = true
+            throw CocoaError(.fileReadNoSuchFile, userInfo: [
+                NSLocalizedDescriptionKey: "Restore swiftmesh-config.json to confirm this Mac’s SwiftMesh role."
+            ])
+        }
+        try save(legacy)
+        return legacy
+    }
+
     func save(_ settings: SwiftMeshSettings) throws {
         guard !loadFailed else { throw CocoaError(.fileReadUnknown) }
         let secret = settings.sharedSecret.trimmingCharacters(in: .whitespacesAndNewlines)
