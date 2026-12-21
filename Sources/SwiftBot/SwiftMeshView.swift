@@ -818,22 +818,6 @@ struct ClusterMapView: View {
         }
     }
 
-    private var leaderCardWidth: CGFloat {
-        presentation == .overview ? 150 : 182
-    }
-
-    private var workerCardWidth: CGFloat {
-        presentation == .overview ? 142 : 170
-    }
-
-    private var compactCardHeight: CGFloat {
-        presentation == .overview ? 48 : 68
-    }
-
-    private var mapPadding: CGFloat {
-        presentation == .overview ? 10 : 14
-    }
-
     private var connectedNodes: [ClusterNodeStatus] {
         nodes
     }
@@ -859,24 +843,26 @@ struct ClusterMapView: View {
     }
 
     var body: some View {
+        let workers = self.workers
+        let geometry = ClusterMapGeometry(overview: presentation == .overview, workerCount: workers.count, hasWitness: witness != nil)
         GeometryReader { proxy in
-            let layout = topologyLayout(in: proxy.size)
+            let layout = geometry.topologyLayout(in: proxy.size)
 
             ZStack {
                 if let witness, let witnessPosition = layout.witnessPosition {
                     WitnessOwnershipLine(
-                        start: CGPoint(x: witnessPosition.x, y: witnessPosition.y + Self.chipHeight / 2),
-                        end: CGPoint(x: layout.leaderPosition.x, y: layout.leaderPosition.y - Self.chipHeight / 2),
+                        start: CGPoint(x: witnessPosition.x, y: witnessPosition.y + ClusterMapGeometry.chipHeight / 2),
+                        end: CGPoint(x: layout.leaderPosition.x, y: layout.leaderPosition.y - ClusterMapGeometry.chipHeight / 2),
                         leaseHeld: witness.leaseHeld
                     )
                     ClusterMapWitnessChip(witness: witness)
-                        .frame(width: leaderCardWidth)
+                        .frame(width: geometry.leaderCardWidth)
                         .position(witnessPosition)
                 }
 
                 ForEach(Array(workers.enumerated()), id: \.element.id) { index, worker in
                     let workerPosition = layout.workerPositions[index]
-                    let endpoints = connectionEndpoints(
+                    let endpoints = geometry.connectionEndpoints(
                         leaderCenter: layout.leaderPosition,
                         workerCenter: workerPosition
                     )
@@ -899,7 +885,7 @@ struct ClusterMapView: View {
                         presentation: presentation
                     )
                     .equatable()
-                    .frame(width: workerCardWidth)
+                    .frame(width: geometry.workerCardWidth)
                     .position(workerPosition)
                 }
 
@@ -915,31 +901,55 @@ struct ClusterMapView: View {
                         presentation: presentation
                     )
                     .equatable()
-                    .frame(width: leaderCardWidth)
+                    .frame(width: geometry.leaderCardWidth)
                     .position(layout.leaderPosition)
                 }
             }
             .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: topologyKey)
         }
-        .frame(height: mapHeight)
+        .frame(height: geometry.mapHeight)
+    }
+
+}
+
+/// Pure map layout. The view uses one worker snapshot for geometry and rendering.
+private struct ClusterMapGeometry {
+    let overview: Bool
+    let workerCount: Int
+    let hasWitness: Bool
+
+    var leaderCardWidth: CGFloat {
+        overview ? 150 : 182
+    }
+
+    var workerCardWidth: CGFloat {
+        overview ? 142 : 170
+    }
+
+    private var compactCardHeight: CGFloat {
+        overview ? 48 : 68
+    }
+
+    private var mapPadding: CGFloat {
+        overview ? 10 : 14
     }
 
     /// Rendered height of a dashboard node chip, for joining lines to its edges.
-    private static let chipHeight: CGFloat = 44
+    static let chipHeight: CGFloat = 44
 
     /// Space reserved above the nodes for the Ruru chip.
     private var witnessBand: CGFloat {
-        witness == nil ? 0 : Self.chipHeight + 28
+        !hasWitness ? 0 : Self.chipHeight + 28
     }
 
-    private func topologyLayout(in size: CGSize) -> ClusterTopologyLayout {
+    func topologyLayout(in size: CGSize) -> ClusterTopologyLayout {
         let band = witnessBand
         let center = CGPoint(x: size.width / 2, y: band + (size.height - band) / 2)
         // Ruru sits directly above the Primary, which holds its lease.
         func witnessPosition(above leader: CGPoint) -> CGPoint? {
-            witness == nil ? nil : CGPoint(x: leader.x, y: mapPadding + Self.chipHeight / 2)
+            !hasWitness ? nil : CGPoint(x: leader.x, y: mapPadding + Self.chipHeight / 2)
         }
-        guard !workers.isEmpty else {
+        guard workerCount > 0 else {
             return ClusterTopologyLayout(leaderPosition: center, workerPositions: [], witnessPosition: witnessPosition(above: center))
         }
 
@@ -955,12 +965,12 @@ struct ClusterMapView: View {
         let bottomY = size.height - mapPadding - (compactCardHeight / 2)
 
         let workerPositions: [CGPoint]
-        if workers.count == 1 {
+        if workerCount == 1 {
             workerPositions = [CGPoint(x: workerX, y: center.y)]
         } else {
             let span = max(0, bottomY - topY)
-            let step = span / CGFloat(max(1, workers.count - 1))
-            workerPositions = (0..<workers.count).map { index in
+            let step = span / CGFloat(max(1, workerCount - 1))
+            workerPositions = (0..<workerCount).map { index in
                 CGPoint(x: workerX, y: topY + (CGFloat(index) * step))
             }
         }
@@ -972,7 +982,7 @@ struct ClusterMapView: View {
         )
     }
 
-    private func connectionEndpoints(leaderCenter: CGPoint, workerCenter: CGPoint) -> (start: CGPoint, end: CGPoint) {
+    func connectionEndpoints(leaderCenter: CGPoint, workerCenter: CGPoint) -> (start: CGPoint, end: CGPoint) {
         // Start the line just *outside* each tile so a straight stroke doesn't
         // visibly clip through the rounded-rect node chips. The original
         // negative inset hid behind the waveform's bouncing path; with the
@@ -989,15 +999,13 @@ struct ClusterMapView: View {
         return (start, end)
     }
 
-    private var mapHeight: CGFloat {
-        if presentation == .overview {
-            let workerCount = workers.count
+    var mapHeight: CGFloat {
+        if overview {
             if workerCount <= 2 { return 118 }
             if workerCount <= 4 { return 148 }
             return 178
         }
 
-        let workerCount = workers.count
         let nodesHeight: CGFloat = switch workerCount {
         case 0: 118
         case 1: 160
