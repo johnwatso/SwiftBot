@@ -1,5 +1,15 @@
 import Foundation
 
+/// Encode on the producing actor. Only immutable JSON crosses to DiscordService.
+struct DiscordCommandPayload: Sendable {
+    let data: Data
+
+    init(_ definitions: [[String: Any]]) throws {
+        guard JSONSerialization.isValidJSONObject(definitions) else { throw CocoaError(.propertyListWriteInvalid) }
+        data = try JSONSerialization.data(withJSONObject: definitions)
+    }
+}
+
 struct DiscordInteractionRESTClient {
     let restBase: URL
     private let transport: DiscordRESTTransport
@@ -12,7 +22,7 @@ struct DiscordInteractionRESTClient {
 
     func registerGlobalApplicationCommands(
         applicationID: String,
-        commands: [[String: Any]],
+        commands: DiscordCommandPayload,
         token: String
     ) async throws {
         let trimmedAppID = applicationID.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -21,7 +31,7 @@ struct DiscordInteractionRESTClient {
         req.httpMethod = "PUT"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue("Bot \(token)", forHTTPHeaderField: "Authorization")
-        req.httpBody = try JSONSerialization.data(withJSONObject: commands)
+        req.httpBody = commands.data
         let (data, response) = try await transport.perform(req)
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
             throw NSError(
@@ -38,7 +48,7 @@ struct DiscordInteractionRESTClient {
     func registerGuildApplicationCommands(
         applicationID: String,
         guildID: String,
-        commands: [[String: Any]],
+        commands: DiscordCommandPayload,
         token: String
     ) async throws {
         let trimmedAppID = applicationID.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -48,7 +58,7 @@ struct DiscordInteractionRESTClient {
         req.httpMethod = "PUT"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue("Bot \(token)", forHTTPHeaderField: "Authorization")
-        req.httpBody = try JSONSerialization.data(withJSONObject: commands)
+        req.httpBody = commands.data
         let (data, response) = try await transport.perform(req)
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
             throw NSError(

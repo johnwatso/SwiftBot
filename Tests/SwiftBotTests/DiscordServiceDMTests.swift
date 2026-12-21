@@ -60,7 +60,7 @@ final class DiscordServiceDMTests: XCTestCase {
         do {
             try await service.registerGlobalApplicationCommands(
                 applicationID: "app-1",
-                commands: [["name": "ping"]],
+                commands: DiscordCommandPayload([["name": "ping"]]),
                 token: "test-token"
             )
             XCTFail("Expected global command registration to throw when outputAllowed is false")
@@ -79,7 +79,7 @@ final class DiscordServiceDMTests: XCTestCase {
             try await service.registerGuildApplicationCommands(
                 applicationID: "app-1",
                 guildID: "guild-1",
-                commands: [["name": "ping"]],
+                commands: DiscordCommandPayload([["name": "ping"]]),
                 token: "test-token"
             )
             XCTFail("Expected guild command registration to throw when outputAllowed is false")
@@ -219,5 +219,15 @@ private extension URLRequest {
             data.append(buffer, count: read)
         }
         return data
+    }
+}
+
+extension DiscordServiceDMTests {
+    func testCommandJSONKeepsContextsAndRejectsInvalidValues() throws {
+        let payload = try DiscordCommandPayload([["name": "miner", "contexts": [0, 1]]])
+        let commands = try XCTUnwrap(JSONSerialization.jsonObject(with: payload.data) as? [[String: Any]])
+        XCTAssertEqual(commands.first?["contexts"] as? [Int], [0, 1])
+        XCTAssertEqual(commands.first?["name"] as? String, "miner")
+        XCTAssertThrowsError(try DiscordCommandPayload([["invalid": Date()]]))
     }
 }
