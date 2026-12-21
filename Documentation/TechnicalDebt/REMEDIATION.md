@@ -37,3 +37,7 @@ Baseline `5de65baa` on clean main, local integration on `codex/remediation`. The
 - Reviewed Claude’s extraction, isolated UI callbacks and added atomic TTS consumption. Targeted Xcode run passed 118 auth, settings, webhook and snapshot tests. Transport and browser changes now integrated for combined verification.
 - Removed 31 identical copies and superseded project, lock and demo files. Archived alternate 2.0 prose outside Pages. CI is local and opt-in for extended jobs.
 - UpdateEngine parity review found eight exact matches, three additive package APIs, Steam coding keys and the Apple source. Package verification now passes 22 tests with the app’s SwiftSoup revision and an offline Apple feed.
+
+### Review checkpoint
+
+Integrated through `a6db16ac` plus startup fixes under review. The first independent pass found partial credential commits, token replacement throttling, migration restart gaps and the beta ZIP validation gap. A second pass caught early termination writes, missing mesh identity and unreadable witness handling. The guarded code built and ran 1,316 XCTest cases including five skips without failures. A final passive-start adjustment and additional drills are under verification. Two browser runs each hit a different WebKit timeout. Both failing tests passed on targeted rerun.
