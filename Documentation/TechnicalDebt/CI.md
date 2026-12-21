@@ -52,6 +52,8 @@ scripts/soak-test-sanitizers.sh thread 20
 
 The ThreadSanitizer workflow checks the pinned libdave-swift coordinator on both executors. It first runs the dependency’s `ExecutorSerializationTests` with the shipping dispatch queue, checking that 200 concurrent callers stay on that queue with no overlap or lost increments. For the instrumented app it follows the dependency’s [TSan configuration](https://github.com/johnwatso/libdave-swift/blob/941970ae084ff8116e75057a6f00a7eb484a2550/.github/workflows/ci.yml#L104-L121). Swift’s custom executor handoff is invisible to the sanitizer, so this build uses `DAVE_DEFAULT_ACTOR_EXECUTOR`. Race detection and halt-on-error remain enabled. AddressSanitizer, ordinary tests and shipping builds keep the production executor.
 
+AddressSanitizer instruments the app and its dependencies. SwiftSoup uses its shipping Swift optimization level because the unoptimized, instrumented HTML tree builder exhausts the cooperative thread stack on short wiki fragments. The speech regression measures live allocation growth under ASan, which quarantines freed audio buffers. It reports both that value and physical footprint growth. Other configurations check the physical footprint. Both use the same 400,000-byte limit per render.
+
 ## Optional development Mac runner
 
 Keep public pull requests on GitHub-hosted runners. For approved, reviewed work only, use a disposable macOS 26 Apple Silicon VM on the development Mac with Xcode 26.6, Python 3, Git, command-line tools, accepted Xcode licence and a graphical login for hosted app tests. Keep it isolated from the development user's Keychain, files, tunnel, production network and signing identities. Avoid iCloud-synced build paths.

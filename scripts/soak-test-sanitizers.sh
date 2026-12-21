@@ -38,6 +38,12 @@ if [[ "$mode" == thread ]]; then
     # Match the pinned libdave-swift TSan job. TSan cannot observe Swift's
     # custom serial executor handoff. Exercise that executor separately in CI.
     args+=('OTHER_SWIFT_FLAGS=$(inherited) -DDAVE_DEFAULT_ACTOR_EXECUTOR')
+else
+    # The instrumented, unoptimized HTML tree builder overflows a macOS
+    # cooperative thread stack even on tiny fragments. Keep ASan enabled
+    # while compiling just SwiftSoup with its shipping optimization level.
+    args+=('SWIFTBOT_ASAN_OPT_SwiftSoup=-O'
+           'SWIFT_OPTIMIZATION_LEVEL=$(SWIFTBOT_ASAN_OPT_$(PRODUCT_MODULE_NAME):default=$(inherited))')
 fi
 if [[ -n "${SWIFTBOT_PACKAGES:-}" ]]; then
     args+=(-clonedSourcePackagesDirPath "$SWIFTBOT_PACKAGES")

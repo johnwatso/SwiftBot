@@ -108,21 +108,41 @@ final class VoiceTTSSourceTests: XCTestCase {
             _ = try? await source.render(text: "warm up", voice: voice)
         }
 
-        let before = footprintBytes()
+        // ASan quarantines freed buffers, so the process footprint includes
+        // memory no longer owned by the renderer. Count live allocations in
+        // that runtime and retain the physical footprint check elsewhere.
+        let liveBytes = try sanitizerAllocationCounter()
+        let baselineFootprint = footprintBytes()
+        let before = liveBytes?() ?? baselineFootprint
         for index in 0..<12 {
             _ = try? await source.render(text: "announcement number \(index)", voice: voice)
         }
-        let after = footprintBytes()
+        let finalFootprint = footprintBytes()
+        let after = liveBytes?() ?? finalFootprint
+        XCTAssertGreaterThan(before, 0)
+        XCTAssertGreaterThan(after, 0)
 
         let growthPerRender = (Int64(after) - Int64(before)) / 12
+        if liveBytes != nil {
+            let physicalGrowth = (Int64(finalFootprint) - Int64(baselineFootprint)) / 12
+            print("ASan speech bytes per render, live allocations=\(growthPerRender), footprint=\(physicalGrowth)")
+        }
         // The leak was ~1.3 MB per render and strictly cumulative. A generous
         // ceiling still fails loudly if the cycle comes back, without making
         // the test sensitive to ordinary allocator noise.
         XCTAssertLessThan(
             growthPerRender,
             400_000,
-            "footprint grew \(growthPerRender) bytes per render; the synthesizer is leaking again"
+            "Speech memory grew by \(growthPerRender) bytes per render"
         )
+    }
+
+    private func sanitizerAllocationCounter() throws -> (@convention(c) () -> UInt64)? {
+        let process = try XCTUnwrap(dlopen(nil, RTLD_NOW))
+        defer { dlclose(process) }
+        guard dlsym(process, "__asan_init") != nil else { return nil }
+        let counter = try XCTUnwrap(dlsym(process, "__sanitizer_get_current_allocated_bytes"))
+        return unsafeBitCast(counter, to: (@convention(c) () -> UInt64).self)
     }
 
     private func footprintBytes() -> UInt64 {
