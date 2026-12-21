@@ -272,6 +272,9 @@ func validateBundleVersionInArchive(_ archiveURL: URL, version: String) throws {
     }
     let result = try runProcess("/usr/bin/unzip", ["-p", archiveURL.path, String(plist)])
     let info = try PropertyListSerialization.propertyList(from: result.data, format: nil) as? [String: Any]
+    guard info?["CFBundleIdentifier"] as? String == "com.example.swiftbot" else {
+        throw CommandError(message: "Expected a SwiftBot app bundle.")
+    }
     guard let build = info?["CFBundleVersion"] as? String,
           build.wholeMatch(of: /[0-9]+(?:\.[0-9]+)*/) != nil,
           info?["CFBundleShortVersionString"] as? String == version else {
@@ -414,6 +417,7 @@ func main() throws {
 
     let tempArchiveURL = tempDir.appendingPathComponent(archiveURL.lastPathComponent)
     try FileManager.default.copyItem(at: archiveURL, to: tempArchiveURL)
+    try validateBundleVersionInArchive(tempArchiveURL, version: version)
     var generateArgs = [tempDir.path]
     if let privateKeyPath = env["SPARKLE_PRIVATE_KEY_PATH"], !privateKeyPath.isEmpty {
         generateArgs += ["--ed-key-file", expandedPath(privateKeyPath)]
@@ -435,7 +439,7 @@ func main() throws {
         repo: repo,
         tag: tag,
         releaseTitle: releaseTitle,
-        archiveURL: archiveURL,
+        archiveURL: tempArchiveURL,
         releaseNotesPath: releaseNotesInputURL
     )
 

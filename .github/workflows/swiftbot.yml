@@ -75,6 +75,7 @@ jobs:
       - name: Generate project and resolve pinned dependencies
         id: resolve
         run: |
+          xcrun swiftc -swift-version 6 -typecheck Tools/SparklePublisher/main.swift
           xcodegen
           xcodebuild -project SwiftBot.xcodeproj -scheme SwiftBot -resolvePackageDependencies \
             -onlyUsePackageVersionsFromResolvedFile -clonedSourcePackagesDirPath "$SWIFTBOT_PACKAGES" \
