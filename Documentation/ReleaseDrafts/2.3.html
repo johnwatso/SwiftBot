@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SwiftBot 2.3 release notes</title>
+  <style>
+    :root { color-scheme: light dark; }
+    body { max-width: 42rem; margin: auto; padding: 1.5rem; font: 16px/1.5 system-ui; }
+    h1, h2 { line-height: 1.2; }
+    h2 { font-size: 1.2rem; margin-top: 1.5rem; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>SwiftBot 2.3</h1>
+  <h2>Give SwiftBot its own Discord status</h2>
+  <p>Open <strong>Settings → Bot → Discord status</strong> in the WebUI to write the lines SwiftBot shows when things are quiet, when people are in voice, when chat is busy and when someone joins. Lines can rotate and include live counts. Preview each one before saving.</p>
+  <h2>Edit sounds with more control</h2>
+  <p>The Expressions sound editor keeps the whole waveform in view. Move a selection without changing its length, type exact start and end times, and compare the raw and edited clip. SwiftBot asks before discarding your edits, and a file it can’t read no longer replaces your draft.</p>
+  <h2>Sign in and get around faster</h2>
+  <p>Sign-in recovers from slow or interrupted connections without asking for your password again, and tells you when you can retry after too many attempts. Search <strong>Discord → Commands</strong> to find any slash command, including <code>/highlighter</code> and its subcommands. To give pages the full width on desktop, turn on <strong>Preferences → Navigation → Auto-hide sidebar</strong>.</p>
+  <h2>Patchy, Sweep and music links</h2>
+  <ul>
+    <li>Patchy makes fewer GitHub requests. Add an optional read-only GitHub token under <strong>Integrations → Patchy</strong> on the Mac for a higher limit.</li>
+    <li>Run a scheduled Sweep rule at any time without moving its next run. After a simulation you can run the rule live once and keep <strong>Simulation only</strong> on.</li>
+    <li>YouTube Music links match the exact recording and artist, so remixes and similar titles no longer bring up the wrong song.</li>
+  </ul>
+  <h2>More reliable behind the scenes</h2>
+  <ul>
+    <li>If SwiftBot can’t read its settings or save a credential, it now tells you and keeps what you had.</li>
+    <li>SwiftMesh keeps a firmer hold on which Mac is active through restarts, interrupted setup and failed handovers.</li>
+    <li>Announcer no longer starts a message again when several people leave a voice channel together.</li>
+  </ul>
+  <h2>If you use the Apple Intelligence Shortcuts</h2>
+  <p>The earlier Shortcuts could lose the update notes they were meant to summarise. On macOS 27 or later, open <strong>Settings → General → Set Up Shortcuts</strong> on the Mac, add the three v2 Shortcuts, then choose <strong>Test &amp; Authorize Shortcuts</strong>. You can delete the older ones. Until then, Patchy uses the on-device summary where it’s available.</p>
+</main>
+</body>
+</html>
