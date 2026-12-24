@@ -12,7 +12,8 @@
 ### 2026-12-25 — SwiftBot 2.3 release preparation
 
 - User chose version 2.3. Set build 2026122512 in `project.yml` and the Xcode project, and drafted [release notes](ReleaseDrafts/2.3.html). Based on `abd348c0`. ShipHook still owns signing, notarization, the live feed and the published notes.
-- The address, thread, recovery and integration suites passed on `ce2c2d7d`. Only the Shortcuts, rehearsal and Debug signing fixes in `7d5ee01e` landed afterwards.
+- Added the Highlighter coaching workflow from `0227f909`: Apple or Codex, with a report or narrated video. Reviewed by reading only. A live run needs a Highlighter version that supports the engine and video options.
+- The address, thread, recovery and integration suites passed on `ce2c2d7d`, before the Shortcuts, rehearsal and Debug signing fixes in `7d5ee01e` and the coaching workflow.
 - [ ] Before publishing, build a Release archive and check its Info.plist, then complete the [manual checks](TechnicalDebt/REMEDIATION.md#manual-checks-and-release-decision) or accept the remaining risk. The paired-host takeover drill is still open.
 
 ### 2026-12-21 — Release rehearsal
