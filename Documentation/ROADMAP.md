@@ -1,6 +1,6 @@
 # SwiftBot — Engineering Priorities & Roadmap
 
-**Version:** December 2026 (revised 2026-12-21)
+**Version:** December 2026 (revised 2026-12-25)
 **Platform:** Native macOS App (Swift + SwiftUI)
 **Target OS:** macOS 26+ (Tahoe)
 **Architecture Direction:** Apple-native, actor-safe, service-oriented, event-driven
@@ -8,6 +8,12 @@
 > **Convention:** `~~strikethrough~~` = done, removed by design, or YAGNI-deferred. Plain `[ ]` = genuinely open. `[ ] (blocked: …)` = open but waiting on something external.
 
 ## Recent Engineering Log
+
+### 2026-12-25 — SwiftBot 2.3 release preparation
+
+- User chose version 2.3. Set build 2026122512 in `project.yml` and the Xcode project, and drafted [release notes](ReleaseDrafts/2.3.html). Based on `abd348c0`. ShipHook still owns signing, notarization, the live feed and the published notes.
+- The address, thread, recovery and integration suites passed on `ce2c2d7d`. Only the Shortcuts, rehearsal and Debug signing fixes in `7d5ee01e` landed afterwards.
+- [ ] Before publishing, build a Release archive and check its Info.plist, then complete the [manual checks](TechnicalDebt/REMEDIATION.md#manual-checks-and-release-decision) or accept the remaining risk. The paired-host takeover drill is still open.
 
 ### 2026-12-21 — Release rehearsal
 
