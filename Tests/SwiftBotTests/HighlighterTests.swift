@@ -392,6 +392,10 @@ final class HighlighterTests: XCTestCase {
         await click(try id(target), value: HighlighterMenuFixture.child.uuidString, owner: "41")
         XCTAssertEqual(try edits().count, 1)
         await click(try id(target), value: HighlighterMenuFixture.child.uuidString)
+        let modes = try latestComponent()
+        let modeOptions = try XCTUnwrap(modes["options"] as? [[String: Any]])
+        XCTAssertEqual(modeOptions.compactMap { $0["value"] as? String }, ["apple-video", "codex-video", "apple-review", "codex-review"])
+        await click(try id(modes), value: "apple-video")
         let recordings = try latestComponent()
         let recordingOptions = try XCTUnwrap(recordings["options"] as? [[String: Any]])
         XCTAssertEqual(recordingOptions.first?["label"] as? String, "Point Break · 19 Dec")
@@ -402,7 +406,7 @@ final class HighlighterTests: XCTestCase {
         await click(try id(refresh))
         let preview = try XCTUnwrap(edits().last)
         XCTAssertTrue((preview["embeds"] as? [[String: Any]])?.first?["description"] as? String == "Synthetic practice priority")
-        let confirm = try latestComponent("Confirm post review")
+        let confirm = try latestComponent("Confirm post report")
         let before = HighlighterMenuFixture.requests.withLock { $0 }
         XCTAssertFalse(before.contains { $0.path == "/api/v10/channels/20/messages" })
         await click(try id(confirm))
@@ -412,6 +416,8 @@ final class HighlighterTests: XCTestCase {
         }
         XCTAssertEqual(submitted.compactMap { $0["action"] as? String }, ["targets", "recordings", "coach", "job", "shareReview"])
         XCTAssertEqual((submitted[2]["selection"] as? [String: Any])?["recordingIDs"] as? [String], [HighlighterMenuFixture.recording.uuidString])
+        XCTAssertEqual((submitted[2]["selection"] as? [String: Any])?["engine"] as? String, "apple")
+        XCTAssertEqual((submitted[2]["selection"] as? [String: Any])?["renderVideo"] as? Bool, true)
         XCTAssertEqual((submitted.last?["selection"] as? [String: Any])?["confirm"] as? Bool, true)
         XCTAssertEqual(submitted.last?["channelID"] as? String, "20")
         XCTAssertEqual((submitted.last?["selection"] as? [String: Any])?["targetID"] as? String, HighlighterMenuFixture.child.uuidString)
@@ -421,6 +427,24 @@ final class HighlighterTests: XCTestCase {
         XCTAssertEqual(publicBody["enforce_nonce"] as? Bool, true)
         XCTAssertFalse(requests.contains { $0.path == "/api/v10/channels/21/messages" })
         XCTAssertTrue((try edits().last?["content"] as? String)?.contains("posted in <#20>") == true)
+
+        HighlighterMenuFixture.requests.withLock { $0.removeAll() }
+        await app.handleInteractionCreate(event(["options": .array([.object(["name": .string("coach")])])], type: 2))
+        await click(try id(latestComponent()), value: HighlighterMenuFixture.child.uuidString)
+        await click(try id(latestComponent()), value: "codex-video")
+        await click(try id(latestComponent()), value: HighlighterMenuFixture.recording.uuidString)
+        let approveUsage = try latestComponent("Approve usage")
+        let quoted = try HighlighterMenuFixture.requests.withLock { $0 }.filter { $0.host == "highlighter-menu.example.test" }.map {
+            try XCTUnwrap(try JSONSerialization.jsonObject(with: $0.body) as? [String: Any])
+        }
+        XCTAssertEqual(quoted.compactMap { $0["action"] as? String }, ["targets", "recordings", "coach"])
+        XCTAssertEqual((quoted.last?["selection"] as? [String: Any])?["engine"] as? String, "codex")
+        XCTAssertEqual((quoted.last?["selection"] as? [String: Any])?["renderVideo"] as? Bool, true)
+        await click(try id(approveUsage))
+        let approval = try XCTUnwrap(HighlighterMenuFixture.requests.withLock { $0 }.filter { $0.host == "highlighter-menu.example.test" }.last)
+        let approvalBody = try XCTUnwrap(JSONSerialization.jsonObject(with: approval.body) as? [String: Any])
+        XCTAssertEqual(approvalBody["action"] as? String, "approve")
+        XCTAssertEqual((approvalBody["selection"] as? [String: Any])?["confirm"] as? Bool, true)
 
         HighlighterMenuFixture.requests.withLock { $0.removeAll() }
         await app.handleInteractionCreate(event(["options": .array([.object(["name": .string("post"), "options": .array([
@@ -457,7 +481,7 @@ final class HighlighterTests: XCTestCase {
         let selected = try XCTUnwrap(body["selection"] as? [String: Any])
         XCTAssertEqual(selected["recordingIDs"] as? [String], [recording.uuidString])
         XCTAssertEqual(selected["range"] as? [String: Double], ["start": 6, "end": 18])
-        let estimate = HighlighterReplyBridge.TaskReply.Estimate(quoteID: UUID(), estimatedInputTokens: 13000, estimatedOutputTokens: 800, cliAvailable: true, visualFrameCount: 3)
+        let estimate = HighlighterReplyBridge.TaskReply.Estimate(quoteID: UUID(), estimatedInputTokens: 13000, estimatedOutputTokens: 800, cliAvailable: true, visualFrameCount: 3, recordingID: nil, notesIncluded: nil, renderVideo: nil)
         let reply = HighlighterReplyBridge.TaskReply(message: "Estimate", reason: nil, targets: nil, recordings: nil, jobs: nil, reviewSummary: nil, deliveryID: nil, deliveryState: nil, estimate: estimate, nextPage: nil, reviewPost: nil)
         let payload = HighlighterReplyBridge.payload(message: "Estimate", reply: reply, target: nil, selection: .init())
         XCTAssertTrue((payload["content"] as? String)?.contains("3 gameplay stills") == true)
@@ -766,7 +790,13 @@ private final class HighlighterMenuFixture: URLProtocol {
             case "recordings":
                 response = ["message": "1 recording", "recordings": [["id": Self.recording.uuidString, "title": "Point Break · 19 Dec", "player": "John", "recordedAt": "2026-12-19T09:00:00Z"]]]
             case "coach":
-                response = ["message": "Review queued", "jobs": [queued]]
+                if selection?["engine"] as? String == "codex" {
+                    response = ["message": "Approve usage", "estimate": ["quoteID": Self.review.uuidString,
+                        "estimatedInputTokens": 14000, "estimatedOutputTokens": 3500, "cliAvailable": true,
+                        "recordingID": Self.recording.uuidString, "notesIncluded": 1, "renderVideo": true]]
+                } else { response = ["message": "Review queued", "jobs": [queued]] }
+            case "approve":
+                response = ["message": "Codex review queued", "jobs": [queued]]
             case "catalog":
                 response = ["message": "1 item ready to share", "jobs": [reel]]
             case "job":

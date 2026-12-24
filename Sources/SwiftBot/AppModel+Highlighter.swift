@@ -283,9 +283,9 @@ enum HighlighterReplyBridge {
     }
 
     enum Action: String, CaseIterable {
-        case menu, status, scan, targets, recordings, coach, sample, reel, job, post, delivery, estimate, approve, decline, catalog, shareReview, compare
+        case menu, status, scan, targets, recordings, coach, sample, reel, job, post, delivery, estimate, approve, decline, catalog, shareReview, compare, coachingVideo
 
-        static var slashActions: [Self] { allCases.filter { ![.approve, .decline, .catalog, .shareReview, .compare].contains($0) } }
+        static var slashActions: [Self] { allCases.filter { ![.approve, .decline, .catalog, .shareReview, .compare, .coachingVideo].contains($0) } }
         var description: String {
             switch self {
             case .menu: "Open the Highlighter action menu"
@@ -293,7 +293,7 @@ enum HighlighterReplyBridge {
             case .scan: "Scan Highlighter’s watched folders"
             case .targets: "List the parent and connected task servers"
             case .recordings: "Find analyzed recordings for coaching"
-            case .coach: "Queue on-device coaching for selected recordings or dates"
+            case .coach: "Choose Apple or Codex coaching and a narrated video or report"
             case .sample: "Render an on-device review of a short clip"
             case .reel: "Build a reel from a date range or completed session"
             case .job: "Inspect a coaching or reel job"
@@ -305,6 +305,7 @@ enum HighlighterReplyBridge {
             case .catalog: "List available work"
             case .shareReview: "Confirm posting a coaching review"
             case .compare: "Estimate a visual clip comparison"
+            case .coachingVideo: "Render a narrated coaching video"
             }
         }
         var options: [[String: Any]] {
@@ -316,7 +317,13 @@ enum HighlighterReplyBridge {
             switch self {
             case .menu, .targets: return []
             case .status, .scan: return [server]
-            case .recordings, .coach: return dates + [server]
+            case .recordings: return dates + [server]
+            case .coach:
+                var engine = option("engine", "Coaching analysis engine")
+                engine["choices"] = [["name": "Apple on-device", "value": "apple"], ["name": "Codex", "value": "codex"]]
+                var output = option("output", "Coaching deliverable")
+                output["choices"] = [["name": "Review and narrated video", "value": "video"], ["name": "Review only", "value": "review"]]
+                return dates + [engine, output, option("model", "Optional Codex model ID"), server]
             case .sample: return [option("start", "Start time in seconds", required: true), option("end", "End time in seconds", required: true), server]
             case .reel:
                 var cadence = option("cadence", "Choose a reel period")
@@ -325,7 +332,7 @@ enum HighlighterReplyBridge {
             case .job, .post: return dates + [server]
             case .delivery: return dates
             case .estimate: return dates + [option("model", "Optional Codex model ID"), ["type": 5, "name": "visual", "description": "Include three stills from a completed clip review", "required": false], server]
-            case .approve, .decline, .catalog, .shareReview, .compare: return []
+            case .approve, .decline, .catalog, .shareReview, .compare, .coachingVideo: return []
             }
         }
     }
@@ -348,6 +355,8 @@ enum HighlighterReplyBridge {
         var visual: Bool?
         var catalog: String?
         var page: Int?
+        var engine: String?
+        var renderVideo: Bool?
     }
 
     struct TaskReply: Decodable {
@@ -358,11 +367,12 @@ enum HighlighterReplyBridge {
         struct Job: Decodable {
             let id: UUID; let type: String; let state: String; let progress: Double; let error: String?
             let title: String?; let player: String?; let recordedAt: Date?; let publishable: Bool?; let visualReview: Bool?
-            let recordingID: UUID?; let localReviewID: UUID?
+            let recordingID: UUID?; let localReviewID: UUID?; let canRenderVideo: Bool?
             var kind: String {
                 switch type {
                 case "coachingReview": "Coaching review"
-                case "coachingExternal": "External coaching"
+                case "coachingExternal": "Codex coaching"
+                case "coachingVideo": "Coaching video"
                 case "dailyMontage": "Reel"
                 case "highlightReel": "Highlight"
                 default: "Task"
@@ -371,7 +381,7 @@ enum HighlighterReplyBridge {
             var name: String { title.flatMap { $0.isEmpty ? nil : $0 } ?? kind }
             var isReview: Bool { type == "coachingReview" || type == "coachingExternal" }
         }
-        struct Estimate: Decodable { let quoteID: UUID; let estimatedInputTokens: Int; let estimatedOutputTokens: Int; let cliAvailable: Bool; let visualFrameCount: Int? }
+        struct Estimate: Decodable { let quoteID: UUID; let estimatedInputTokens: Int; let estimatedOutputTokens: Int; let cliAvailable: Bool; let visualFrameCount: Int?; let recordingID: UUID?; let notesIncluded: Int?; let renderVideo: Bool? }
         let message: String?
         let reason: String?
         let targets: [Target]?
@@ -425,7 +435,7 @@ enum HighlighterReplyBridge {
     static func parseTaskButton(_ value: String) -> (Action, Selection)? {
         let parts = value.split(separator: ":")
         guard parts.count == 4, parts[0] == "hl-task", let action = Action(rawValue: String(parts[1])),
-              [.job, .post, .shareReview, .estimate, .compare, .approve, .decline, .delivery].contains(action),
+              [.job, .post, .shareReview, .estimate, .compare, .approve, .decline, .delivery, .coachingVideo].contains(action),
               let id = UUID(uuidString: String(parts[3])) else { return nil }
         let target = parts[2] == "local" ? nil : UUID(uuidString: String(parts[2]))
         guard target != nil || parts[2] == "local" else { return nil }
@@ -435,7 +445,7 @@ enum HighlighterReplyBridge {
             selection.reviewIDs = [id]
             selection.visual = action == .compare
         } else { selection.jobID = id }
-        if action == .post || action == .approve || action == .shareReview { selection.confirm = true }
+        if action == .post || action == .approve || action == .shareReview || action == .coachingVideo { selection.confirm = true }
         return (action == .compare ? .estimate : action, selection)
     }
 
@@ -456,7 +466,10 @@ enum HighlighterReplyBridge {
                 let canPost = job.publishable ?? (target == nil && ["dailyMontage", "highlightReel"].contains(job.type))
                 if canPost {
                     buttons.append(taskButton(job.isReview ? .shareReview : .post, target: target, id: job.id,
-                                              label: job.isReview ? "Confirm post review" : "Confirm post reel", style: 3))
+                                              label: job.isReview ? "Confirm post report" : job.type == "coachingVideo" ? "Confirm post video" : "Confirm post reel", style: 3))
+                }
+                if job.canRenderVideo == true, !(reply?.jobs ?? []).contains(where: { $0.type == "coachingVideo" && ($0.state == "queued" || $0.state == "running" || $0.state == "completed") }) {
+                    buttons.append(taskButton(.coachingVideo, target: target, id: job.id, label: "Build narrated video", style: 1))
                 }
                 if job.type == "coachingReview" {
                     buttons.append(taskButton(job.visualReview == true ? .compare : .estimate, target: target, id: job.id,
@@ -476,6 +489,9 @@ enum HighlighterReplyBridge {
             lines.append("Approx. \(estimate.estimatedInputTokens) input + \(estimate.estimatedOutputTokens) output tokens. Subscription percentage unavailable.")
             if let count = estimate.visualFrameCount {
                 lines.append("Approval sends \(count) gameplay stills and their HUD evidence.")
+            } else if estimate.recordingID != nil {
+                lines.append("Approval sends saved HUD text and coaching context" + ((estimate.notesIncluded ?? 0) > 0 ? ", including \(estimate.notesIncluded ?? 0) saved match notes." : "."))
+                if estimate.renderVideo == true { lines.append("The narrated video renders locally after the review.") }
             } else { lines.append("Approval sends text evidence.") }
             var buttons: [[String: Any]] = []
             if estimate.cliAvailable { buttons.append(taskButton(.approve, target: target, id: estimate.quoteID, label: "Approve usage", style: 3)) }
@@ -498,7 +514,7 @@ enum HighlighterReplyBridge {
         case "highlightReel":
             guard let recording = job.recordingID else { return nil }
             url.fragment = "highlights?recording=\(recording.uuidString)"
-        case "coachingReview", "coachingExternal": url.fragment = "coach?review=\((job.localReviewID ?? job.id).uuidString)"
+        case "coachingReview", "coachingExternal", "coachingVideo": url.fragment = "coach?review=\((job.localReviewID ?? job.id).uuidString)"
         default: return nil
         }
         return url.url
@@ -532,7 +548,7 @@ enum HighlighterReplyBridge {
                           MenuOption("Weekly highlights", "weekly"), MenuOption("Monthly highlights", "monthly"),
                           MenuOption("Ranked season", "rankedSeason")]
     static let operations = [MenuOption("Browse recordings", "recordings", "Choose a recording to review or share"),
-                             MenuOption("Coaching review", "coach", "Select recordings for an on-device review"),
+                             MenuOption("Coaching review", "coach", "Choose Apple or Codex, report or video"),
                              MenuOption("Build a reel", "reel", "Choose a highlight period"),
                              MenuOption("Post to Discord", "post", "Choose a finished highlight, reel or review"),
                              MenuOption("Activity", "job", "See progress or open a completed review"),
@@ -540,8 +556,15 @@ enum HighlighterReplyBridge {
                              MenuOption("Check Discord delivery", "delivery"), MenuOption("Scan recordings", "scan"),
                              MenuOption("Server status", "status")]
 
+    static let coachingModes = [
+        MenuOption("Apple · Review + video", "apple-video", "Local visual review and narrated MP4"),
+        MenuOption("Codex · Review + video", "codex-video", "Approved HUD-text analysis and local narrated MP4"),
+        MenuOption("Apple · Review only", "apple-review", "Local visual coaching report"),
+        MenuOption("Codex · Review only", "codex-review", "Approved HUD-text coaching report")
+    ]
+
     struct Picker {
-        enum Stage: String { case operation, target, items, period, recordingAction }
+        enum Stage: String { case operation, target, items, period, recordingAction, coachingMode }
         var action: Action
         var selection: Selection
         var stage: Stage
@@ -900,6 +923,11 @@ extension AppModel {
                 picker.targetChosen = true
             }
         }
+        if picker.action == .coach, picker.selection.engine == nil || picker.selection.renderVideo == nil {
+            picker.stage = .coachingMode
+            return saveHighlighterMenu(picker, options: HighlighterReplyBridge.coachingModes,
+                message: "Choose your coaching engine and output. Codex estimates usage before starting. Narration is generated locally.")
+        }
         switch picker.action {
         case .menu, .targets:
             picker.action = .menu
@@ -930,14 +958,14 @@ extension AppModel {
                 (reply.jobs ?? []).map(HighlighterReplyBridge.jobOption)
             let instruction = switch picker.action {
             case .recordings: "Choose a recording to review or share."
-            case .coach: "Choose recordings to review using Apple’s on-device model."
+            case .coach: picker.selection.engine == "codex" ? "Choose a recording for the Codex coaching estimate." : "Choose recordings for the Apple coaching review."
             case .sample: "Choose the recording for your clip preview."
             case .post: "Choose a finished highlight, reel or coaching review to preview before posting."
             case .delivery: "Choose a reel to check its Discord delivery."
             case .estimate: "Choose completed coaching reviews to estimate external model usage."
             default: "Choose a task to see its progress or results."
             }
-            let multiple = picker.action == .coach || (picker.action == .estimate && picker.selection.visual != true)
+            let multiple = (picker.action == .coach && picker.selection.engine != "codex") || (picker.action == .estimate && picker.selection.visual != true)
             return saveHighlighterMenu(picker, options: options, message: result.message + "\n" + (options.isEmpty ? "No matching items are available on this page." : instruction),
                                        multiple: multiple, next: reply.nextPage)
         default:
@@ -964,9 +992,21 @@ extension AppModel {
         case .period:
             picker.selection.cadence = values.first
             return try await highlighterCommandPayload(.reel, selection: picker.selection, config: picker.settings, key: key)
+        case .coachingMode:
+            guard let value = values.first, HighlighterReplyBridge.coachingModes.contains(where: { $0.value == value }) else {
+                throw URLError(.badURL)
+            }
+            picker.selection.engine = value.hasPrefix("codex") ? "codex" : "apple"
+            picker.selection.renderVideo = value.hasSuffix("-video")
+            if picker.selection.recordingIDs?.isEmpty == false {
+                return try await highlighterCommandPayload(.coach, selection: picker.selection, config: picker.settings, key: key)
+            }
+            picker.stage = .items
+            return try await showHighlighterMenu(picker, key: key)
         case .recordingAction:
             if values.first == "coach" {
-                return try await highlighterCommandPayload(.coach, selection: picker.selection, config: picker.settings, key: key)
+                picker.action = .coach
+                return try await showHighlighterMenu(picker, key: key)
             }
             picker.action = .post
             picker.stage = .items
@@ -1098,6 +1138,8 @@ extension AppModel {
                 requestedServer = values["server"]
                 selection.day = values["day"]; selection.throughDay = values["through"]; selection.timeZone = values["timezone"]
                 selection.cadence = values["cadence"]; selection.model = values["model"]
+                selection.engine = values["engine"]
+                selection.renderVideo = values["output"].map { $0 == "video" }
                 func identifiers(_ value: String?) -> [UUID]? {
                     guard let value else { return nil }
                     let parts = value.split(separator: ",", omittingEmptySubsequences: false)
