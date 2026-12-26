@@ -97,7 +97,7 @@ struct HighlighterJob: Decodable, Sendable {
                 "nonce": String(id.uuidString.replacingOccurrences(of: "-", with: "").prefix(24)), "enforce_nonce": true]
     }
 
-    private static let session = OutboundURLValidator.makeNoRedirectSession(timeoutInterval: 8)
+    fileprivate static let session = OutboundURLValidator.makeNoRedirectSession(timeoutInterval: 8)
 
     static func fetch(from settings: HighlighterSettings, using session: URLSession = session) async throws -> [Self] {
         guard let url = settings.jobsURL else { throw URLError(.badURL) }
@@ -178,7 +178,8 @@ extension AppModel {
         }
         highlighter.configure(settings)
         highlighter.save()
-        highlighterChecked = false
+        highlighterLastContact = nil
+        highlighterNextCheck = .distantPast
         highlighterIssue = nil
         highlighterReplyIssue = nil
         if previous.quotes != settings.quotes || previous.syncReplies != settings.syncReplies ||
@@ -196,6 +197,36 @@ extension AppModel {
         async let replies: Void = checkHighlighterReplies()
         await checkHighlighterAnnouncements()
         await replies
+        await confirmHighlighterDaily()
+    }
+
+    var highlighterStatus: IntegrationConnectionStatus {
+        let config = highlighter.settings
+        guard config.configured else { return .notConfigured }
+        guard config.active else { return .disabled }
+        guard status == .running, shouldProcessPrimaryGatewayActions else { return .notConnected }
+        guard availableTextChannelsByServer[config.guildID]?.contains(where: { $0.id == config.channelID }) == true,
+              !(config.quotes || config.syncReplies == true) || (settings.commandsEnabled && settings.slashCommandsEnabled)
+        else { return .setupRequired }
+        if highlighterIssue != nil { return .connectionFailed }
+        // Highlighter can answer while Discord permissions still stop reply sync.
+        if config.syncReplies == true, highlighterReplyIssue != nil { return highlighterLastContact == nil ? .connectionFailed : .setupRequired }
+        return highlighterLastContact == nil ? .enabled : .connected
+    }
+
+    /// Announcements and reply sync contact Highlighter about once a minute.
+    /// Quote export never does, so confirm the connection once a day, or an hour
+    /// after a failed check. Quotes still work without Highlighter, so a failed
+    /// check is not an issue.
+    func confirmHighlighterDaily(now: Date = Date(), using session: URLSession = HighlighterJob.session) async {
+        let snapshot = highlighter.settings
+        guard status == .running, shouldProcessPrimaryGatewayActions, snapshot.configured,
+              snapshot.quotes, !snapshot.notify, snapshot.syncReplies != true,
+              now >= highlighterNextCheck else { return }
+        let answered = (try? await HighlighterJob.fetch(from: snapshot, using: session)) != nil
+        guard !Task.isCancelled, snapshot == highlighter.settings else { return }
+        highlighterNextCheck = now.addingTimeInterval(answered ? 86_400 : 3_600)
+        if answered || highlighterLastContact != nil { highlighterLastContact = answered ? now : nil }
     }
 
     private func checkHighlighterAnnouncements() async {
@@ -209,7 +240,7 @@ extension AppModel {
         do {
             let jobs = try await HighlighterJob.fetch(from: snapshot)
             guard canPost() else { return }
-            highlighterChecked = true
+            highlighterLastContact = Date()
             highlighterIssue = nil
             for job in highlighter.pending(jobs).prefix(5) {
                 guard canPost() else { return }
@@ -241,6 +272,7 @@ extension AppModel {
         do {
             let postIDs = try await HighlighterReplyBridge.targets(settings: snapshot, key: key)
             guard eligible() else { return }
+            highlighterLastContact = Date()
             var messages: [[String: DiscordJSON]] = []
             if !postIDs.isEmpty {
                 messages = try await messageRESTClient.fetchRecentMessages(channelId: snapshot.channelID, limit: 100, token: settings.token)
@@ -261,6 +293,8 @@ extension AppModel {
             }
         } catch {
             if eligible(), HighlighterReplyBridge.key(for: snapshot) == key {
+                // The reel check reports its own contact.
+                if !snapshot.notify { highlighterLastContact = nil }
                 highlighterReplyIssue = "Reply sync failed. Check status in Configure, then verify the reply address and pairing key."
             }
         }
@@ -451,6 +485,10 @@ enum HighlighterReplyBridge {
 
     static func payload(message: String, reply: TaskReply?, target: UUID?, selection: Selection, channelID: String? = nil, webURL: URL? = nil) -> [String: Any] {
         var lines = [message]
+        // Highlighter 1.0.27 and earlier ignore the engine and queue an Apple review.
+        if selection.engine == "codex", reply?.estimate == nil, reply?.jobs?.isEmpty == false {
+            lines.append("This Highlighter version doesn’t support Codex coaching, so it started an Apple review. Update Highlighter to use Codex or narrated video.")
+        }
         var rows: [[String: Any]] = []
         for item in reply?.targets ?? [] { lines.append("• \(item.name)") }
         for recording in reply?.recordings?.prefix(12) ?? [] { lines.append("• \(recording.title.prefix(100)) · \(recording.player)") }
@@ -562,6 +600,14 @@ enum HighlighterReplyBridge {
         MenuOption("Apple · Review only", "apple-review", "Local visual coaching report"),
         MenuOption("Codex · Review only", "codex-review", "Approved HUD-text coaching report")
     ]
+
+    /// Keep an engine or output already chosen in the slash command.
+    static func coachingModes(for selection: Selection) -> [MenuOption] {
+        coachingModes.filter { mode in
+            (selection.engine.map { mode.value.hasPrefix($0 + "-") } ?? true)
+                && (selection.renderVideo.map { mode.value.hasSuffix($0 ? "-video" : "-review") } ?? true)
+        }
+    }
 
     struct Picker {
         enum Stage: String { case operation, target, items, period, recordingAction, coachingMode }
@@ -925,7 +971,7 @@ extension AppModel {
         }
         if picker.action == .coach, picker.selection.engine == nil || picker.selection.renderVideo == nil {
             picker.stage = .coachingMode
-            return saveHighlighterMenu(picker, options: HighlighterReplyBridge.coachingModes,
+            return saveHighlighterMenu(picker, options: HighlighterReplyBridge.coachingModes(for: picker.selection),
                 message: "Choose your coaching engine and output. Codex estimates usage before starting. Narration is generated locally.")
         }
         switch picker.action {
@@ -1019,7 +1065,7 @@ extension AppModel {
             case .recordings:
                 picker.selection.recordingIDs = ids
                 picker.stage = .recordingAction
-                return saveHighlighterMenu(picker, options: [.init("Start coaching review", "coach", "Review this recording locally"),
+                return saveHighlighterMenu(picker, options: [.init("Start coaching review", "coach", "Choose Apple or Codex, report or video"),
                                                             .init("Choose something to post", "post", "Finished highlights or reviews of this recording")],
                                            message: "What would you like to do with this recording?")
             case .coach, .sample:

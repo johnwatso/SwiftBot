@@ -24,6 +24,11 @@
 - "Your word" now has to be used by someone else too, at least five times and three times as often as everyone else. It skips typos, members' names and a short list of slurs and sexual terms. Members with nothing that qualifies get no word.
 - Checked against a read-only dry run of every member's live 2026 data. No DMs were sent. Based on `d4885058`.
 
+### 2026-12-26 — Highlighter status and coaching
+
+- Integrations now shows Highlighter as Connected after any answered reel check or reply sync, on the Mac and in the WebUI. With only quote export on, SwiftBot checks once a day. Previously the WebUI always showed Enabled and the Mac required reel announcements. Working tree based on `d4885058`.
+- Checked the `0227f909` coaching requests against Highlighter `4dcae959`. Highlighter 1.0.27 predates the engine and video options, so SwiftBot now says when a Codex request became an Apple review. Integrations copy mentions coaching, and the coaching menu keeps an engine or output chosen in the command.
+
 ### 2026-12-25 — SwiftBot 2.3 release preparation
 
 - User chose version 2.3. Set build 2026122617 (refreshed 2026-12-26) in `project.yml` and the Xcode project, and drafted [release notes](ReleaseDrafts/2.3.html). Based on `abd348c0`. ShipHook still owns signing, notarization, the live feed and the published notes.

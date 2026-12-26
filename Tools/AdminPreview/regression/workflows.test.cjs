@@ -1502,6 +1502,35 @@ for (const engine of [undefined, webkit]) {
     assert.deepEqual(settings, { ...current, syncReplies: true, replyCredit: true });
   });
 
+  test('Integrations shows Highlighter connected after its first answered check ' + browser, async t => {
+    const { open } = await fixture(t, { engine });
+    const p = await open(390);
+    await p.goto('/#overview');
+    let connected;
+    await overrideRead(p, '/api/integrations', data => {
+      data.paired = true;
+      Object.assign(data.highlighter, { quotes: true, syncReplies: true });
+      if (connected) data.connected = true;
+    });
+    await p.goto('/#integrations');
+    const row = p.locator('#integrationsPanels .ub-row').filter({ has: p.locator('#configureHighlighter') });
+    await row.waitFor();
+    assert.equal((await row.locator('.op-status-badge').innerText()).trim(), 'Enabled');
+    assert.match(await row.innerText(), /Quote export · Reply sync, coaching and commands/);
+    connected = true;
+    await p.click('#refreshIntegrations');
+    await row.locator('[data-op-status="healthy"]').waitFor();
+    assert.equal((await row.locator('.op-status-badge').innerText()).trim(), 'Connected');
+    for (const width of [390, 1440]) {
+      await p.setViewportSize({ width, height: 940 });
+      const configure = await p.locator('#configureHighlighter').boundingBox();
+      const badges = await p.locator('#integrationsPanels .op-status-badge').evaluateAll(items =>
+        items.map(item => item.getBoundingClientRect()).map(({ left, right }) => ({ left, right })));
+      assert.ok(configure.x + configure.width <= badges[0].left, 'Configure sits left of the status at ' + width);
+      for (const badge of badges) assert.ok(Math.abs(badge.right - badges[0].right) < 1, 'Statuses share one edge at ' + width);
+    }
+  });
+
   test('Integrations confirms Highlighter actions and retries only reads after an accepted edit ' + browser, async t => {
     const { open } = await fixture(t, { engine });
     const p = await open(1440);

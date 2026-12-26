@@ -26,6 +26,103 @@ final class HighlighterTests: XCTestCase {
         XCTAssertNil(unpaired.lastMinerContact)
     }
 
+    func testStatusIsConnectedOnceHighlighterAnswers() async {
+        let app = AppModel()
+        var config = settings
+        config.notify = false
+        config.syncReplies = true
+        app.highlighter.configure(config)
+        XCTAssertEqual(app.highlighterStatus, .notConnected)
+        app.status = .running
+        app.lastPublishedRole = .standalone
+        app.settings.commandsEnabled = true
+        app.settings.slashCommandsEnabled = true
+        XCTAssertEqual(app.highlighterStatus, .setupRequired)
+        app.availableTextChannelsByServer = ["10": [.init(id: "20", name: "clips")]]
+        XCTAssertEqual(app.highlighterStatus, .enabled)
+        var web = await app.adminWebIntegrations()
+        XCTAssertNil(web.connected)
+
+        // Reply sync alone is enough. Announcements can stay off.
+        app.highlighterLastContact = now
+        XCTAssertEqual(app.highlighterStatus, .connected)
+        web = await app.adminWebIntegrations()
+        XCTAssertEqual(web.connected, true)
+
+        // A current problem outranks an earlier success.
+        app.highlighterReplyIssue = "Check the Discord channel."
+        XCTAssertEqual(app.highlighterStatus, .setupRequired)
+        app.highlighterLastContact = nil
+        XCTAssertEqual(app.highlighterStatus, .connectionFailed)
+    }
+
+    func testQuoteExportConfirmsHighlighterOnceADay() async {
+        let sessionConfig = URLSessionConfiguration.ephemeral
+        sessionConfig.protocolClasses = [HighlighterFixture.self]
+        let online = URLSession(configuration: sessionConfig)
+        sessionConfig.protocolClasses = [HighlighterOfflineFixture.self]
+        let offline = URLSession(configuration: sessionConfig)
+        defer { online.invalidateAndCancel(); offline.invalidateAndCancel() }
+        let app = AppModel()
+        var config = settings
+        config.notify = false
+        app.highlighter.configure(config)
+        app.lastPublishedRole = .standalone
+        app.settings.commandsEnabled = true
+        app.settings.slashCommandsEnabled = true
+        app.availableTextChannelsByServer = ["10": [.init(id: "20", name: "clips")]]
+        await app.confirmHighlighterDaily(now: now, using: online)
+        XCTAssertNil(app.highlighterLastContact)
+        app.status = .running
+        await app.confirmHighlighterDaily(now: now, using: online)
+        XCTAssertEqual(app.highlighterLastContact, now)
+        XCTAssertEqual(app.highlighterStatus, .connected)
+
+        // No second request within a day, so an offline server goes unnoticed.
+        await app.confirmHighlighterDaily(now: now.addingTimeInterval(86_399), using: offline)
+        XCTAssertEqual(app.highlighterLastContact, now)
+        // Quotes still work offline, so the next failed check returns to Enabled.
+        await app.confirmHighlighterDaily(now: now.addingTimeInterval(86_400), using: offline)
+        XCTAssertNil(app.highlighterLastContact)
+        XCTAssertEqual(app.highlighterStatus, .enabled)
+
+        // Failed checks wait an hour instead of repeating every minute.
+        await app.confirmHighlighterDaily(now: now.addingTimeInterval(89_999), using: online)
+        XCTAssertNil(app.highlighterLastContact)
+        await app.confirmHighlighterDaily(now: now.addingTimeInterval(90_000), using: online)
+        XCTAssertEqual(app.highlighterLastContact, now.addingTimeInterval(90_000))
+
+        // Reply sync has its own check every minute.
+        config.syncReplies = true
+        app.highlighter.configure(config)
+        app.highlighterLastContact = nil
+        await app.confirmHighlighterDaily(now: now.addingTimeInterval(200_000), using: online)
+        XCTAssertNil(app.highlighterLastContact)
+    }
+
+    func testCoachingKeepsChosenOptionsAndReportsUnsupportedCodex() throws {
+        typealias Bridge = HighlighterReplyBridge
+        XCTAssertEqual(Bridge.coachingModes(for: .init()).count, 4)
+        var selection = Bridge.Selection()
+        selection.engine = "codex"
+        XCTAssertEqual(Bridge.coachingModes(for: selection).map(\.value), ["codex-video", "codex-review"])
+        selection.engine = nil
+        selection.renderVideo = false
+        XCTAssertEqual(Bridge.coachingModes(for: selection).map(\.value), ["apple-review", "codex-review"])
+
+        let reply = try JSONDecoder().decode(Bridge.TaskReply.self, from: Data("""
+        {"message":"1 local coaching reviews requested.",
+         "jobs":[{"id":"00000000-0000-0000-0000-000000000003","type":"coachingReview","state":"queued","progress":0}]}
+        """.utf8))
+        func content(_ engine: String) -> String? {
+            var chosen = Bridge.Selection()
+            chosen.engine = engine
+            return Bridge.payload(message: "Queued", reply: reply, target: nil, selection: chosen)["content"] as? String
+        }
+        XCTAssertTrue(content("codex")?.contains("started an Apple review") == true)
+        XCTAssertFalse(content("apple")?.contains("started an Apple review") == true)
+    }
+
     func testWebSettingsExcludeMacAddressesAndIgnoreInjectedFields() throws {
         var local = settings
         local.replyServer = "https://highlighter.example"
@@ -706,6 +803,13 @@ private final class HighlighterFixture: URLProtocol {
         client?.urlProtocol(self, didLoad: data)
         client?.urlProtocolDidFinishLoading(self)
     }
+    override func stopLoading() {}
+}
+
+private final class HighlighterOfflineFixture: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() { client?.urlProtocol(self, didFailWithError: URLError(.cannotConnectToHost)) }
     override func stopLoading() {}
 }
 

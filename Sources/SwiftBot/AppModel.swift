@@ -498,7 +498,9 @@ final class AppModel: ObservableObject {
         ? HighlighterState() : HighlighterState.load()
     var highlighterPickers: [UUID: HighlighterReplyBridge.Picker] = [:]
     var highlighterControlSession: URLSession?
-    @Published var highlighterChecked = false
+    /// When Highlighter last answered. Kept for this run and cleared by a failed check or saved settings.
+    @Published var highlighterLastContact: Date?
+    var highlighterNextCheck = Date.distantPast
     @Published var highlighterIssue: String?
     @Published var highlighterReplyIssue: String?
     // Local runtime observations only. Never replicate a peer's contact times.

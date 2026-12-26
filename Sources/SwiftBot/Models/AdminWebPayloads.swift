@@ -1425,6 +1425,8 @@ struct AdminWebIntegrations: Encodable, Sendable {
     let lastReplySync: Date?
     let lastMinerContact: Date?
     let paired: Bool
+    /// Omitted until Highlighter answers a check.
+    let connected: Bool?
     let issues: [String]
     let swiftMiner: AdminWebConfigPayload.SwiftMiner
     let providers: [Provider]

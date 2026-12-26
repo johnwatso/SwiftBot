@@ -1203,7 +1203,7 @@ const enterIntegrations = (() => {
       <div class="ub-row-text"><div class="ub-row-title">${escapeHTML(title)}</div>
         <div class="ub-row-desc">${escapeHTML(description)}</div>
         ${details.map(line => `<div class="ub-row-desc">${escapeHTML(line)}</div>`).join('')}</div>
-      ${badge}${action}</div>`;
+      ${action}${badge}</div>`;
     const status = (configured, enabled, connected) => {
       if (!configured) return operationalStatusBadge('not_configured');
       if (!enabled) return operationalStatusBadge('disabled');
@@ -1213,12 +1213,12 @@ const enterIntegrations = (() => {
     const server = servers.find(s => s.id === h.guildID);
     const channel = textChannelsByServer[h.guildID]?.find(c => c.id === h.channelID);
     const destination = server && channel ? `${server.name} · #${channel.name}` : '';
-    const features = [h.announcing && 'Reel announcements', h.quotes && 'Quote export', h.syncReplies && 'Reply sync and commands'].filter(Boolean);
-    const summary = [paired && 'Paired', destination, features.join(' · ') || 'Announce reels and collect Discord quotes.'].filter(Boolean);
+    const features = [h.announcing && 'Reel announcements', h.quotes && 'Quote export', h.syncReplies && 'Reply sync, coaching and commands'].filter(Boolean);
+    const summary = [paired && 'Paired', destination, features.join(' · ') || 'Announce reels, export quotes and run coaching from Discord.'].filter(Boolean);
     const diagnostics = h.syncReplies || data.lastReplySync
       ? [observed('Last successful reply sync', data.lastReplySync), ...issues] : issues;
     const highlighter = row(null, 'Highlighter', summary.join(' · '),
-      issues.length ? operationalStatusBadge('degraded') : status(h.guildID && h.channelID, features.length),
+      issues.length ? operationalStatusBadge('degraded') : status(h.guildID && h.channelID, features.length, data.connected),
       '<button id="configureHighlighter" class="secondary-action" type="button">Configure</button>', diagnostics);
     const miner = row(null, 'SwiftMiner', 'Mining and account notifications by direct message. Managed on Mac.',
       status(swiftMiner.paired, swiftMiner.enabled, true), '',
@@ -1271,7 +1271,7 @@ const enterIntegrations = (() => {
         '<div class="ub-row-desc" id="hlReplyHint">Use HTTPS on another Mac or http://127.0.0.1:8797 on the bot’s Mac.</div>' +
         editorRow('Pairing key', '<input class="field-input" type="password" autocomplete="new-password" id="hlKey" aria-describedby="hlPairing">', 'hlKey') +
         '<div class="ub-row-desc" id="hlPairing" role="status"></div>' +
-        toggle('syncReplies', 'Sync direct replies', 'Makes /highlighter available to Discord administrators in the paired server.') +
+        toggle('syncReplies', 'Sync direct replies', 'Gives administrators in the paired server /highlighter for coaching and reels.') +
         toggle('nearbyReplies', 'Suggest nearby messages', 'Include chat from the three minutes after a post.', true) +
         toggle('replyCredit', 'Include Discord names and avatars', '', true)),
       controls

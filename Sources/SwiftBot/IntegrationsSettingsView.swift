@@ -11,7 +11,7 @@ enum CompanionApp: String, CaseIterable, Identifiable {
 
     var summary: String {
         switch self {
-        case .highlighter: "Announce new reels and export Discord quotes."
+        case .highlighter: "Announce reels, export quotes and run coaching from Discord."
         case .swiftMiner: "Send mining and account notifications by direct message."
         }
     }
@@ -106,16 +106,7 @@ struct IntegrationsSettingsView: View {
         case .swiftMiner:
             return .companionApp(isPaired: app.settings.swiftMiner.isPaired, isEnabled: app.settings.swiftMiner.enabled)
         case .highlighter:
-            let settings = app.highlighter.settings
-            guard settings.configured else { return .notConfigured }
-            guard settings.active else { return .disabled }
-            guard app.status == .running, app.shouldProcessPrimaryGatewayActions else { return .notConnected }
-            guard app.availableTextChannelsByServer[settings.guildID]?.contains(where: { $0.id == settings.channelID }) == true,
-                  !settings.quotes || (app.settings.commandsEnabled && app.settings.slashCommandsEnabled)
-            else { return .setupRequired }
-            if app.highlighterIssue != nil { return .connectionFailed }
-            guard settings.notify, app.highlighterChecked else { return .enabled }
-            return .connected
+            return app.highlighterStatus
         }
     }
 }
@@ -437,7 +428,7 @@ private struct HighlighterConfigurationSheet: View {
             } header: {
                 Text("Reply Sync and Commands")
             } footer: {
-                Text("Choose the webhook’s channel and use a key from Highlighter → Publishing. Use port 8797 on this Mac or the HTTPS address on another Mac. Administrators can use /highlighter in any channel in the selected server.")
+                Text("Choose the webhook’s channel and use a key from Highlighter → Publishing. Use port 8797 on this Mac or the HTTPS address on another Mac. Administrators can use /highlighter for coaching and reels in any channel in the selected server.")
             }
         } actions: {
             Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
