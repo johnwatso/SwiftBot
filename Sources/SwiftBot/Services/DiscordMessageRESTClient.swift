@@ -178,8 +178,7 @@ struct DiscordMessageRESTClient {
     }
 
     func addReaction(channelId: String, messageId: String, emoji: String, token: String) async throws {
-        let encodedEmoji = emoji.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? emoji
-        var req = URLRequest(url: restBase.appendingPathComponent("channels/\(channelId)/messages/\(messageId)/reactions/\(encodedEmoji)/@me"))
+        var req = URLRequest(url: restBase.appendingPathComponent("channels/\(channelId)/messages/\(messageId)/reactions/\(emoji)/@me"))
         req.httpMethod = "PUT"
         req.setValue("Bot \(token)", forHTTPHeaderField: "Authorization")
         let (_, response) = try await transport.perform(req)
@@ -189,8 +188,7 @@ struct DiscordMessageRESTClient {
     }
 
     func removeOwnReaction(channelId: String, messageId: String, emoji: String, token: String) async throws {
-        let encodedEmoji = emoji.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? emoji
-        var req = URLRequest(url: restBase.appendingPathComponent("channels/\(channelId)/messages/\(messageId)/reactions/\(encodedEmoji)/@me"))
+        var req = URLRequest(url: restBase.appendingPathComponent("channels/\(channelId)/messages/\(messageId)/reactions/\(emoji)/@me"))
         req.httpMethod = "DELETE"
         req.setValue("Bot \(token)", forHTTPHeaderField: "Authorization")
         let (data, response) = try await transport.perform(req)

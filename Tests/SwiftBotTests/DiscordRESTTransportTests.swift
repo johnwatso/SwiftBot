@@ -1,3 +1,4 @@
+import os
 import XCTest
 @testable import SwiftBot
 
@@ -257,6 +258,36 @@ final class DiscordRESTTransportTests: XCTestCase {
 
         let remaining = await limiter.remaining(for: DiscordRoute(request: request))
         XCTAssertEqual(remaining, 4)
+    }
+
+    func testUnicodeReactionsAreEncodedExactlyOnce() async throws {
+        try await assertReactionPaths([
+            "👀": "%F0%9F%91%80",
+            "❤️": "%E2%9D%A4%EF%B8%8F", // variation selector
+            "👩‍💻": "%F0%9F%91%A9%E2%80%8D%F0%9F%92%BB", // zero-width joiner
+            "#️⃣": "%23%EF%B8%8F%E2%83%A3" // starts with a URL delimiter
+        ])
+    }
+
+    func testCustomReactionsKeepTheirNameAndID() async throws {
+        try await assertReactionPaths(["party_blob:123456789012345678": "party_blob:123456789012345678"])
+    }
+
+    /// Adds then removes each emoji, checking the raw path sent for both.
+    private func assertReactionPaths(_ cases: [String: String]) async throws {
+        let client = DiscordMessageRESTClient(session: makeMockSession(), limiter: DiscordRateLimiter())
+        for (emoji, encoded) in cases {
+            let sent = OSAllocatedUnfairLock(initialState: [String]())
+            TransportMockURLProtocol.setHandler { request in
+                let path = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.percentEncodedPath
+                sent.withLock { $0.append("\(request.httpMethod ?? "") \(path ?? "")") }
+                return (HTTPURLResponse(url: request.url!, statusCode: 204, httpVersion: nil, headerFields: nil)!, Data())
+            }
+            try await client.addReaction(channelId: "1", messageId: "2", emoji: emoji, token: "test")
+            try await client.removeOwnReaction(channelId: "1", messageId: "2", emoji: emoji, token: "test")
+            let path = "/api/v10/channels/1/messages/2/reactions/\(encoded)/@me"
+            XCTAssertEqual(sent.withLock { $0 }, ["PUT \(path)", "DELETE \(path)"], emoji)
+        }
     }
 
     func testSweepRejectsWrongGuildAndMapsRawWebhookEngagement() async throws {
