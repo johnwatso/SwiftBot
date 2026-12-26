@@ -19,7 +19,9 @@ final class AutomationModerationPrecedenceTests: XCTestCase {
             sendDM: { userId, content in
                 localAccumulator.appendDM(userId: userId, content: content)
             },
-            addReaction: { _, _, _, _ in },
+            addReaction: { _, _, emoji, _ in
+                localAccumulator.appendLog(line: "react:\(emoji)")
+            },
             deleteMessage: { cid, mid, _ in
                 localAccumulator.appendDelete(channelId: cid, messageId: mid)
             },
@@ -622,6 +624,33 @@ final class AutomationModerationPrecedenceTests: XCTestCase {
 
         // 2. Critical Boundary Assertion: The welcome automation rule was bypassed entirely (mockDMs is empty!)
         XCTAssertEqual(accumulator.mockDMs.count, 0)
+    }
+
+    func testReactStepAcceptsCustomEmojiPastedFromDiscord() async {
+        let typed = [
+            "<:party_blob:123456789012345678>",
+            "<a:party_parrot:987654321098765432> ", // animated, pasted with a trailing space
+            "party_blob:123456789012345678",
+            "👩‍💻"
+        ]
+        model.automationStore.setRulesForTesting([
+            Automations.Rule(
+                id: "react", name: "React", trigger: Automations.Trigger(kind: .messageCreated),
+                steps: typed.map { Automations.Step(kind: .modifyMessage, messageOp: .react, reactEmoji: $0) }
+            )
+        ])
+
+        await model.fireAutomations(for: .message(SwiftBotEvent.MessagePayload(
+            guildId: "guild-123", userId: "user-123", username: "tester", channelId: "chat-123",
+            messageId: "msg-456", content: "hello", isDirectMessage: false, authorIsBot: false
+        )))
+
+        XCTAssertEqual(accumulator.mockLogs, [
+            "react:party_blob:123456789012345678",
+            "react:party_parrot:987654321098765432",
+            "react:party_blob:123456789012345678",
+            "react:👩‍💻"
+        ])
     }
 
     func testNonDestructiveModerationDoesNotBypassAutomationRules() async {

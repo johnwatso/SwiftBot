@@ -177,6 +177,14 @@ actor AutomationService {
         return key(expected) == key(actual)
     }
 
+    /// Discord reacts with "name:id", but copying a custom emoji out of a
+    /// message gives <:name:id>, or <a:name:id> when it is animated.
+    private nonisolated static func reactionEmoji(from typed: String) -> String {
+        let text = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let pasted = text.wholeMatch(of: /<a?:([A-Za-z0-9_]+:[0-9]+)>/) else { return text }
+        return String(pasted.1)
+    }
+
     private nonisolated static func filtersMatch(
         _ filters: [Automations.Filter],
         logic: Automations.FilterLogic,
@@ -823,7 +831,8 @@ actor AutomationService {
                 ctx.errors.append("deleteMessage failed: \(error.localizedDescription)")
             }
         case .react:
-            guard let emoji = step.reactEmoji, !emoji.isEmpty else { return }
+            let emoji = Self.reactionEmoji(from: step.reactEmoji ?? "")
+            guard !emoji.isEmpty else { return }
             do {
                 _ = try await dependencies.addReaction(cid, mid, emoji, token)
             } catch {
