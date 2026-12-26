@@ -866,7 +866,7 @@ extension AppModel {
         return AdminWebIntegrations(
             highlighter: .init(value), connection: .init(value), lastReplySync: highlighterLastReplySync,
             lastMinerContact: settings.swiftMiner.isPaired ? swiftMinerLastContact : nil, paired: paired,
-            issues: issues, swiftMiner: .init(enabled: settings.swiftMiner.enabled, paired: settings.swiftMiner.isPaired),
+            connected: highlighterLastContact == nil ? nil : true, issues: issues, swiftMiner: .init(enabled: settings.swiftMiner.enabled, paired: settings.swiftMiner.isPaired),
             providers: providers.map { .init(id: $0.id, name: $0.info.name, enabled: $0.enabled,
                                              configured: $0.configured, connected: $0.connected) },
             servers: servers,
