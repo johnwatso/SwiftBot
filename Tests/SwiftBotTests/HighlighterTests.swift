@@ -86,10 +86,17 @@ final class HighlighterTests: XCTestCase {
         XCTAssertNil(app.highlighterLastContact)
         XCTAssertEqual(app.highlighterStatus, .enabled)
 
+        // Failed checks wait an hour instead of repeating every minute.
+        await app.confirmHighlighterDaily(now: now.addingTimeInterval(89_999), using: online)
+        XCTAssertNil(app.highlighterLastContact)
+        await app.confirmHighlighterDaily(now: now.addingTimeInterval(90_000), using: online)
+        XCTAssertEqual(app.highlighterLastContact, now.addingTimeInterval(90_000))
+
         // Reply sync has its own check every minute.
         config.syncReplies = true
         app.highlighter.configure(config)
-        await app.confirmHighlighterDaily(now: now, using: online)
+        app.highlighterLastContact = nil
+        await app.confirmHighlighterDaily(now: now.addingTimeInterval(200_000), using: online)
         XCTAssertNil(app.highlighterLastContact)
     }
 

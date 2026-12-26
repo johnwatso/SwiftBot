@@ -179,6 +179,7 @@ extension AppModel {
         highlighter.configure(settings)
         highlighter.save()
         highlighterLastContact = nil
+        highlighterNextCheck = .distantPast
         highlighterIssue = nil
         highlighterReplyIssue = nil
         if previous.quotes != settings.quotes || previous.syncReplies != settings.syncReplies ||
@@ -214,16 +215,18 @@ extension AppModel {
     }
 
     /// Announcements and reply sync contact Highlighter about once a minute.
-    /// Quote export never does, so confirm the connection once a day. Quotes
-    /// still work without Highlighter, so a failed check is not an issue.
+    /// Quote export never does, so confirm the connection once a day, or an hour
+    /// after a failed check. Quotes still work without Highlighter, so a failed
+    /// check is not an issue.
     func confirmHighlighterDaily(now: Date = Date(), using session: URLSession = HighlighterJob.session) async {
         let snapshot = highlighter.settings
         guard status == .running, shouldProcessPrimaryGatewayActions, snapshot.configured,
               snapshot.quotes, !snapshot.notify, snapshot.syncReplies != true,
-              highlighterLastContact.map({ now.timeIntervalSince($0) >= 86_400 }) ?? true else { return }
+              now >= highlighterNextCheck else { return }
         let answered = (try? await HighlighterJob.fetch(from: snapshot, using: session)) != nil
-        guard !Task.isCancelled, snapshot == highlighter.settings, answered || highlighterLastContact != nil else { return }
-        highlighterLastContact = answered ? now : nil
+        guard !Task.isCancelled, snapshot == highlighter.settings else { return }
+        highlighterNextCheck = now.addingTimeInterval(answered ? 86_400 : 3_600)
+        if answered || highlighterLastContact != nil { highlighterLastContact = answered ? now : nil }
     }
 
     private func checkHighlighterAnnouncements() async {

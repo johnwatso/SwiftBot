@@ -51,7 +51,7 @@ The coaching workflow offers Apple or Codex and a written review or review with 
 
 ## Connection status
 
-**Integrations** shows **Connected** once Highlighter answers SwiftBot. Reel announcements and reply sync check about once a minute. With only quote export on, SwiftBot checks the reel server once a day. The status starts again as **Enabled** when SwiftBot restarts or you save Highlighter settings. A current problem, such as a failed sync, replaces **Connected** until it clears.
+**Integrations** shows **Connected** once Highlighter answers SwiftBot. Reel announcements and reply sync check about once a minute. With only quote export on, SwiftBot checks the reel server once a day and tries again an hour after a failed check. The status starts again as **Enabled** when SwiftBot restarts or you save Highlighter settings. A current problem, such as a failed sync, replaces **Connected** until it clears.
 
 ## SwiftMesh
 
