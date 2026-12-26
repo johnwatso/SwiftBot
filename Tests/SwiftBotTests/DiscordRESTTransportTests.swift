@@ -678,6 +678,141 @@ final class DiscordRESTTransportTests: XCTestCase {
     }
 }
 
+// MARK: - Most liked message, end to end
+
+/// What the stand-in Discord should do next, and what it has been asked.
+private final class LikesDiscord: @unchecked Sendable {
+    private let lock = NSLock()
+    private var paths: [String] = []
+    private var flags: Set<String> = []
+
+    func note(_ path: String) { lock.withLock { paths.append(path) } }
+    func asked(_ path: String) -> Int { lock.withLock { paths.filter { $0 == path }.count } }
+    func set(_ flag: String) { lock.withLock { _ = flags.insert(flag) } }
+    func has(_ flag: String) -> Bool { lock.withLock { flags.contains(flag) } }
+}
+
+extension DiscordRESTTransportTests {
+    @MainActor
+    func testMostLikedMessageIsReadBackCountedByPersonAndQuotedOnlyWhereEveryoneCanRead() async throws {
+        let now = Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 30, hour: 12))!
+        func id(_ month: Int, _ low: UInt64, year: Int = 2026) -> String {
+            let date = Calendar.current.date(from: DateComponents(year: year, month: month, day: 5))!
+            return String((UInt64(date.timeIntervalSince1970 * 1_000) - 1_420_070_400_000) << 22 | low)
+        }
+        let stacked = id(11, 1), best = id(10, 2), vanished = id(9, 3), second = id(6, 4), lastYear = id(3, 5, year: 2025), secret = id(12, 6)
+        func message(_ id: String, _ author: String, _ text: String, _ reactions: [(String, Int)] = []) -> String {
+            let all = reactions.map { #"{"count":\#($0.1),"emoji":{"id":null,"name":"\#($0.0)"}}"# }.joined(separator: ",")
+            return #"{"id":"\#(id)","type":0,"content":"\#(text)","author":{"id":"\#(author)","username":"\#(author)"},"reactions":[\#(all)]}"#
+        }
+        let messages = [
+            stacked: message(stacked, "max", "stacked", [("A", 1), ("B", 1), ("C", 1)]),
+            best: message(best, "max", "best one", [("A", 4), ("B", 1)]),
+            vanished: message(vanished, "gabe", "vanished", [("A", 9)]),
+            second: message(second, "gabe", "second best", [("A", 5)]),
+            lastYear: message(lastYear, "gabe", "last year", [("A", 9)]),
+            secret: message(secret, "gabe", "secret plans", [("A", 6)])
+        ]
+        // "max" likes their own message and a bot likes everything; neither counts.
+        let people = [
+            stacked: ["A": ["sam"], "B": ["sam"], "C": ["sam"]],
+            best: ["A": ["gabe", "sam", "alex", "corban"], "B": ["max"]],
+            second: ["A": ["max", "sam", "alex", "bot", "gabe"]],
+            secret: ["A": ["max", "sam", "alex", "corban", "lance", "daniel"]]
+        ]
+        let discord = LikesDiscord()
+        TransportMockURLProtocol.setHandler { @Sendable request in
+            let url = request.url!
+            let path = String(url.path.dropFirst("/api/v10/".count))
+            let before = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "before" }?.value
+            discord.note(path + (before.map { "?" + $0 } ?? ""))
+            func reply(_ status: Int, _ body: String) -> (HTTPURLResponse, Data) {
+                (HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!, Data(body.utf8))
+            }
+            XCTAssertEqual(request.httpMethod, "GET", "Working this out must never change anything")
+            let parts = path.split(separator: "/").map(String.init)
+            switch path {
+            case "guilds/1": return reply(200, #"{"id":"1","owner_id":"john","roles":[{"id":"1","permissions":"66560"}]}"#)
+            case "guilds/1/members": return reply(200, #"[{"user":{"id":"max"},"roles":[]},{"user":{"id":"gabe"},"roles":[]}]"#)
+            case "guilds/1/channels":
+                return reply(200, #"[{"id":"10"},{"id":"12"},{"id":"13","permission_overwrites":[{"id":"max","allow":"0","deny":"1024"}]}]"#)
+            case "channels/10/messages" where before == nil: return reply(200, "[\(messages[stacked]!),\(messages[best]!),\(messages[vanished]!)]")
+            case "channels/10/messages": return reply(200, "[\(messages[second]!),\(messages[lastYear]!)]")
+            case "channels/11/messages": return reply(403, "{}")
+            case "channels/12/messages":
+                guard discord.has("online") else { throw URLError(.networkConnectionLost) }
+                return reply(200, "[]")
+            case "channels/13/messages": return reply(200, "[]")
+            default: break
+            }
+            guard parts.count >= 4, parts[2] == "messages" else { return reply(404, "{}") }
+            if parts.count == 4 {
+                return discord.has("deleted \(parts[3])") ? reply(404, "{}") : reply(200, messages[parts[3]] ?? "{}")
+            }
+            // Gone by the time it's counted: this must not end the channel early.
+            guard let users = people[parts[3]]?[parts[5]] else { return reply(404, "{}") }
+            return reply(200, "[" + users.map { #"{"id":"\#($0)","bot":\#($0 == "bot")}"# }.joined(separator: ",") + "]")
+        }
+
+        let app = makeSetupApp()
+        await app.service.setBotTokenForTesting("test")
+        await app.rewindStore.deleteAll()
+        app.settings.rewind.isEnabled = true
+        app.connectedServers = ["1": "Server"]
+        app.availableTextChannelsByServer = ["1": ["10", "11", "12", "13"].map { GuildTextChannel(id: $0, name: "channel-\($0)") }]
+        app.status = .running
+        func recap() async -> ServerReplay { await app.serverReplay(guildID: "1", period: .year(2026), includeText: true, now: now) }
+
+        // A dropped connection leaves it unfinished, so nothing is claimed yet.
+        await app.refreshRewindLikes(now: now)
+        let early = await recap()
+        XCTAssertNil(early.topMessage)
+        XCTAssertEqual(early.topMessagePending, true)
+        app.settings.rewind.retentionDays = 90
+        let limited = await recap()
+        XCTAssertNil(limited.topMessagePending, "Only 90 days are kept, so waiting won't fill in the year")
+        app.settings.rewind.retentionDays = 0
+
+        // The next run only reads what was missed.
+        discord.set("online")
+        await app.refreshRewindLikes(now: now)
+        XCTAssertEqual(discord.asked("channels/10/messages"), 1)
+        XCTAssertEqual(discord.asked("channels/11/messages"), 1, "A locked channel is normal and isn't tried again")
+        XCTAssertEqual(discord.asked("channels/12/messages"), 2)
+        let done = await recap()
+        XCTAssertNil(done.topMessagePending)
+        XCTAssertEqual(done.topMessage?.text, "best one")
+        XCTAssertEqual(done.topMessage?.author, "max")
+        XCTAssertEqual(done.topMessage?.people, 4)
+        let liked = await app.rewindStore.likedMessages(guildID: "1", start: ReplayPeriod.year(2026).interval(now: now).start, end: now)
+        XCTAssertEqual(liked?.map(\.id), [best, second])
+
+        // A reaction in a channel Max can't open: Gabe sees it, nobody else does.
+        app.noteRewindLikes(event: "MESSAGE_REACTION_ADD", payload: ["message_id": .string(secret), "channel_id": .string("13")], guildID: "1")
+        for _ in 0..<100 where await app.rewindStore.changedReactions(guildID: "1").isEmpty { try await Task.sleep(nanoseconds: 10_000_000) }
+        await app.refreshRewindLikes(now: now)
+        let stillShared = await recap()
+        XCTAssertEqual(stillShared.topMessage?.text, "best one")
+        let own = await app.personalReplay(guildID: "1", userID: "gabe", period: .year(2026), now: now)
+        XCTAssertEqual(own.topMessage?.text, "secret plans")
+        XCTAssertEqual(own.topMessage?.people, 6)
+        let seenByAdmin = await app.personalReplay(guildID: "1", userID: "gabe", period: .year(2026), forAdmin: true, now: now)
+        XCTAssertEqual(seenByAdmin.topMessage, .init(kind: "a message in a private channel", people: 6))
+
+        // Deleted while SwiftBot wasn't looking: the runner-up takes over.
+        discord.set("deleted \(best)")
+        let afterDelete = await recap()
+        XCTAssertEqual(afterDelete.topMessage?.text, "second best")
+        XCTAssertEqual(afterDelete.topMessage?.people, 3)
+
+        app.settings.rewind.ignoredChannelIDs = ["10"]
+        let ignored = await recap()
+        XCTAssertNil(ignored.topMessage)
+        app.status = .stopped
+        await app.rewindStore.deleteAll()
+    }
+}
+
 /// Thread-safe attempt counter — the handler runs on URLSession's queue.
 private final class Counter: @unchecked Sendable {
     private let lock = NSLock()

@@ -61,7 +61,11 @@ struct VoiceUserReport: Sendable {
     var seconds = 0
     var sessions = 0
     var longestSessionSeconds = 0
+    /// When the longest session started.
+    var longestSessionStart: Date?
     var favouriteChannel: String?
+    /// The member who shared a channel with this one for longest.
+    var companion: (userId: String, username: String, seconds: Int)?
 }
 
 actor VoiceSessionStore {
@@ -74,6 +78,10 @@ actor VoiceSessionStore {
     private var history: [VoiceSession] = []
     private var isLoaded = false
     private let maxHistoryCount = 10_000
+    /// A session left open while SwiftBot was offline is closed when it
+    /// reconnects, which can add a day or more that nobody spent in voice.
+    /// Reports leave out anything this long rather than credit it.
+    static let implausibleSessionLength: TimeInterval = 16 * 60 * 60
 
     init(
         activeURL: URL = SwiftBotStorage.folderURL().appendingPathComponent(SwiftBotStorage.voiceActiveSessionsFileName),
@@ -340,7 +348,7 @@ actor VoiceSessionStore {
         topLimit: Int = 5
     ) -> VoicePeriodReport {
         let calendar = Calendar.current
-        let sessions = allSessions().filter { session in
+        let sessions = plausibleSessions(now: now).filter { session in
             (guildId == nil || session.guildId == guildId) && !excluded.contains(session.userId)
         }
 
@@ -410,21 +418,50 @@ actor VoiceSessionStore {
     }
 
     /// One member's voice time over a window, for Personal Replay.
-    func userReport(userId: String, guildId: String?, window: DateInterval, now: Date = Date()) -> VoiceUserReport {
+    func userReport(
+        userId: String,
+        guildId: String?,
+        window: DateInterval,
+        excludingUsers excluded: Set<String> = [],
+        now: Date = Date()
+    ) -> VoiceUserReport {
         var report = VoiceUserReport()
         var channels: [String: Int] = [:]
-        for session in allSessions() where session.userId == userId && (guildId == nil || session.guildId == guildId) {
+        var company: [String: (username: String, seconds: Int)] = [:]
+        let sessions = plausibleSessions(now: now).filter { guildId == nil || $0.guildId == guildId }
+        let othersByChannel = Dictionary(
+            grouping: sessions.filter { $0.userId != userId && !excluded.contains($0.userId) },
+            by: \.channelId
+        )
+        for session in sessions where session.userId == userId {
             let from = max(session.joinedAt, window.start)
             let to = min(session.leftAt ?? now, window.end, now)
             let seconds = max(0, Int(to.timeIntervalSince(from)))
             guard seconds > 0 else { continue }
             report.seconds += seconds
             report.sessions += 1
-            report.longestSessionSeconds = max(report.longestSessionSeconds, seconds)
+            if seconds > report.longestSessionSeconds {
+                report.longestSessionSeconds = seconds
+                report.longestSessionStart = from
+            }
             if !session.channelName.isEmpty { channels[session.channelName, default: 0] += seconds }
+            for other in othersByChannel[session.channelId] ?? [] {
+                let shared = Int(min(other.leftAt ?? now, to).timeIntervalSince(max(other.joinedAt, from)))
+                guard shared > 0 else { continue }
+                company[other.userId] = (other.username, (company[other.userId]?.seconds ?? 0) + shared)
+            }
         }
         report.favouriteChannel = channels.max { $0.value < $1.value }?.key
+        report.companion = company
+            .max { $0.value.seconds != $1.value.seconds ? $0.value.seconds < $1.value.seconds : $0.key > $1.key }
+            .map { (userId: $0.key, username: $0.value.username, seconds: $0.value.seconds) }
         return report
+    }
+
+    /// The earliest voice session on record for a server. Anything before it
+    /// wasn't tracked, so a recap can't treat it as time not spent in voice.
+    func trackedSince(guildId: String) -> Date? {
+        allSessions().filter { $0.guildId == guildId }.map(\.joinedAt).min()
     }
 
     // MARK: - Private
@@ -457,6 +494,10 @@ actor VoiceSessionStore {
 
     private func allSessions() -> [VoiceSession] {
         history + Array(activeSessions.values)
+    }
+
+    private func plausibleSessions(now: Date) -> [VoiceSession] {
+        allSessions().filter { ($0.leftAt ?? now).timeIntervalSince($0.joinedAt) < Self.implausibleSessionLength }
     }
 
     private func currentDayStreak(from activeDays: Set<Date>, calendar: Calendar) -> Int {

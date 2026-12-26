@@ -72,6 +72,17 @@ extension AppModel {
             replay.topPhrases = m.topBigrams.map { .init(title: $0.term, count: $0.count, note: Self.replayTermNote($0)) }
             replay.wordsAreDistinctive = m.termsAreDistinctive
             replay.topEmoji = m.topEmoji.map { .init(title: $0.term, count: $0.count) }
+            var custom: [String: Int] = [:]
+            for (user, counts) in await rewindStore.emojiUse(guildID: guildID, start: interval.start, end: interval.end).custom where !chatBots.contains(user) {
+                custom.merge(counts, uniquingKeysWith: +)
+            }
+            let months = Set(RewindCalendar.monthKeys(from: interval.start, to: interval.end.addingTimeInterval(-1)))
+            replay.serverEmoji = Array(await replayServerEmoji(guildID: guildID, typed: custom, reactionMonths: months).prefix(5))
+            replay.topMessage = await replayTopMessage(guildID: guildID, interval: interval)
+            if interval.start >= rewindLikesStart(now: now), settings.rewind.retainMessageContent,
+               await rewindStore.likedMessages(guildID: guildID, start: interval.start, end: interval.end) == nil {
+                replay.topMessagePending = true
+            }
         }
 
         replay.voiceSeconds = v.totalSeconds
@@ -96,7 +107,9 @@ extension AppModel {
         return replay
     }
 
-    func personalReplay(guildID: String, userID: String, period: ReplayPeriod, now: Date = Date()) async -> PersonalReplay {
+    /// `forAdmin` is someone else looking at this member's Replay, who may not
+    /// be able to see every channel the member can.
+    func personalReplay(guildID: String, userID: String, period: ReplayPeriod, forAdmin: Bool = false, now: Date = Date()) async -> PersonalReplay {
         await rewindStore.flush()
         let interval = period.interval(now: now)
         var replay = PersonalReplay(
@@ -110,7 +123,7 @@ extension AppModel {
         let bots = await rewindExcludedUserIDs(guildID: guildID)
         let chatBots = settings.rewind.includeBotMessages ? [] : bots
         let messages = await rewindStore.userRangeSummary(guildID: guildID, userID: userID, start: interval.start, end: interval.end, excludingUsers: chatBots)
-        let voice = await voiceSessionStore.userReport(userId: userID, guildId: guildID, window: interval, now: now)
+        let voice = await voiceSessionStore.userReport(userId: userID, guildId: guildID, window: interval, excludingUsers: bots, now: now)
         let voiceRanking = await voiceSessionStore.report(
             window: interval, buckets: [], previous: nil, guildId: guildID,
             excludingUsers: bots, now: now, topLimit: 1_000
@@ -121,30 +134,212 @@ extension AppModel {
         replay.activeDays = messages.activeDays
         replay.busiestDay = messages.busiestDay?.day
         replay.busiestDayMessages = messages.busiestDay?.count ?? 0
+        if period.isYear {
+            replay.busiestMonth = messages.busiestMonth?.day
+            replay.busiestMonthMessages = messages.busiestMonth?.count ?? 0
+        }
         replay.rank = messages.rank
         replay.rankedMembers = messages.rankedMembers
         replay.voiceSeconds = voice.seconds
         replay.voiceSessions = voice.sessions
         replay.longestSessionSeconds = voice.longestSessionSeconds
+        replay.longestSessionDay = voice.longestSessionStart.map(RewindCalendar.dayKey(for:))
         replay.favouriteVoiceChannel = voice.favouriteChannel
+        replay.voiceCompanion = voice.companion.map {
+            .init(title: replayName(userID: $0.userId, fallback: $0.username), count: $0.seconds, id: $0.userId)
+        }
+        // The month something was first recorded, if the year was well underway.
+        func lateStart(_ since: Date?) -> String? {
+            guard period.isYear, let since, since > interval.start.addingTimeInterval(14 * 86_400) else { return nil }
+            return since.formatted(.dateTime.month(.wide))
+        }
+        let voiceTrackedSince = await voiceSessionStore.trackedSince(guildId: guildID)
+        replay.voiceTrackedFrom = lateStart(voiceTrackedSince)
+        if let game = await rewindActivityStore.gameSummaries(userID: userID, guildID: guildID, from: interval.start, to: interval.end).first,
+           game.seconds >= 3_600 {
+            replay.topGame = .init(title: game.game, count: Int(game.seconds))
+            replay.gamesTrackedFrom = lateStart(
+                await rewindActivityStore.presence(userID: nil, guildID: guildID, from: interval.start, to: interval.end).first?.startedAt
+            )
+        }
+        let profiles = Set(settings.gameTracking.players.filter { $0.discordUserID == userID }.map(\.id.uuidString))
+        if !profiles.isEmpty {
+            let ranks = await communityStatsStore.rankHistory(since: interval.start).filter { profiles.contains($0.key) }
+            // One line, for the profile with the most readings.
+            for series in ranks.values.sorted(by: { ($0.points.count, $0.game) > ($1.points.count, $1.game) }) where replay.rankClimb == nil {
+                replay.rankClimb = Self.replayRankClimb(series, before: interval.end)
+                if replay.rankClimb != nil { replay.rankClimb?.trackedFrom = lateStart(series.points.first?.date) }
+            }
+        }
         replay.voiceRank = voiceRanking.firstIndex { $0.userId == userID }.map { $0 + 1 }
         if let signature = await rewindStore.signatures(guildID: guildID, userIDs: [userID], start: interval.start, end: interval.end)[userID] {
-            replay.signatureWords = signature.words.map { .init(title: $0.term, count: $0.count, note: Self.replaySignatureNote($0)) }
-            replay.signaturePhrases = signature.phrases.map { .init(title: $0.term, count: $0.count, note: Self.replaySignatureNote($0)) }
+            func ranked(_ terms: [RewindTermCount]) -> [ServerReplay.Ranked] {
+                terms.map { .init(title: $0.term, count: $0.count, note: Self.replaySignatureNote($0)) }
+            }
+            var used: Set<String> = []
+            replay.signatureWords = Self.replayWithoutRepeats(ranked(signature.words), used: &used)
+            replay.signaturePhrases = Self.replayWithoutRepeats(ranked(signature.phrases), used: &used)
         }
+        let emoji = await rewindStore.emojiUse(guildID: guildID, start: interval.start, end: interval.end)
+        replay.favouriteEmoji = emoji.standard[userID]?
+            .max { $0.value != $1.value ? $0.value < $1.value : $0.key > $1.key }
+            .flatMap { $0.value >= PersonalReplay.favouriteEmojiMinimum ? .init(title: $0.key, count: $0.value) : nil }
+        if let typed = emoji.custom[userID], typed.values.reduce(0, +) >= PersonalReplay.favouriteEmojiMinimum {
+            replay.favouriteServerEmoji = await replayServerEmoji(guildID: guildID, typed: typed, reactionMonths: []).first
+                .flatMap { $0.count >= PersonalReplay.favouriteEmojiMinimum ? $0 : nil }
+        }
+        replay.topMessage = await replayTopMessage(guildID: guildID, authorID: userID, interval: interval, forAdmin: forAdmin)
         let previous = period.previous
         let previousInterval = previous.interval(now: now)
         replay.previousPeriodTitle = previous.title()
         replay.previousMessages = await rewindStore.userRangeSummary(
             guildID: guildID, userID: userID, start: previousInterval.start, end: previousInterval.end, excludingUsers: chatBots
         ).messages
-        replay.previousVoiceSeconds = await voiceSessionStore.userReport(userId: userID, guildId: guildID, window: previousInterval, now: now).seconds
+        // Only comparable if voice was tracked for all of the period before.
+        if let since = voiceTrackedSince, since <= previousInterval.start {
+            replay.previousVoiceSeconds = await voiceSessionStore.userReport(userId: userID, guildId: guildID, window: previousInterval, now: now).seconds
+        }
         if connectedServers.count <= 1 {
             let summary = await communityStatsStore.summary(buckets: [], in: interval)
             let keys = Set([userID, replay.name, knownRawUsernamesById[userID] ?? ""].filter { !$0.isEmpty })
             replay.commands = summary.users.filter { keys.contains($0.key) }.values.reduce(0, +)
         }
         return replay
+    }
+
+    /// The server's own emoji, most used first. Emoji from other servers and
+    /// deleted ones are left out: a bot can't show them, so they'd post as
+    /// ":name:".
+    private func replayServerEmoji(guildID: String, typed: [String: Int], reactionMonths: Set<String>) async -> [ServerReplay.Ranked] {
+        let usage = await expressionUsageStore.usage(forGuild: guildID)
+        guard !typed.isEmpty || !usage.emojis.isEmpty else { return [] }
+        return Self.replayRankEmoji(await service.guildEmojiTokens(guildId: guildID), typed: typed, usage: usage, reactionMonths: reactionMonths)
+    }
+
+    static func replayRankEmoji(
+        _ tokens: [String: String],
+        typed: [String: Int],
+        usage: ExpressionUsageStore.GuildUsage,
+        reactionMonths: Set<String>
+    ) -> [ServerReplay.Ranked] {
+        tokens.compactMap { id, token -> ServerReplay.Ranked? in
+            // An emoji restored from the vault gets a new ID.
+            let count = usage.linkedEmojiIDs([id]).reduce(0) { $0 + (typed[$1] ?? 0) }
+                + usage.mergedEmojiStats(forIDs: [id]).reactions(inMonths: reactionMonths)
+            return count > 0 ? .init(title: token, count: count, id: id) : nil
+        }
+        .sorted { $0.count != $1.count ? $0.count > $1.count : $0.title < $1.title }
+    }
+
+    /// The message the most people reacted to, worded as Discord has it now.
+    /// Without an `authorID` it's for the whole server, so it only quotes
+    /// channels every member can read.
+    private func replayTopMessage(guildID: String, authorID: String? = nil, interval: DateInterval, forAdmin: Bool = false) async -> ServerReplay.TopMessage? {
+        guard settings.rewind.retainMessageContent,
+              let liked = await rewindStore.likedMessages(guildID: guildID, authorID: authorID, start: interval.start, end: interval.end),
+              !liked.isEmpty else { return nil }
+        let isOwn = authorID != nil && !forAdmin
+        let open = isOwn ? [] : await service.rewindChannelsEveryoneCanRead(guildId: guildID)
+        for candidate in liked where settings.rewind.collects(channelID: candidate.channelID) {
+            let isOpen = isOwn || open.contains(candidate.channelID)
+            guard isOpen || forAdmin else { continue }
+            do {
+                guard let current = try await service.rewindFetchMessage(guildId: guildID, channelId: candidate.channelID, messageId: candidate.id),
+                      current.message.canBeLiked else {
+                    // Deleted since, so the next most liked takes its place.
+                    await rewindStore.forgetLikes(messageIDs: [candidate.id], guildID: guildID)
+                    continue
+                }
+                let channels = Dictionary((availableTextChannelsByServer[guildID] ?? []).map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+                return Self.replayTopMessage(
+                    current.message, people: candidate.people,
+                    author: authorID == nil ? replayName(userID: candidate.authorID, fallback: current.message.authorName) : nil,
+                    isHidden: !isOpen, mentionNames: current.mentionNames, channelNames: channels
+                )
+            } catch {
+                return nil // Discord can't say, and a runner-up isn't the winner.
+            }
+        }
+        return nil
+    }
+
+    static func replayTopMessage(
+        _ message: RewindMessage, people: Int, author: String? = nil, isHidden: Bool = false,
+        mentionNames: [String: String] = [:], channelNames: [String: String] = [:]
+    ) -> ServerReplay.TopMessage {
+        if isHidden { return .init(kind: "a message in a private channel", author: author, people: people) }
+        // An author's own Replay quotes them as they wrote it. One posted to
+        // the server doesn't repeat a slur, but still says whose it was.
+        let isBlunt = author != nil && RewindTokenizer.hasSensitiveWord(message.content)
+        return .init(
+            text: isBlunt ? nil : replayQuote(message.content, mentionNames: mentionNames, channelNames: channelNames),
+            kind: isBlunt ? "a message" : replayKind(message),
+            author: author, people: people,
+            url: "https://discord.com/channels/\(message.guildID)/\(message.channelID)/\(message.id)"
+        )
+    }
+
+    /// What a message was, for when it has no text to quote.
+    static func replayKind(_ message: RewindMessage) -> String {
+        if let attachment = message.meta?.attachments?.first {
+            let type = attachment.contentType ?? ""
+            if type == "image/gif" { return "a GIF" }
+            if type.hasPrefix("image/") { return (message.meta?.attachments?.count ?? 1) > 1 ? "some pictures" : "a picture" }
+            if type.hasPrefix("video/") { return "a video" }
+            return type.hasPrefix("audio/") ? "a voice message" : "a file"
+        }
+        if message.meta?.stickers != nil { return "a sticker" }
+        if message.meta?.pollQuestion != nil { return "a poll" }
+        if ["tenor.com", "giphy.com", "klipy.com"].contains(where: message.content.lowercased().contains) { return "a GIF" }
+        return message.content.contains("://") ? "a link" : "a message"
+    }
+
+    /// A message tidied into one short line. Spoilers stay hidden, links and
+    /// formatting go, and server emoji keep their `<:name:id>` form. Nil when
+    /// that leaves nothing to read.
+    static func replayQuote(
+        _ content: String, mentionNames: [String: String] = [:], channelNames: [String: String] = [:], limit: Int = 180
+    ) -> String? {
+        var text = RewindTokenizer.withoutPastedScore(content).text
+        func replace(_ pattern: String, _ with: String) {
+            text = text.replacingOccurrences(of: pattern, with: with, options: .regularExpression)
+        }
+        replace(#"(?s)\|\|.+?\|\|"#, "[spoiler]")
+        replace(#"\[([^\]\n]+)\]\(<?https?://[^)\s]+\)"#, "$1")
+        replace(#"<?https?://\S+"#, "")
+
+        // Each server emoji stands in as one private-use character, so tidying
+        // and trimming can't break it.
+        var emoji: [String] = []
+        while let range = text.range(of: "<a?:[A-Za-z0-9_]+:[0-9]+>", options: .regularExpression), emoji.count < 500,
+              let scalar = Unicode.Scalar(0xE000 + UInt32(emoji.count)) {
+            emoji.append(String(text[range]))
+            text.replaceSubrange(range, with: String(Character(scalar)))
+        }
+        func emojiIndex(_ character: Character) -> Int? {
+            guard let value = character.unicodeScalars.first?.value, value >= 0xE000 else { return nil }
+            let index = Int(value) - 0xE000
+            return emoji.indices.contains(index) ? index : nil
+        }
+        text = DiscordService.humanizeContent(text, mentionNames: mentionNames, channelNames: channelNames)
+        replace(#"(?m)^\s*(>{1,3}|#{1,3}|-#)\s+"#, "")
+        replace(#"[*`]|~~|__"#, "")
+        replace(#"\s+"#, " ")
+        text = text.trimmingCharacters(in: .whitespaces)
+        guard text.contains(where: { $0.isLetter || $0.isNumber || emojiIndex($0) != nil || !RewindTokenizer.emoji(in: String($0)).isEmpty }) else { return nil }
+
+        // A server emoji is long once written out, so it costs more.
+        var room = limit
+        let kept = text.prefix { character in
+            room -= emojiIndex(character) == nil ? 1 : 20
+            return room >= 0
+        }
+        var quote = String(kept)
+        if kept.endIndex < text.endIndex {
+            if let space = quote.lastIndex(of: " "), quote.distance(from: space, to: quote.endIndex) < 30 { quote = String(quote[..<space]) }
+            quote += "…"
+        }
+        return quote.map { character in emojiIndex(character).map { emoji[$0] } ?? String(character) }.joined()
     }
 
     private func replayName(userID: String, fallback: String) -> String {
@@ -239,6 +434,13 @@ extension AppModel {
             "color": accent
         ])
 
+        if let top = replay.topMessage {
+            let said = top.text.map { "“\($0)”" } ?? top.kind.prefix(1).uppercased() + top.kind.dropFirst()
+            var credit = [top.author.map { "**\($0)**" }, "\(top.people.formatted()) people reacted"].compactMap { $0 }
+            if let url = top.url { credit.append("[See it](\(url))") }
+            embeds.append(["title": "❤️ Most liked message", "description": "\(said)\n\(credit.joined(separator: " · "))", "color": accent])
+        }
+
         var people: [[String: Any]] = []
         if !replay.topMembers.isEmpty {
             people.append(["name": "Most talkative", "value": Self.rankedLines(replay.topMembers, limit: 5) { "\($0.formatted()) messages" }, "inline": true])
@@ -264,7 +466,10 @@ extension AppModel {
             }.joined(separator: "  ")
             places.append(["name": name, "value": value, "inline": false])
         }
-        if let emoji = replay.topEmoji, !emoji.isEmpty {
+        if let emoji = replay.serverEmoji, !emoji.isEmpty {
+            places.append(["name": "Server emoji of the \(replay.isYear ? "year" : "month")", "value": emoji.map { "\($0.title) \($0.count.formatted())" }.joined(separator: "  "), "inline": false])
+        }
+        if let emoji = replay.topEmoji?.filter({ !$0.title.hasPrefix(":") }), !emoji.isEmpty {
             places.append(["name": "Favourite emoji", "value": emoji.prefix(6).map { "\($0.title) \($0.count.formatted())" }.joined(separator: "  "), "inline": false])
         }
         if !places.isEmpty { embeds.append(["title": "💬 Where it happened", "color": accent, "fields": places]) }
@@ -289,40 +494,66 @@ extension AppModel {
         return embeds
     }
 
+    /// One member's recap. It leads with what only they would care about and
+    /// leaves out anything that reads as a poor showing: a low rank, or doing
+    /// less than the period before.
     func personalReplayEmbed(_ replay: PersonalReplay, asDM: Bool = false) -> [String: Any] {
-        func change(_ now: Int, _ before: Int) -> String? {
-            guard before > 0, let title = replay.previousPeriodTitle else { return nil }
-            let percent = Int(((Double(now) - Double(before)) / Double(before) * 100).rounded())
-            guard percent != 0 else { return "same as \(title)" }
-            return "\(percent > 0 ? "▲" : "▼") \(abs(percent))% vs \(title)"
-        }
         var lines: [String] = []
-        if asDM {
-            lines.append("Hey **\(replay.name)** 👋 here's your \(replay.periodTitle) in **\(replay.guildName)**.\n")
-        }
-        if replay.messages > 0 {
-            var line = "💬 **\(replay.messages.formatted())** messages, **\(replay.words.formatted())** words"
-            if let rank = replay.rank { line += " — #\(rank) of \(replay.rankedMembers)" }
+        if replay.voiceSeconds > 0 {
+            var line = "🔊 **\(Self.replayDuration(replay.voiceSeconds))** in voice"
+            if let since = replay.voiceTrackedFrom { line += " since \(since)" }
+            if let growth = Self.replayGrowth(replay.voiceSeconds, from: replay.previousVoiceSeconds, period: replay.previousPeriodTitle) { line += " — \(growth)" }
             lines.append(line)
-            if let delta = change(replay.messages, replay.previousMessages) { lines.append("   \(delta)") }
-            if let top = replay.topPercent, top <= 25 { lines.append("⭐ Top **\(top)%** most talkative in \(replay.guildName)") }
-            lines.append("📅 Active on **\(replay.activeDays)** days")
-            if let day = replay.busiestDay { lines.append("🔥 Biggest day: **\(Self.replayDay(day))** (\(replay.busiestDayMessages) messages)") }
-            if let words = replay.signatureWords, let top = words.first {
-                lines.append("🗣️ Your word: **“\(top.title)”** (\(top.count.formatted())×\(top.note.map { ", \($0)" } ?? ""))")
-                let more = words.dropFirst().prefix(3).map { "`\($0.title)`" } + (replay.signaturePhrases ?? []).prefix(1).map { "`\($0.title)`" }
-                if !more.isEmpty { lines.append("   also very you: \(more.joined(separator: " "))") }
+            if let companion = replay.voiceCompanion, companion.count >= 3_600 {
+                lines.append("🫂 Mostly with **\(companion.title)** — \(Self.replayDuration(companion.count)) together")
+            }
+            if let game = replay.topGame {
+                let since = replay.gamesTrackedFrom.map { " since \($0)" } ?? ""
+                lines.append("🎮 Mostly playing **\(game.title)** — \(Self.replayDuration(game.count))\(since)")
+            }
+            if replay.longestSessionSeconds >= 3_600 {
+                let day = replay.longestSessionDay.map { " on \(Self.replayDay($0))" } ?? ""
+                lines.append("⏱️ Longest session: **\(Self.replayDuration(replay.longestSessionSeconds))**\(day)")
             }
         }
-        if replay.voiceSeconds > 0 {
-            var line = "🔊 **\(Self.replayDuration(replay.voiceSeconds))** in voice over \(replay.voiceSessions) sessions"
-            if let rank = replay.voiceRank { line += " — #\(rank)" }
-            lines.append(line)
-            if let delta = change(replay.voiceSeconds, replay.previousVoiceSeconds) { lines.append("   \(delta)") }
-            if let channel = replay.favouriteVoiceChannel { lines.append("🏠 Favourite spot: **\(channel)**") }
-            if replay.longestSessionSeconds >= 3600 { lines.append("⏱️ Longest session: **\(Self.replayDuration(replay.longestSessionSeconds))**") }
+        if let climb = replay.rankClimb {
+            let since = climb.trackedFrom.map { " since \($0)" } ?? ""
+            lines.append(climb.from.map { "🏆 Climbed from **\($0)** to **\(climb.best)** in \(climb.game)\(since)" }
+                ?? "🏆 Reached **\(climb.best)** in \(climb.game)\(since)")
         }
-        if let commands = replay.commands, commands > 0 { lines.append("⌨️ **\(commands)** commands run") }
+        if replay.messages > 0 {
+            if !lines.isEmpty { lines.append("") }
+            var line = "💬 **\(Self.replayCount(replay.messages, "message"))** over \(Self.replayCount(replay.activeDays, "day"))"
+            if let rank = replay.rank, rank <= 3, replay.rankedMembers > 3 {
+                line += rank == 1 ? " — the most in the server" : " — #\(rank) in the server"
+            } else if let top = replay.topPercent, top <= 25 {
+                line += " — top \(top)% in the server"
+            }
+            lines.append(line)
+            if let growth = Self.replayGrowth(replay.messages, from: replay.previousMessages, period: replay.previousPeriodTitle) { lines.append("📈 \(growth.prefix(1).uppercased() + growth.dropFirst())") }
+            if let month = replay.busiestMonth.flatMap(RewindCalendar.monthFormatter.date(from:)), replay.busiestMonthMessages < replay.messages {
+                lines.append("📅 Biggest month: **\(month.formatted(.dateTime.month(.wide)))** (\(Self.replayCount(replay.busiestMonthMessages, "message")))")
+            }
+            if let day = replay.busiestDay, replay.activeDays > 1 {
+                lines.append("🔥 Biggest day: **\(Self.replayDay(day))** (\(Self.replayCount(replay.busiestDayMessages, "message")))")
+            }
+            if let top = replay.signatureWords?.first {
+                lines.append("🗣️ Your word: **“\(top.title)”** — \(Self.replayCount(top.count, "time"))\(top.note.map { ", \($0)" } ?? "")")
+                let more = Self.replayAlsoYou(replay)
+                if !more.isEmpty { lines.append("   also very you: \(more.map { "`\($0)`" }.joined(separator: " "))") }
+            }
+            let emoji = [replay.favouriteEmoji, replay.favouriteServerEmoji].compactMap { $0 }
+            if !emoji.isEmpty {
+                lines.append("😄 Your emoji: " + emoji.map { "\($0.title) in \(Self.replayCount($0.count, "message"))" }.joined(separator: ", "))
+            }
+            if let top = replay.topMessage {
+                let link = top.url.map { " · [see it](\($0))" } ?? ""
+                lines.append("❤️ Most liked: \(top.text.map { "“\($0)”" } ?? top.kind) — \(top.people.formatted()) people reacted\(link)")
+            }
+        }
+        if asDM, !lines.isEmpty {
+            lines.insert("Hey **\(replay.name)** 👋 here's your \(replay.periodTitle) in **\(replay.guildName)**.\n", at: 0)
+        }
         var embed: [String: Any] = [
             "title": "📼 \(replay.name)'s \(replay.periodTitle) Replay",
             "description": lines.isEmpty ? "Nothing yet for \(replay.periodTitle) — say hi in chat or hop into voice!" : lines.joined(separator: "\n"),
@@ -331,6 +562,53 @@ extension AppModel {
         ]
         if asDM { embed["timestamp"] = ISO8601DateFormatter().string(from: Date()) }
         return embed
+    }
+
+    static func replayCount(_ count: Int, _ noun: String) -> String {
+        "\(count.formatted()) \(noun)\(count == 1 ? "" : "s")"
+    }
+
+    /// "up 12% on 2025" or "3× your 2025". Nil unless it's a real increase.
+    static func replayGrowth(_ now: Int, from before: Int, period: String?) -> String? {
+        guard before > 0, let period else { return nil }
+        let ratio = Double(now) / Double(before)
+        if ratio >= 2 { return "\(Int(ratio.rounded(.down)))× your \(period)" }
+        let percent = Int(((ratio - 1) * 100).rounded())
+        return percent >= 5 ? "up \(percent)% on \(period)" : nil
+    }
+
+    /// The best rank in a series, and where it began if that was lower. Nil
+    /// unless the score moved: a player who isn't playing keeps the same score
+    /// at every check.
+    static func replayRankClimb(_ series: CommunityRankSeries, before end: Date) -> PersonalReplay.RankClimb? {
+        let points = series.points.filter { $0.date < end }
+        guard Set(points.map(\.score)).count > 1, let first = points.first,
+              let best = points.max(by: { $0.score < $1.score }), let rank = best.rankName else { return nil }
+        let from = best.score > first.score && first.rankName != rank ? first.rankName : nil
+        return .init(game: series.game, from: from, best: rank)
+    }
+
+    /// Up to two more words and a phrase to go with the top word.
+    static func replayAlsoYou(_ replay: PersonalReplay) -> [String] {
+        var used: Set<String> = []
+        let words = replayWithoutRepeats(replay.signatureWords ?? [], limit: 3, used: &used).dropFirst()
+        return (words + replayWithoutRepeats(replay.signaturePhrases ?? [], limit: 1, used: &used)).map(\.title)
+    }
+
+    /// Terms that don't repeat a word already shown ("damn" beside "god damn")
+    /// or a form of one ("jumping" beside "jump").
+    static func replayWithoutRepeats(_ terms: [ServerReplay.Ranked], limit: Int = .max, used: inout Set<String>) -> [ServerReplay.Ranked] {
+        var kept: [ServerReplay.Ranked] = []
+        for term in terms where kept.count < limit {
+            let parts = term.title.split(separator: " ").map(String.init)
+            let repeats = parts.contains { part in
+                used.contains { $0 == part || (min($0.count, part.count) >= 4 && ($0.hasPrefix(part) || part.hasPrefix($0))) }
+            }
+            guard !repeats else { continue }
+            used.formUnion(parts)
+            kept.append(term)
+        }
+        return kept
     }
 
     // MARK: /replay
@@ -357,14 +635,18 @@ extension AppModel {
         let now = Date()
         let calendar = Calendar.current
         let period: ReplayPeriod
-        switch (periodOption ?? "year").lowercased() {
+        switch periodOption?.lowercased() {
+        case "year":
+            period = .year(calendar.component(.year, from: now))
+        case "last-year":
+            period = .year(calendar.component(.year, from: now) - 1)
         case "month":
             let parts = calendar.dateComponents([.year, .month], from: now)
             period = .month(year: parts.year ?? 2026, month: parts.month ?? 1)
         case "last-month":
             period = .previousMonth(before: now)
         default:
-            period = .year(calendar.component(.year, from: now))
+            period = .defaultYear(now: now)
         }
         let replay = await personalReplay(guildID: guildID, userID: userID, period: period, now: now)
         return (true, "", personalReplayEmbed(replay))
@@ -527,6 +809,7 @@ extension AppModel {
             try? await Task.sleep(nanoseconds: 120 * 1_000_000_000)
             while !Task.isCancelled {
                 await self?.runRewindCatchUp()
+                await self?.refreshRewindLikes()
                 let calendar = Calendar.current
                 let now = Date()
                 var next = calendar.date(bySettingHour: 4, minute: 0, second: 0, of: now) ?? now.addingTimeInterval(86_400)
@@ -561,6 +844,10 @@ extension AppModel {
                             && !message.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                     }
                     imported += await rewindStore.importMessages(fresh, retainContent: true)
+                    // Reactions made while SwiftBot was away.
+                    for message in page.messages where message.createdAt >= since && !(page.reactions[message.id] ?? []).isEmpty {
+                        await rewindStore.reactionsChanged(messageID: message.id, channelID: channel.id, guildID: guildID)
+                    }
                     // Pages run newest to oldest; stop once we're past `since`.
                     guard let oldest = page.messages.map(\.createdAt).min(), oldest >= since, let next = page.nextCursor else { break }
                     cursor = next
@@ -599,8 +886,8 @@ extension AppModel {
             if !periods.contains(year) { periods.append(year) }
             periods.append(month)
         }
-        let currentYear = String(Calendar.current.component(.year, from: Date()))
-        let key = periodKey.flatMap { periods.contains($0) ? $0 : nil } ?? (periods.contains(currentYear) ? currentYear : periods.first)
+        let defaultYear = ReplayPeriod.defaultYear().key
+        let key = periodKey.flatMap { periods.contains($0) ? $0 : nil } ?? (periods.contains(defaultYear) ? defaultYear : periods.first)
         guard let key, let period = ReplayPeriod(key: key) else {
             return AdminWebMemberReplayPayload(rewindEnabled: true, guilds: guilds, guildID: guildID, periods: periods, periodKey: nil, replay: nil)
         }
@@ -616,7 +903,7 @@ extension AppModel {
 
         case .member(let guildID, let userID, let period):
             guard connectedServers[guildID] != nil, !userID.isEmpty else { return .failure("unknown_member") }
-            return .member(await personalReplay(guildID: guildID, userID: userID, period: period))
+            return .member(await personalReplay(guildID: guildID, userID: userID, period: period, forAdmin: true))
 
         case .phrase(let guildID, let phrase):
             guard settings.rewind.retainMessageContent else { return .failure("text_not_kept") }

@@ -9,6 +9,21 @@
 
 ## Recent Engineering Log
 
+### 2026-12-26 — Personal Replay DMs
+
+- Rewrote the personal Replay ahead of the first yearly DMs on 1 January 2027. It now leads with voice time, who the member spent it with, the date of their longest session and their biggest month. It leaves out decreases, ranks below third, the command count and the favourite channel. `/replay` uses the same text.
+- Replay and Analytics voice reports skip sessions of 16 hours or more. SwiftBot closes sessions left open while it was offline when it reconnects, which had credited four members with about 36 hours on 2–4 August. The history file still holds those records.
+- Any member can pull their own with `/replay`, which gains **Last year**. Through January, `/replay` and the member home open on the year just finished instead of an empty new one. DMs still go only to active members.
+- Added what a member plays, from Discord presence, when it's an hour or more. Console play rarely reaches Discord, so members linked in Game Tracker also get their best rank, only if their score moved during the period. Everyone else gets no gaming line.
+- Pasted Wordle and Krillion scores no longer count as words or emoji in Rewind, Replay or Analytics. Days counted the old way are recounted from retained messages when their year is first loaded.
+- The server recap lists the server's own emoji by messages and reactions, and personal Replays show a member's most used emoji. Reactions are counted from 14 December 2026, server-wide only, and are now kept by month for next year. Emoji the server no longer has are left out.
+- The web Replay pages show the same game, rank and emoji lines, with server emoji as pictures, and matching story cards. They follow the DM in showing who a member was mostly in voice with, skipping repeated words, and leaving out decreases and the command count. `surfaces.test.cjs` covers a PC player, a console player and a member who hasn't been gaming.
+- Added the most liked message to the server recap and personal Replays, in Discord and on the web. It ranks by how many people reacted, leaving out bots and the author, because one person can stack several emoji. Under three people it's left out, and replies break ties. Bot posts, join notices and pasted puzzle scores don't count.
+- The first nightly catch-up after updating reads the year's reactions back from Discord, resumes if interrupted, and until it finishes no winner is named. `liked-messages.json` keeps IDs and counts only. The wording is fetched when shown, so edits and deletions are respected. The server recap only quotes channels every member can read, and an admin viewing someone's Replay sees private-channel messages as "a message in a private channel".
+- [ ] After updating the live bot, check its log for "read back reactions" before 9am on 1 January 2027. The read-back is tested against a stand-in Discord only.
+- "Your word" now has to be used by someone else too, at least five times and three times as often as everyone else. It skips typos, members' names and a short list of slurs and sexual terms. Members with nothing that qualifies get no word.
+- Checked against a read-only dry run of every member's live 2026 data. No DMs were sent. Based on `d4885058`.
+
 ### 2026-12-25 — SwiftBot 2.3 release preparation
 
 - User chose version 2.3. Set build 2026122617 (refreshed 2026-12-26) in `project.yml` and the Xcode project, and drafted [release notes](ReleaseDrafts/2.3.html). Based on `abd348c0`. ShipHook still owns signing, notarization, the live feed and the published notes.

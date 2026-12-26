@@ -66,6 +66,8 @@ extension AppModel {
             guard settings.collects(userID: authorID, isBot: isBot) else { return }
         }
 
+        if settings.retainMessageContent { noteRewindLikes(event: name, payload: map, guildID: guildID) }
+
         var payloadMap = map
         if !settings.retainMessageContent {
             for key in RewindJournal.contentKeys { payloadMap.removeValue(forKey: key) }

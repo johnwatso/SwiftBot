@@ -338,7 +338,9 @@ function replayFixture(periodKey) {
     wordsAreDistinctive: true,
     topWords: [['finals', 4821, '6× usual'], ['cashout', 1702, 'new'], ['ranked', 3544, '2.4× usual'], ['vault', 990, 'new'], ['patch', 1980, '3× usual'], ['stream', 2104, '1.8× usual'], ['gabe', 760, '2.1× usual'], ['tonight', 3902, '1.6× usual']].map(([title, c, note]) => ({ title, count: n(c), note })),
     topPhrases: [['gg guys', 812, '2× usual'], ['world tour', 640, 'new'], ['ranked grind', 410, '4.5× usual']].map(([title, c, note]) => ({ title, count: n(c), note })),
-    topEmoji: [['😂', 5210], ['🔥', 2410], ['💀', 1890], ['👀', 1200], ['🎉', 1044]].map(([title, c]) => ({ title, count: n(c) })),
+    topEmoji: [['😂', 5210], ['🔥', 2410], ['💀', 1890], [':finals_gg:', 1310], ['👀', 1200], ['🎉', 1044]].map(([title, c]) => ({ title, count: n(c) })),
+    serverEmoji: [['<:finals_gg:900000000000000001>', 1480], ['<a:party_bird:900000000000000002>', 610], ['<:sadcat:900000000000000003>', 240]].map(([title, c]) => ({ title, count: n(c) })),
+    topMessage: { text: 'nobody touch the vault, I left my sandwich in there <:sadcat:900000000000000003>', kind: 'a message', author: 'Sam', people: isYear ? 14 : 6, url: 'https://discord.com/channels/1001/2001/900000000000000101' },
     voiceSeconds: n(1_840_000), voiceSessions: n(2900),
     topVoiceMembers: replayMembers.slice(0, 5).map(([id, title], i) => ({ id, title, count: n([402000, 351000, 219000, 140000, 92000][i]) })),
     topVoiceChannels: [['General Voice', 1_200_000], ['Stream Room', 520_000], ['AFK', 40_000]].map(([title, c]) => ({ title, count: n(c) })),
@@ -347,6 +349,22 @@ function replayFixture(periodKey) {
     clipsByGame: [{ title: 'THE FINALS', count: n(120) }, { title: 'Helldivers 2', count: n(64) }],
     rankChanges: [{ name: 'jonwatso', game: 'THE FINALS', from: 21002, to: 28160, rankName: 'Gold' }, { name: 'sam', game: 'THE FINALS', from: 15100, to: 18420, rankName: 'Gold' }]
   };
+}
+
+// Discord sees jonwatso's games. Sam and Gabe play on console, so only Game
+// Tracker's rank covers them. The rest haven't been gaming and get neither.
+function personalExtras(id, isYear) {
+  const since = isYear ? 'November' : undefined;
+  const game = 'THE FINALS', serverEmoji = { title: '<:finals_gg:900000000000000001>', count: 31 };
+  const liked = (people, message) => ({ kind: 'a message', people, url: 'https://discord.com/channels/1001/2001/900000000000000102', ...message });
+  const onConsole = { topMessage: liked(9, { text: 'who parked the <:finals_gg:900000000000000001> on the roof' }), voiceCompanion: { title: 'jonwatso', count: 121000 }, rankClimb: { game, from: 'Silver 1', best: 'Gold 3', trackedFrom: since }, favouriteEmoji: { title: '😂', count: 117 }, favouriteServerEmoji: serverEmoji };
+  return {
+    '412378964087275541': { topMessage: liked(11, { kind: 'a picture' }), topGame: { title: game, count: 174600 }, gamesTrackedFrom: since, rankClimb: { game, best: 'Platinum 3', trackedFrom: since }, favouriteEmoji: { title: '🙁', count: 40 } },
+    '280129381292318720': onConsole,
+    '300000000000000003': onConsole,
+    // From a channel the admin may not be able to see, so it isn't quoted.
+    '280129381292318721': { topMessage: { kind: 'a message in a private channel', people: 5 }, favouriteServerEmoji: serverEmoji }
+  }[id];
 }
 
 async function handleAPI(req, res, pathname, query) {
@@ -377,7 +395,7 @@ async function handleAPI(req, res, pathname, query) {
             messages: msgs, words: msgs * 6, activeDays: r.isYear ? 161 : 19, busiestDay: r.busiestDay, busiestDayMessages: Math.round(msgs / 30),
             rank: i + 1, rankedMembers: r.chattingMembers, voiceSeconds: r.topVoiceMembers[i]?.count || 0, voiceSessions: 100, longestSessionSeconds: 15800,
             favouriteVoiceChannel: 'General Voice', voiceRank: i + 1, commands: 700, signatureWords: [{ title: 'cashout', count: 212, note: '6× everyone else' }, { title: 'vault', count: 88, note: 'only you' }, { title: 'tonight', count: 140, note: '2.5× everyone else' }], signaturePhrases: [{ title: 'one more', count: 41, note: '3× everyone else' }], previousPeriodTitle: r.isYear ? String(Number(key) - 1) : 'last month',
-            previousMessages: Math.round(msgs * 0.8), previousVoiceSeconds: Math.round((r.topVoiceMembers[i]?.count || 0) * 1.1) }
+            previousMessages: Math.round(msgs * 0.8), previousVoiceSeconds: Math.round((r.topVoiceMembers[i]?.count || 0) * 1.1), ...personalExtras('300000000000000003', r.isYear) }
         });
       }
       case '/api/auth/options': return sendJSON(res, { ...fixtures.authOptions, botOnline: true });
@@ -417,7 +435,7 @@ async function handleAPI(req, res, pathname, query) {
         return sendJSON(res, { guildID: '1001', guildName: 'Swift Lounge', userID: id, name: replayMembers[i][1], periodKey: r.periodKey, periodTitle: r.periodTitle,
           messages: msgs, words: msgs * 6, activeDays: r.isYear ? 201 - i * 20 : 22 - i, busiestDay: r.busiestDay, busiestDayMessages: Math.round(msgs / 30),
           rank: i + 1, rankedMembers: r.chattingMembers, voiceSeconds: r.topVoiceMembers[i]?.count || 0, voiceSessions: 120 - i * 10, longestSessionSeconds: 17400 - i * 1800,
-          favouriteVoiceChannel: 'General Voice', voiceRank: i + 1, commands: 900 - i * 100, optedOut: false, signatureWords: [{ title: 'cashout', count: 212, note: '6× everyone else' }, { title: 'vault', count: 88, note: 'only you' }, { title: 'tonight', count: 140, note: '2.5× everyone else' }], signaturePhrases: [{ title: 'one more', count: 41, note: '3× everyone else' }], });
+          favouriteVoiceChannel: 'General Voice', voiceRank: i + 1, commands: 900 - i * 100, optedOut: false, signatureWords: [{ title: 'cashout', count: 212, note: '6× everyone else' }, { title: 'vault', count: 88, note: 'only you' }, { title: 'tonight', count: 140, note: '2.5× everyone else' }], signaturePhrases: [{ title: 'one more', count: 41, note: '3× everyone else' }], ...personalExtras(id, r.isYear) });
       }
       case '/api/rewind/phrase': {
         const q = (query.get('q') || '').trim();

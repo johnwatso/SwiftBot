@@ -205,6 +205,39 @@ struct DiscordGuildRESTClient {
         }
     }
 
+    /// The server object, with its owner and roles.
+    func fetchGuild(guildID: String, token: String) async throws -> [String: DiscordJSON] {
+        try JSONDecoder().decode([String: DiscordJSON].self, from: await get("guilds/\(guildID)", token: token))
+    }
+
+    func fetchChannels(guildID: String, token: String) async throws -> [[String: DiscordJSON]] {
+        try JSONDecoder().decode([[String: DiscordJSON]].self, from: await get("guilds/\(guildID)/channels", token: token))
+    }
+
+    /// Up to 1,000 members, the most one request returns.
+    func fetchMembers(guildID: String, token: String) async throws -> [[String: DiscordJSON]] {
+        let data = try await get("guilds/\(guildID)/members", query: [URLQueryItem(name: "limit", value: "1000")], token: token)
+        return try JSONDecoder().decode([[String: DiscordJSON]].self, from: data)
+    }
+
+    private func get(_ path: String, query: [URLQueryItem] = [], token: String) async throws -> Data {
+        var url = restBase.appendingPathComponent(path)
+        if !query.isEmpty { url.append(queryItems: query) }
+        var req = URLRequest(url: url)
+        req.httpMethod = "GET"
+        req.timeoutInterval = 15
+        req.setValue("Bot \(token)", forHTTPHeaderField: "Authorization")
+        let (data, response) = try await transport.perform(req)
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            throw NSError(
+                domain: "DiscordService",
+                code: (response as? HTTPURLResponse)?.statusCode ?? -1,
+                userInfo: [NSLocalizedDescriptionKey: "Failed to read \(path)"]
+            )
+        }
+        return data
+    }
+
     func createChannel(guildId: String, name: String, token: String) async throws {
         let body: [String: Any] = ["name": name, "type": 0]
         var req = URLRequest(url: restBase.appendingPathComponent("guilds/\(guildId)/channels"))

@@ -111,6 +111,27 @@
       const [y, m, d] = key.split('-').map(Number);
       return new Date(y, m - 1, d).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
     }
+    // A server emoji arrives as Discord's <:name:id> markup: show its picture.
+    function rwEmoji(title) {
+      const [, animated, name, id] = /^<(a?):(\w+):(\d+)>$/.exec(title) || [];
+      return id ? `<img class="rw-emoji" src="https://cdn.discordapp.com/emojis/${id}.${animated ? 'gif' : 'webp'}?size=96" alt=":${name}:">` : escapeHTML(title);
+    }
+    // The most liked message: its words with server emoji as pictures, or what
+    // it was ("a picture") when there's nothing to quote.
+    const rwSaid = (m) => m.text ? `“${m.text.split(/(<a?:\w{1,64}:\d{15,22}>)/).map(rwEmoji).join('')}”` : escapeHTML(m.kind);
+    const rwCapital = (text) => text.charAt(0).toUpperCase() + text.slice(1);
+    const rwOpenMessage = (m) => /^https:\/\/discord\.com\/channels\/[\d/]+$/.test(m.url || '')
+      ? ` · <a href="${m.url}" target="_blank" rel="noopener noreferrer">Open in Discord</a>` : '';
+    // Who they were in voice with most, once it's an hour or more, as in the DM.
+    const rwCompanion = (p) => p.voiceCompanion?.count >= 3600 ? p.voiceCompanion : null;
+    // Custom emoji are listed under Server emoji; here they'd only be ":name:".
+    const rwPlainEmoji = (r) => (r.topEmoji || []).filter(e => !e.title.startsWith(':'));
+    // Same rule as AppModel.replayGrowth: a real increase or nothing.
+    function rwGrowth(now, before) {
+      const percent = before > 0 ? Math.round((now / before - 1) * 100) : 0;
+      return percent >= 5 ? percent : null;
+    }
+    const rwSince = (month) => month ? ` since ${escapeHTML(month)}` : '';
     const rwHour = (h) => `${h % 12 || 12}${h < 12 ? 'am' : 'pm'}`;
 
     function renderRewindView() {
@@ -186,7 +207,8 @@
           </div>`).join('')}</div>`;
       };
       const unit = r.isYear ? 'month' : 'day';
-      const cloud = (items, cls = '') => items?.length ? `<div class="an-cloud ${cls}">${items.map(w => `<span class="an-word" title="${w.count.toLocaleString()} times${w.note ? ` · ${escapeHTML(w.note)}` : ''}">${escapeHTML(w.title)}<em>${w.note ? escapeHTML(w.note) : w.count.toLocaleString()}</em></span>`).join('')}</div>` : '';
+      const cloud = (items, cls = '') => items?.length ? `<div class="an-cloud ${cls}">${items.map(w => `<span class="an-word" title="${w.count.toLocaleString()} times${w.note ? ` · ${escapeHTML(w.note)}` : ''}">${rwEmoji(w.title)}<em>${w.note ? escapeHTML(w.note) : w.count.toLocaleString()}</em></span>`).join('')}</div>` : '';
+      const plainEmoji = rwPlainEmoji(r);
       const periodWord = r.isYear ? 'year' : 'month';
       const highlights = [
         r.busiestDay ? ['calendar-heart', 'Busiest day', rwDay(r.busiestDay), `${r.busiestDayMessages.toLocaleString()} messages`] : null,
@@ -221,11 +243,14 @@
           ${group('Most talkative', ranked(r.topMembers, n => `${n.toLocaleString()} msgs`, { clickable: true }), `<span class="rw-hint">${r.topMembers?.some(m => m.signature) ? 'With the word that’s most them · ' : ''}Click someone for their Replay</span>`)}
           ${group('Most time in voice', ranked(r.topVoiceMembers, rwDuration, { clickable: true }))}
         </div>
-        ${r.topWords?.length || r.topEmoji?.length ? group('What people said', `<div class="ub-group-card glass an-chart-card">
+        ${r.topWords?.length || plainEmoji.length || r.serverEmoji?.length || r.topMessage || r.topMessagePending ? group('What people said', `<div class="ub-group-card glass an-chart-card">
+          ${r.topMessage ? `<div class="ub-row-title">Most liked message</div><div class="rw-quote">${rwCapital(rwSaid(r.topMessage))}</div><div class="ub-row-desc rw-quote-by">${escapeHTML(r.topMessage.author || 'Someone')} · ${r.topMessage.people.toLocaleString()} people reacted${rwOpenMessage(r.topMessage)}</div>`
+            : r.topMessagePending ? '<div class="ub-row-title">Most liked message</div><div class="ub-row-desc">SwiftBot is still reading older reactions from Discord. Check back later.</div>' : ''}
           ${r.wordsAreDistinctive ? `<div class="ub-row-desc">What this ${periodWord} talked about more than usual, compared with everything else Rewind has archived. Everyday words score low however often they’re said.</div>` : ''}
           ${r.topWords?.length ? `<div class="ub-row-title">${r.wordsAreDistinctive ? 'Words' : 'Top words'}</div>${cloud(r.topWords)}` : ''}
           ${r.topPhrases?.length ? `<div class="ub-row-title">${r.wordsAreDistinctive ? 'Phrases' : 'Top phrases'}</div>${cloud(r.topPhrases)}` : ''}
-          ${r.topEmoji?.length ? `<div class="ub-row-title">Top emoji</div>${cloud(r.topEmoji, 'is-emoji')}` : ''}
+          ${plainEmoji.length ? `<div class="ub-row-title">Top emoji</div>${cloud(plainEmoji, 'is-emoji')}` : ''}
+          ${r.serverEmoji?.length ? `<div class="ub-row-title">Server emoji</div><div class="ub-row-desc">This server’s own, counted in messages and reactions.</div>${cloud(r.serverEmoji, 'is-emoji')}` : ''}
         </div>`) : ''}
         ${group('Phrase explorer', `<div class="ub-group-card glass an-chart-card">
           ${data.retainsContent ? `
@@ -466,10 +491,9 @@
       // Same rule as PersonalReplay.topPercent (computed, so not in the JSON).
       const topPercent = p.rank && p.rankedMembers >= 10 ? Math.max(1, Math.ceil(p.rank / p.rankedMembers * 100)) : null;
       const tile = (icon, value, label) => `<div class="rw-me-tile"><i class="lucide" data-lucide="${icon}"></i><strong>${value}</strong><span>${label}</span></div>`;
-      const change = (now, before) => before > 0 ? Math.round((now - before) / before * 100) : null;
-      const msgChange = change(p.messages, p.previousMessages);
-      const voiceChange = change(p.voiceSeconds, p.previousVoiceSeconds);
-      const trend = (value, what) => value == null ? '' : `<div><i class="lucide" data-lucide="${value >= 0 ? 'trending-up' : 'trending-down'}"></i> ${Math.abs(value)}% ${value >= 0 ? 'more' : 'less'} ${what} than ${escapeHTML(p.previousPeriodTitle || 'before')}</div>`;
+      const emoji = [p.favouriteEmoji, p.favouriteServerEmoji].filter(Boolean);
+      const companion = rwCompanion(p);
+      const trend = (percent, what) => percent == null ? '' : `<div><i class="lucide" data-lucide="trending-up"></i> ${percent}% more ${what} than ${escapeHTML(p.previousPeriodTitle || 'before')}</div>`;
       return `
         <div class="rw-me">
           <div class="rw-me-head">
@@ -483,14 +507,18 @@
             ${tile('calendar-days', p.activeDays, 'active days')}
             ${tile('volume-2', rwDuration(p.voiceSeconds), `in voice${p.voiceRank ? ` · #${p.voiceRank}` : ''}`)}
             ${p.voiceSessions ? tile('timer', rwDuration(p.longestSessionSeconds), 'longest session') : ''}
-            ${p.commands != null ? tile('terminal', p.commands, 'commands') : ''}
           </div>
           <div class="rw-me-facts">
             ${p.busiestDay ? `<div><i class="lucide" data-lucide="flame"></i> Biggest day: <strong>${escapeHTML(rwDay(p.busiestDay))}</strong> · ${p.busiestDayMessages} messages</div>` : ''}
+            ${companion ? `<div><i class="lucide" data-lucide="users"></i><span>Mostly with: <strong>${escapeHTML(companion.title)}</strong> · ${rwDuration(companion.count)} together</span></div>` : ''}
             ${p.favouriteVoiceChannel ? `<div><i class="lucide" data-lucide="house"></i> Favourite spot: <strong>${escapeHTML(p.favouriteVoiceChannel)}</strong></div>` : ''}
             ${p.messages ? `<div><i class="lucide" data-lucide="type"></i> About ${Math.round(p.words / Math.max(1, p.messages))} words a message</div>` : ''}
-            ${trend(msgChange, 'messages')}
-            ${trend(voiceChange, 'time in voice')}
+            ${p.topGame ? `<div><i class="lucide" data-lucide="gamepad-2"></i><span>Mostly playing: <strong>${escapeHTML(p.topGame.title)}</strong> · ${rwDuration(p.topGame.count)}${rwSince(p.gamesTrackedFrom)}</span></div>` : ''}
+            ${p.rankClimb ? `<div><i class="lucide" data-lucide="trophy"></i><span>${p.rankClimb.from ? `Climbed from ${escapeHTML(p.rankClimb.from)} to` : 'Reached'} <strong>${escapeHTML(p.rankClimb.best)}</strong> in ${escapeHTML(p.rankClimb.game)}${rwSince(p.rankClimb.trackedFrom)}</span></div>` : ''}
+            ${emoji.length ? `<div><i class="lucide" data-lucide="smile"></i><span>Favourite emoji: ${emoji.map(e => `${rwEmoji(e.title)} in ${e.count.toLocaleString()} messages`).join(' · ')}</span></div>` : ''}
+            ${p.topMessage ? `<div><i class="lucide" data-lucide="heart"></i><span>Most liked message: ${rwSaid(p.topMessage)} · ${p.topMessage.people.toLocaleString()} people reacted${rwOpenMessage(p.topMessage)}</span></div>` : ''}
+            ${trend(rwGrowth(p.messages, p.previousMessages), 'messages')}
+            ${trend(rwGrowth(p.voiceSeconds, p.previousVoiceSeconds), 'time in voice')}
           </div>
           ${p.signatureWords?.length ? `<div class="rw-me-words">
             <div class="ub-row-title">${p.signatureWords.length > 1 ? 'Words' : 'A word'} that’s very ${escapeHTML((p.name || '').split(' ')[0] || 'them')}</div>
@@ -526,7 +554,9 @@
       if (r.topMembers?.length) cards.push({ tone: 'pink', html: `<div class="rs-kicker">Most talkative</div><div class="rs-title">${escapeHTML(r.topMembers[0].title)}</div><div class="rs-sub">${r.topMembers[0].count.toLocaleString()} messages</div><ol class="rs-list" data-after-winner>${r.topMembers.slice(1, 5).map(m => `<li><span>${escapeHTML(m.title)}</span><em>${m.count.toLocaleString()}</em></li>`).join('')}</ol>` });
       if (r.voiceSeconds) cards.push({ tone: 'green', html: `<div class="rs-kicker">Time in voice</div>${big(rwDuration(r.voiceSeconds))}<div class="rs-sub">over ${r.voiceSessions.toLocaleString()} sessions${r.topVoiceMembers?.[0] ? `. <strong>${escapeHTML(r.topVoiceMembers[0].title)}</strong> was there the most, at ${rwDuration(r.topVoiceMembers[0].count)}` : ''}.</div>` });
       if (r.topChannels?.length) cards.push({ tone: 'teal', html: `<div class="rs-kicker">Where it happened</div><div class="rs-title">${escapeHTML(r.topChannels[0].title)}</div><ol class="rs-list" data-after-winner>${r.topChannels.slice(1, 4).map(c => `<li><span>${escapeHTML(c.title)}</span><em>${c.count.toLocaleString()}</em></li>`).join('')}</ol>` });
-      if (r.topWords?.length) cards.push({ tone: 'indigo', html: `<div class="rs-kicker">Word of the ${r.isYear ? 'year' : 'month'}</div><div class="rs-title">“${escapeHTML(r.topWords[0].title)}”</div><div class="rs-sub">said ${r.topWords[0].count.toLocaleString()} times${r.topWords[0].note === 'new' ? ', and never before' : r.topWords[0].note ? `, ${escapeHTML(r.topWords[0].note.replace(' usual', ''))} as often as usual` : ''}</div>${r.topEmoji?.length ? `<div class="rs-emoji">${r.topEmoji.slice(0, 5).map(e => `<span>${escapeHTML(e.title)}</span>`).join('')}</div>` : ''}` });
+      if (r.topWords?.length) cards.push({ tone: 'indigo', html: `<div class="rs-kicker">Word of the ${r.isYear ? 'year' : 'month'}</div><div class="rs-title">“${escapeHTML(r.topWords[0].title)}”</div><div class="rs-sub">said ${r.topWords[0].count.toLocaleString()} times${r.topWords[0].note === 'new' ? ', and never before' : r.topWords[0].note ? `, ${escapeHTML(r.topWords[0].note.replace(' usual', ''))} as often as usual` : ''}</div>${rwPlainEmoji(r).length ? `<div class="rs-emoji">${rwPlainEmoji(r).slice(0, 5).map(e => `<span>${escapeHTML(e.title)}</span>`).join('')}</div>` : ''}` });
+      if (r.serverEmoji?.length) cards.push({ tone: 'pink', html: `<div class="rs-kicker">Server emoji of the ${r.isYear ? 'year' : 'month'}</div>${big(rwEmoji(r.serverEmoji[0].title))}<div class="rs-sub">used ${r.serverEmoji[0].count.toLocaleString()} times, in messages and reactions.</div>${r.serverEmoji.length > 1 ? `<ol class="rs-list" data-after-winner>${r.serverEmoji.slice(1, 5).map(e => `<li><span>${rwEmoji(e.title)}</span><em>${e.count.toLocaleString()}</em></li>`).join('')}</ol>` : ''}` });
+      if (r.topMessage) cards.push({ tone: 'orange', html: `<div class="rs-kicker">Most liked message</div><div class="rs-quote">${rwCapital(rwSaid(r.topMessage))}</div><div class="rs-sub"><strong>${escapeHTML(r.topMessage.author || 'Someone')}</strong> · ${r.topMessage.people.toLocaleString()} people reacted.</div>` });
       if (r.clipsByGame?.length || r.rankChanges?.length) cards.push({ tone: 'red', html: `<div class="rs-kicker">Games</div>${r.clipsByGame?.length ? `<div class="rs-title">${escapeHTML(r.clipsByGame[0].title)}</div><div class="rs-sub">${r.clipsByGame[0].count} clips recorded</div>` : ''}${r.rankChanges?.length ? `<ol class="rs-list">${r.rankChanges.slice(0, 3).map(c => `<li><span>${escapeHTML(c.name)}</span><em>${c.to - c.from >= 0 ? '+' : ''}${(c.to - c.from).toLocaleString()} SR</em></li>`).join('')}</ol>` : ''}` });
       if (r.joins) cards.push({ tone: 'blue', html: `<div class="rs-kicker">New faces</div>${big(`+${r.joins}`)}<div class="rs-sub">people joined the server.</div>` });
       cards.push({ tone: 'violet', html: `<div class="rs-kicker">That was</div><div class="rs-title">${escapeHTML(r.periodTitle)}</div><div class="rs-sub">Members can see their own Replay with <strong>/replay</strong>.</div>` });
@@ -545,12 +575,17 @@
         const w = p.signatureWords[0];
         cards.push({ tone: 'indigo', html: `<div class="rs-kicker">Your word</div><div class="rs-title">“${escapeHTML(w.title)}”</div><div class="rs-sub">${w.count.toLocaleString()} times${w.note === 'only you' ? ', and nobody else said it once' : w.note ? `, ${escapeHTML(w.note.replace(' everyone else', ''))} as often as everyone else` : ''}.</div>${p.signatureWords.length > 1 ? `<ol class="rs-list" data-after-winner>${p.signatureWords.slice(1, 4).map(x => `<li><span>${escapeHTML(x.title)}</span><em>${x.count.toLocaleString()}</em></li>`).join('')}</ol>` : ''}` });
       }
+      const [emoji, runnerUp] = [p.favouriteEmoji, p.favouriteServerEmoji].filter(Boolean);
+      if (emoji) cards.push({ tone: 'blue', html: `<div class="rs-kicker">Your emoji</div>${big(rwEmoji(emoji.title))}<div class="rs-sub">in ${emoji.count.toLocaleString()} messages.${runnerUp ? ` From the server’s own, it was ${rwEmoji(runnerUp.title)} in ${runnerUp.count.toLocaleString()}.` : ''}</div>` });
+      if (p.topMessage) cards.push({ tone: 'teal', html: `<div class="rs-kicker">Your most liked message</div><div class="rs-quote">${rwCapital(rwSaid(p.topMessage))}</div><div class="rs-sub">${p.topMessage.people.toLocaleString()} people reacted.</div>` });
       if (p.busiestDay) cards.push({ tone: 'orange', html: `<div class="rs-kicker">Your biggest day</div><div class="rs-title">${escapeHTML(rwDay(p.busiestDay))}</div><div class="rs-sub">${p.busiestDayMessages.toLocaleString()} messages in one day.</div>` });
       if (p.voiceSeconds) cards.push({ tone: 'green', html: `<div class="rs-kicker">You spent</div>${big(rwDuration(p.voiceSeconds))}<div class="rs-sub">in voice${p.favouriteVoiceChannel ? `, mostly in <strong>${escapeHTML(p.favouriteVoiceChannel)}</strong>` : ''}. Your longest session was ${rwDuration(p.longestSessionSeconds)}.</div>` });
-      if (p.previousMessages > 0 && p.previousPeriodTitle) {
-        const pct = Math.round((p.messages - p.previousMessages) / p.previousMessages * 100);
-        cards.push({ tone: 'teal', html: `<div class="rs-kicker">Compared with ${escapeHTML(p.previousPeriodTitle)}</div>${big(`${pct >= 0 ? '+' : '−'}${Math.abs(pct)}%`)}<div class="rs-sub">${pct >= 0 ? 'more' : 'fewer'} messages.</div>` });
-      }
+      const companion = rwCompanion(p);
+      if (companion) cards.push({ tone: 'pink', html: `<div class="rs-kicker">Mostly with</div><div class="rs-title">${escapeHTML(companion.title)}</div><div class="rs-sub">${rwDuration(companion.count)} together in voice.</div>` });
+      if (p.topGame) cards.push({ tone: 'red', html: `<div class="rs-kicker">Mostly playing</div><div class="rs-title">${escapeHTML(p.topGame.title)}</div><div class="rs-sub">for ${rwDuration(p.topGame.count)}${rwSince(p.gamesTrackedFrom)}.</div>` });
+      if (p.rankClimb) cards.push({ tone: 'indigo', html: `<div class="rs-kicker">${escapeHTML(p.rankClimb.game)}</div><div class="rs-title">${escapeHTML(p.rankClimb.best)}</div><div class="rs-sub">${p.rankClimb.from ? `You climbed from ${escapeHTML(p.rankClimb.from)}` : 'Your best rank'}${rwSince(p.rankClimb.trackedFrom)}.</div>` });
+      const growth = rwGrowth(p.messages, p.previousMessages);
+      if (growth && p.previousPeriodTitle) cards.push({ tone: 'teal', html: `<div class="rs-kicker">Compared with ${escapeHTML(p.previousPeriodTitle)}</div>${big(`+${growth}%`)}<div class="rs-sub">more messages.</div>` });
       cards.push({ tone: 'violet', html: `<div class="rs-kicker">That was your</div><div class="rs-title">${escapeHTML(p.periodTitle)}</div><div class="rs-sub">See you in the next one.</div>` });
       playReplayStory(cards, `${first}’s ${p.periodTitle} Replay`);
     }

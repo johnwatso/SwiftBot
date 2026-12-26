@@ -15,6 +15,9 @@ import OSLog
 ///   Leaderboards and the yearly card read only this, so they stay instant no
 ///   matter how large the message archive grows.
 ///
+/// - `liked-messages.json` — which messages several people reacted to. IDs and
+///   counts only.
+///
 /// Phrase queries scan the shards, which is the price of answering an arbitrary
 /// phrase retroactively — roughly 15 MB and about a second per archived year on
 /// a typical server.
@@ -58,8 +61,15 @@ actor RewindStore {
         var activeDays: [String: Set<String>] = [:]
         var totalWords: [String: Int] = [:]
         var totalBigrams: [String: Int] = [:]
+        /// Members' names and pasted puzzles' names, which nobody "says".
+        var names: Set<String> = []
+        var emoji = RewindEmojiUse()
+        /// Replies to each message, by its ID.
+        var replies: [String: Int] = [:]
     }
     private var memberTermsCache: [String: MemberTerms] = [:]
+    private var likes: [String: RewindLikes] = [:]
+    private var dirtyLikes: Set<String> = []
     /// Known bot and webhook author IDs per guild, loaded lazily.
     private var botAuthors: [String: Set<String>] = [:]
 
@@ -140,7 +150,10 @@ actor RewindStore {
 
     /// Forces the buffer to disk.
     func flush() {
-        defer { persistDirtyAggregates() }
+        defer {
+            persistDirtyAggregates()
+            persistLikes()
+        }
         guard !pending.isEmpty else { return }
 
         let batch = pending
@@ -312,19 +325,133 @@ actor RewindStore {
             guard let words = terms.words[userID] else { continue }
             let written = words.values.reduce(0) { $0 + $1.count }
             guard written >= RewindLimits.signatureMinimumWords else { continue }
-            let minimumDays = min(3, max(1, (terms.activeDays[userID]?.count ?? 0) / 4))
+            let minimumDays = min(5, max(3, (terms.activeDays[userID]?.count ?? 0) / 4))
             var signature = RewindSignature()
-            signature.words = rankAgainstOthers(words, totals: terms.totalWords, minimumDays: minimumDays, limit: 5)
-            signature.phrases = rankAgainstOthers(terms.bigrams[userID] ?? [:], totals: terms.totalBigrams, minimumDays: minimumDays, limit: 3)
+            signature.words = rankAgainstOthers(words, totals: terms.totalWords, leavingOut: terms.names, minimumDays: minimumDays, limit: 5)
+            signature.phrases = rankAgainstOthers(
+                terms.bigrams[userID] ?? [:], totals: terms.totalBigrams, leavingOut: terms.names, minimumDays: minimumDays, limit: 3
+            )
             if !signature.isEmpty { result[userID] = signature }
         }
         return result
+    }
+
+    /// Emoji each member typed in the range, from the retained text.
+    func emojiUse(guildID: String, start: Date, end: Date) -> RewindEmojiUse {
+        memberTerms(guildID: guildID, start: start, end: end).emoji
+    }
+
+    // MARK: - Liked messages
+
+    /// A range's messages that several people reacted to, best first. Nil
+    /// until Discord's history has been read back over the whole range: a
+    /// winner picked from part of a year could be wrong.
+    func likedMessages(guildID: String, authorID: String? = nil, start: Date, end: Date) -> [RewindLikedMessage]? {
+        let known = loadLikes(guildID)
+        guard known.isReadBack, let readBackTo = known.readBackTo, readBackTo <= start else { return nil }
+        let replies = memberTerms(guildID: guildID, start: start, end: end).replies
+        return known.messages.values
+            .filter { (authorID == nil || $0.authorID == authorID) && $0.createdAt >= start && $0.createdAt <= end }
+            .map { message in
+                // Replies are only archived from late 2026, so the count from
+                // the read-back may be the fuller one.
+                var message = message
+                message.replies = max(message.replies, replies[message.id] ?? 0)
+                return message
+            }
+            .sorted { ($0.people, $0.replies, $0.id) > ($1.people, $1.replies, $1.id) }
+    }
+
+    /// Starts, or carries on, reading reactions back to `start`. Returns the
+    /// channels already done, or nil when it has all been read.
+    func beginLikesReadBack(guildID: String, to start: Date) -> Set<String>? {
+        var known = loadLikes(guildID)
+        if let readBackTo = known.readBackTo, readBackTo <= start {
+            return known.isReadBack ? nil : known.channelsRead
+        }
+        known.readBackTo = start
+        known.channelsRead = []
+        known.isReadBack = false
+        saveLikes(known, guildID)
+        return []
+    }
+
+    func finishLikesReadBack(guildID: String, channelID: String) {
+        var known = loadLikes(guildID)
+        known.channelsRead.insert(channelID)
+        saveLikes(known, guildID)
+    }
+
+    func finishLikesReadBack(guildID: String) {
+        var known = loadLikes(guildID)
+        known.isReadBack = true
+        saveLikes(known, guildID)
+    }
+
+    /// Records a fresh count. A message under the minimum is dropped.
+    func setLikes(_ message: RewindLikedMessage, guildID: String) {
+        var known = loadLikes(guildID)
+        guard message.people >= RewindLikedMessage.minimumPeople || known.messages[message.id] != nil else { return }
+        var message = message
+        message.replies = max(message.replies, known.messages[message.id]?.replies ?? 0)
+        known.messages[message.id] = message.people >= RewindLikedMessage.minimumPeople ? message : nil
+        saveLikes(known, guildID)
+    }
+
+    func reactionsChanged(messageID: String, channelID: String, guildID: String) {
+        var known = loadLikes(guildID)
+        guard known.changed.updateValue(channelID, forKey: messageID) != channelID else { return }
+        saveLikes(known, guildID)
+    }
+
+    /// Messages to count again, with their channel.
+    func changedReactions(guildID: String) -> [String: String] {
+        loadLikes(guildID).changed
+    }
+
+    func clearChangedReactions(messageID: String, guildID: String) {
+        var known = loadLikes(guildID)
+        guard known.changed.removeValue(forKey: messageID) != nil else { return }
+        saveLikes(known, guildID)
+    }
+
+    /// Drops messages that were deleted, or can no longer be read.
+    func forgetLikes(messageIDs: [String], guildID: String) {
+        var known = loadLikes(guildID)
+        let before = known.messages.count + known.changed.count
+        for id in messageIDs {
+            known.messages[id] = nil
+            known.changed[id] = nil
+        }
+        guard known.messages.count + known.changed.count != before else { return }
+        saveLikes(known, guildID)
+    }
+
+    private func loadLikes(_ guildID: String) -> RewindLikes {
+        if let cached = likes[guildID] { return cached }
+        let loaded = (try? Data(contentsOf: likesURL(guildID))).flatMap { try? decoder.decode(RewindLikes.self, from: $0) } ?? RewindLikes()
+        likes[guildID] = loaded
+        return loaded
+    }
+
+    private func saveLikes(_ known: RewindLikes, _ guildID: String) {
+        likes[guildID] = known
+        dirtyLikes.insert(guildID)
+    }
+
+    private func persistLikes() {
+        for guildID in dirtyLikes {
+            guard let known = likes[guildID], let data = try? encoder.encode(known) else { continue }
+            writeRestricted(data, to: likesURL(guildID))
+        }
+        dirtyLikes.removeAll()
     }
 
     /// One member's terms ranked against everyone else's in the same range.
     private func rankAgainstOthers(
         _ mine: [String: TermTally],
         totals: [String: Int],
+        leavingOut names: Set<String>,
         minimumDays: Int,
         limit: Int
     ) -> [RewindTermCount] {
@@ -334,11 +461,18 @@ actor RewindStore {
             others[term] = remaining > 0 ? remaining : nil
         }
         guard others.values.reduce(0, +) >= RewindLimits.signatureMinimumBaselineWords else { return [] }
+        // A word nobody else has written is nearly always a typo ("allgood",
+        // "peformance"), however often this member makes it.
+        let shared = mine.filter { term, _ in
+            others[term] != nil && names.isDisjoint(with: term.split(separator: " ").map(String.init))
+        }
         return rankDistinctive(
-            mine.mapValues(\.count),
+            shared.mapValues(\.count),
             days: mine.mapValues(\.days),
             baseline: others,
             minimumDays: minimumDays,
+            minimumCount: RewindLimits.signatureMinimumCount,
+            minimumLift: RewindLimits.signatureMinimumLift,
             limit: limit
         )
     }
@@ -364,7 +498,17 @@ actor RewindStore {
                 let user = message.authorID
                 let day = RewindCalendar.dayKey(for: message.createdAt)
                 terms.activeDays[user, default: []].insert(day)
-                let words = RewindTokenizer.words(in: message.content)
+                if let target = message.meta?.replyToMessageID { terms.replies[target, default: 0] += 1 }
+                let (text, titles) = RewindTokenizer.withoutPastedScore(message.content)
+                terms.names.formUnion(titles)
+                terms.names.formUnion(RewindTokenizer.words(in: message.authorName))
+                for symbol in Set(RewindTokenizer.emoji(in: text)) where !symbol.hasPrefix(":") {
+                    terms.emoji.standard[user, default: [:]][symbol, default: 0] += 1
+                }
+                for id in Set(ExpressionUsageStore.extractCustomEmojiIDs(from: text)) {
+                    terms.emoji.custom[user, default: [:]][id, default: 0] += 1
+                }
+                let words = RewindTokenizer.words(in: text)
                 for word in words where RewindTokenizer.isNotable(word: word) {
                     terms.words[user, default: [:]][word, default: TermTally()].add(day: day)
                     terms.totalWords[word, default: 0] += 1
@@ -600,6 +744,7 @@ actor RewindStore {
         var bigramDays: [String: Int] = [:]
         var emoji: [String: Int] = [:]
         var channels: [String: Int] = [:]
+        var shareTitles: Set<String> = []
         let bucketDays = buckets.map { (RewindCalendar.dayKey(for: $0.start), RewindCalendar.dayKey(for: $0.end)) }
 
         for (day, aggregate) in days {
@@ -627,11 +772,12 @@ actor RewindStore {
                 bigramDays[bigram, default: 0] += 1
             }
             (aggregate.conversation?.emoji ?? [:]).forEach { emoji[$0.key, default: 0] += $0.value }
+            shareTitles.formUnion(aggregate.conversation?.shareTitles ?? [])
             aggregate.messagesByChannel.forEach { channels[$0.key, default: 0] += $0.value }
         }
         if filterStopWords {
-            words = words.filter { RewindTokenizer.isNotable(word: $0.key) }
-            bigrams = bigrams.filter { RewindTokenizer.isNotable(bigram: $0.key) }
+            words = words.filter { RewindTokenizer.isNotable(word: $0.key) && !shareTitles.contains($0.key) }
+            bigrams = bigrams.filter { RewindTokenizer.isNotable(bigram: $0.key) && shareTitles.isDisjoint(with: $0.key.split(separator: " ").map(String.init)) }
         }
         let peak = summary.hourly.enumerated().max { $0.element < $1.element }
         summary.peakHour = (peak?.element ?? 0) > 0 ? peak?.offset : nil
@@ -693,6 +839,7 @@ actor RewindStore {
     func userRangeSummary(guildID: String, userID: String, start: Date, end: Date, excludingUsers excluded: Set<String>) -> RewindUserRangeSummary {
         let days = aggregates(guildID: guildID, from: start, to: end)
         var perUser: [String: Int] = [:]
+        var months: [String: Int] = [:]
         var result = RewindUserRangeSummary()
         for (day, aggregate) in days {
             for (id, value) in aggregate.messagesByUser where !excluded.contains(id) { perUser[id, default: 0] += value }
@@ -701,8 +848,12 @@ actor RewindStore {
             result.messages += mine
             result.words += aggregate.wordsByUser[userID] ?? 0
             result.activeDays += 1
+            months[String(day.prefix(7)), default: 0] += mine
             if mine > (result.busiestDay?.count ?? 0) { result.busiestDay = RewindDayCount(day: day, count: mine) }
         }
+        result.busiestMonth = months
+            .max { $0.value != $1.value ? $0.value < $1.value : $0.key > $1.key }
+            .map { RewindDayCount(day: $0.key, count: $0.value) }
         let ranked = perUser.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }
         if let index = ranked.firstIndex(where: { $0.key == userID }) { result.rank = index + 1 }
         result.rankedMembers = ranked.count
@@ -800,6 +951,12 @@ actor RewindStore {
                     rewriteShard(ShardKey(guildID: guildID, month: month)) { $0.createdAt >= cutoff }
                 }
             }
+            var known = loadLikes(guildID)
+            if let readBackTo = known.readBackTo, readBackTo < cutoff {
+                known.messages = known.messages.filter { $0.value.createdAt >= cutoff }
+                known.readBackTo = cutoff
+                saveLikes(known, guildID)
+            }
         }
     }
 
@@ -854,6 +1011,12 @@ actor RewindStore {
     /// rewrites every shard regardless.
     private func removeAuthors(_ ids: Set<String>, guildID guild: String, everyShard: Bool) {
         memberTermsCache.removeAll()
+        var known = loadLikes(guild)
+        if known.messages.values.contains(where: { ids.contains($0.authorID) }) {
+            known.messages = known.messages.filter { !ids.contains($0.value.authorID) }
+            saveLikes(known, guild)
+            persistLikes()
+        }
         var touchedMonths: Set<String> = []
         var touchedYears: [String] = []
 
@@ -913,6 +1076,8 @@ actor RewindStore {
         aggregateCache.removeAll()
         dirtyAggregates.removeAll()
         botAuthors.removeAll()
+        likes.removeAll()
+        dirtyLikes.removeAll()
         try? FileManager.default.removeItem(at: rootURL)
     }
 
@@ -1057,6 +1222,10 @@ actor RewindStore {
         guildURL(guildID).appendingPathComponent("bot-authors.json")
     }
 
+    private func likesURL(_ guildID: String) -> URL {
+        guildURL(guildID).appendingPathComponent("liked-messages.json")
+    }
+
     private func ensureDirectory(_ url: URL) {
         try? FileManager.default.createDirectory(
             at: url,
@@ -1165,7 +1334,7 @@ actor RewindStore {
         }
         // Upgrade legacy highlight counts only when every message for the day
         // is retained. Never mix a partial human sample with complete totals.
-        let legacyDays = Set(days.filter { $0.value.conversation == nil }.keys)
+        let legacyDays = Set(days.filter { $0.value.conversation?.version != RewindConversationCounts.currentVersion }.keys)
         if !legacyDays.isEmpty {
             var recovered: [String: RewindConversationCounts] = [:]
             var messageIDs: [String: Set<String>] = [:]
@@ -1178,9 +1347,17 @@ actor RewindStore {
                     return true
                 }
             }
-            for day in legacyDays where messageIDs[day]?.count == days[day]?.messageCount {
-                days[day]?.conversation = recovered[day]
-                days[day]?.trim()
+            for day in legacyDays {
+                if messageIDs[day]?.count == days[day]?.messageCount {
+                    days[day]?.conversation = recovered[day]
+                    days[day]?.trim()
+                } else if days[day]?.conversation != nil {
+                    // Some of the text has expired: keep the older counts, and
+                    // don't look again next time.
+                    days[day]?.conversation?.version = RewindConversationCounts.currentVersion
+                } else {
+                    continue
+                }
                 dirtyAggregates.insert(aggregateCacheKey(guildID: guildID, year: year))
             }
         }
@@ -1224,6 +1401,8 @@ actor RewindStore {
         days: [String: Int],
         baseline: [String: Int],
         minimumDays: Int,
+        minimumCount: Int = 3,
+        minimumLift: Double = RewindLimits.distinctiveMinimumLift,
         limit: Int
     ) -> [RewindTermCount] {
         let total = Double(counts.values.reduce(0, +))
@@ -1233,12 +1412,12 @@ actor RewindStore {
         let vocabulary = Double(Set(counts.keys).union(baseline.keys).count)
 
         let scored: [(term: RewindTermCount, score: Double)] = counts.compactMap { term, count in
-            guard count >= 3, (days[term] ?? 0) >= minimumDays else { return nil }
+            guard count >= minimumCount, (days[term] ?? 0) >= minimumDays else { return nil }
             let usual = baseline[term] ?? 0
             let share = (Double(count) + smoothing) / (total + smoothing * vocabulary)
             let usualShare = (Double(usual) + smoothing) / (baselineTotal + smoothing * vocabulary)
             let lift = share / usualShare
-            guard lift >= RewindLimits.distinctiveMinimumLift else { return nil }
+            guard lift >= minimumLift else { return nil }
             return (RewindTermCount(term: term, count: count, lift: lift, baselineCount: usual), Double(count) * log(lift))
         }
         return scored

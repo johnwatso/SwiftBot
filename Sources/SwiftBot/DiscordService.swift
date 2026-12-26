@@ -876,7 +876,7 @@ actor DiscordService {
     /// delivers live, or a phrase would be counted differently either side of
     /// the import boundary.
     ///
-    /// Returns the page plus the oldest ID in it, which the caller feeds back as
+    /// Returns the page, each message's reactions, and the oldest ID in it, which the caller feeds back as
     /// `before` to walk further into the past. A nil cursor means the channel is
     /// exhausted.
     func rewindFetchMessagePage(
@@ -884,7 +884,7 @@ actor DiscordService {
         channelId: String,
         limit: Int,
         before: String?
-    ) async throws -> (messages: [RewindMessage], nextCursor: String?) {
+    ) async throws -> (messages: [RewindMessage], nextCursor: String?, reactions: [String: [RewindReaction]]) {
         guard let token = botToken, !token.isEmpty else {
             throw NSError(
                 domain: "DiscordService",
@@ -899,45 +899,180 @@ actor DiscordService {
             token: token,
             before: before
         )
-        guard !page.isEmpty else { return ([], nil) }
+        guard !page.isEmpty else { return ([], nil, [:]) }
 
-        let messages = page.compactMap { raw -> RewindMessage? in
-            guard case let .string(id)? = raw["id"] else { return nil }
-
-            var authorID = ""
-            var authorName = ""
-            var isBot = false
-            if case let .object(author)? = raw["author"] {
-                if case let .string(value)? = author["id"] { authorID = value }
-                if case let .string(value)? = author["global_name"], !value.isEmpty { authorName = value }
-                if authorName.isEmpty, case let .string(value)? = author["username"] { authorName = value }
-                if case let .bool(value)? = author["bot"] { isBot = value }
-            }
-            if case .string? = raw["webhook_id"] { isBot = true }
-            guard !authorID.isEmpty else { return nil }
-
-            let content: String = {
-                if case let .string(value)? = raw["content"] { return value }
-                return ""
-            }()
-
-            return RewindMessage(
-                id: id,
-                guildID: guildId,
-                channelID: channelId,
-                authorID: authorID,
-                authorName: authorName,
-                isBot: isBot,
-                content: content,
-                createdAt: Self.messageCreatedDate(fromSnowflake: id) ?? Date(),
-                meta: RewindMessageMeta(raw: raw)
-            )
+        let messages = page.compactMap { Self.rewindMessage(from: $0, guildId: guildId, channelId: channelId) }
+        var reactions: [String: [RewindReaction]] = [:]
+        for raw in page {
+            if case let .string(id)? = raw["id"] { reactions[id] = Self.rewindReactions(in: raw) }
         }
 
         // Discord returns newest-first, so the last entry is the oldest.
         var cursor: String?
         if case let .string(id)? = page.last?["id"] { cursor = id }
-        return (messages, cursor)
+        return (messages, cursor, reactions)
+    }
+
+    static func rewindMessage(from raw: [String: DiscordJSON], guildId: String, channelId: String) -> RewindMessage? {
+        guard case let .string(id)? = raw["id"] else { return nil }
+
+        var authorID = ""
+        var authorName = ""
+        var isBot = false
+        if case let .object(author)? = raw["author"] {
+            if case let .string(value)? = author["id"] { authorID = value }
+            if case let .string(value)? = author["global_name"], !value.isEmpty { authorName = value }
+            if authorName.isEmpty, case let .string(value)? = author["username"] { authorName = value }
+            if case let .bool(value)? = author["bot"] { isBot = value }
+        }
+        if case .string? = raw["webhook_id"] { isBot = true }
+        guard !authorID.isEmpty else { return nil }
+
+        let content: String = {
+            if case let .string(value)? = raw["content"] { return value }
+            return ""
+        }()
+
+        return RewindMessage(
+            id: id,
+            guildID: guildId,
+            channelID: channelId,
+            authorID: authorID,
+            authorName: authorName,
+            isBot: isBot,
+            content: content,
+            createdAt: Self.messageCreatedDate(fromSnowflake: id) ?? Date(),
+            meta: RewindMessageMeta(raw: raw)
+        )
+    }
+
+    static func rewindReactions(in raw: [String: DiscordJSON]) -> [RewindReaction] {
+        func count(_ value: DiscordJSON?) -> Int {
+            if case let .int(number)? = value { return number }
+            return 0
+        }
+        guard case let .array(reactions)? = raw["reactions"] else { return [] }
+        return reactions.flatMap { item -> [RewindReaction] in
+            guard case let .object(reaction) = item, case let .object(emoji)? = reaction["emoji"],
+                  case let .string(name)? = emoji["name"], !name.isEmpty else { return [] }
+            var token = name
+            if case let .string(id)? = emoji["id"] { token = "\(name):\(id)" }
+            let total = count(reaction["count"])
+            var supers = 0
+            if case let .object(details)? = reaction["count_details"] { supers = min(total, count(details["burst"])) }
+            return [
+                RewindReaction(emoji: token, count: total - supers),
+                RewindReaction(emoji: token, count: supers, isSuper: true)
+            ].filter { $0.count >= 1 }
+        }
+    }
+
+    /// One message as Discord has it now. Nil when it was deleted or the bot
+    /// can't read it any more; throws when Discord couldn't say.
+    func rewindFetchMessage(
+        guildId: String, channelId: String, messageId: String
+    ) async throws -> (message: RewindMessage, reactions: [RewindReaction], mentionNames: [String: String])? {
+        guard let token = botToken, !token.isEmpty else { throw URLError(.userAuthenticationRequired) }
+        do {
+            let raw = try await messageRESTClient.fetchMessage(channelId: channelId, messageId: messageId, token: token)
+            guard let message = Self.rewindMessage(from: raw, guildId: guildId, channelId: channelId) else { return nil }
+            return (message, Self.rewindReactions(in: raw), Self.mentionNames(from: raw))
+        } catch let error as NSError where [403, 404].contains(error.code) {
+            return nil
+        }
+    }
+
+    /// How many people reacted, counting each once and leaving out bots and
+    /// the author.
+    func rewindCountPeople(_ reactions: [RewindReaction], on message: RewindMessage) async throws -> Int {
+        guard let token = botToken, !token.isEmpty else { throw URLError(.userAuthenticationRequired) }
+        var people: Set<String> = []
+        var largest = 0
+        for reaction in reactions {
+            let users: [[String: DiscordJSON]]
+            do {
+                users = try await messageRESTClient.fetchReactionUsers(
+                    channelId: message.channelID, messageId: message.id, emoji: reaction.emoji, isSuper: reaction.isSuper, token: token
+                )
+            } catch let error as NSError where error.code == 404 {
+                continue // The message or the reaction has just gone.
+            }
+            for user in users {
+                if case .bool(true)? = user["bot"] { continue }
+                if case let .string(id)? = user["id"], id != message.authorID { people.insert(id) }
+            }
+            // One request names 100 people at most.
+            if reaction.count > 100 { largest = max(largest, reaction.count) }
+        }
+        return max(people.count, largest)
+    }
+
+    private var channelsEveryoneCanRead: [String: (at: Date, ids: Set<String>)] = [:]
+
+    /// Channels a recap may quote in front of the whole server. Empty when
+    /// Discord can't say, so a private channel is never quoted by accident.
+    func rewindChannelsEveryoneCanRead(guildId: String) async -> Set<String> {
+        if let known = channelsEveryoneCanRead[guildId], Date().timeIntervalSince(known.at) < 600 { return known.ids }
+        guard let token = botToken, !token.isEmpty,
+              let guild = try? await guildRESTClient.fetchGuild(guildID: guildId, token: token),
+              let channels = try? await guildRESTClient.fetchChannels(guildID: guildId, token: token) else { return [] }
+        let members = try? await guildRESTClient.fetchMembers(guildID: guildId, token: token)
+        let ids = Self.channelsEveryoneCanRead(guild: guild, channels: channels, members: (members?.count ?? 1_000) < 1_000 ? members : nil)
+        channelsEveryoneCanRead[guildId] = (Date(), ids)
+        return ids
+    }
+
+    /// Channels every member can open and read back through, bots aside. Many
+    /// servers hide everything until someone has a role, so this goes by the
+    /// members themselves. Without a full list of them (`nil`) it takes only
+    /// channels open to @everyone that nobody is shut out of.
+    static func channelsEveryoneCanRead(
+        guild: [String: DiscordJSON], channels: [[String: DiscordJSON]], members: [[String: DiscordJSON]]?
+    ) -> Set<String> {
+        func string(_ value: DiscordJSON?) -> String {
+            if case let .string(text)? = value { return text }
+            return ""
+        }
+        func objects(_ value: DiscordJSON?) -> [[String: DiscordJSON]] {
+            guard case let .array(items)? = value else { return [] }
+            return items.compactMap { if case let .object(map) = $0 { return map } else { return nil } }
+        }
+        let administrator: UInt64 = 1 << 3
+        let readable: UInt64 = 1 << 10 | 1 << 16 // View Channel, Read Message History
+        let guildID = string(guild["id"])
+        let ownerID = string(guild["owner_id"])
+        let roles = Dictionary(objects(guild["roles"]).map { (string($0["id"]), UInt64(string($0["permissions"])) ?? 0) }, uniquingKeysWith: { $1 })
+        guard !guildID.isEmpty, let everyone = roles[guildID] else { return [] }
+
+        let people = members?.compactMap { member -> (id: String, roles: [String])? in
+            guard case let .object(user)? = member["user"], user["bot"] != .bool(true), string(user["id"]) != ownerID else { return nil }
+            guard case let .array(ids)? = member["roles"] else { return (string(user["id"]), []) }
+            return (string(user["id"]), ids.map { string($0) })
+        }
+        var result: Set<String> = []
+        for channel in channels where channel["nsfw"] != .bool(true) {
+            let overwrites = Dictionary(objects(channel["permission_overwrites"]).map {
+                (string($0["id"]), (allow: UInt64(string($0["allow"])) ?? 0, deny: UInt64(string($0["deny"])) ?? 0))
+            }, uniquingKeysWith: { $1 })
+            func canRead(_ id: String, _ held: [String]) -> Bool {
+                var permissions = held.reduce(everyone) { $0 | (roles[$1] ?? 0) }
+                if permissions & administrator != 0 { return true }
+                if let rule = overwrites[guildID] { permissions = permissions & ~rule.deny | rule.allow }
+                let rules = held.compactMap { overwrites[$0] }
+                permissions = rules.reduce(permissions) { $0 & ~$1.deny }
+                permissions = rules.reduce(permissions) { $0 | $1.allow }
+                if let rule = overwrites[id] { permissions = permissions & ~rule.deny | rule.allow }
+                return permissions & readable == readable
+            }
+            let isOpen: Bool
+            if let people {
+                isOpen = people.allSatisfy { canRead($0.id, $0.roles) }
+            } else {
+                isOpen = canRead("", []) && overwrites.allSatisfy { $0.key == guildID || $0.value.deny & readable == 0 }
+            }
+            if isOpen { result.insert(string(channel["id"])) }
+        }
+        return result
     }
 
     // MARK: Sweep helpers
@@ -1191,6 +1326,14 @@ actor DiscordService {
                                     emojiID: String?, emojiName: String?, token: String) async throws -> String? {
         guard outputAllowed else { throw CancellationError() }
         return try await messageRESTClient.createGuildSoundboardSound(guildID: guildID, name: name, soundData: soundData, mimeType: mimeType, volume: volume, emojiID: emojiID, emojiName: emojiName, token: token, canSend: { await self.outputAllowed })
+    }
+
+    /// A guild's own emoji as `<:name:id>` tokens ready to post, keyed by ID.
+    /// Empty when Discord can't be reached.
+    func guildEmojiTokens(guildId: String) async -> [String: String] {
+        guard !guildId.isEmpty, let token = botToken, !token.isEmpty,
+              let emojis = try? await messageRESTClient.fetchGuildEmojis(guildId: guildId, token: token) else { return [:] }
+        return Dictionary(emojis.map { ($0.id, "<\($0.animated ? "a" : ""):\($0.name):\($0.id)>") }, uniquingKeysWith: { first, _ in first })
     }
 
     /// Replace `:name:` shorthand with the `<:name:id>` token Discord needs for

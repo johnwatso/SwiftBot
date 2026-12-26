@@ -177,6 +177,24 @@ struct DiscordMessageRESTClient {
         return try JSONDecoder().decode([[String: DiscordJSON]].self, from: data)
     }
 
+    /// Up to 100 of the people who reacted with one emoji ("😂" or "name:id").
+    func fetchReactionUsers(channelId: String, messageId: String, emoji: String, isSuper: Bool, token: String) async throws -> [[String: DiscordJSON]] {
+        let url = restBase.appendingPathComponent("channels/\(channelId)/messages/\(messageId)/reactions/\(emoji)")
+            .appending(queryItems: [URLQueryItem(name: "limit", value: "100"), URLQueryItem(name: "type", value: isSuper ? "1" : "0")])
+        var req = URLRequest(url: url)
+        req.httpMethod = "GET"
+        req.setValue("Bot \(token)", forHTTPHeaderField: "Authorization")
+        let (data, response) = try await transport.perform(req)
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            throw NSError(
+                domain: "DiscordService",
+                code: (response as? HTTPURLResponse)?.statusCode ?? -1,
+                userInfo: [NSLocalizedDescriptionKey: "Failed to fetch who reacted"]
+            )
+        }
+        return try JSONDecoder().decode([[String: DiscordJSON]].self, from: data)
+    }
+
     func addReaction(channelId: String, messageId: String, emoji: String, token: String) async throws {
         var req = URLRequest(url: restBase.appendingPathComponent("channels/\(channelId)/messages/\(messageId)/reactions/\(emoji)/@me"))
         req.httpMethod = "PUT"

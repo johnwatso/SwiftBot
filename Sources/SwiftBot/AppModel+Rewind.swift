@@ -266,6 +266,126 @@ extension AppModel {
     }
 }
 
+// MARK: - Liked messages
+
+extension AppModel {
+    /// Works out which messages people reacted to most. The first run reads
+    /// the year back from Discord, since reactions weren't kept with messages;
+    /// after that it only recounts messages whose reactions changed. Runs with
+    /// the nightly catch-up, and picks up where it left off if interrupted.
+    func refreshRewindLikes(now: Date = Date()) async {
+        guard status == .running, settings.rewind.isEnabled, settings.rewind.retainMessageContent, rewindBackfillTask == nil else { return }
+        let start = rewindLikesStart(now: now)
+        for guildID in connectedServers.keys {
+            if let done = await rewindStore.beginLikesReadBack(guildID: guildID, to: start) {
+                var isComplete = true
+                for channel in availableTextChannelsByServer[guildID] ?? [] where settings.rewind.collects(channelID: channel.id) && !done.contains(channel.id) {
+                    if await readBackRewindLikes(guildID: guildID, channelID: channel.id, to: start) {
+                        await rewindStore.finishLikesReadBack(guildID: guildID, channelID: channel.id)
+                        await rewindStore.flush()
+                    } else {
+                        isComplete = false
+                    }
+                    if Task.isCancelled { return }
+                }
+                // No channel list yet means nothing was read, not that it's done.
+                if isComplete, !(availableTextChannelsByServer[guildID] ?? []).isEmpty {
+                    await rewindStore.finishLikesReadBack(guildID: guildID)
+                    logs.append("[OK] Rewind: read back reactions for \(connectedServers[guildID] ?? guildID).")
+                } else {
+                    logs.append("⚠️ Rewind: couldn't read back all reactions for \(connectedServers[guildID] ?? guildID); trying again tonight.")
+                }
+            }
+            for (messageID, channelID) in await rewindStore.changedReactions(guildID: guildID) {
+                if Task.isCancelled { return }
+                // Cleared first, so a reaction that lands meanwhile counts again.
+                await rewindStore.clearChangedReactions(messageID: messageID, guildID: guildID)
+                guard settings.rewind.collects(channelID: channelID) else { continue }
+                do {
+                    if let found = try await service.rewindFetchMessage(guildId: guildID, channelId: channelID, messageId: messageID) {
+                        try await countRewindLikes(on: found.message, reactions: found.reactions)
+                    } else {
+                        await rewindStore.forgetLikes(messageIDs: [messageID], guildID: guildID)
+                    }
+                } catch {
+                    await rewindStore.reactionsChanged(messageID: messageID, channelID: channelID, guildID: guildID)
+                }
+                try? await Task.sleep(nanoseconds: 300_000_000)
+            }
+        }
+        await rewindStore.flush()
+    }
+
+    /// How far back reactions are read: this year, or as far as messages are kept.
+    func rewindLikesStart(now: Date) -> Date {
+        let year = ReplayPeriod.defaultYear(now: now).interval(now: now).start
+        guard settings.rewind.retentionDays > 0 else { return year }
+        return max(year, now.addingTimeInterval(-Double(settings.rewind.retentionDays) * 86_400))
+    }
+
+    /// False when Discord couldn't be read, so the channel is tried again.
+    private func readBackRewindLikes(guildID: String, channelID: String, to start: Date) async -> Bool {
+        var cursor: String?
+        var replies: [String: Int] = [:]
+        while !Task.isCancelled {
+            let page: (messages: [RewindMessage], nextCursor: String?, reactions: [String: [RewindReaction]])
+            do {
+                page = try await service.rewindFetchMessagePage(guildId: guildID, channelId: channelID, limit: 100, before: cursor)
+            } catch let error as NSError {
+                // A channel the bot can't read is normal, and won't change.
+                return [403, 404].contains(error.code)
+            }
+            for message in page.messages where message.createdAt >= start {
+                // Pages run newest to oldest, so a message's replies have all
+                // been seen by the time it comes up.
+                if !message.isBot, let target = message.meta?.replyToMessageID { replies[target, default: 0] += 1 }
+                do {
+                    try await countRewindLikes(on: message, reactions: page.reactions[message.id] ?? [], replies: replies[message.id] ?? 0)
+                } catch {
+                    return false
+                }
+            }
+            guard let next = page.nextCursor, (page.messages.map(\.createdAt).min() ?? .distantFuture) >= start else { return true }
+            cursor = next
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+        }
+        return false
+    }
+
+    private func countRewindLikes(on message: RewindMessage, reactions: [RewindReaction], replies: Int = 0) async throws {
+        var people = 0
+        if message.canBeLiked, reactions.reduce(0, { $0 + $1.count }) >= RewindLikedMessage.minimumPeople {
+            people = try await service.rewindCountPeople(reactions, on: message)
+        }
+        await rewindStore.setLikes(
+            RewindLikedMessage(id: message.id, channelID: message.channelID, authorID: message.authorID, people: people, replies: replies),
+            guildID: message.guildID
+        )
+    }
+
+    /// Notes a reaction or a deletion as it happens; the count itself waits
+    /// for the nightly run.
+    func noteRewindLikes(event: String, payload: [String: DiscordJSON], guildID: String) {
+        func string(_ key: String) -> String? {
+            if case let .string(value)? = payload[key] { return value }
+            return nil
+        }
+        let store = rewindStore
+        if event.hasPrefix("MESSAGE_REACTION_"), let messageID = string("message_id"), let channelID = string("channel_id") {
+            Task.detached(priority: .utility) {
+                await store.reactionsChanged(messageID: messageID, channelID: channelID, guildID: guildID)
+            }
+        } else if event == "MESSAGE_DELETE" || event == "MESSAGE_DELETE_BULK" {
+            var ids = [string("id")].compactMap { $0 }
+            if case let .array(all)? = payload["ids"] { ids += all.compactMap { if case let .string(id) = $0 { return id } else { return nil } } }
+            guard !ids.isEmpty else { return }
+            Task.detached(priority: .utility) { [ids] in
+                await store.forgetLikes(messageIDs: ids, guildID: guildID)
+            }
+        }
+    }
+}
+
 // MARK: - Historical backfill
 
 extension AppModel {
@@ -326,7 +446,7 @@ extension AppModel {
                 while pulled < maxMessagesPerChannel {
                     if Task.isCancelled { break }
 
-                    let page: (messages: [RewindMessage], nextCursor: String?)
+                    let page: (messages: [RewindMessage], nextCursor: String?, reactions: [String: [RewindReaction]])
                     do {
                         page = try await self.service.rewindFetchMessagePage(
                             guildId: guildID,

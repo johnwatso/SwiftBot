@@ -10,6 +10,21 @@ actor ExpressionUsageStore {
         var lastUsedAt: Date?
         /// YYYY-MM-DD (UTC) -> total uses that day, pruned to last 90 days.
         var dailyCounts: [String: Int] = [:]
+        /// YYYY-MM (UTC) -> reactions that month, kept for good so a yearly
+        /// Replay can count them.
+        var reactionsByMonth: [String: Int]?
+
+        /// Reactions counted before months were kept all came within weeks of
+        /// each other, so they go to the month the emoji was last used.
+        var datedReactions: [String: Int] {
+            if let reactionsByMonth { return reactionsByMonth }
+            guard reactionUses > 0, let lastUsedAt else { return [:] }
+            return [String(ExpressionUsageStore.dayKey(for: lastUsedAt).prefix(7)): reactionUses]
+        }
+
+        func reactions(inMonths months: Set<String>) -> Int {
+            datedReactions.reduce(0) { months.contains($1.key) ? $0 + $1.value : $0 }
+        }
 
         var totalUses: Int { messageUses + reactionUses }
 
@@ -46,7 +61,7 @@ actor ExpressionUsageStore {
         var emojiAliases: [String: String]?
         var soundAliases: [String: String]?
 
-        func mergedEmojiStats(forIDs ids: [String]) -> EmojiStats {
+        func linkedEmojiIDs(_ ids: [String]) -> Set<String> {
             var unique: Set<String> = []
             for id in ids where !id.isEmpty {
                 unique.insert(id)
@@ -58,11 +73,18 @@ actor ExpressionUsageStore {
                     unique.insert(newID)
                 }
             }
+            return unique
+        }
+
+        func mergedEmojiStats(forIDs ids: [String]) -> EmojiStats {
             var combined = EmojiStats()
-            for id in unique {
+            for id in linkedEmojiIDs(ids) {
                 guard let s = emojis[id] else { continue }
                 combined.messageUses += s.messageUses
                 combined.reactionUses += s.reactionUses
+                for (month, count) in s.datedReactions {
+                    combined.reactionsByMonth = (combined.reactionsByMonth ?? [:]).merging([month: count], uniquingKeysWith: +)
+                }
                 if let dt = s.lastUsedAt {
                     combined.lastUsedAt = max(combined.lastUsedAt ?? .distantPast, dt)
                 }
@@ -181,6 +203,7 @@ actor ExpressionUsageStore {
         let day = Self.dayKey(for: date)
         var guild = document.guilds[guildID] ?? GuildUsage()
         var stats = guild.emojis[emojiID] ?? EmojiStats()
+        stats.reactionsByMonth = stats.datedReactions.merging([String(day.prefix(7)): 1], uniquingKeysWith: +)
         stats.reactionUses += 1
         stats.lastUsedAt = max(stats.lastUsedAt ?? .distantPast, date)
         stats.dailyCounts[day, default: 0] += 1

@@ -714,4 +714,26 @@ extension ExpressionUsageStoreTests {
         usage.soundAliases = ["first": "second", "second": "third", "third": "fourth", "fourth": "second"]
         XCTAssertEqual(usage.mergedSoundStats(forIDs: ["fourth"]).playCount, 3)
     }
+
+    /// Files saved before months were kept still count towards that year.
+    func testReactionsAreKeptByMonth() async throws {
+        let december = Date(timeIntervalSince1970: 1_798_200_000) // 2026-12-25
+        let january = december.addingTimeInterval(14 * 86_400)
+        let old = ExpressionUsageStore.EmojiStats(reactionUses: 17, lastUsedAt: december)
+        XCTAssertEqual(old.reactions(inMonths: ["2026-12"]), 17)
+        XCTAssertEqual(old.reactions(inMonths: ["2027-01"]), 0)
+
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let saved = """
+        {"version":1,"guilds":{"g1":{"sounds":{},"emojis":{"e":{"messageUses":0,"reactionUses":17,"dailyCounts":{},"lastUsedAt":\(december.timeIntervalSinceReferenceDate)}}}}}
+        """
+        try Data(saved.utf8).write(to: url)
+        let store = ExpressionUsageStore(fileURL: url)
+        await store.recordEmojiReaction(guildID: "g1", emojiID: "e", at: january)
+        let stats = await store.usage(forGuild: "g1").emojis["e"]
+        XCTAssertEqual(stats?.reactionsByMonth, ["2026-12": 17, "2027-01": 1])
+        XCTAssertEqual(stats?.reactionUses, 18)
+        await store.flush()
+    }
 }

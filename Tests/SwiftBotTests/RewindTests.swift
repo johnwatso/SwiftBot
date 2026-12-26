@@ -220,6 +220,7 @@ final class RewindTests: XCTestCase {
             await store.record(message(id: "j\(index)", author: "john", text: "vault \(filler) \(filler) \(filler)", at: at), retainContent: true)
             await store.record(message(id: "s\(index)", author: "sam", text: "\(filler) \(filler) \(filler) \(filler)", at: at), retainContent: true)
         }
+        await store.record(message(id: "once", author: "sam", text: "cashout vault", at: start), retainContent: true)
         await store.flush()
 
         let signatures = await store.signatures(
@@ -228,10 +229,82 @@ final class RewindTests: XCTestCase {
         )
 
         XCTAssertEqual(signatures["max"]?.words.first?.term, "cashout")
-        XCTAssertEqual(signatures["max"]?.words.first?.baselineCount, 0)
+        XCTAssertEqual(signatures["max"]?.words.first?.baselineCount, 1)
         XCTAssertEqual(signatures["john"]?.words.first?.term, "vault")
         // Sam only says what everyone says, so has nothing of their own.
         XCTAssertNil(signatures["sam"])
+    }
+
+    func testSignaturesLeaveOutTyposNamesPuzzlesAndSensitiveWords() async {
+        let store = makeStore()
+        let start = Date(timeIntervalSince1970: 1_767_268_800)
+        let filler = Array(repeating: "squad online ranked patch stream", count: 6).joined(separator: " ")
+        for index in 0..<20 {
+            let at = start.addingTimeInterval(Double(index) * 86_400)
+            await store.record(message(id: "m\(index)", author: "max", text: "allgood peformance john gay hectic krillion \(filler)", at: at), retainContent: true)
+            await store.record(message(id: "s\(index)", author: "max", text: "Krillion #\(index)\n🦐 420\n🐟🫧🦑🏮🐟", at: at), retainContent: true)
+            await store.record(message(id: "j\(index)", author: "john", text: "\(filler) \(filler)", at: at), retainContent: true)
+        }
+        await store.record(message(id: "once", author: "john", text: "john gay hectic krillion", at: start), retainContent: true)
+        await store.flush()
+
+        let signatures = await store.signatures(
+            guildID: "guild-1", userIDs: ["max"], start: start.addingTimeInterval(-60), end: start.addingTimeInterval(21 * 86_400)
+        )
+        XCTAssertEqual(signatures["max"]?.words.map(\.term), ["hectic"])
+    }
+
+    func testEmojiUseCountsMessagesPerMember() async {
+        let store = makeStore()
+        let at = Date(timeIntervalSince1970: 1_767_268_800)
+        let custom = "<:pepe:123456789012345678>"
+        await store.record(message(id: "1", author: "max", text: "😂😂😂 \(custom)\(custom)", at: at), retainContent: true)
+        await store.record(message(id: "2", author: "max", text: "👍🏽 😂", at: at), retainContent: true)
+        await store.record(message(id: "3", author: "max", text: "Krillion #99\n🦐 420\n🐟🐟🐟🦑🐟", at: at), retainContent: true)
+        await store.record(message(id: "4", author: "john", text: "<a:party:223456789012345678>", at: at), retainContent: true)
+        await store.flush()
+        let use = await store.emojiUse(guildID: "guild-1", start: at.addingTimeInterval(-60), end: at.addingTimeInterval(60))
+        XCTAssertEqual(use.standard, ["max": ["😂": 2, "👍": 1]])
+        XCTAssertEqual(use.custom, ["max": ["123456789012345678": 1], "john": ["223456789012345678": 1]])
+    }
+
+    func testPastedPuzzleScoresAreNotConversation() {
+        let krillion = RewindTokenizer.withoutPastedScore("Krillion #99\n🦐 420\n🐟🐟🐟🦑🐟🦑🦑\nmy worst yet")
+        XCTAssertEqual(krillion.text, "my worst yet")
+        XCTAssertEqual(krillion.titles, ["krillion"])
+        let wordle = RewindTokenizer.withoutPastedScore("Wordle 1,234 4/6*\n\n⬛🟨⬛⬛🟨\n🟩🟩🟩🟩🟩")
+        XCTAssertEqual(wordle.text, "")
+        XCTAssertEqual(wordle.titles, ["wordle"])
+        for chat in ["I hate krillion", "that was unreal\n😂😂😂", "back at 8 😂😂😂", "see you at 8\nbring snacks"] {
+            XCTAssertEqual(RewindTokenizer.withoutPastedScore(chat).text, chat)
+        }
+    }
+
+    /// Days counted before pasted scores were left out are recounted from the
+    /// retained text; a day whose text has expired keeps what it had.
+    func testOlderHighlightCountsAreRecountedWithoutPastedScores() async throws {
+        let directory = makeDirectory()
+        let store = RewindStore(rootURL: directory)
+        let start = Date(timeIntervalSince1970: 1_767_268_800)
+        await store.record(message(id: "1", author: "max", text: "Krillion #99\n🦐 420\n🐟🐟🐟🦑🐟\nfinals 🎉", at: start), retainContent: true)
+        await store.flush()
+        let url = directory.appendingPathComponent("guild-1/aggregates-2026.json")
+        func age() throws {
+            var json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: [String: Any]])
+            for day in Array(json.keys) {
+                json[day]?["conversation"] = ["words": ["krillion": 1, "finals": 1], "bigrams": [String: Int](), "emoji": ["🐟": 4, "🎉": 1]]
+            }
+            try JSONSerialization.data(withJSONObject: json).write(to: url)
+        }
+        try age()
+        let recounted = await RewindStore(rootURL: directory).yearSummary(guildID: "guild-1", year: 2026, filterStopWords: true)
+        XCTAssertEqual(recounted.topWords.map(\.term), ["finals"])
+        XCTAssertEqual(recounted.topEmoji.map(\.term), ["🎉"])
+
+        try age()
+        try FileManager.default.removeItem(at: directory.appendingPathComponent("guild-1/messages-2026-01.jsonl"))
+        let expired = await RewindStore(rootURL: directory).yearSummary(guildID: "guild-1", year: 2026, filterStopWords: true)
+        XCTAssertEqual(Set(expired.topWords.map(\.term)), ["finals", "krillion"])
     }
 
     func testFrequencyFallbackDoesNotRestoreOneDaySpam() async {

@@ -114,6 +114,7 @@ extension AppModel {
             ["name": "replay", "description": "Your Replay: your messages and voice time on this server", "type": 1, "options": [
                 ["type": 3, "name": "period", "description": "Which recap", "required": false, "choices": [
                     ["name": "This year", "value": "year"],
+                    ["name": "Last year", "value": "last-year"],
                     ["name": "This month", "value": "month"],
                     ["name": "Last month", "value": "last-month"]
                 ]],

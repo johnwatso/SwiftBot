@@ -135,6 +135,44 @@ struct RewindRecapDrop: Codable, Hashable, Sendable {
 
 // MARK: - Stored records
 
+/// A message several people reacted to. It keeps no text: the wording is read
+/// from Discord when it's shown, so an edit or a deletion is respected.
+struct RewindLikedMessage: Codable, Sendable, Hashable {
+    let id: String
+    let channelID: String
+    let authorID: String
+    /// How many people reacted, leaving out bots and the author. Someone who
+    /// adds five emoji still counts once.
+    var people: Int
+    /// Only breaks ties.
+    var replies = 0
+
+    /// Fewer than this isn't worth calling anyone's most liked.
+    static let minimumPeople = 3
+
+    var createdAt: Date { DiscordService.messageCreatedDate(fromSnowflake: id) ?? .distantPast }
+}
+
+/// A server's liked messages, and how far back they've been read.
+struct RewindLikes: Codable, Sendable {
+    var messages: [String: RewindLikedMessage] = [:]
+    /// Messages whose reactions changed since they were last counted, with
+    /// their channel.
+    var changed: [String: String] = [:]
+    /// How far back Discord's history has been, or is being, read.
+    var readBackTo: Date?
+    var channelsRead: Set<String> = []
+    var isReadBack = false
+}
+
+/// One emoji on a message, as Discord reports it.
+struct RewindReaction: Sendable, Hashable {
+    /// "😂", or "name:id" for a server's own.
+    let emoji: String
+    let count: Int
+    var isSuper = false
+}
+
 /// One archived guild message — the raw record Rewind keeps on disk. Word
 /// counts, leaderboards and phrase lookups are all derived from these, either
 /// at query time or via the rolled-up daily aggregates.
@@ -154,6 +192,14 @@ struct RewindMessage: Codable, Sendable, Hashable {
     /// Attachments, stickers, replies, mentions and the like. Nil for plain
     /// text and for anything archived before metadata was kept.
     var meta: RewindMessageMeta? = nil
+
+    /// Whether it could be someone's most liked message: something a person
+    /// wrote or shared, rather than a join notice or a pasted puzzle score.
+    var canBeLiked: Bool {
+        guard !isBot, [nil, 19].contains(meta?.messageType) else { return false }
+        let written = RewindTokenizer.withoutPastedScore(content).text
+        return written == content || !written.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
 
     enum CodingKeys: String, CodingKey {
         case id = "i"
@@ -230,13 +276,23 @@ struct RewindConversationCounts: Codable, Sendable {
     var words: [String: Int] = [:]
     var bigrams: [String: Int] = [:]
     var emoji: [String: Int] = [:]
+    /// Names of the puzzles whose scores were pasted that day.
+    var shareTitles: Set<String>?
+    /// How the counts were made. Days counted an older way are recounted from
+    /// the retained text when their year is loaded.
+    var version: Int? = Self.currentVersion
+
+    /// 2: pasted puzzle scores are left out.
+    static let currentVersion = 2
 
     mutating func absorb(_ message: RewindMessage) {
         guard !message.isBot else { return }
-        let tokens = RewindTokenizer.words(in: message.content)
+        let (text, titles) = RewindTokenizer.withoutPastedScore(message.content)
+        if !titles.isEmpty { shareTitles = (shareTitles ?? []).union(titles) }
+        let tokens = RewindTokenizer.words(in: text)
         for word in tokens { words[word, default: 0] += 1 }
         for phrase in RewindTokenizer.bigrams(from: tokens) { bigrams[phrase, default: 0] += 1 }
-        for symbol in RewindTokenizer.emoji(in: message.content) { emoji[symbol, default: 0] += 1 }
+        for symbol in RewindTokenizer.emoji(in: text) { emoji[symbol, default: 0] += 1 }
     }
 }
 
@@ -318,6 +374,11 @@ enum RewindLimits {
     /// signature, and words everyone else must have written to compare with.
     static let signatureMinimumWords = 100
     static let signatureMinimumBaselineWords = 500
+    /// A signature is pinned on one person, so it has to clear a higher bar
+    /// than the server's words: said this many times, and this many times more
+    /// than everyone else. No signature beats a dull one.
+    static let signatureMinimumCount = 5
+    static let signatureMinimumLift = 3.0
     /// How long a range's per-member word counts are reused. A personal-Replay
     /// DM run asks for every member in turn; one scan serves them all.
     static let signatureCacheLifetime: TimeInterval = 600
@@ -416,6 +477,8 @@ struct RewindUserRangeSummary: Sendable {
     var words = 0
     var activeDays = 0
     var busiestDay: RewindDayCount?
+    /// The month with the most messages ("2026-03").
+    var busiestMonth: RewindDayCount?
     var rank: Int?
     var rankedMembers = 0
 }
@@ -442,6 +505,14 @@ struct RewindSignature: Sendable {
     var phrases: [RewindTermCount] = []
 
     var isEmpty: Bool { words.isEmpty && phrases.isEmpty }
+}
+
+/// Who used which emoji, by user ID and then emoji, counting each message
+/// once so a wall of 😂 is one use.
+struct RewindEmojiUse: Sendable {
+    var standard: [String: [String: Int]] = [:]
+    /// Custom emoji by Discord ID.
+    var custom: [String: [String: Int]] = [:]
 }
 
 struct RewindDayCount: Sendable, Hashable {
@@ -598,7 +669,8 @@ enum RewindTokenizer {
     static func emoji(in content: String) -> [String] {
         var found: [String] = []
 
-        for scalar in content.unicodeScalars where scalar.properties.isEmojiPresentation {
+        // A skin tone is part of the emoji before it, not one of its own.
+        for scalar in content.unicodeScalars where scalar.properties.isEmojiPresentation && !scalar.properties.isEmojiModifier {
             found.append(String(scalar))
         }
 
@@ -699,10 +771,47 @@ enum RewindTokenizer {
         stopWords.contains(word)
     }
 
+    static func hasSensitiveWord(_ content: String) -> Bool {
+        words(in: content).contains(where: sensitiveWords.contains)
+    }
+
+    /// Slurs, sexual terms and words for who someone is. Counted like any
+    /// other word, but never held up as the word of a person or a server.
+    private static let sensitiveWords: Set<String> = [
+        "gay", "gays", "lesbian", "lesbians", "homo", "queer", "trans", "tranny", "fag", "fags", "faggot", "faggots",
+        "dyke", "retard", "retards", "retarded", "spastic", "spaz", "nigga", "niggas", "nigger", "niggers", "chink", "paki",
+        "cunt", "cunts", "pussy", "pussies", "cock", "cocks", "dick", "dicks", "penis", "vagina", "tits", "boobs",
+        "cum", "porn", "sex", "sexy", "rape", "raped", "rapist", "whore", "slut", "sluts", "kys", "suicide"
+    ]
+
+    /// A message with any pasted puzzle score taken out, and the puzzle's name.
+    ///
+    /// Wordle, Krillion and the rest paste as a title with a number, then rows
+    /// of emoji. People post one a day, which made "krillion" the server's word
+    /// of 2026 and a squid its favourite emoji. Text after the grid is kept.
+    static func withoutPastedScore(_ content: String) -> (text: String, titles: Set<String>) {
+        let lines = content.split(separator: "\n", omittingEmptySubsequences: false)
+        guard let lastRow = lines.lastIndex(where: isEmojiRow) else { return (content, []) }
+        let numbered = lines[..<lastRow].filter { $0.contains(where: \.isNumber) }
+        guard !numbered.isEmpty else { return (content, []) }
+        var titles: Set<String> = []
+        for line in numbered {
+            let name = words(in: String(line.prefix { !$0.isNumber }))
+            if (1...3).contains(name.count) { titles.formUnion(name) }
+        }
+        return (lines[(lastRow + 1)...].joined(separator: "\n"), titles)
+    }
+
+    private static func isEmojiRow(_ line: Substring) -> Bool {
+        !line.contains { $0.isLetter || $0.isNumber }
+            && line.unicodeScalars.filter(\.properties.isEmojiPresentation).count >= 3
+    }
+
     /// Worth a place in a "top words" list: not a stop word, a number, a
-    /// single character or a laugh. Phrase queries never go through this.
+    /// single character, a laugh or a sensitive word. Phrase queries never go
+    /// through this.
     static func isNotable(word: String) -> Bool {
-        guard word.count > 1, !isStopWord(word), !isLaughter(word) else { return false }
+        guard word.count > 1, !isStopWord(word), !sensitiveWords.contains(word), !isLaughter(word) else { return false }
         return !word.allSatisfy(\.isNumber)
     }
 

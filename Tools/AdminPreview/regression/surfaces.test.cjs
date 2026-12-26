@@ -168,6 +168,94 @@ for (const engine of [undefined, webkit]) {
     assert.equal(p.writes.length, 0);
   });
 
+  test('Replay shows games, ranks and emoji only for members who have them ' + name, async t => {
+    const { open } = await fixture(t, { engine });
+    const story = async page => {
+      const cards = [];
+      while (await page.locator('.rs-overlay').count()) {
+        cards.push((await page.innerText('.rs-content')).replace(/\s+/g, ' '));
+        await page.click('.rs-next');
+      }
+      return cards.join('\n');
+    };
+    // Gabe plays on console: a rank from Game Tracker, no game from Discord.
+    const member = await open(390);
+    await member.goto('/auth/discord/login?as=member');
+    await member.click('[data-member-app=replay]');
+    const facts = member.locator('.rw-me-facts');
+    await facts.waitFor();
+    assert.match(await facts.innerText(), /Climbed from Silver 1 to Gold 3 in THE FINALS since November/);
+    assert.match(await facts.innerText(), /Favourite emoji: 😂 in 117 messages ·\s+in 31 messages/);
+    assert.match(await facts.innerText(), /Mostly with: jonwatso · 1d 9h together/);
+    // Voice fell and messages rose: only the rise is mentioned, as in the DM.
+    assert.match(await facts.innerText(), /25% more messages than 2025/);
+    assert.doesNotMatch(await facts.innerText(), /Mostly playing|less|time in voice/);
+    assert.doesNotMatch(await member.innerText('.rw-me-grid'), /commands/);
+    const pictures = await facts.locator('img').evaluateAll(all => all.map(e => [e.alt, e.src]));
+    assert.deepEqual(pictures, Array(2).fill([':finals_gg:', 'https://cdn.discordapp.com/emojis/900000000000000001.webp?size=96']));
+    assert.match(await facts.innerText(), /Most liked message: “who parked the\s+on the roof” · 9 people reacted · Open in Discord/);
+    assert.equal(await facts.getByRole('link', { name: 'Open in Discord' }).getAttribute('href'), 'https://discord.com/channels/1001/2001/900000000000000102');
+    await member.click('#memberPlay');
+    const own = await story(member);
+    assert.match(own, /Gold 3 You climbed from Silver 1 since November\./i);
+    assert.match(own, /Your emoji 😂 in 117 messages\./i);
+    assert.match(own, /Your most liked message “who parked the on the roof” 9 people reacted\./i);
+    assert.match(own, /Mostly with jonwatso 1d 9h together in voice\./i);
+    assert.match(own, /Compared with 2025 \+25% more messages\./i);
+    assert.doesNotMatch(own, /Mostly playing/i);
+
+    // The preview keeps one sign-in, so switch it back before the admin half.
+    await member.route('**/api/member/replay?*', async r => {
+      const response = await r.fetch(), data = await response.json();
+      data.replay.previousMessages = data.replay.messages * 2;
+      data.replay.topMessage = { text: '<img src=x onerror=alert(1)> <b>hi</b>', kind: 'a message', people: 3, url: 'javascript:alert(1)' };
+      await r.fulfill({ response, json: data });
+    });
+    await member.selectOption('#memberGuild', '1002');
+    await member.waitForSelector('.member-kicker:has-text("Dev Bunker")');
+    assert.doesNotMatch(await facts.innerText(), /than 2025/);
+    // Someone's message is only ever text, and only Discord links are followed.
+    assert.match(await facts.innerText(), /“<img src=x onerror=alert\(1\)> <b>hi<\/b>” · 3 people reacted$/m);
+    assert.equal(await facts.locator('a, b, img[src="x"]').count(), 0);
+    await member.click('#memberPlay');
+    assert.doesNotMatch(await story(member), /Compared with|fewer/i);
+
+    const admin = await open();
+    await admin.goto('/auth/discord/login');
+    await admin.goto('/#rewind');
+    const row = title => admin.locator('#rewindBody [data-member]', { hasText: title }).first();
+    for (const [title, shown, hidden] of [
+      ['jonwatso', /Mostly playing: THE FINALS · 2d since November\s+Reached Platinum 3 in THE FINALS since November[\s\S]+Most liked message: a picture · 11 people reacted · Open in Discord/, /Climbed/],
+      ['Alex', /Most liked message: a message in a private channel · 5 people reacted/, /Open in Discord/],
+      ['Taylor', /Biggest day/, /playing|Climbed|Reached|emoji|Mostly with|liked/]
+    ]) {
+      await row(title).click();
+      const modal = admin.locator('#modalBody .rw-me-facts');
+      await modal.waitFor();
+      assert.match(await modal.innerText(), shown);
+      assert.doesNotMatch(await modal.innerText(), hidden);
+      await admin.keyboard.press('Escape');
+      await modal.waitFor({ state: 'hidden' });
+    }
+    // Server emoji are pictures, never ":name:" text.
+    assert.deepEqual(await admin.locator('#rewindBody .rw-emoji').evaluateAll(all => all.map(e => e.alt)), [':sadcat:', ':finals_gg:', ':party_bird:', ':sadcat:']);
+    assert.match(await admin.innerText('#rewindBody'), /Most liked message\s+“nobody touch the vault, I left my sandwich in there\s+”\s+Sam · 14 people reacted · Open in Discord/);
+    assert.doesNotMatch(await admin.innerText('#rewindBody'), /:finals_gg:|<a?:/);
+    await admin.click('#rwPlay');
+    const server = await story(admin);
+    assert.match(server, /Server emoji of the year used 1,480 times, in messages and reactions\./i);
+    assert.match(server, /Most liked message “nobody touch the vault, I left my sandwich in there ” Sam · 14 people reacted\./i);
+    // Until the year has been read back, say so rather than name the wrong one.
+    await admin.route('**/api/rewind/replay?*', async r => {
+      const response = await r.fetch(), data = await response.json();
+      delete data.topMessage;
+      await r.fulfill({ response, json: { ...data, topMessagePending: true } });
+    });
+    await admin.reload();
+    await admin.getByText('SwiftBot is still reading older reactions from Discord.').waitFor();
+    assert.equal(member.writes.length + admin.writes.length, 0);
+  });
+
   test('Member Replay retains the displayed server on failure and retries that selection ' + name, async t => {
     const { open } = await fixture(t, { engine });
     const p = await open(390);

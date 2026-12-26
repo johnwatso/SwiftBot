@@ -83,6 +83,15 @@ enum ReplayPeriod: Hashable, Sendable {
         }
     }
 
+    /// The year a recap shows when nobody has picked one. Through January
+    /// that's the year just finished, when people come looking for it and the
+    /// new one is still empty.
+    static func defaultYear(now: Date = Date(), calendar: Calendar = .current) -> ReplayPeriod {
+        let parts = calendar.dateComponents([.year, .month], from: now)
+        let year = parts.year ?? 2026
+        return .year(parts.month == 1 ? year - 1 : year)
+    }
+
     /// The month before the one containing `date`.
     static func previousMonth(before date: Date, calendar: Calendar = .current) -> ReplayPeriod {
         let lastMonth = calendar.date(byAdding: .month, value: -1, to: date) ?? date
@@ -102,6 +111,18 @@ struct ServerReplay: Codable, Sendable {
         var note: String?
         /// A member's signature word, on the "Most talkative" list.
         var signature: String?
+    }
+    /// The message the most people reacted to.
+    struct TopMessage: Codable, Sendable, Hashable {
+        /// What it said, with server emoji as `<:name:id>`. Nil when there's
+        /// nothing that can be quoted.
+        var text: String?
+        /// What it was, for when there's no text: "a picture".
+        let kind: String
+        var author: String?
+        /// How many people reacted, not how many reactions there were.
+        let people: Int
+        var url: String?
     }
     struct Bucket: Codable, Sendable {
         let label: String
@@ -138,6 +159,12 @@ struct ServerReplay: Codable, Sendable {
     var topWords: [Ranked]?
     var topPhrases: [Ranked]?
     var topEmoji: [Ranked]?
+    /// The server's own emoji as `<:name:id>`, by messages and reactions.
+    var serverEmoji: [Ranked]?
+    /// Only ever from a channel every member can read.
+    var topMessage: TopMessage?
+    /// The year's reactions are still being read back from Discord.
+    var topMessagePending: Bool?
     /// Words and phrases are ranked by how much more than usual the period
     /// used them, not by raw count.
     var wordsAreDistinctive = false
@@ -162,6 +189,15 @@ struct ServerReplay: Codable, Sendable {
 
 /// One member's Replay for a server.
 struct PersonalReplay: Codable, Sendable {
+    struct RankClimb: Codable, Sendable, Hashable {
+        let game: String
+        /// Where they started, when they finished somewhere better.
+        var from: String?
+        let best: String
+        /// The month tracking began, when that was partway through the year.
+        var trackedFrom: String?
+    }
+
     let guildID: String
     let guildName: String
     let userID: String
@@ -174,18 +210,40 @@ struct PersonalReplay: Codable, Sendable {
     var activeDays = 0
     var busiestDay: String?
     var busiestDayMessages = 0
+    /// The busiest month of a year ("2026-03"). Nil for a month's Replay.
+    var busiestMonth: String?
+    var busiestMonthMessages = 0
     var rank: Int?
     var rankedMembers = 0
     var voiceSeconds = 0
     var voiceSessions = 0
     var longestSessionSeconds = 0
+    var longestSessionDay: String?
     var favouriteVoiceChannel: String?
+    /// Who this member spent the most time in voice with, in seconds.
+    var voiceCompanion: ServerReplay.Ranked?
+    /// The month voice tracking began, when that was partway through the year.
+    var voiceTrackedFrom: String?
+    /// The game this member played most, in seconds, and the month SwiftBot
+    /// began noting games. Nil for anyone who hasn't really been gaming.
+    var topGame: ServerReplay.Ranked?
+    var gamesTrackedFrom: String?
+    /// The best rank Game Tracker saw. It reads the game's own scores, so it
+    /// covers console players, whose games Discord rarely sees. Nil when
+    /// the score never moved, which means no ranked play.
+    var rankClimb: RankClimb?
     var voiceRank: Int?
     var commands: Int?
     /// What this member says far more than the rest of the server, with
     /// notes like "only you" or "5× everyone else". Nil without message text.
     var signatureWords: [ServerReplay.Ranked]?
     var signaturePhrases: [ServerReplay.Ranked]?
+    /// Their most used emoji and server emoji, by messages. Nil under
+    /// `favouriteEmojiMinimum`.
+    var favouriteEmoji: ServerReplay.Ranked?
+    var favouriteServerEmoji: ServerReplay.Ranked?
+    static let favouriteEmojiMinimum = 5
+    var topMessage: ServerReplay.TopMessage?
     /// The same numbers for the period before, for "vs last month" lines.
     var previousPeriodTitle: String?
     var previousMessages = 0
