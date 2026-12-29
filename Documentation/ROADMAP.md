@@ -9,6 +9,25 @@
 
 ## Recent Engineering Log
 
+### 2026-12-29 — WebUI readability
+
+- Restored 12px sidebar headings and improved contrast for the account handle and primary actions across accent colours. Working tree based on `012eabc5`.
+
+### 2026-12-29 — Integration settings and details
+
+- Trimmed connected Highlighter and SwiftMiner rows to a single timestamp when available. Connection warnings remain visible. Moved the Emoji.gg and MyInstants descriptions into their gear disclosures. Working tree based on `012eabc5`.
+
+- Added a gear beside each WebUI integration status. Highlighter opens its editor and SwiftMiner, Emoji.gg and MyInstants expand read-only details that stay open across refreshes. Working tree based on `012eabc5`.
+
+### 2026-12-29 — Highlighter connection status
+
+- Started Highlighter checks with Discord readiness, retried temporary read failures once, preserved valid contact across preference edits and refreshed the open Integrations page. Working tree based on `012eabc5`.
+
+### 2026-12-29 — Bot Profile and automatic Sweep
+
+- Added a shared personality for AI chat, AI help intros and optional on-device Discord statuses. Administrators can preview the tone per situation before saving. The gateway rotates saved lines during generation or failure. Working tree based on `012eabc5`.
+- Added System → Bot Profile with Discord status previews, per-situation ideas and undo. Sweep distinguishes live schedules from manual runs and simulations, and offers a separate daily bot retention draft from a manual clear. Working tree based on `012eabc5`. No release or live changes.
+
 ### 2026-12-26 — Personal Replay DMs
 
 - Rewrote the personal Replay ahead of the first yearly DMs on 1 January 2027. It now leads with voice time, who the member spent it with, the date of their longest session and their biggest month. It leaves out decreases, ranks below third, the command count and the favourite channel. `/replay` uses the same text.

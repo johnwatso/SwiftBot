@@ -606,7 +606,8 @@ extension AppModel {
         await communityStatsStore.reloadFromDisk()
         restoreMeshCommandCooldowns()
         await aiService.configureLocalAIDMReplies(
-            enabled: settings.localAIDMReplyEnabled || settings.behavior.useAIInGuildChannels
+            enabled: settings.localAIDMReplyEnabled || settings.behavior.useAIInGuildChannels,
+            profile: settings.botProfile
         )
         configurePatchyMonitoring()
         await configureAdminWebServer()

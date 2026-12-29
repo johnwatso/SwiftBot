@@ -15,6 +15,176 @@ async function overrideRead(p, path, change) {
 
 for (const engine of [undefined, webkit]) {
   const browser = engine ? 'WebKit' : 'Chromium';
+  test('Bot Profile previews the draft privately and saves personality independently ' + browser, async t => {
+    const { open } = await fixture(t, {engine});
+    const p = await open(390, 'light');
+    await p.goto('/components');
+    const profile = {tone:'custom',customTone:'Dry Kiwi wit',dynamicStatusEnabled:true};
+    let saved = false;
+    await overrideRead(p, '/api/config', data => { if (saved) data.botProfile = profile; });
+    await p.goto('/#botprofile');
+    await p.locator('#profilePersonality').press('Enter');
+    assert.equal(await p.isVisible('#profileCustom'), false);
+    assert.equal(await p.isChecked('#profileDynamic'), false);
+    await p.selectOption('#profileTone', 'custom');
+    assert.ok(await p.isDisabled('#profileSave'));
+    await p.locator('#profileCustom').pressSequentially(profile.customTone);
+    await p.click('label:has(#profileDynamic)');
+    await p.selectOption('#profileScene','voice');
+    const previews = [];
+    await p.route('**/api/bot/status/preview', r => {
+      previews.push(r.request().postDataJSON());
+      return r.fulfill({json:{lines:previews.length === 1 ? ['<b>{voice} on air</b>'] : []}});
+    });
+    await p.click('#profileTry');
+    await p.waitForSelector('#profileSample div');
+    assert.deepEqual(previews, [{botProfile:profile,scene:'voice'}]);
+    assert.match(await p.innerText('#profileSample'), /<b>4 on air/);
+    assert.equal(await p.locator('#profileSample b').count(), 0);
+    await p.click('#profileTry');
+    await p.waitForFunction(() => document.querySelector('#profileSample').textContent.includes('4 people in voice'));
+    assert.equal(p.writes.length, 0);
+    await p.setViewportSize({width:320,height:720});
+    assert.ok(await p.locator('#modalBody').evaluate(el => el.scrollWidth <= el.clientWidth));
+    p.writeStatus = 503;
+    await p.click('#profileSave');
+    await p.waitForSelector('#editorError');
+    assert.equal(await p.inputValue('#profileCustom'), profile.customTone);
+    assert.deepEqual(p.writes[0].postDataJSON(), {botProfile:profile});
+    saved = true;
+    p.writeStatus = 0;
+    await p.click('#profileSave');
+    await p.waitForSelector('#profilePersonality:has-text("Custom")');
+    assert.match(await p.innerText('#botProfilePanels'), /Saved fallback lines/);
+    assert.equal(p.writes.length, 2);
+    await p.click('#profilePersonality');
+    assert.equal(await p.inputValue('#profileCustom'), profile.customTone);
+    assert.equal(await p.isChecked('#profileDynamic'), true);
+  });
+
+  test('Bot Profile adds one idea to the selected scene without replacing custom lines ' + browser, async t => {
+    const { open } = await fixture(t, {engine});
+    const p = await open(390, 'dark');
+    await p.goto('/components');
+    await overrideRead(p, '/api/config', data => {
+      data.discordStatus.lines.idle = ['<b>Custom</b>'];
+      data.discordStatus.lines.welcome = Array.from({length:10}, (_, i) => 'Hello ' + i);
+      data.discordStatus.chatEnabled = false;
+    });
+    await p.goto('/#botprofile');
+    await p.waitForSelector('[data-status-scene]');
+    assert.equal(await p.locator('#sidebar .nav-section:has([data-view="botprofile"]) .nav-heading').textContent(), 'System');
+    assert.match(await p.innerText('#botprofileView h1'), /Bot Profile/);
+    assert.match(await p.innerText('#botprofileView'), /Playful Lines/);
+    await p.keyboard.press('Control+k');
+    await p.fill('#homePaletteInput', 'playful lines');
+    assert.equal(await p.innerText('#homePaletteList .home-palette-label'), 'Bot Profile');
+    await p.keyboard.press('Enter');
+    assert.equal(new URL(p.url()).hash, '#botprofile');
+    assert.equal(await p.locator('[data-status-scene]').count(), 5);
+    assert.equal(await p.locator('[data-status-scene] b').count(), 0);
+    assert.match(await p.innerText('[data-status-scene="both"]'), /Off/);
+    await p.selectOption('#statusIdeaScene', 'welcome');
+    assert.equal(await p.locator('[data-status-add]').count(), 0);
+    await p.selectOption('#statusIdeaScene', 'voice');
+    await p.setViewportSize({width:320,height:720});
+    assert.ok(await p.locator('#botprofileView').evaluate(el => el.scrollWidth <= el.clientWidth));
+    await p.locator('[data-status-add="2"]').press('Enter');
+    const lines = p.locator('#statusLines');
+    const saved = '{voice} {people} in voice';
+    assert.equal(await lines.inputValue(), saved + '\n{voice} in voice, one mysterious echo');
+    assert.equal(await p.innerText('#statusPreview'), '4 in voice, one mysterious echo');
+    await p.click('#statusIdeas');
+    assert.equal(await lines.inputValue(), saved);
+    await lines.fill('Custom voice');
+    await p.click('#statusIdeas');
+    assert.match(await lines.inputValue(), /^Custom voice\n/);
+    const beforePick = await lines.inputValue();
+    await p.selectOption('#statusPick', {label:'Waiting for the dog to join the call'});
+    assert.equal(await lines.inputValue(), beforePick + '\nWaiting for the dog to join the call');
+    await p.click('#statusIdeas');
+    assert.equal(await lines.inputValue(), beforePick);
+    await p.selectOption('#statusScene','idle');
+    assert.equal(await lines.inputValue(), '<b>Custom</b>');
+    await p.click('#modalFooter [data-action="hideModal"]');
+    assert.equal(p.writes.length, 0);
+    await p.click('[data-status-add="2"]');
+    p.writeStatus = 503;
+    await p.click('#saveDiscordStatus');
+    await p.waitForSelector('#editorError');
+    assert.match(await lines.inputValue(), /mysterious echo/);
+    const patch = p.writes[0].postDataJSON().discordStatus;
+    assert.deepEqual(patch.lines.idle, ['<b>Custom</b>']);
+    assert.equal(patch.lines.welcome.length, 10);
+    assert.equal(patch.chatEnabled, false);
+    p.writeStatus = 0;
+    await p.route('**/api/config', r => r.request().method() === 'GET'
+      ? r.fulfill({status:503, json:{error:'offline'}}) : r.fallback());
+    await p.click('#saveDiscordStatus');
+    await p.waitForSelector('#botProfilePanelsReadNotice button');
+    assert.match(await p.innerText('[data-status-scene="voice"]'), /2 lines/);
+    assert.equal(await p.locator('[data-status-add="2"]').count(), 0);
+    assert.equal(p.writes.length, 2);
+  });
+
+  test('Manual Sweep clear offers separate daily bot retention in simulation mode ' + browser, async t => {
+    const {open} = await fixture(t,{engine});
+    const p = await open(engine ? 390 : 1440);
+    await p.goto('/components');
+    let draft;
+    await overrideRead(p, '/api/sweep', data => {
+      const clear = data.policies[0];
+      clear.strategies[0] = {...clear.strategies[0],kind:'clearAll',fromBotsOnly:false,target:{source:'everyone',pattern:'any'}};
+      clear.schedule = {manual:{}};
+      clear.safety.dryRunOnly = true;
+      clear.notice.isEnabled = true;
+      clear.nextRunAt = null;
+      data.policies = draft ? [clear, draft] : [clear];
+      data.state = draft ? 'Scheduled' : 'Idle';
+      data.nextRunDescription = draft ? 'In 9h' : 'No schedule';
+    });
+    await p.route('**/api/sweep/draft/preview', route => {
+      draft = route.request().postDataJSON();
+      return route.fulfill({json:{id:'simulation',policyID:draft.id,policyName:draft.name,
+        scanned:10,dryRun:true,matched:2,suppressed:1,groups:[]}});
+    });
+    await p.goto('/#sweep');
+    const rule = p.locator('[data-policy-id]');
+    await rule.waitFor();
+    const original = await rule.getAttribute('data-policy-id');
+    assert.match(await p.innerText('#sweepMetrics'), /No automatic runs/);
+    assert.match(await rule.innerText(), /Manual only/);
+    await p.click('[data-policy-edit]');
+    assert.ok(await p.isDisabled('[name=seScheduleKind][value=daily]'));
+    await p.click('#seDailySetup');
+    assert.equal(await p.inputValue('#seDailyHour'), '4');
+    assert.equal(await p.inputValue('#seAge0'), '24');
+    assert.equal(await p.inputValue('#seSource0'), 'bots');
+    assert.ok(await p.isChecked('#seDryRun'));
+    assert.equal(p.writes.length, 0);
+    await p.click('#sweepEditorSave');
+    await p.waitForSelector('#sweepConfirmSave');
+    assert.match(await p.innerText('#modalBody'), /Bots and webhooks · At least 24 hours old/);
+    assert.notEqual(draft.id, original);
+    assert.equal(draft.channelID, 't101');
+    assert.equal(draft.guildID, '1001');
+    assert.equal(draft.notice.isEnabled, false);
+    assert.deepEqual(draft.schedule, {daily:{hour:4}});
+    assert.equal(draft.strategies[0].kind, 'compact');
+    assert.deepEqual(draft.strategies[0].target, {source:'bots',pattern:'any'});
+    assert.equal(draft.strategies[0].fromBotsOnly, true);
+    assert.equal(draft.strategies[0].ageHours, 24);
+    assert.equal(draft.safety.dryRunOnly, true);
+    await p.click('#sweepConfirmSave');
+    await p.waitForSelector('#modalOverlay', {state:'hidden'});
+    assert.equal(p.writes.length, 1);
+    assert.deepEqual(p.writes[0].postDataJSON(), {...draft,simulationID:'simulation'});
+    await p.waitForSelector('#sweepMetrics:has-text("Scheduled simulations only")');
+    assert.equal(await rule.count(), 2);
+    assert.match(await rule.first().innerText(), /Manual only/);
+    assert.match(await rule.last().innerText(), /Daily at/);
+  });
+
   test('Discord status previews lines, retains drafts and retries only the read ' + browser, async t => {
     const { open } = await fixture(t, { engine });
     const p = await open(390, 'dark');
@@ -1448,8 +1618,21 @@ for (const engine of [undefined, webkit]) {
     }
     for (const name of ['SwiftMiner', 'Emoji.gg', 'MyInstants']) {
       const row = panels.locator('.ub-row').filter({ hasText: name });
+      const gear = row.locator('summary');
+      const description = row.locator('details .ub-row-desc');
+      if (name !== 'SwiftMiner') {
+        assert.equal((await row.locator('.ub-row-text').innerText()).trim(), name);
+        assert.equal(await description.isVisible(), false);
+        await gear.click();
+        await description.waitFor();
+        assert.match(await description.innerText(), name === 'Emoji.gg' ? /Custom emoji/ : /Soundboard clips/);
+      }
       assert.match(await row.innerText(), /Managed on Mac/);
       assert.equal(await row.locator('button, input, select').count(), 0);
+      if (name !== 'SwiftMiner') {
+        await gear.click();
+        await description.waitFor({ state: 'hidden' });
+      }
     }
     await p.click('#configureHighlighter');
     assert.equal(await p.isDisabled('#hl-syncReplies'), true);
@@ -1502,6 +1685,73 @@ for (const engine of [undefined, webkit]) {
     assert.deepEqual(settings, { ...current, syncReplies: true, replyCredit: true });
   });
 
+  test('Integration gears expose settings and read-only details across refresh ' + browser, async t => {
+    const { open } = await fixture(t, { engine });
+    const p = await open(390);
+    await p.clock.install({ time: Date.parse('2026-12-14T07:30:00Z') });
+    await p.goto('/components');
+    await overrideRead(p, '/api/integrations', data => {
+      data.highlighter.quotes = true;
+      data.swiftMiner = { paired: true, enabled: true };
+      data.lastMinerContact = '2026-12-14T07:27:00Z';
+    });
+    await p.goto('/#integrations');
+    const panels = p.locator('#integrationsPanels');
+    const highlighter = panels.getByRole('button', { name: 'Highlighter settings' });
+    await highlighter.waitFor();
+    const minerNotes = panels.locator('.ub-row').filter({ hasText: 'SwiftMiner' }).locator('.ub-row-text .ub-row-desc');
+    assert.equal(await minerNotes.count(), 1);
+    assert.match(await minerNotes.innerText(), /^Last contact · 14 Dec/);
+    assert.equal(await panels.locator('.icon-btn svg').count(), 4);
+    for (const width of [320, 375, 390, 640, 641, 1440]) {
+      await p.setViewportSize({ width, height: 940 });
+      const rows = await panels.locator('.ub-row').evaluateAll(items => items.map(row => {
+        const gear = row.querySelector('.icon-btn').getBoundingClientRect();
+        const badge = row.querySelector('.op-status-badge').getBoundingClientRect();
+        const title = row.querySelector('.ub-row-title').getBoundingClientRect();
+        const center = rect => rect.y + rect.height / 2;
+        return { x: gear.x, gap: badge.left - gear.right, statusOffset: center(gear) - center(badge),
+          titleOffset: center(gear) - center(title), space: gear.left - title.right };
+      }));
+      assert.ok(rows.every(row => Math.abs(row.x - rows[0].x) < 1), 'Aligned gears at ' + width);
+      assert.ok(rows.every(row => row.space >= 0 && row.gap >= 0 && Math.abs(row.statusOffset) < 1));
+      assert.ok(Math.min(...rows.map(row => row.gap)) <= 8, 'No empty space reserved for longer statuses');
+      if (width <= 640) assert.ok(rows.every(row => Math.abs(row.titleOffset) < 1), 'Single heading line at ' + width);
+      assert.ok(await panels.evaluate(el => el.scrollWidth <= el.clientWidth));
+    }
+    await highlighter.press('Enter');
+    await p.waitForSelector('#hlJobs:visible');
+    await p.keyboard.press('Escape');
+    for (const [name, text] of [['SwiftMiner', /relays events/], ['Emoji.gg', /check succeeded/], ['MyInstants', /No connection check yet/]]) {
+      const gear = panels.locator('summary[aria-label="' + name + ' details"]');
+      const description = gear.locator('+ .ub-row-desc');
+      await gear.press('Enter');
+      await description.waitFor();
+      assert.match(await description.innerText(), text);
+      assert.ok(await gear.evaluate(el => getComputedStyle(el).outlineStyle !== 'none'));
+      for (const width of [320, 1440]) {
+        await p.setViewportSize({ width, height: 940 });
+        const aligned = await description.evaluate(el => {
+          const text = el.getBoundingClientRect();
+          const row = el.closest('.ub-row');
+          const title = row.querySelector('.ub-row-title').getBoundingClientRect();
+          const badge = row.querySelector('.op-status-badge').getBoundingClientRect();
+          return Math.abs(text.left - title.left) < 1 && Math.abs(text.right - badge.right) < 1 && text.top >= badge.bottom;
+        });
+        assert.ok(aligned, name + ' details span the row below its status at ' + width);
+      }
+      const response = p.waitForResponse(r => new URL(r.url()).pathname === '/api/integrations');
+      await p.clock.fastForward(15000);
+      await response;
+      await p.waitForSelector('#refreshIntegrations:enabled');
+      assert.ok(await description.isVisible());
+      assert.ok(await gear.evaluate(el => document.activeElement === el));
+      await gear.press('Space');
+      await description.waitFor({ state: 'hidden' });
+    }
+    assert.equal(p.writes.length, 0);
+  });
+
   test('Integrations shows Highlighter connected after its first answered check ' + browser, async t => {
     const { open } = await fixture(t, { engine });
     const p = await open(390);
@@ -1521,6 +1771,7 @@ for (const engine of [undefined, webkit]) {
     await p.click('#refreshIntegrations');
     await row.locator('[data-op-status="healthy"]').waitFor();
     assert.equal((await row.locator('.op-status-badge').innerText()).trim(), 'Connected');
+    assert.equal(await row.locator('.ub-row-desc').count(), 0, 'Connected without a sync time needs no description');
     for (const width of [390, 1440]) {
       await p.setViewportSize({ width, height: 940 });
       const configure = await p.locator('#configureHighlighter').boundingBox();
@@ -1529,6 +1780,42 @@ for (const engine of [undefined, webkit]) {
       assert.ok(configure.x + configure.width <= badges[0].left, 'Configure sits left of the status at ' + width);
       for (const badge of badges) assert.ok(Math.abs(badge.right - badges[0].right) < 1, 'Statuses share one edge at ' + width);
     }
+  });
+
+  test('Highlighter follows recovery while Integrations is visible and pauses for edits ' + browser, async t => {
+    const { open } = await fixture(t, { engine });
+    const p = await open(engine ? 390 : 1440);
+    await p.clock.install({ time: Date.parse('2026-12-14T07:30:00Z') });
+    await p.goto('/components');
+    let reads = 0;
+    await overrideRead(p, '/api/integrations', data => {
+      data.highlighter.quotes = true;
+      data.issues = [];
+      if (++reads > 1) data.connected = true;
+      if (reads === 3) data.issues.push('Discord delivery failed.');
+    });
+    await p.goto('/#integrations');
+    const row = p.locator('#integrationsPanels .ub-row').filter({ has: p.locator('#configureHighlighter') });
+    await row.getByText('Enabled', { exact: true }).waitFor();
+    await p.focus('#configureHighlighter');
+    await p.clock.fastForward(15000);
+    await row.getByText('Connected', { exact: true }).waitFor();
+    assert.equal(await p.evaluate(() => document.activeElement.id), 'configureHighlighter');
+    await p.keyboard.press('Enter');
+    await p.fill('#hlJobs', 'http://127.0.0.1:8888');
+    await p.clock.fastForward(30000);
+    assert.equal(await p.inputValue('#hlJobs'), 'http://127.0.0.1:8888');
+    assert.equal(reads, 2);
+    await p.keyboard.press('Escape');
+    await p.clock.fastForward(15000);
+    await row.getByText('Discord delivery failed.').waitFor();
+    await row.locator('[data-op-status="degraded"]').waitFor();
+    await p.clock.fastForward(15000);
+    await row.getByText('Connected', { exact: true }).waitFor();
+    await p.goto('/#settings');
+    await p.waitForSelector('#settingsPanels .ub-row');
+    assert.equal(await p.evaluate(() => SwiftBotLifecycle.activeTimerCount('integrations')), 0);
+    assert.equal(p.writes.length, 0);
   });
 
   test('Integrations confirms Highlighter actions and retries only reads after an accepted edit ' + browser, async t => {

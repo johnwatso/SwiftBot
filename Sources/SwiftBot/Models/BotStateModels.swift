@@ -11,7 +11,10 @@ enum BotStatus: String {
 /// aggregate counts, never member, channel, server or message text.
 struct DiscordBotPresence {
     static let idle = "Hello! Ping me for help"
-    private var currentScene = ""
+    private(set) var currentScene = ""
+    private(set) var rotation = 0
+    private(set) var voiceCount = 0
+    private(set) var messageCount = 0
     private var nextRotation = ContinuousClock.now
     private var lineIndices: [String: Int] = [:]
     private var lastConfig: DiscordStatusSettings?
@@ -87,12 +90,94 @@ struct DiscordBotPresence {
         // A welcome may end before rotation. On its next appearance, advance
         // from the last line shown instead of always repeating the first.
         if scene != currentScene || lineIndices[scene] == nil || now >= nextRotation {
+            rotation += 1
             currentScene = scene
             nextRotation = now + .seconds(config.rotationSeconds)
             let count = max(1, config.lines[scene]?.count ?? 0)
             lineIndices[scene] = ((lineIndices[scene] ?? -1) + 1) % count
         }
+        voiceCount = people.count
+        messageCount = messages
         return config.render(scene, index: lineIndices[scene] ?? 0, voice: people.count, messages: messages)
+    }
+}
+
+/// Owned by the active gateway. Generation only fills a queue. The gateway
+/// remains the sole writer, including when the bot loses its primary role.
+@MainActor
+final class DynamicStatuses {
+    typealias Generator = @Sendable (StatusPrompt) async -> [String]
+    private let generate: Generator
+    private(set) var task: Task<Void, Never>?
+    private var started = ContinuousClock.now
+    private var retryAfter: ContinuousClock.Instant?
+    private var profile: BotProfile?
+    private var period = ""
+    private var queues: [String: [String]] = [:]
+    private var recent: [String] = []
+    private var rotation: Int?
+    private var current: String?
+
+    init(generate: @escaping Generator = { await $0.generate() }) {
+        self.generate = generate
+    }
+
+    func reset() {
+        task?.cancel()
+        task = nil
+        profile = nil
+        queues.removeAll()
+        recent.removeAll()
+        current = nil
+        rotation = nil
+        retryAfter = nil
+    }
+
+    func text(for presence: DiscordBotPresence, profile: BotProfile, fallback: String,
+              now: ContinuousClock.Instant = .now, date: Date = Date()) -> String {
+        guard profile.dynamicStatusEnabled else {
+            if self.profile != nil { reset() }
+            return fallback
+        }
+        let scene = presence.currentScene
+        let prompt = StatusPrompt(profile: profile, scene: scene, date: date)
+        if self.profile != profile || period != prompt.period {
+            reset()
+            self.profile = profile
+            period = prompt.period
+        }
+        if task != nil, now - started >= .seconds(30) {
+            task?.cancel()
+            task = nil
+            retryAfter = now + .seconds(300)
+        }
+        if rotation != presence.rotation {
+            rotation = presence.rotation
+            current = nil
+        }
+        if current == nil {
+            while let candidate = queues[scene]?.first {
+                queues[scene]?.removeFirst()
+                guard !recent.contains(candidate.lowercased()) else { continue }
+                current = candidate
+                recent = Array((recent + [candidate.lowercased()]).suffix(12))
+                break
+            }
+        }
+        if task == nil, queues[scene, default: []].count <= 1, retryAfter.map({ now >= $0 }) ?? true {
+            started = now
+            task = Task(priority: .utility) { [weak self, generate] in
+                let lines = await generate(prompt)
+                guard !Task.isCancelled, let self else { return }
+                self.task = nil
+                let excluded = Set(self.recent + self.queues[scene, default: []].map { $0.lowercased() })
+                let fresh = lines.filter { !excluded.contains($0.lowercased()) }
+                self.queues[scene, default: []].append(contentsOf: fresh)
+                self.retryAfter = fresh.isEmpty ? now + .seconds(300) : nil
+            }
+        }
+        guard let current else { return fallback }
+        return DiscordStatusSettings.renderLine(current, voice: presence.voiceCount, messages: presence.messageCount)
     }
 }
 

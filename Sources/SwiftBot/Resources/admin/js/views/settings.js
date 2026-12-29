@@ -55,7 +55,7 @@
         <button id="botDiscordStatus" class="ub-row ub-row-link" type="button" ${dashboardConfig.discordStatus ? '' : 'disabled'}>
           <div class="ub-row-text">
             <div class="ub-row-title">Discord status</div>
-            <div class="ub-row-desc">Choose when the line under SwiftBot’s name changes and what it says.</div>
+            <div class="ub-row-desc">Edit the lines and triggers shown in Bot Profile.</div>
           </div>
           <i class="lucide ub-row-chevron" data-lucide="chevron-right"></i>
         </button>
@@ -130,27 +130,224 @@
       panels.querySelector('#botStop')?.addEventListener('click', () => runBotAction('stop'));
       panels.querySelector('#botRestart')?.addEventListener('click', () => runBotAction('restart'));
       panels.querySelector('#botPermissions')?.addEventListener('click', openBotPermissions);
-      panels.querySelector('#botDiscordStatus')?.addEventListener('click', openDiscordStatus);
+      panels.querySelector('#botDiscordStatus')?.addEventListener('click', () => openDiscordStatus());
     }
 
-    function openDiscordStatus() {
+// Settings and Bot Profile share one editor and the bootstrap config.
+const { renderBotProfile, openDiscordStatus } = (() => {
+    const statusScenes = { idle: 'Quiet', voice: 'Voice chat', chat: 'Busy chat', both: 'Voice and busy chat', welcome: 'New member' };
+    const statusIdeasByScene = {
+      idle: [
+        'AFK until someone says snacks', 'Holding down the fort. It’s heavy.',
+        'Practising my indoor voice', 'Saving a seat for the next ping',
+        'Everyone’s a lurker today. Respect.', 'On my third cup of decaf'
+      ],
+      voice: [
+        '🎙️ {voice} in voice. Who’s eating chips?', 'Podcast in progress · {voice} on air',
+        '{voice} in voice, one mysterious echo', 'Testing, testing… is this thing muted?',
+        'Waiting for the dog to join the call', 'On air with {voice} {people} and a squeaky chair'
+      ],
+      chat: [
+        'I blinked. {messages} messages later…', 'My scroll wheel needs a break',
+        '{messages} messages in a minute. I read three.', 'Someone just typed “hear me out”',
+        'One minute, {messages} messages, zero context', 'Catching up on the lore'
+      ],
+      both: [
+        '{voice} in voice and the chat has subtitles', 'Surround sound, now with live commentary',
+        '{voice} on mic. {messages} messages in the group chat.', 'Two conversations, one very busy bird',
+        'Which chat are we laughing in?', 'The call has a live studio audience'
+      ],
+      welcome: [
+        'Quick, act normal. Someone joined!', 'Scoot over, we’ve got company',
+        'New face! Who’s giving the tour?', 'Pull up a chair. We saved you one.',
+        'Welcome! The good memes are further up.', 'One more for the next round'
+      ]
+    };
+
+    function statusSceneEnabled(config, key) {
+      return key === 'idle' || (key === 'both' ? config.voiceEnabled && config.chatEnabled : config[key + 'Enabled']);
+    }
+
+    function statusSample(line, key, config) {
+      const voice = ['voice', 'both'].includes(key) ? Math.max(4, config.minimumVoice) : 0;
+      const messages = ['chat', 'both'].includes(key) ? Math.max(12, config.messagesPerMinute) : 0;
+      return line.replaceAll('{voice}', voice).replaceAll('{people}', voice === 1 ? 'person' : 'people').replaceAll('{messages}', messages);
+    }
+
+    const tones = {standard:'Standard', playful:'Playful', sarcastic:'Sarcastic', wholesome:'Wholesome', professional:'Professional', custom:'Custom'};
+
+    function openPersonality() {
+      const session = currentUser;
+      const profile = dashboardConfig.botProfile;
       const config = dashboardConfig.discordStatus;
-      const scenes = { idle: 'Quiet', voice: 'Voice chat', chat: 'Busy chat', both: 'Voice and busy chat', welcome: 'New member' };
+      showModal('Personality',
+        editorSection('messages-square', 'Bot-wide tone',
+          editorRow('Personality', `<select class="field-select" id="profileTone">${Object.entries(tones).map(([key, name]) =>
+            `<option value="${key}">${name}</option>`).join('')}</select>`, 'profileTone') +
+          `<div id="profileCustomRow">${editorRow('Describe the tone',
+            '<input class="field-input" id="profileCustom" maxlength="200" placeholder="Dry Kiwi wit, no emoji" autocomplete="off">', 'profileCustom')}</div>` +
+          '<p class="ub-help">Applies to AI replies in DMs and servers, AI help intros and generated statuses. Keep personal details out of your description.</p>') +
+        editorSection('sparkles', 'Discord status',
+          editorToggle('profileDynamic', profile.dynamicStatusEnabled, 'Dynamic statuses',
+            'Apple Intelligence writes statuses on the bot’s Mac. SwiftBot uses saved lines while it waits or if generation fails.') +
+          editorRow('Preview for', `<select class="field-select" id="profileScene">${Object.entries(statusScenes).map(([key, name]) =>
+            `<option value="${key}">${name}</option>`).join('')}</select>`, 'profileScene') +
+          '<button type="button" class="secondary-action" id="profileTry">Preview statuses</button>' +
+          '<div class="ub-help" role="status" id="profileSample">Try this tone without saving or changing Discord.</div>'),
+        `<span id="profileError" class="modal-hint"></span>
+        <button class="secondary-action" type="button" data-action="hideModal">Cancel</button>
+        <button class="primary-action" type="button" id="profileSave">Save</button>`);
+      const field = id => document.getElementById(id);
+      const tone = field('profileTone');
+      const custom = field('profileCustom');
+      const dynamic = field('profileDynamic');
+      const scene = field('profileScene');
+      const preview = field('profileTry');
+      const sample = field('profileSample');
+      const save = field('profileSave');
+      tone.value = profile.tone;
+      custom.value = profile.customTone;
+      const draft = () => ({tone:tone.value, customTone:custom.value.trim(), dynamicStatusEnabled:dynamic.checked});
+      let revision = 0;
+      function update() {
+        revision++;
+        const describe = tone.value === 'custom';
+        field('profileCustomRow').classList.toggle('hidden', !describe);
+        const error = describe && !custom.value.trim() ? 'Describe your custom tone.' : '';
+        editorValidity(save, field('profileError'), error);
+        preview.disabled = !!error;
+        sample.textContent = 'Try this tone without saving or changing Discord.';
+      }
+      tone.onchange = custom.oninput = scene.onchange = update;
+      update();
+      refreshIcons();
+      preview.onclick = async () => {
+        const version = revision;
+        const key = scene.value;
+        preview.disabled = true;
+        sample.textContent = 'Generating on the bot’s Mac…';
+        try {
+          const result = await SwiftBotAPI.postJSON('/api/bot/status/preview', {botProfile:draft(), scene:key},
+            {csrfToken, signal:AbortSignal.timeout(30000)});
+          if (revision !== version || !sample.isConnected || session !== currentUser) return;
+          const lines = result.lines?.length ? result.lines : config.lines[key];
+          sample.textContent = result.lines?.length ? 'Generated with sample counts' : 'Generation unavailable. Showing saved lines.';
+          for (const line of lines) {
+            const row = document.createElement('div');
+            row.textContent = statusSample(line, key, config);
+            sample.append(row);
+          }
+        } catch {
+          if (revision === version) sample.textContent = 'Preview unavailable. Try again.';
+        } finally {
+          if (revision === version) preview.disabled = false;
+        }
+      };
+      save.onclick = () => {
+        const botProfile = draft();
+        commitEditor(save, async () => {
+          await postJSON('/api/config', {botProfile});
+          if (session === currentUser && dashboardConfig) dashboardConfig.botProfile = botProfile;
+        }, () => {
+          if (session !== currentUser) return;
+          if (currentView === 'botprofile') renderBotProfile();
+          return refreshBotProfile();
+        });
+      };
+    }
+
+    function refreshBotProfile() {
+      return readWithNotice('botProfilePanels', 'Bot Profile', loadConfig, {
+        hasData: () => !!dashboardConfig?.discordStatus,
+        rerender: () => { if (currentView === 'botprofile') renderBotProfile(); }
+      });
+    }
+
+    function renderBotProfile() {
+      const panels = document.getElementById('botProfilePanels');
+      const edit = document.getElementById('botProfileEdit');
+      const config = dashboardConfig?.discordStatus;
+      edit.disabled = !config;
+      if (!config) {
+        panels.innerHTML = '<div class="ub-empty">Discord status unavailable.</div>';
+        if (!dashboardConfig) refreshBotProfile().catch(() => {});
+        return;
+      }
+      edit.onclick = () => openDiscordStatus();
+      const profile = dashboardConfig.botProfile;
+      const previousScene = panels.querySelector('#statusIdeaScene')?.value;
+      const rotation = config.rotationSeconds === 30 ? '30 seconds' : plural(config.rotationSeconds / 60, 'minute');
+      const icons = {idle:'moon', voice:'mic', chat:'messages-square', both:'radio', welcome:'hand'};
+      const scenes = Object.entries(statusScenes);
+      panels.innerHTML = `
+        ${profile ? `<section class="ub-group">
+          <div class="ub-group-head"><h2>Personality</h2></div>
+          <div class="ub-group-card glass">
+            <button type="button" class="ub-row ub-row-link" id="profilePersonality">
+              <i class="lucide" data-lucide="sparkles"></i>
+              <span class="ub-row-text"><span class="ub-row-title">${escapeHTML(tones[profile.tone])}</span>
+                <span class="ub-row-desc">AI replies and help intros · Dynamic statuses ${profile.dynamicStatusEnabled ? 'on' : 'off'}</span></span>
+              <i class="lucide ub-row-chevron" data-lucide="chevron-right"></i>
+            </button>
+          </div>
+        </section>` : ''}
+        <section class="ub-group">
+          <div class="ub-group-head"><h2>${profile?.dynamicStatusEnabled ? 'Saved fallback lines' : 'Discord status'}</h2></div>
+          <div class="ub-group-card glass">${scenes.map(([key, name]) => `
+            <button type="button" class="ub-row ub-row-link" data-status-scene="${key}">
+              <i class="lucide" data-lucide="${icons[key]}"></i>
+              <span class="ub-row-text"><span class="ub-row-title">${name}</span>
+                <span class="ub-row-desc">${escapeHTML(statusSample(config.lines[key][0], key, config))}</span></span>
+              <span class="ub-row-value">${statusSceneEnabled(config, key) ? plural(config.lines[key].length, 'line') : 'Off'}</span>
+              <i class="lucide ub-row-chevron" data-lucide="chevron-right"></i>
+            </button>`).join('')}</div>
+          <p class="ub-help">${profile?.dynamicStatusEnabled ? 'SwiftBot shows these lines whenever it’s waiting for Apple Intelligence.' : 'SwiftBot uses your saved lines.'} Statuses rotate every ${rotation}. Previews use sample counts.</p>
+        </section>
+        <section class="ub-group">
+          <div class="ub-group-head"><h2>Playful Lines</h2>
+            <span><select id="statusIdeaScene" class="field-select" aria-label="Ideas for">${scenes.map(([key, name]) =>
+              `<option value="${key}">${name}</option>`).join('')}</select></span>
+          </div>
+          <div class="ub-group-card glass" id="statusLibrary"></div>
+          <p class="ub-help">Add a line to your draft. It only appears on Discord after you save.</p>
+        </section>`;
+      if (profile) panels.querySelector('#profilePersonality').onclick = openPersonality;
+      panels.querySelectorAll('[data-status-scene]').forEach(row => row.onclick = () => openDiscordStatus(row.dataset.statusScene));
+      const scene = panels.querySelector('#statusIdeaScene');
+      const list = panels.querySelector('#statusLibrary');
+      function renderIdeas() {
+        const key = scene.value;
+        const saved = config.lines[key].map(line => line.trim());
+        list.innerHTML = statusIdeasByScene[key].map((line, i) => `
+          <div class="ub-row">
+            <span class="ub-row-text"><span class="ub-row-title">${escapeHTML(statusSample(line, key, config))}</span></span>
+            ${saved.includes(line) ? '<span class="ub-row-value">Added</span>' : saved.length >= 10 ? '<span class="ub-row-value">10/10 lines</span>' :
+              `<button class="mini-btn" type="button" data-status-add="${i}" aria-label="Add ${escapeHTML(line)}">Add</button>`}
+          </div>`).join('');
+        list.querySelectorAll('[data-status-add]').forEach(button => {
+          button.onclick = () => openDiscordStatus(key, statusIdeasByScene[key][button.dataset.statusAdd]);
+        });
+      }
+      if (previousScene) scene.value = previousScene;
+      scene.onchange = renderIdeas;
+      renderIdeas();
+      refreshIcons();
+    }
+
+    function openDiscordStatus(initialScene = 'idle', suggestion = null) {
+      const config = dashboardConfig?.discordStatus;
+      if (!config) return;
+      const session = currentUser;
+      const fromProfile = currentView === 'botprofile';
+      const scenes = statusScenes;
       const triggers = [
         ['voice', 'minimumVoice', 'Minimum people in monitored channels', 1, 100],
         ['chat', 'messagesPerMinute', 'Messages per minute in one server', 1, 100],
         ['welcome', 'welcomeSeconds', 'Seconds to show the welcome', 30, 600]
       ];
-      const playful = {
-        idle: ['AFK until someone says snacks', 'Holding down the fort. It’s heavy.'],
-        voice: ['🎙️ {voice} in voice. Who’s eating chips?', 'Podcast in progress · {voice} on air'],
-        chat: ['I blinked. {messages} messages later…', 'My scroll wheel needs a break'],
-        both: ['{voice} in voice and the chat has subtitles', 'Surround sound, now with live commentary'],
-        welcome: ['Quick, act normal. Someone joined!', 'Scoot over, we’ve got company']
-      };
       const tokens = { voice: 'People in voice', people: 'Person or people', messages: 'Messages in the busiest server over the last minute' };
-      const bot = dashboardStatus.botUsername || 'SwiftBot';
-      const avatar = dashboardStatus.botAvatarURL || '/assets/SwiftBird3.png';
+      const bot = dashboardStatus?.botUsername || 'SwiftBot';
+      const avatar = dashboardStatus?.botAvatarURL || '/assets/SwiftBird3.png';
       const fields = triggers.map(([key, field, hint, min, max]) => `
         <div class="discord-status-trigger">
           ${editorToggle('status-' + key, config[key + 'Enabled'], scenes[key], hint)}
@@ -170,16 +367,17 @@
             <label for="statusLines">One status per line</label>
             <span class="ub-help is-flush" id="statusCounter"></span>
           </div>
-          <textarea class="field-input wf-template" rows="2" id="statusLines" aria-describedby="statusHelp statusCounter"></textarea>
+          <textarea class="field-input wf-template" rows="4" id="statusLines" aria-describedby="statusHelp statusCounter"></textarea>
           <div class="wf-tokens"><span>Insert</span>${Object.entries(tokens).map(([key, hint]) =>
             `<button type="button" class="mini-btn" data-status-token="${key}" data-tooltip="${hint}">{${key}}</button>`).join('')}
           </div>
           <div class="ub-help" id="statusHelp">Select a line to preview it with sample counts. Add up to 10 lines per situation.</div>` +
+          editorRow('Playful Lines', '<select class="field-select" id="statusPick"></select>', 'statusPick') +
           editorRow('Rotate lines every', `<select class="field-select" id="statusRotation">${[30, 60, 120, 300].map(seconds =>
             `<option value="${seconds}" ${seconds === config.rotationSeconds ? 'selected' : ''}>${seconds === 30 ? '30 seconds' : seconds === 60 ? '1 minute' : seconds / 60 + ' minutes'}</option>`).join('')}</select>`, 'statusRotation')) +
         editorSection('zap', 'Triggers', fields +
           '<p class="ub-help">Welcomes take priority. Voice and busy chat can combine. Quiet is the fallback.</p>'),
-        `<div class="modal-footer-start"><button id="statusIdeas" class="secondary-action" type="button" data-tooltip="Try a new set for every situation"><i class="lucide" data-lucide="sparkles"></i> <span>Try playful lines</span></button></div>
+        `<div class="modal-footer-start"><button id="statusIdeas" class="secondary-action" type="button"><i class="lucide" data-lucide="sparkles"></i> <span>Add idea</span></button></div>
         <span id="statusError" class="modal-hint"></span>
         <button class="secondary-action" type="button" data-action="hideModal">Cancel</button>
         <button class="primary-action" type="button" id="saveDiscordStatus">Save</button>`,
@@ -189,8 +387,9 @@
       const lines = field('statusLines');
       const save = field('saveDiscordStatus');
       const ideas = field('statusIdeas');
-      let drafts = Object.fromEntries(Object.keys(scenes).map(key => [key, config.lines[key].join('\n')]));
-      let original;
+      scene.value = initialScene;
+      const drafts = Object.fromEntries(Object.keys(scenes).map(key => [key, config.lines[key].join('\n')]));
+      let undo;
       const split = value => value.split('\n').map(line => line.trim()).filter(Boolean);
       function update() {
         const draft = { lines: {}, rotationSeconds: Number(field('statusRotation').value) };
@@ -212,9 +411,19 @@
         }
         for (const option of scene.options) {
           const key = option.value;
-          const enabled = key === 'idle' || (key === 'both' ? draft.voiceEnabled && draft.chatEnabled : draft[key + 'Enabled']);
+          const enabled = statusSceneEnabled(draft, key);
           option.textContent = scenes[key] + (enabled ? '' : ' · Off');
         }
+        const group = draft.lines[scene.value];
+        const next = statusIdeasByScene[scene.value].find(line => !group.includes(line));
+        const picker = field('statusPick');
+        picker.disabled = !next || group.length >= 10;
+        for (const option of picker.options) {
+          if (option.value) option.disabled = group.includes(option.value);
+        }
+        ideas.disabled = !undo && (!next || group.length >= 10);
+        ideas.querySelector('span').textContent = undo ? 'Undo idea' : 'Add idea';
+        ideas.dataset.tooltip = undo ? 'Remove the last suggestion' : group.length >= 10 ? '10 lines already' : next || 'All ideas added';
         editorValidity(save, field('statusError'), error);
         preview();
         return draft;
@@ -222,19 +431,22 @@
       function preview() {
         const index = lines.value.slice(0, lines.selectionStart).split('\n').length - 1;
         const line = lines.value.split('\n')[index].trim();
-        const voice = ['voice', 'both'].includes(scene.value) ? Math.max(4, Number(field('status-minimumVoice').value)) : 0;
-        const messages = ['chat', 'both'].includes(scene.value) ? Math.max(12, Number(field('status-messagesPerMinute').value)) : 0;
-        field('statusPreview').textContent = line.replaceAll('{voice}', voice).replaceAll('{people}', voice === 1 ? 'person' : 'people')
-          .replaceAll('{messages}', messages) || 'Type a status below';
+        field('statusPreview').textContent = statusSample(line, scene.value, {
+          minimumVoice: Number(field('status-minimumVoice').value),
+          messagesPerMinute: Number(field('status-messagesPerMinute').value)
+        }) || 'Type a status below';
         field('statusCounter').textContent = `Line ${index + 1} · ${line.length}/128`;
       }
       function selectScene() {
+        undo = null;
+        field('statusPick').innerHTML = '<option value="">Choose a line to add…</option>' + statusIdeasByScene[scene.value]
+          .map(line => `<option value="${escapeHTML(line)}">${escapeHTML(line)}</option>`).join('');
         lines.value = drafts[scene.value];
         lines.setSelectionRange(0, 0);
         update();
       }
       scene.onchange = selectScene;
-      lines.oninput = () => { drafts[scene.value] = lines.value; update(); };
+      lines.oninput = () => { undo = null; drafts[scene.value] = lines.value; update(); };
       lines.onkeyup = lines.onclick = lines.onselect = preview;
       for (const [key, number] of triggers) {
         field('status-' + key).onchange = field('status-' + number).oninput = update;
@@ -244,30 +456,51 @@
         lines.focus();
         lines.oninput();
       };
+      function addIdea(line) {
+        const group = split(lines.value);
+        if (!line || group.includes(line) || group.length >= 10) return;
+        undo = { value: lines.value, start: lines.selectionStart, end: lines.selectionEnd };
+        const prefix = lines.value.trimEnd();
+        lines.value = drafts[scene.value] = prefix ? prefix + '\n' + line : line;
+        lines.setSelectionRange(lines.value.length, lines.value.length);
+        lines.scrollTop = lines.scrollHeight;
+        update();
+      }
+      field('statusPick').onchange = event => {
+        const choice = event.currentTarget;
+        addIdea(choice.value);
+        choice.value = '';
+      };
       ideas.onclick = () => {
-        if (original) {
-          drafts = original;
-          original = null;
-          ideas.querySelector('span').textContent = 'Try playful lines';
-          ideas.dataset.tooltip = 'Try a new set for every situation';
+        if (undo) {
+          lines.value = drafts[scene.value] = undo.value;
+          lines.setSelectionRange(undo.start, undo.end);
+          undo = null;
+          update();
         } else {
-          original = drafts;
-          drafts = Object.fromEntries(Object.entries(playful).map(([key, group]) => [key, group.join('\n')]));
-          ideas.querySelector('span').textContent = 'Undo playful lines';
-          ideas.dataset.tooltip = 'Restore the lines you had before trying the set';
+          const group = split(lines.value);
+          addIdea(statusIdeasByScene[scene.value].find(line => !group.includes(line)));
         }
-        selectScene();
       };
       save.onclick = () => {
         const discordStatus = update();
         commitEditor(save, async () => {
           await postJSON('/api/config', { discordStatus });
-          if (dashboardConfig) dashboardConfig.discordStatus = discordStatus;
-        }, () => refreshSettingsData('Discord status', loadConfig));
+          if (session === currentUser && dashboardConfig) dashboardConfig.discordStatus = discordStatus;
+        }, () => {
+          if (session !== currentUser) return;
+          if (!fromProfile) return refreshSettingsData('Discord status', loadConfig);
+          if (currentView === 'botprofile') renderBotProfile();
+          return refreshBotProfile();
+        });
       };
       selectScene();
+      if (suggestion) addIdea(suggestion);
       refreshIcons();
     }
+
+    return { renderBotProfile, openDiscordStatus };
+})();
 
     async function openBotPermissions() {
       showModal('Bot permissions', '<div id="permBody"><div class="placeholder">Checking with Discord…</div></div>', `
@@ -1165,9 +1398,17 @@ const enterIntegrations = (() => {
   const panels = document.getElementById('integrationsPanels');
   const refresh = document.getElementById('refreshIntegrations');
   let readController;
+  let monitorHighlighter = false;
 
   SwiftBotLifecycle.registerView('integrations', {
+    activate() {
+      // Read SwiftBot's cached status only. Its monitor owns the Highlighter requests.
+      SwiftBotLifecycle.setViewInterval('integrations', () => {
+        if (monitorHighlighter && !document.hidden && !refresh.disabled && !document.querySelector('#modalOverlay.active')) load();
+      }, 15000);
+    },
     deactivate() {
+      monitorHighlighter = false;
       readController?.abort();
       panels.replaceChildren();
     }
@@ -1192,17 +1433,23 @@ const enterIntegrations = (() => {
   }
 
   function render(data) {
-    const { highlighter: h, paired, swiftMiner, providers, issues, servers, textChannelsByServer } = data;
+    const { highlighter: h, swiftMiner, providers, issues } = data;
     const group = (title, rows) => `<section class="ub-group">
       <div class="ub-group-head"><h2>${title} · ${rows.length}</h2></div>
       <div class="ub-group-card glass">${rows.join('')}</div></section>`;
-    const observed = (label, date) => date ? label + ' · ' + formatShortDateTime(date) : label + ' · None this session';
-    const row = (icon, title, description, badge, action = '', details = []) => `<div class="ub-row">
+    const open = new Set([...panels.querySelectorAll('details[open]')].map(item => item.dataset.integration));
+    const focus = panels.contains(document.activeElement) ? document.activeElement.id : null;
+    const gear = '<i class="lucide" data-lucide="settings" aria-hidden="true"></i>';
+    const details = (id, title, text) => `<details data-integration="${escapeHTML(id)}"${open.has(id) ? ' open' : ''}>
+      <summary id="integration-${escapeHTML(id)}" class="icon-btn" tabindex="0"
+        aria-label="${escapeHTML(title)} details" data-tooltip="Details">${gear}</summary>
+      <div class="ub-row-desc">${escapeHTML(text)}</div>
+    </details>`;
+    const row = (icon, title, description, badge, action, notes = []) => `<div class="ub-row">
       ${icon ? `<span class="ub-row-icon"><i class="lucide" data-lucide="${icon}"></i></span>`
         : `<span class="ub-row-icon" data-companion="${escapeHTML(title)}" aria-hidden="true"></span>`}
       <div class="ub-row-text"><div class="ub-row-title">${escapeHTML(title)}</div>
-        <div class="ub-row-desc">${escapeHTML(description)}</div>
-        ${details.map(line => `<div class="ub-row-desc">${escapeHTML(line)}</div>`).join('')}</div>
+        ${[description, ...notes].filter(Boolean).map(line => `<div class="ub-row-desc">${escapeHTML(line)}</div>`).join('')}</div>
       ${action}${badge}</div>`;
     const status = (configured, enabled, connected) => {
       if (!configured) return operationalStatusBadge('not_configured');
@@ -1210,31 +1457,36 @@ const enterIntegrations = (() => {
       if (connected == null) return operationalStatusBadge('unknown', 'Enabled');
       return connected ? operationalStatusBadge('healthy', 'Connected') : operationalStatusBadge('failed');
     };
-    const server = servers.find(s => s.id === h.guildID);
-    const channel = textChannelsByServer[h.guildID]?.find(c => c.id === h.channelID);
-    const destination = server && channel ? `${server.name} · #${channel.name}` : '';
+    const observed = (label, date) => date ? label + ' · ' + formatShortDateTime(date) : '';
     const features = [h.announcing && 'Reel announcements', h.quotes && 'Quote export', h.syncReplies && 'Reply sync, coaching and commands'].filter(Boolean);
-    const summary = [paired && 'Paired', destination, features.join(' · ') || 'Announce reels, export quotes and run coaching from Discord.'].filter(Boolean);
-    const diagnostics = h.syncReplies || data.lastReplySync
-      ? [observed('Last successful reply sync', data.lastReplySync), ...issues] : issues;
-    const highlighter = row(null, 'Highlighter', summary.join(' · '),
+    monitorHighlighter = !!(h.guildID && h.channelID && features.length);
+    const summary = monitorHighlighter && !data.connected ? features.join(' · ') : '';
+    const lastSync = observed(issues.length ? 'Last successful reply sync' : 'Last sync', data.lastReplySync);
+    const highlighter = row(null, 'Highlighter', summary,
       issues.length ? operationalStatusBadge('degraded') : status(h.guildID && h.channelID, features.length, data.connected),
-      '<button id="configureHighlighter" class="secondary-action" type="button">Configure</button>', diagnostics);
-    const miner = row(null, 'SwiftMiner', 'Mining and account notifications by direct message. Managed on Mac.',
-      status(swiftMiner.paired, swiftMiner.enabled, true), '',
-      swiftMiner.paired ? [observed('Last contact', data.lastMinerContact)] : []);
+      `<button id="configureHighlighter" class="icon-btn" type="button" aria-label="Highlighter settings"
+        aria-haspopup="dialog" data-tooltip="Settings">${gear}</button>`, [lastSync, ...issues]);
+    const relay = !swiftMiner.paired ? 'In SwiftMiner, open Integrations and choose Pair with SwiftBot.'
+      : swiftMiner.enabled ? 'Paired. This Mac relays events while it controls Discord. Choose which notifications to send in SwiftMiner.'
+      : 'Paired. To resume notifications, open Integrations in SwiftBot on this Mac and enable the SwiftMiner relay.';
+    const miner = row(null, 'SwiftMiner', swiftMiner.paired ? observed('Last contact', data.lastMinerContact) : 'Managed on Mac',
+      status(swiftMiner.paired, swiftMiner.enabled, true), details('swiftminer', 'SwiftMiner', relay));
     const sources = providers.map(p => {
       const sound = p.id === 'myinstants';
+      const title = sound ? 'MyInstants' : p.name;
       const icon = sound || p.id === 'emojigg' ? null : 'plug';
-      return row(icon, sound ? 'MyInstants' : p.name,
-        (sound ? 'Soundboard clips' : 'Custom emoji') + ' in Expressions. Managed on Mac.',
-        status(p.configured, p.enabled, p.connected));
+      const check = !p.configured ? 'Setup is incomplete.' : !p.enabled ? 'Discovery is off.'
+        : p.connected == null ? 'Discovery is on. No connection check yet.'
+        : p.connected ? 'The last connection check succeeded.' : 'The last connection check failed.';
+      const guidance = p.configured && p.enabled ? 'run Test Connection' : 'set up discovery';
+      const description = sound ? 'Soundboard clips' : 'Custom emoji';
+      return row(icon, title, '',
+        status(p.configured, p.enabled, p.connected), details(p.id, title,
+          `${description}. Managed on Mac. ${check} In SwiftBot on this Mac, open Integrations, then ${title} to ${guidance}.`));
     });
-    const focused = document.activeElement?.id === 'configureHighlighter';
     panels.innerHTML = group('Companion Apps', [highlighter, miner]) + group('Expression Providers', sources);
-    const configure = panels.querySelector('#configureHighlighter');
-    configure.onclick = () => edit(data);
-    if (focused) configure.focus({ preventScroll: true });
+    panels.querySelector('#configureHighlighter').onclick = () => edit(data);
+    if (focus) document.getElementById(focus)?.focus({ preventScroll: true });
     refreshIcons();
   }
 
@@ -1287,7 +1539,11 @@ const enterIntegrations = (() => {
     const jobs = field('hlJobs');
     const reply = field('hlReply');
     const key = field('hlKey');
-    modalDismissHandler = () => { key.value = ''; };
+    let checked = false;
+    modalDismissHandler = () => {
+      key.value = '';
+      if (checked) load();
+    };
     const connection = () => ({ server: jobs.value.trim(), replyServer: reply.value.trim() });
     let wantsSync = current.syncReplies;
     sync.addEventListener('change', () => { wantsSync = sync.checked; });
@@ -1328,6 +1584,7 @@ const enterIntegrations = (() => {
       if (key.value.trim()) payload.replyKey = key.value.trim();
       commitEditor(save, async () => {
         await postJSON(endpoint, payload);
+        checked = false;
         key.value = '';
       }, load);
     };
@@ -1349,6 +1606,7 @@ const enterIntegrations = (() => {
       result.textContent = 'Waiting for Highlighter…';
       try {
         const response = await postJSON(endpoint, payload);
+        if (action === 'status' || (checking && payload.connection.server === currentConnection.server)) checked = true;
         result.textContent = response.message;
       } catch (error) {
         result.textContent = requestErrorText(error, checking ? 'Check the address and trusted network access.' : 'Check Highlighter’s Activity page before trying again.');

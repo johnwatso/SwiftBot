@@ -1356,6 +1356,7 @@ struct AdminWebConfigPayload: Codable {
     let swiftMiner: SwiftMiner
     var highlighter: Highlighter?
     var discordStatus: DiscordStatusSettings?
+    var botProfile: BotProfile?
 
     struct Highlighter: Codable {
         let paired: Bool
@@ -1446,6 +1447,7 @@ struct AdminWebHighlighterRequest: Decodable, Sendable {
 
 struct AdminWebConfigPatch: Codable {
     var discordStatus: DiscordStatusSettings?
+    var botProfile: BotProfile?
     var commandsEnabled: Bool?
     var prefixCommandsEnabled: Bool?
     var slashCommandsEnabled: Bool?

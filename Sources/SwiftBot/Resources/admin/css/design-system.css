@@ -233,9 +233,11 @@
 }
 
 .primary-action {
+  /* Leave enough contrast for white labels even when hover brightens the fill. */
+  --primary-fill: oklch(from var(--accent, #2563eb) min(l, 0.50) c h);
   border-color: transparent;
   color: #ffffff;
-  background: linear-gradient(180deg, var(--accent, #0a84ff), color-mix(in srgb, var(--accent, #0a84ff) 86%, black));
+  background: linear-gradient(180deg, var(--primary-fill), color-mix(in srgb, var(--primary-fill) 86%, black));
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
 }
 .primary-action:hover:not(:disabled) {

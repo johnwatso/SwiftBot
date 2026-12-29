@@ -247,6 +247,24 @@ final class DiscordAIServiceTests: XCTestCase {
         XCTAssertNoThrow(try rule.validate())
     }
 
+    func testBotPersonalityAppliesToChatAndHelpEvenWithDynamicStatusOff() async {
+        let recorder = CallRecorder()
+        let service = DiscordAIService(
+            engineFactory: { StubEngine(name: $0, reply: "hello", recorder: recorder) },
+            appleAvailability: { true }
+        )
+        let profile = BotProfile(tone: .custom, customTone: "Dry Kiwi wit")
+        await service.configureLocalAIDMReplies(enabled: true, profile: profile)
+        _ = await service.generateSmartDMReply(messages: [message("Hello")])
+        _ = await service.generateHelpReply(messages: [message("Help")], systemPrompt: "Keep it short.")
+        await service.configureLocalAIDMReplies(enabled: true)
+        _ = await service.generateChatReply(messages: [message("Hello")], context: nil)
+        let prompts = await recorder.snapshot()
+        XCTAssertEqual(prompts.count, 3)
+        XCTAssertTrue(prompts.prefix(2).allSatisfy { $0.contains("Dry Kiwi wit") })
+        XCTAssertTrue(prompts.last?.contains("Dry Kiwi wit") == false)
+    }
+
     func testGenerateSmartDMReplyUsesAppleIntelligenceEngine() async {
         let recorder = CallRecorder()
         let service = DiscordAIService(

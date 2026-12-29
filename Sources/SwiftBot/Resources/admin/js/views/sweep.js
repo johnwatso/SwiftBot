@@ -151,6 +151,14 @@
       const fresh = suggestions.filter(s => s.proposedStrategy?.target && !sweepIsStale(s));
       const latest = p => recentReports.find(r => r.policyID === p.id && (!r.revision || r.revision === p.revision));
       const issues = policies.filter(p => p.needsReview || latest(p)?.error);
+      const scheduled = policies.filter(p => !p.schedule.manual && p.isEnabled && !p.needsReview &&
+        !globalPaused && !sweepData.pausedGuildIDs?.includes(p.guildID));
+      const liveCount = scheduled.filter(p => !p.safety.dryRunOnly).length;
+      const manualCount = policies.filter(p => p.schedule.manual && p.isEnabled && !p.needsReview).length;
+      const scheduleDetail = scheduled.length ? sweepData.nextRunDescription
+        : !globalPaused && manualCount ? sweepPlural(manualCount, 'manual rule') : '';
+      const scheduleSummary = liveCount ? sweepPlural(liveCount, 'live schedule')
+        : scheduled.length ? 'Scheduled simulations only' : 'No automatic runs';
       const failed = Object.values(observations).filter(o => o.error).length;
       const pause = document.getElementById('sweepPauseAll');
       pause.innerHTML = globalPaused ? '<i class="lucide" data-lucide="play"></i> Resume' : '<i class="lucide" data-lucide="pause"></i> Pause All';
@@ -164,8 +172,8 @@
       scan.onclick = () => sweepWrite(scan, 'suggestions/scan', scanning ? {cancel:true} : {}, 'Scan failed.');
       const state = globalPaused ? 'Paused' : issues.length || failed ? 'Needs attention' : policies.length ? sweepData.state : 'Not configured';
       document.getElementById('sweepMetrics').innerHTML = [
-        ubStatusCell(escapeHTML(state), [issues.length && sweepPlural(issues.length, 'rule issue'), failed && sweepPlural(failed,'failed scan')].filter(Boolean).join(' · ') || (scanning ? 'Checking channels' : sweepPlural(policies.filter(p => p.isEnabled && !p.needsReview).length, 'enabled rule')), globalPaused || issues.length || failed ? 'warning' : policies.length && sweepData.stateTone === 'success' ? 'healthy' : 'neutral'),
-        ubStatusCell(sweepPlural(new Set(policies.map(p => p.channelID)).size, 'managed channel'), escapeHTML(sweepData.nextRunDescription)),
+        ubStatusCell(escapeHTML(state), [issues.length && sweepPlural(issues.length, 'rule issue'), failed && sweepPlural(failed,'failed scan')].filter(Boolean).join(' · ') || (scanning ? 'Checking channels' : sweepPlural(new Set(policies.map(p => p.channelID)).size, 'managed channel')), globalPaused || issues.length || failed ? 'warning' : policies.length && sweepData.stateTone === 'success' ? 'healthy' : 'neutral'),
+        ubStatusCell(globalPaused ? 'Schedules paused' : scheduleSummary, escapeHTML(scheduleDetail)),
         ubStatusCell(`${sweepData.messagesTodayCount} deleted today`, sweepPlural(fresh.length, 'suggestion'))
       ].join('');
       document.querySelectorAll('[data-sweep-section]').forEach(btn => {
@@ -191,13 +199,25 @@
         const canRun = ['Manual only','Scheduled','Simulation'].includes(mode);
         const manual = p.schedule.manual;
         const last = latest(p);
-        const detail = ['#' + p.channelName, p.guildName, manual ? (mode === 'Manual only' ? '' : 'Manual') : sweepScheduleLabel(p.schedule), sweepResult(last)].filter(Boolean);
+        const timing = manual ? (mode === 'Manual only' ? '' : 'Manual only') : sweepScheduleLabel(p.schedule);
+        const detail = ['#' + p.channelName, p.guildName, timing, sweepResult(last)].filter(Boolean);
         const run = `<button type="button" class="mini-btn" data-sweep-run="${escapeHTML(p.id)}" ${canRun ? '' : 'disabled'}><i class="lucide" data-lucide="play"></i> Run</button>`;
         const toggle = `<label class="switch"><input type="checkbox" data-policy-enabled aria-label="Enable ${escapeHTML(p.name)} in #${escapeHTML(p.channelName)}" ${p.isEnabled ? 'checked' : ''} ${p.needsReview ? 'disabled' : ''}>
           <span class="switch-track"><span class="switch-knob"></span></span></label>`;
         const tone = last?.error || p.needsReview ? 'degraded' : !canRun ? 'neutral' : 'info';
         return `<div class="ub-item" data-policy-id="${escapeHTML(p.id)}">${sweepRow(SWEEP_KINDS[p.strategies[0]?.kind]?.icon || 'layers', p.name, detail.join(' · '), mode, 'data-policy-edit', run + toggle, tone)}</div>`;
       }), '<strong>No Sweep rules yet</strong><div class="ub-empty-sub">Scan for repeated messages or start with New Rule. Scans never delete messages.</div>');
+      if (!globalPaused && policies.length && !liveCount) {
+        const hint = document.createElement('p');
+        hint.className = 'ub-help';
+        const serverPaused = policies.some(p => p.isEnabled && !p.schedule.manual && sweepData.pausedGuildIDs?.includes(p.guildID));
+        hint.textContent = serverPaused && !scheduled.length
+          ? 'Scheduled cleanup is paused for this server. Use /sweep resume in Discord to resume its rules.'
+          : scheduled.length
+            ? 'Scheduled simulations record matches only. To delete automatically, review a rule and turn off Simulation only.'
+            : 'For automatic cleanup, choose Daily or Repeat on an enabled rule and review it with Simulation only off. Clearing a channel always requires confirmation.';
+        rules.append(hint);
+      }
       rules.querySelectorAll('[data-policy-id]').forEach(row => {
         row.querySelector('[data-policy-edit]').onclick = () => openSweepPolicyEditor(row.dataset.policyId);
         const run = row.querySelector('[data-sweep-run]');
@@ -322,6 +342,7 @@
       { title:'Routine housekeeping', items:[
         {id:'repeats', title:'Repeated notifications', sub:'Keep one copy per bot or webhook and exact text.', icon:'copy', tasks:[{kind:'deduplicate',fromBotsOnly:true}], schedule:{daily:{hour:4}}},
         {id:'status', title:'Rolling status', sub:'Keep the latest updates from one chosen source.', icon:'list-ordered', tasks:[{kind:'keepLatest',fromBotsOnly:true,target:{source:'author',pattern:'any'}}], schedule:{interval:{minutes:180}}},
+        {id:'daily', title:'Daily bot cleanup', sub:'At 4 am, trim bot and webhook posts at least 24 hours old.', icon:'calendar-clock', tasks:[{kind:'compact',ageHours:24,fromBotsOnly:true}],schedule:{daily:{hour:4}}},
         {id:'trim', title:'Expire old bot posts', sub:'Keep one week of bot and webhook activity.', icon:'clock', tasks:[{kind:'compact',ageHours:168,fromBotsOnly:true}],schedule:{daily:{hour:4}}},
         {id:'digest', title:'Daily digest', sub:'Summarise on this Mac with Apple Intelligence.',icon:'sparkles', tasks:[{kind:'summarise'}], schedule:{daily:{hour:9}}}
       ]},
@@ -351,15 +372,24 @@
         </div>
       `, '<button class="secondary-action" type="button" data-action="hideModal">Cancel</button>', { wide: true });
       document.querySelectorAll('#modalBody [data-sweep-template]').forEach(btn => btn.addEventListener('click', () => {
-        const template = SWEEP_TEMPLATE_GROUPS.flatMap(g => g.items).find(t => t.id === btn.dataset.sweepTemplate);
-        if (!template) { openSweepPolicyEditor(null); return; }
-        const draft = newSweepPolicyDraft();
-        draft.name = template.title;
-        draft.strategies = template.tasks.map(task => ({ id: autoNewID(), ageHours: 24, keepCount: 1, fromBotsOnly: false, ...task }));
-        draft.schedule = structuredClone(template.schedule);
-        openSweepPolicyEditor(null, draft);
+        openSweepTemplate(btn.dataset.sweepTemplate);
       }));
       refreshIcons();
+    }
+
+    function openSweepTemplate(id, channel = null) {
+      const template = SWEEP_TEMPLATE_GROUPS.flatMap(g => g.items).find(t => t.id === id);
+      if (!template) return openSweepPolicyEditor(null);
+      const draft = newSweepPolicyDraft();
+      draft.name = template.title;
+      if (channel) {
+        draft.guildID = channel.guildID;
+        draft.channelID = channel.channelID;
+        draft.name += ' · #' + channel.channelName;
+      }
+      draft.strategies = template.tasks.map(task => ({ id: autoNewID(), ageHours: 24, keepCount: 1, fromBotsOnly: false, ...task }));
+      draft.schedule = structuredClone(template.schedule);
+      openSweepPolicyEditor(null, draft);
     }
 
     // `resumeDraft` reopens the editor with unsaved edits (after a Simulate).
@@ -405,6 +435,14 @@
         showModal('Edit Sweep Rule', '<div id="sweepEditorBody"></div>', footer, { wide: true });
       }
       renderSweepEditor(draft);
+      // A saved clear stays manual. Start a separate simulation without
+      // carrying over its audience, notices or live approval.
+      if (existing && !resumeDraft && existing.strategies.some(task => task.kind === 'clearAll')) {
+        const setup = document.getElementById('seDailySetup');
+        setup.classList.remove('hidden');
+        setup.onclick = () => openSweepTemplate('daily', existing);
+        document.getElementById('sweepEditorBody').addEventListener('input', () => setup.classList.add('hidden'), { once:true });
+      }
 
       const finalize = () => {
         readSweepEditorInto(draft);
@@ -582,7 +620,10 @@
             <label class="sweep-segment-option"><input type="radio" name="seScheduleKind" ${clear ? 'disabled' : ''} value="${k}" ${k === scheduleKind ? 'checked' : ''}><span>${({ manual: 'Manual', interval: 'Repeat', daily: 'Daily' })[k]}</span></label>`).join('')}</div>`
           + (scheduleKind === 'interval' ? editorRow('Every', number('seInterval', draft.schedule.interval.minutes, 5, 43200, 'minutes')) : '')
           + (scheduleKind === 'daily' ? editorRow('At', `<select id="seDailyHour" class="field-select prefs-control">${hourOptions(Number(draft.schedule.daily.hour) || 0)}</select>`) : '')
-          + (scheduleKind === 'manual' ? '<div class="ub-help">Use Run beside the rule to start a manual run.</div>' : ''))}
+          + (clear ? `<div class="ub-help">Clearing a channel requires confirmation each time. A separate daily rule can trim old bot and webhook posts.</div>
+            <button id="seDailySetup" class="secondary-action hidden" type="button">Set up daily bot cleanup</button>`
+            : scheduleKind === 'manual' ? '<div class="ub-help">Run starts this rule once. Choose Daily or Repeat for automatic runs.</div>'
+            : '<div class="ub-help">Times use the bot’s local clock. Turn off Simulation only to allow scheduled changes.</div>'))}
         ${editorSection('shield-check', 'Safety',
           editorToggle('seDryRun', draft.safety.dryRunOnly, 'Simulation only', 'Record counts without deleting messages or posting notices and MVPs.')
           + '<p class="ub-help">Checks the latest 300 messages. Always protects pins, reactions, replies, visible parent messages, files, embeds and managed announcements.</p>'
@@ -692,7 +733,8 @@
             counts.join(' · '),
             report.matched ? `Permanently delete ${sweepPlural(report.matched, 'message')} now? This cannot be undone.` : 'No messages will be deleted.',
             policy.notice?.isEnabled && 'The managed notice will be updated.',
-            simulation && 'The rule will stay in Simulation only mode.'
+            simulation && 'The rule will stay in Simulation only mode.',
+            policy.schedule.manual && 'This rule has no automatic cleanup schedule.'
           ].filter(Boolean).join('\n');
           const confirmed = await confirmDialog({
             title: simulation ? 'Run live once?' : clear ? 'Clear this temporary channel?' : 'Run saved rule?',
@@ -817,7 +859,7 @@
         ${report.error ? `<div class="ac-note patchy-dup-note sweep-report-error"><i class="lucide" data-lucide="triangle-alert"></i> ${escapeHTML(report.error)}</div>` : ''}
         ${report.summary ? `<div class="automation-editor-section sweep-report-section"><h3><i class="lucide" data-lucide="sparkles"></i> Digest</h3><div class="sweep-wrap sweep-report-digest">${escapeHTML(report.summary)}</div></div>` : ''}
         <p class="ub-help">${channel ? '#' + escapeHTML(channel) + ' · ' : ''}${report.scanned} scanned · ${report.suppressed} protected · ${sweepCount(report,'deferred')} deferred</p>
-        ${draft ? `<p class="sweep-wrap">${escapeHTML(draft.guildName)} · ${escapeHTML(sweepScheduleLabel(draft.schedule))} · ${draft.safety.dryRunOnly ? 'Simulation only' : 'Live'}<br>${draft.strategies.map(s => escapeHTML(sweepScope(s))).join('<br>')}</p>` : ''}
+        ${draft ? `<p class="sweep-wrap">${escapeHTML(draft.guildName)} · ${escapeHTML(sweepScheduleLabel(draft.schedule))} · ${draft.safety.dryRunOnly ? 'Simulation only' : 'Live'}<br>${draft.strategies.map(s => escapeHTML(s.kind === 'compact' ? sweepScope(s) + ' · At least ' + sweepPlural(s.ageHours, 'hour') + ' old' : sweepScope(s))).join('<br>')}</p>` : ''}
         <div class="ub-list glass sweep-groups">${groups.map(groupRow).join('')}</div>
         ${draft ? '<p class="ub-help">This sample expires in five minutes. Future runs check the channel again.</p>' : ''}
       `;

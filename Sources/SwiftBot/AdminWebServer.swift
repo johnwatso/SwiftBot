@@ -258,6 +258,7 @@ actor AdminWebServer {
     private var configProvider: (@Sendable () async -> AdminWebConfigPayload)?
     private var integrationsProvider: (@Sendable () async -> AdminWebIntegrations?)?
     private var highlighterHandler: (@Sendable (AdminWebHighlighterRequest) async -> (Bool, String))?
+    private var previewingStatus = false
     private var updateConfig: (@Sendable (AdminWebConfigPatch) async -> Bool)?
     private var commandCatalogProvider: (@Sendable () async -> AdminWebCommandCatalogPayload)?
     private var updateCommandEnabled: (@Sendable (String, String, Bool) async -> Bool)?
@@ -2284,10 +2285,11 @@ actor AdminWebServer {
                   detail: ok ? "Completed" : "Failed")
             return jsonResponse(["ok": ok, "message": message], status: ok ? "200 OK" : "400 Bad Request")
         case ("GET", "/api/config"):
-            guard authenticatedSession(for: request) != nil else {
+            guard let session = authenticatedSession(for: request) else {
                 return unauthorizedResponse()
             }
-            if let payload = await configProvider?() {
+            if var payload = await configProvider?() {
+                if !requireRole(.admin, session: session) { payload.botProfile = nil }
                 return codableResponse(payload)
             }
             return jsonResponse(["error": "config_unavailable"], status: "503 Service Unavailable")
@@ -2311,6 +2313,27 @@ actor AdminWebServer {
             await logger?("Admin Web UI updated command prefix")
             audit(source: "Web Config", actor: actorLabel(session), action: "Updated command prefix", detail: prefix)
             return jsonResponse(["ok": true])
+        case ("POST", "/api/bot/status/preview"):
+            guard let session = authenticatedSession(for: request) else { return unauthorizedResponse() }
+            guard requireRole(.admin, session: session) else { return forbiddenResponse() }
+            guard validateCSRF(session: session, request: request) else {
+                return jsonResponse(["error": "csrf_mismatch"], status: "403 Forbidden")
+            }
+            struct Preview: Decodable {
+                let botProfile: BotProfile
+                let scene: String
+            }
+            guard let preview = try? decoder.decode(Preview.self, from: request.body),
+                  preview.botProfile.isValid, DiscordStatusSettings().lines[preview.scene] != nil else {
+                return jsonResponse(["error": "invalid_preview"], status: "400 Bad Request")
+            }
+            guard !previewingStatus else {
+                return jsonResponse(["error": "preview_busy"], status: "429 Too Many Requests")
+            }
+            previewingStatus = true
+            defer { previewingStatus = false }
+            let prompt = StatusPrompt(profile: preview.botProfile, scene: preview.scene)
+            return jsonResponse(["lines": await prompt.generate()])
         case ("POST", "/api/config"):
             guard let session = authenticatedSession(for: request) else {
                 return unauthorizedResponse()
@@ -2323,6 +2346,9 @@ actor AdminWebServer {
             }
             guard let patch = try? decoder.decode(AdminWebConfigPatch.self, from: request.body) else {
                 return jsonResponse(["error": "invalid_payload"], status: "400 Bad Request")
+            }
+            if patch.botProfile?.isValid == false {
+                return jsonResponse(["error": "invalid_profile", "message": "Describe the tone in one line of up to 200 characters."], status: "400 Bad Request")
             }
             if patch.discordStatus?.isValid == false {
                 return jsonResponse(["error": "invalid_status", "message": "Check the triggers and enter 1–10 lines per situation, up to 128 characters each."], status: "400 Bad Request")

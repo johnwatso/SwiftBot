@@ -382,7 +382,7 @@ private struct HighlighterConfigurationSheet: View {
                         .disabled(checking || draft.jobsURL == nil)
                     if checking {
                         ProgressView().controlSize(.small)
-                    } else if let message = result ?? (draft.server == app.highlighter.settings.server ? app.highlighterIssue : nil) {
+                    } else if let message = result ?? (draft.server == app.highlighter.settings.server ? app.highlighterIssue?.message() : nil) {
                         Text(message).font(.callout).foregroundStyle(.secondary)
                     }
                 }
@@ -449,10 +449,10 @@ private struct HighlighterConfigurationSheet: View {
         Task {
             defer { checking = false }
             do {
-                let jobs = try await HighlighterJob.fetch(from: draft)
-                result = "Connected. Found \(jobs.filter(\.exported).count) completed exports."
+                let count = try await app.probeHighlighterJobs(draft)
+                result = "Connected. Found \(count) completed exports."
             } catch {
-                result = "Check the address and trusted network access."
+                result = HighlighterIssue(error).message()
             }
         }
     }

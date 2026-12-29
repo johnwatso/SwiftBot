@@ -1475,7 +1475,7 @@
       color: var(--cv-text-body);
     }
     #appShell .user-handle {
-      color: var(--cv-text-subtle);
+      color: var(--muted);
     }
     @media (max-width: 880px) {
       #appShell .sidebar {

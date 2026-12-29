@@ -100,6 +100,130 @@ final class HighlighterTests: XCTestCase {
         XCTAssertNil(app.highlighterLastContact)
     }
 
+    private func runningApp(_ config: HighlighterSettings) -> AppModel {
+        let app = AppModel()
+        app.highlighter.configure(config, now: now)
+        app.lastPublishedRole = .standalone
+        app.settings.commandsEnabled = true
+        app.settings.slashCommandsEnabled = true
+        app.availableTextChannelsByServer = ["10": [.init(id: "20", name: "clips")]]
+        app.status = .running
+        return app
+    }
+
+    func testSavedServerProbeSurvivesCreditEditButDoesNotConfirmAnotherServer() async throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [HighlighterFixture.self]
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+        var config = settings
+        config.notify = false
+        let app = runningApp(config)
+        let count = try await app.probeHighlighterJobs(config, using: session)
+        XCTAssertEqual(count, 1)
+        XCTAssertEqual(app.highlighterStatus, .connected)
+        let nextCheck = app.highlighterNextCheck
+        config.credit.toggle()
+        XCTAssertTrue(app.configureHighlighter(config, defaults: defaults))
+        XCTAssertEqual(app.highlighterStatus, .connected)
+        XCTAssertEqual(app.highlighterNextCheck, nextCheck)
+        let draft = config
+        config.server = "http://192.168.1.10:8798"
+        XCTAssertTrue(app.configureHighlighter(config, defaults: defaults))
+        _ = try await app.probeHighlighterJobs(draft, using: session)
+        XCTAssertEqual(app.highlighterStatus, .enabled)
+        let web = await app.adminWebIntegrations()
+        XCTAssertNil(web.connected)
+    }
+
+    func testReelCheckRetriesTemporaryFailureAndSurfacesPersistentFailure() async throws {
+        let app = runningApp(settings)
+        let session = HighlighterMonitorFixture.session([503, 200, 503, 503, 200, 200])
+        defer { session.invalidateAndCancel() }
+        await app.checkHighlighterAnnouncements(using: session)
+        XCTAssertEqual(app.highlighterStatus, .connected)
+        await app.checkHighlighterAnnouncements(using: session)
+        XCTAssertEqual(app.highlighterStatus, .connectionFailed)
+        let web = await app.adminWebIntegrations()
+        XCTAssertTrue(web.issues.contains { $0.contains("HTTP 503") })
+        _ = try await app.probeHighlighterJobs(settings, using: session)
+        XCTAssertEqual(app.highlighterStatus, .connected)
+        app.highlighterIssue = .delivery
+        _ = try await app.probeHighlighterJobs(settings, using: session)
+        XCTAssertEqual(app.highlighterStatus, .setupRequired)
+        XCTAssertEqual(app.highlighterIssue, .delivery)
+        XCTAssertTrue(HighlighterMonitorFixture.codes.withLock { $0.isEmpty })
+    }
+
+    func testMonitorFollowsBotReadinessAndSkipsStandby() async {
+        let app = runningApp(settings)
+        app.status = .connecting
+        app.availableTextChannelsByServer = [:]
+        app.startMediaMonitor()
+        XCTAssertNil(app.highlighterMonitorTask)
+        app.status = .running
+        XCTAssertNotNil(app.highlighterMonitorTask)
+        let interval = await app.checkHighlighterReels()
+        XCTAssertEqual(interval, .seconds(5))
+        app.lastPublishedRole = .standby
+        app.availableTextChannelsByServer = ["10": [.init(id: "20", name: "clips")]]
+        let session = HighlighterMonitorFixture.session([])
+        defer { session.invalidateAndCancel() }
+        await app.checkHighlighterAnnouncements(using: session)
+        XCTAssertNil(app.highlighterLastContact)
+        XCTAssertEqual(app.highlighterStatus, .notConnected)
+        app.status = .reconnecting
+        XCTAssertNil(app.highlighterMonitorTask)
+        app.status = .running
+        app.stopMediaMonitor()
+        XCTAssertNil(app.highlighterMonitorTask)
+    }
+
+    func testReplyMonitorDoesNotRetryRejectedKeysOrUploadsAndRecoversOnNextSync() async {
+        var config = settings
+        config.notify = false
+        config.syncReplies = true
+        config.replyServer = "https://highlighter.example.test"
+        let app = runningApp(config)
+        let key = "hl_bot_" + String(repeating: "a", count: 64)
+        XCTAssertTrue(HighlighterReplyBridge.save(key, for: config))
+        let session = HighlighterMonitorFixture.session([401, 200, 503, 502, 200, 204])
+        defer {
+            session.invalidateAndCancel()
+            KeychainHelper.delete(account: "highlighter-reply-key")
+        }
+        await app.checkHighlighterReplies(using: session)
+        XCTAssertEqual(app.highlighterStatus, .connectionFailed)
+        XCTAssertTrue(app.highlighterReplyIssue?.contains("rejected the pairing key") == true)
+        XCTAssertEqual(HighlighterMonitorFixture.codes.withLock { $0.count }, 5)
+        await app.checkHighlighterReplies(using: session)
+        XCTAssertEqual(app.highlighterStatus, .connectionFailed)
+        XCTAssertTrue(app.highlighterReplyIssue?.contains("HTTP 503") == true)
+        XCTAssertEqual(HighlighterMonitorFixture.codes.withLock { $0.count }, 3)
+        await app.checkHighlighterReplies(using: session)
+        XCTAssertEqual(app.highlighterStatus, .connected)
+        XCTAssertNotNil(app.highlighterLastReplySync)
+        let web = await app.adminWebIntegrations()
+        XCTAssertEqual(web.connected, true)
+        XCTAssertTrue(web.issues.isEmpty)
+        XCTAssertTrue(HighlighterMonitorFixture.codes.withLock { $0.isEmpty })
+    }
+
+    func testCaptionlessMediaDoesNotReportMissingMessageContent() {
+        var reply = message("")
+        reply["type"] = .int(19)
+        reply["message_reference"] = .object(["message_id": .string("10"), "channel_id": .string("20")])
+        reply["attachments"] = .array([.object(["id": .string("42")])])
+        let scan = HighlighterReplyBridge.scan([reply], postIDs: ["10"], settings: settings)
+        XCTAssertFalse(scan.unreadableReplies)
+        XCTAssertTrue(scan.replies.isEmpty)
+        reply["attachments"] = .array([])
+        XCTAssertTrue(HighlighterReplyBridge.scan([reply], postIDs: ["10"], settings: settings).unreadableReplies)
+    }
+
     func testCoachingKeepsChosenOptionsAndReportsUnsupportedCodex() throws {
         typealias Bridge = HighlighterReplyBridge
         XCTAssertEqual(Bridge.coachingModes(for: .init()).count, 4)
@@ -785,6 +909,33 @@ final class HighlighterTests: XCTestCase {
         credited.credit = true
         XCTAssertEqual(HighlighterQuote(message: source, id: "30", settings: credited, time: 0)?.author, "Sky")
     }
+}
+
+private final class HighlighterMonitorFixture: URLProtocol {
+    static let codes = Mutex<[Int]>([])
+
+    static func session(_ responses: [Int]) -> URLSession {
+        codes.withLock { $0 = responses }
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [Self.self]
+        return URLSession(configuration: config)
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        let code = Self.codes.withLock { $0.isEmpty ? 0 : $0.removeFirst() }
+        XCTAssertNotEqual(code, 0, "Unexpected extra request")
+        let response = HTTPURLResponse(url: request.url!, statusCode: code, httpVersion: nil, headerFields: nil)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        if code == 200 {
+            XCTAssertEqual(request.httpMethod, "GET")
+            let body = request.url?.path == "/api/v1/jobs" ? "[]" : #"{"postIDs":[]}"#
+            client?.urlProtocol(self, didLoad: Data(body.utf8))
+        }
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
 }
 
 private final class HighlighterFixture: URLProtocol {

@@ -260,6 +260,41 @@ final class SweepPlanningTests: XCTestCase {
         XCTAssertTrue(deleted.isEmpty)
     }
 
+    func testDailyBotRetentionHonoursAgeScopeAndSimulation() async throws {
+        let service = SweepService(store: SweepStore(filename: UUID().uuidString), start: false)
+        var webhook = post(23, "Webhook")
+        webhook.webhookID = "91"
+        var rich = post(27, "Embed")
+        rich.hasEmbeds = true
+        let fixture = SweepFixture([
+            post(21, "23 hours"), post(22, "24 hours"), webhook, post(24, "Human", bot: false),
+            post(25, "Pinned", pinned: true), post(26, "Reaction", reacted: true), rich
+        ])
+        service.setDispatcher(fixture)
+        var policy = rule(.init(kind: .compact, ageHours: 24, fromBotsOnly: true, target: .init(source: .bots)))
+        policy.schedule = .daily(hour: 4)
+        policy.safety.dryRunOnly = true
+        policy.simulationID = await service.previewDraft(policy)?.id
+        XCTAssertTrue(service.upsert(policy))
+        let next = try XCTUnwrap(service.policies.first?.nextRunAt)
+        XCTAssertEqual(Calendar.current.component(.hour, from: next), 4)
+        let simulation = await service.run(policyID: policy.id, manual: false)
+        XCTAssertEqual(simulation?.matched, 2)
+        XCTAssertEqual(simulation?.executed, 0)
+        let before = await fixture.deleted
+        XCTAssertTrue(before.isEmpty)
+
+        policy = try XCTUnwrap(service.policies.first)
+        policy.safety.dryRunOnly = false
+        policy.simulationID = await service.previewDraft(policy)?.id
+        XCTAssertTrue(service.upsert(policy))
+        let live = await service.run(policyID: policy.id, manual: false)
+        XCTAssertNil(live?.error)
+        XCTAssertEqual(live?.executed, 2)
+        let after = await fixture.deleted
+        XCTAssertEqual(after, ["22", "23"])
+    }
+
     func testManualClearSimulationRunsWithoutConfirmationAndNeverDeletes() async throws {
         let service = SweepService(store: SweepStore(filename: UUID().uuidString), start: false)
         let fixture = SweepFixture(builds)

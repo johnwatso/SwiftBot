@@ -947,9 +947,7 @@ extension AppModel {
         guard mediaMonitorTask == nil else { return }
         mediaMonitorTask = Task { [weak self] in
             while let self, !Task.isCancelled {
-                async let reels: Void = self.checkHighlighterReels()
                 await self.scanMediaForNewItems()
-                await reels
                 do {
                     try await Task.sleep(nanoseconds: 60 * 1_000_000_000)
                 } catch {
@@ -957,11 +955,13 @@ extension AppModel {
                 }
             }
         }
+        configureHighlighterMonitoring()
     }
 
     func stopMediaMonitor() {
         mediaMonitorTask?.cancel()
         mediaMonitorTask = nil
+        configureHighlighterMonitoring()
         lastSeenMediaItemIDs.removeAll()
         attemptedFastStartPrewarmKeys.removeAll()
     }

@@ -1,6 +1,6 @@
 # Highlighter in SwiftBot
 
-In the WebUI, open **Services → Integrations → Highlighter → Configure**. On the Mac running SwiftBot, open **Integrations → Companion Apps → Highlighter**. Select one Discord server and text channel. The features start off and can be enabled independently. **Cancel** discards edits.
+In the WebUI, open **Services → Integrations** and select the **Highlighter settings** gear beside the connection status. On the Mac running SwiftBot, open **Integrations → Companion Apps → Highlighter**. Select one Discord server and text channel. The features start off and can be enabled independently. **Cancel** discards edits.
 
 ## Announce finished reels
 
@@ -51,7 +51,13 @@ The coaching workflow offers Apple or Codex and a written review or review with 
 
 ## Connection status
 
-**Integrations** shows **Connected** once Highlighter answers SwiftBot. Reel announcements and reply sync check about once a minute. With only quote export on, SwiftBot checks the reel server once a day and tries again an hour after a failed check. The status starts again as **Enabled** when SwiftBot restarts or you save Highlighter settings. A current problem, such as a failed sync, replaces **Connected** until it clears.
+**Integrations** shows **Connected** once Highlighter answers SwiftBot. Checks start when the active bot connects to Discord and run independently of recording scans. Reel announcements and reply sync check about once a minute. With only quote export on, SwiftBot checks the reel server once a day and tries again an hour after a failed check. **Check Highlighter** can confirm the saved reel server immediately. Testing a different address leaves the saved connection alone.
+
+**Connected** means Highlighter answered a request and SwiftBot has no outstanding integration warning. SwiftBot does not measure network quality continuously. A slow but successful request can still show green. For jobs and reply sync, each request allows eight seconds without new data and up to 30 seconds overall. If a jobs or reply-target read times out, loses the connection or returns a temporary server error, SwiftBot waits one second and tries once more. It does not repeat an upload or command as part of that retry.
+
+If the problem persists, look under Highlighter in the WebUI or open its settings on the Mac. A timeout means SwiftBot waited too long for data. A rejected pairing means the reply server answered but refused the key. Discord can also prevent a channel read or reel announcement even while Highlighter is reachable. The last successful reply sync stays visible during a failure. A reply with just an attachment or sticker is skipped without a missing-text warning.
+
+Changing credit or nearby-message preferences keeps the last result. A restart, new endpoint, new pairing or different Discord destination needs a fresh check. While the WebUI’s Integrations page is visible, it reads SwiftBot’s latest status every 15 seconds. This pauses while an editor is open.
 
 ## SwiftMesh
 

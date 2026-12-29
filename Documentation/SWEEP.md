@@ -12,6 +12,14 @@ Use Sweep for a channel with a retention policy you can explain to its members. 
 
 **Pause All** suspends cleanup and scheduled analysis. An administrator can pause one server with `/sweep pause` and resume it with `/sweep resume`. The global pause takes precedence. A paused rule can be reviewed and reactivated in the editor. The slash command also supports status and preview. The old run-all command points to the WebUI so an administrator can see the specific action and give confirmation.
 
+## Set up daily cleanup
+
+**Enabled** means a rule is available to run. **Manual only** waits for you to choose Run. **Simulation only** counts matches without deleting them, even on a schedule. Running live once leaves both settings unchanged. Daily analysis only looks for suggestions.
+
+For a channel that previously used a manual clear, open the saved rule and choose **Set up daily bot cleanup** under Schedule. You can also choose **New Rule → Daily bot cleanup** and select a channel. This creates a separate draft that checks bot and webhook posts at 4 am on the bot’s local clock. It considers posts at least 24 hours old. The original clear stays manual.
+
+Use **Review & save → Save simulation** to record daily counts. Inspect History for the intended channel, age and protected posts. To allow automatic deletions, edit the daily rule, turn off **Simulation only**, review a fresh sample and confirm activation. Check server and global pauses if the schedule still shows no runs.
+
 ## What a task does
 
 Every plan considers at most the latest 300 messages, newest first. Date ties use the Discord message ID. Choose a source and optionally a literal, case-sensitive text prefix. Author IDs exclude webhooks. Webhooks use their own Discord IDs even when two display names are identical.

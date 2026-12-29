@@ -6,7 +6,7 @@ import CryptoKit
 enum MeshBotConfiguration {
     static let sharedKeys: Set<String> = [
         "prefix", "commandsEnabled", "prefixCommandsEnabled", "slashCommandsEnabled", "disabledCommandKeys",
-        "guildSettings", "discordStatus", "clusterWorkerOffloadEnabled", "clusterOffloadAIReplies", "clusterOffloadWikiLookups",
+        "guildSettings", "botProfile", "discordStatus", "clusterWorkerOffloadEnabled", "clusterOffloadAIReplies", "clusterOffloadWikiLookups",
         "localAIDMReplyEnabled", "aiActivityAnswersEnabled", "recordingSourceOwners", "recordingGameOverrides",
         "recordingGameAliases", "operators", "userTimezones", "aiMemoryNotes", "localAISystemPrompt",
         "behavior", "welcomeFlow", "wikiBot", "patchy", "musicLinkWatch", "gameTracking",

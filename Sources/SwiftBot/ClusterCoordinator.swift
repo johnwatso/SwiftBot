@@ -96,6 +96,7 @@ actor ClusterCoordinator {
     struct AIChatInput: Sendable {
         let context: String?
         let tools: AIChatTools?
+        var profile: BotProfile?
     }
 
     typealias AIHandler = @Sendable ([Message], String?, String?, AIChatInput) async -> String?
@@ -2028,7 +2029,8 @@ actor ClusterCoordinator {
         serverName: String? = nil,
         channelName: String? = nil,
         wikiContext: String? = nil,
-        tools: AIChatTools? = nil
+        tools: AIChatTools? = nil,
+        profile: BotProfile? = nil
     ) async -> String? {
         // AI reply override for unit tests (compliant with March 2026 standards).
 #if DEBUG
@@ -2047,7 +2049,8 @@ actor ClusterCoordinator {
             serverName: serverName,
             channelName: channelName,
             wikiContext: wikiContext,
-            toolKinds: tools?.enabled.isEmpty == false ? tools?.enabled : nil
+            toolKinds: tools?.enabled.isEmpty == false ? tools?.enabled : nil,
+            profile: profile
         )
         if mode == .leader, offloadAIReplies, let remote = await remoteChat(job, tools: tools) {
             snapshot.lastJobRoute = .remote
@@ -2057,7 +2060,7 @@ actor ClusterCoordinator {
             return remote.reply
         }
 
-        let local = await aiHandler(messages, serverName, channelName, .init(context: wikiContext, tools: tools))
+        let local = await aiHandler(messages, serverName, channelName, .init(context: wikiContext, tools: tools, profile: profile))
         snapshot.lastJobRoute = local == nil ? .unavailable : .local
         snapshot.lastJobSummary = local == nil ? "AI reply unavailable" : "AI reply local"
         snapshot.lastJobNode = nodeName
@@ -3743,7 +3746,8 @@ actor ClusterCoordinator {
     /// even if generation stopped when a tool requested owner data.
     private func handleAIJob(_ job: AIJobRequest) async -> AIJobResponse? {
         let tools = job.toolKinds.map { AIChatTools(enabled: $0) }
-        let input = AIChatInput(context: job.wikiContext, tools: tools)
+        guard job.profile?.isValid != false else { return nil }
+        let input = AIChatInput(context: job.wikiContext, tools: tools, profile: job.profile)
         let reply = await aiHandler?(job.messages, job.serverName, job.channelName, input)
         if let requests = await tools?.requests, !requests.isEmpty {
             return AIJobResponse(nodeName: nodeName, reply: "", requests: requests)
@@ -3764,7 +3768,7 @@ actor ClusterCoordinator {
         }
         let context = [job.wikiContext, await tools.facts].compactMap { $0 }.joined(separator: "\n")
         let followUp = AIJobRequest(messages: job.messages, serverName: job.serverName,
-                                    channelName: job.channelName, wikiContext: context)
+                                    channelName: job.channelName, wikiContext: context, profile: job.profile)
         guard let answer = await performRemoteAI(followUp), answer.requests == nil,
               !answer.reply.isEmpty else { return nil }
         return answer
@@ -5062,6 +5066,7 @@ private struct AIJobRequest: Codable {
     let channelName: String?
     let wikiContext: String?
     var toolKinds: Set<AIChatTools.Kind>?
+    var profile: BotProfile?
 }
 
 private struct AIJobResponse: Codable {

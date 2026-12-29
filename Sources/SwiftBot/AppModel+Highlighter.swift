@@ -65,6 +65,68 @@ struct HighlighterSettings: Codable, Equatable {
     }
 }
 
+/// Keep addresses, server response bodies and pairing credentials out of diagnostics.
+enum HighlighterIssue: Error, Equatable {
+    case http(Int), timeout, unreachable, invalidResponse, delivery
+
+    init(_ error: Error) {
+        if let issue = error as? Self {
+            self = issue
+        } else if let urlError = error as? URLError {
+            switch urlError.code {
+            case .timedOut: self = .timeout
+            case .badServerResponse, .cannotParseResponse: self = .invalidResponse
+            default: self = .unreachable
+            }
+        } else {
+            self = .invalidResponse
+        }
+    }
+
+    func message(replies: Bool = false) -> String {
+        let service = replies ? "Highlighter reply sync" : "Highlighter reel check"
+        switch self {
+        case .http(401) where replies:
+            return "Highlighter rejected the pairing key. Pair this Discord channel again in Highlighter settings."
+        case .http(403):
+            return "\(service) was refused (HTTP 403). Check Highlighter’s network access."
+        case .http(let code):
+            return "\(service) failed (HTTP \(code)). Check Highlighter’s Activity page."
+        case .timeout:
+            return "\(service) timed out. Check whether Highlighter is busy or the network is slow."
+        case .unreachable:
+            return "\(service) couldn’t reach the server. Check the address and network connection."
+        case .invalidResponse:
+            return "\(service) received an unexpected response. Check the address and Highlighter version."
+        case .delivery:
+            return "Discord delivery failed. Check Send Messages and Embed Links. SwiftBot will retry."
+        }
+    }
+}
+
+/// Retry a transient read once before changing connection state. Never replay
+/// a reply upload, control command or Discord post.
+private func highlighterRead(_ request: URLRequest, using session: URLSession) async throws -> Data {
+    for attempt in 0...1 {
+        try Task.checkCancellation()
+        do {
+            let (data, response) = try await session.data(for: request)
+            guard let code = (response as? HTTPURLResponse)?.statusCode else { throw HighlighterIssue.invalidResponse }
+            if code == 200 { return data }
+            guard attempt == 0, [408, 500, 502, 503, 504].contains(code) else {
+                throw HighlighterIssue.http(code)
+            }
+        } catch let error as URLError where attempt == 0 && [
+            .timedOut, .cannotConnectToHost, .networkConnectionLost, .notConnectedToInternet,
+            .dnsLookupFailed, .cannotFindHost
+        ].contains(error.code) {
+            // Give a waking Mac or interrupted connection a moment to recover.
+        }
+        try await Task.sleep(for: .seconds(1))
+    }
+    throw URLError(.badServerResponse)
+}
+
 struct HighlighterJob: Decodable, Sendable {
     struct Counts: Decodable {
         let eliminations, teamWipes, objectives, assists: Int
@@ -101,8 +163,7 @@ struct HighlighterJob: Decodable, Sendable {
 
     static func fetch(from settings: HighlighterSettings, using session: URLSession = session) async throws -> [Self] {
         guard let url = settings.jobsURL else { throw URLError(.badURL) }
-        let (data, response) = try await session.data(from: url)
-        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+        let data = try await highlighterRead(URLRequest(url: url), using: session)
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         return try decoder.decode([Self].self, from: data)
@@ -161,7 +222,7 @@ struct HighlighterState: Codable, Equatable {
 
 extension AppModel {
     @discardableResult
-    func configureHighlighter(_ settings: HighlighterSettings, replyKey: String = "") -> Bool {
+    func configureHighlighter(_ settings: HighlighterSettings, replyKey: String = "", defaults: UserDefaults = .standard) -> Bool {
         if !replyKey.isEmpty {
             guard HighlighterReplyBridge.save(replyKey, for: settings) else {
                 highlighterReplyIssue = "Paste a valid pairing key from Highlighter. SwiftBot saves it in the Keychain."
@@ -172,16 +233,22 @@ extension AppModel {
             return false
         }
         let previous = highlighter.settings
-        if previous.guildID != settings.guildID || previous.channelID != settings.channelID ||
-            previous.replyURL != settings.replyURL || !replyKey.isEmpty {
+        let pairingChanged = previous.guildID != settings.guildID || previous.channelID != settings.channelID ||
+            previous.replyURL != settings.replyURL || !replyKey.isEmpty
+        if pairingChanged {
             highlighterLastReplySync = nil
         }
         highlighter.configure(settings)
-        highlighter.save()
-        highlighterLastContact = nil
-        highlighterNextCheck = .distantPast
-        highlighterIssue = nil
-        highlighterReplyIssue = nil
+        highlighter.save(to: defaults)
+        // Changing quote credit or reply options doesn't invalidate an answered check.
+        if pairingChanged || previous.jobsURL != settings.jobsURL || previous.notify != settings.notify ||
+            (previous.syncReplies == true) != (settings.syncReplies == true) || !settings.active {
+            highlighterLastContact = nil
+            highlighterNextCheck = .distantPast
+            highlighterIssue = nil
+            highlighterReplyIssue = nil
+        }
+        if previous != settings || pairingChanged { configureHighlighterMonitoring() }
         if previous.quotes != settings.quotes || previous.syncReplies != settings.syncReplies ||
             ((settings.quotes || settings.syncReplies == true) && previous.guildID != settings.guildID) {
             lastSlashGuildRegistrationAt[previous.guildID] = nil
@@ -193,11 +260,34 @@ extension AppModel {
         return true
     }
 
-    func checkHighlighterReels() async {
-        async let replies: Void = checkHighlighterReplies()
-        await checkHighlighterAnnouncements()
-        await replies
-        await confirmHighlighterDaily()
+    /// Start with Discord readiness, independent of long recording scans. Wait for any
+    /// in-flight delivery to settle before the next monitor reads the delivery cursor.
+    func configureHighlighterMonitoring() {
+        let previous = highlighterMonitorTask
+        previous?.cancel()
+        highlighterMonitorTask = nil
+        guard mediaMonitorTask != nil, status == .running, highlighter.settings.active else { return }
+        highlighterMonitorTask = Task { [weak self] in
+            await previous?.value
+            while !Task.isCancelled, let interval = await self?.checkHighlighterReels() {
+                try? await Task.sleep(for: interval)
+            }
+        }
+    }
+
+    @discardableResult
+    func checkHighlighterReels() async -> Duration {
+        let config = highlighter.settings
+        if config.notify || config.syncReplies == true {
+            // Discord can reach Running before the first guild snapshot arrives.
+            guard availableTextChannelsByServer[config.guildID] != nil else { return .seconds(5) }
+            async let replies: Void = checkHighlighterReplies()
+            await checkHighlighterAnnouncements()
+            await replies
+        } else {
+            await confirmHighlighterDaily()
+        }
+        return .seconds(60)
     }
 
     var highlighterStatus: IntegrationConnectionStatus {
@@ -208,10 +298,26 @@ extension AppModel {
         guard availableTextChannelsByServer[config.guildID]?.contains(where: { $0.id == config.channelID }) == true,
               !(config.quotes || config.syncReplies == true) || (settings.commandsEnabled && settings.slashCommandsEnabled)
         else { return .setupRequired }
-        if highlighterIssue != nil { return .connectionFailed }
+        if let highlighterIssue { return highlighterIssue == .delivery ? .setupRequired : .connectionFailed }
         // Highlighter can answer while Discord permissions still stop reply sync.
         if config.syncReplies == true, highlighterReplyIssue != nil { return highlighterLastContact == nil ? .connectionFailed : .setupRequired }
         return highlighterLastContact == nil ? .enabled : .connected
+    }
+
+    /// A draft check is read-only. Only the saved reel endpoint can confirm the
+    /// running integration, and a jobs response can't clear a Discord delivery issue.
+    func probeHighlighterJobs(_ draft: HighlighterSettings, using session: URLSession = HighlighterJob.session) async throws -> Int {
+        let saved = highlighter.settings
+        let jobs = try await HighlighterJob.fetch(from: draft, using: session)
+        if !Task.isCancelled, status == .running, shouldProcessPrimaryGatewayActions,
+           saved == highlighter.settings, saved.active, saved.jobsURL == draft.jobsURL,
+           saved.notify || saved.syncReplies != true {
+            let now = Date()
+            highlighterLastContact = now
+            if highlighterIssue != .delivery { highlighterIssue = nil }
+            if !saved.notify { highlighterNextCheck = now.addingTimeInterval(86_400) }
+        }
+        return jobs.filter(\.exported).count
     }
 
     /// Announcements and reply sync contact Highlighter about once a minute.
@@ -224,12 +330,12 @@ extension AppModel {
               snapshot.quotes, !snapshot.notify, snapshot.syncReplies != true,
               now >= highlighterNextCheck else { return }
         let answered = (try? await HighlighterJob.fetch(from: snapshot, using: session)) != nil
-        guard !Task.isCancelled, snapshot == highlighter.settings else { return }
+        guard !Task.isCancelled, snapshot == highlighter.settings, status == .running, shouldProcessPrimaryGatewayActions else { return }
         highlighterNextCheck = now.addingTimeInterval(answered ? 86_400 : 3_600)
         if answered || highlighterLastContact != nil { highlighterLastContact = answered ? now : nil }
     }
 
-    private func checkHighlighterAnnouncements() async {
+    func checkHighlighterAnnouncements(using session: URLSession = HighlighterJob.session) async {
         let snapshot = highlighter.settings
         func canPost() -> Bool {
             !Task.isCancelled && status == .running && shouldProcessPrimaryGatewayActions
@@ -238,26 +344,27 @@ extension AppModel {
         }
         guard canPost() else { return }
         do {
-            let jobs = try await HighlighterJob.fetch(from: snapshot)
+            let jobs = try await HighlighterJob.fetch(from: snapshot, using: session)
             guard canPost() else { return }
             highlighterLastContact = Date()
-            highlighterIssue = nil
             for job in highlighter.pending(jobs).prefix(5) {
                 guard canPost() else { return }
                 let posted = await sendPayload(channelId: snapshot.channelID, payload: job.notification, action: "highlighterReel")
                 guard snapshot == highlighter.settings else { return }
                 guard posted else {
-                    highlighterIssue = "Discord delivery failed. Check Send Messages and Embed Links. SwiftBot will retry."
+                    highlighterIssue = .delivery
                     return
                 }
                 highlighter.sent(job)
                 highlighter.save()
             }
+            highlighterIssue = nil
         } catch {
-            if canPost() { highlighterIssue = "Couldn’t read jobs. Check the server address and Highlighter’s network access." }
+            if canPost() { highlighterIssue = HighlighterIssue(error) }
         }
     }
-    private func checkHighlighterReplies() async {
+
+    func checkHighlighterReplies(using session: URLSession = HighlighterReplyBridge.session) async {
         let snapshot = highlighter.settings
         func eligible() -> Bool {
             !Task.isCancelled && status == .running && shouldProcessPrimaryGatewayActions &&
@@ -270,21 +377,26 @@ extension AppModel {
             return
         }
         do {
-            let postIDs = try await HighlighterReplyBridge.targets(settings: snapshot, key: key)
-            guard eligible() else { return }
+            let postIDs = try await HighlighterReplyBridge.targets(settings: snapshot, key: key, using: session)
+            guard eligible(), HighlighterReplyBridge.key(for: snapshot) == key else { return }
             highlighterLastContact = Date()
             var messages: [[String: DiscordJSON]] = []
             if !postIDs.isEmpty {
-                messages = try await messageRESTClient.fetchRecentMessages(channelId: snapshot.channelID, limit: 100, token: settings.token)
-                guard eligible() else { return }
+                do {
+                    messages = try await messageRESTClient.fetchRecentMessages(channelId: snapshot.channelID, limit: 100, token: settings.token)
+                } catch {
+                    guard eligible(), HighlighterReplyBridge.key(for: snapshot) == key else { return }
+                    highlighterReplyIssue = "SwiftBot couldn’t read recent Discord messages. Check channel permissions. SwiftBot will retry."
+                    return
+                }
+                guard eligible(), HighlighterReplyBridge.key(for: snapshot) == key else { return }
                 guard !messages.isEmpty else {
                     highlighterReplyIssue = "SwiftBot couldn’t read this channel. Check View Channel and Read Message History."
                     return
                 }
             }
-            guard eligible(), HighlighterReplyBridge.key(for: snapshot) == key else { return }
             let scan = HighlighterReplyBridge.scan(messages, postIDs: postIDs, settings: snapshot)
-            try await HighlighterReplyBridge.send(scan, settings: snapshot, key: key)
+            try await HighlighterReplyBridge.send(scan, settings: snapshot, key: key, using: session)
             if eligible(), HighlighterReplyBridge.key(for: snapshot) == key {
                 highlighterLastReplySync = Date()
                 highlighterReplyIssue = scan.unreadableReplies
@@ -295,7 +407,7 @@ extension AppModel {
             if eligible(), HighlighterReplyBridge.key(for: snapshot) == key {
                 // The reel check reports its own contact.
                 if !snapshot.notify { highlighterLastContact = nil }
-                highlighterReplyIssue = "Reply sync failed. Check status in Configure, then verify the reply address and pairing key."
+                highlighterReplyIssue = HighlighterIssue(error).message(replies: true)
             }
         }
     }
@@ -303,7 +415,7 @@ extension AppModel {
 
 enum HighlighterReplyBridge {
     private static let account = "highlighter-reply-key"
-    private static let session = OutboundURLValidator.makeNoRedirectSession(timeoutInterval: 8)
+    fileprivate static let session = OutboundURLValidator.makeNoRedirectSession(timeoutInterval: 8)
     private static let controlSession = OutboundURLValidator.makeNoRedirectSession(timeoutInterval: 30)
     static let commandName = "highlighter"
 
@@ -717,8 +829,8 @@ enum HighlighterReplyBridge {
 
     static func targets(settings: HighlighterSettings, key: String, using session: URLSession = session) async throws -> [String] {
         struct Targets: Decodable { let postIDs: [String] }
-        let (data, response) = try await session.data(for: request(settings: settings, key: key, method: "GET"))
-        guard (response as? HTTPURLResponse)?.statusCode == 200, data.count <= 8_192 else { throw URLError(.badServerResponse) }
+        let data = try await highlighterRead(request(settings: settings, key: key, method: "GET"), using: session)
+        guard data.count <= 8_192 else { throw URLError(.badServerResponse) }
         let ids = try JSONDecoder().decode(Targets.self, from: data).postIDs
         guard ids.count <= 40, ids.allSatisfy({ UInt64($0) != nil }) else { throw URLError(.cannotParseResponse) }
         return ids
@@ -729,7 +841,8 @@ enum HighlighterReplyBridge {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONEncoder().encode(scan)
         let (_, response) = try await session.data(for: request)
-        guard (response as? HTTPURLResponse)?.statusCode == 204 else { throw URLError(.badServerResponse) }
+        guard let code = (response as? HTTPURLResponse)?.statusCode else { throw HighlighterIssue.invalidResponse }
+        guard code == 204 else { throw HighlighterIssue.http(code) }
     }
 
     static func scan(_ messages: [[String: DiscordJSON]], postIDs: [String], settings: HighlighterSettings) -> Scan {
@@ -760,7 +873,16 @@ enum HighlighterReplyBridge {
                 post = String(recent)
                 relation = "nearby"
             } else { continue }
-            if message["content"] == nil || message["content"] == .string("") { unreadable = true; continue }
+            if message["content"] == nil || message["content"] == .string("") {
+                // A visible attachment, sticker or poll can legitimately have no caption.
+                let hasMedia = ["attachments", "sticker_items", "embeds", "components"].contains { field in
+                    if case let .array(items) = message[field] { return !items.isEmpty }
+                    return false
+                }
+                if case .object = message["poll"] { continue }
+                if !hasMedia { unreadable = true }
+                continue
+            }
             guard let quote = HighlighterQuote(message: message, id: id, settings: quoteSettings, time: 0) else { continue }
             var name = quote.author
             var username: String?

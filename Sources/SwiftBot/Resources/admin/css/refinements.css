@@ -100,7 +100,7 @@
       scrollbar-width: thin;
       display: block;
     }
-    #sidebar .nav-heading { margin: 6px 0 3px; padding: 0 10px; font-size: 10.5px; }
+    #sidebar .nav-heading { margin: 6px 0 3px; padding: 0 10px; }
     #sidebar .nav-section:first-child { margin-top: 0; }
     #sidebar .nav-section:first-child .nav-heading { margin-top: 2px; }
     #sidebar .nav-section + .nav-section { margin-top: 6px; }

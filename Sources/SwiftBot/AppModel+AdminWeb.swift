@@ -850,7 +850,7 @@ extension AppModel {
         let paired = value.configured && HighlighterReplyBridge.key(for: value) != nil
         var issues: [String] = []
         if value.active {
-            if value.syncReplies == true && !paired { issues.append("Open Configure and enter a new Highlighter pairing key.") }
+            if value.syncReplies == true && !paired { issues.append("Open Highlighter settings and enter a new pairing key.") }
             if !shouldProcessPrimaryGatewayActions || status != .running { issues.append("Waiting for the active bot to connect.") }
             if availableTextChannelsByServer[value.guildID]?.contains(where: { $0.id == value.channelID }) != true {
                 issues.append("The selected Discord channel is unavailable.")
@@ -858,7 +858,7 @@ extension AppModel {
             if (value.quotes || value.syncReplies == true) && !(settings.commandsEnabled && settings.slashCommandsEnabled) {
                 issues.append("Enable commands and slash commands to use Discord actions.")
             }
-            if value.notify, let highlighterIssue { issues.append(highlighterIssue) }
+            if value.notify, let highlighterIssue { issues.append(highlighterIssue.message()) }
             if value.syncReplies == true, let highlighterReplyIssue { issues.append(highlighterReplyIssue) }
         }
         let servers = connectedServers.map { AdminWebSimpleOption(id: $0.key, name: $0.value) }
@@ -887,10 +887,10 @@ extension AppModel {
             probe.server = connection.server
             guard probe.jobsURL != nil else { return (false, "Use HTTP with a private IPv4 address and port.") }
             do {
-                let jobs = try await HighlighterJob.fetch(from: probe)
-                return (true, "Connected. Found \(jobs.filter(\.exported).count) completed exports.")
+                let count = try await probeHighlighterJobs(probe)
+                return (true, "Connected. Found \(count) completed exports.")
             } catch {
-                return (false, "Check the reel address and trusted network access.")
+                return (false, HighlighterIssue(error).message())
             }
         }
         if request.action == .save {
@@ -926,10 +926,15 @@ extension AppModel {
         guard shouldProcessPrimaryGatewayActions, status == .running, current.configured,
               let action = HighlighterReplyBridge.Action(rawValue: request.action.rawValue),
               let key = HighlighterReplyBridge.key(for: current) else {
-            return (false, "Connect SwiftBot and pair Highlighter in Configure first.")
+            return (false, "Connect SwiftBot and pair Highlighter in its settings first.")
         }
         do {
-            return try await HighlighterReplyBridge.control(action, settings: current, key: key)
+            let result = try await HighlighterReplyBridge.control(action, settings: current, key: key)
+            if result.accepted, current.syncReplies == true, current == highlighter.settings,
+               status == .running, shouldProcessPrimaryGatewayActions, HighlighterReplyBridge.key(for: current) == key {
+                highlighterLastContact = Date()
+            }
+            return result
         } catch {
             return (false, "Could not confirm the request. Check Highlighter’s Activity page before trying again.")
         }
@@ -996,13 +1001,15 @@ extension AppModel {
             highlighter: .init(paired: highlighter.settings.configured && HighlighterReplyBridge.key(for: highlighter.settings) != nil,
                                syncReplies: highlighter.settings.syncReplies == true, announcing: highlighter.settings.notify,
                                quotes: highlighter.settings.quotes),
-            discordStatus: settings.discordStatus
+            discordStatus: settings.discordStatus,
+            botProfile: settings.botProfile
         )
     }
 
     func applyAdminWebConfigPatch(_ patch: AdminWebConfigPatch) -> Bool {
         // Reject stale dashboard switches before applying any part of the patch.
-        guard patch.swiftMinerEnabled == nil, patch.discordStatus?.isValid != false else { return false }
+        guard patch.swiftMinerEnabled == nil, patch.discordStatus?.isValid != false,
+              patch.botProfile?.isValid != false else { return false }
         if let value = patch.highlighterSyncReplies {
             var integration = highlighter.settings
             integration.syncReplies = value
@@ -1014,6 +1021,7 @@ extension AppModel {
                                                       hasRuru: MeshWitnessSettingsStore.load().isValid) {
             return false
         }
+        if let value = patch.botProfile { settings.botProfile = value }
         if let value = patch.discordStatus { settings.discordStatus = value }
         if let value = patch.commandsEnabled { settings.commandsEnabled = value }
         if let value = patch.slashCommandsEnabled { settings.slashCommandsEnabled = value }
@@ -1065,7 +1073,7 @@ extension AppModel {
             )
             return true
         }
-        saveSettings(force: patch.discordStatus != nil)
+        saveSettings(force: patch.discordStatus != nil || patch.botProfile != nil)
         return true
     }
 

@@ -176,6 +176,10 @@
                 <span class="nav-icon"><i class="lucide" data-lucide="network"></i></span>
                 <span class="nav-text">SwiftMesh</span>
               </button>
+              <button class="nav-link" data-view="botprofile" type="button">
+                <span class="nav-icon"><i class="lucide" data-lucide="bot"></i></span>
+                <span class="nav-text">Bot Profile</span>
+              </button>
               <button class="nav-link" data-view="settings" type="button">
                 <span class="nav-icon"><i class="lucide" data-lucide="settings"></i></span>
                 <span class="nav-text">Settings</span>
@@ -376,12 +380,24 @@
           </div>
         </section>
 
+        <section id="botprofileView" class="view hidden">
+          <div class="section-sticky">
+            <div class="section-sticky-row">
+              <h1 class="section-mini-title" tabindex="-1"><i class="lucide" data-lucide="bot"></i> Bot Profile <span class="scope-pill">All servers</span></h1>
+              <div class="section-actions">
+                <button type="button" class="primary-action" id="botProfileEdit"><i class="lucide" data-lucide="pencil"></i> Edit status</button>
+              </div>
+            </div>
+          </div>
+          <div id="botProfilePanels" class="ub-settings"></div>
+        </section>
+
         <section id="integrationsView" class="view hidden">
           <div class="section-sticky">
             <div class="section-sticky-row">
               <h1 class="section-mini-title" tabindex="-1"><i class="lucide" data-lucide="puzzle"></i> Integrations <span class="scope-pill">This Mac</span></h1>
               <div class="section-actions">
-                <button type="button" class="secondary-action" id="refreshIntegrations"><i class="lucide" data-lucide="refresh-cw"></i> Refresh</button>
+                <button type="button" class="icon-btn" id="refreshIntegrations" aria-label="Refresh integrations" data-tooltip="Refresh" data-tooltip-pos="bottom"><i class="lucide" data-lucide="refresh-cw" aria-hidden="true"></i></button>
               </div>
             </div>
           </div>
@@ -1096,6 +1112,7 @@
         if (!initial || !announcerData) loadAnnouncer().catch(() => {});
       } },
       wikibridge: { title: 'Lookup', render: renderWikiBridgeView },
+      botprofile: { title: 'Bot Profile', render: renderBotProfile },
       integrations: { title: 'Integrations', enter: enterIntegrations },
       settings: { title: 'Settings', render: renderSettingsView },
       recordings: { title: 'Recordings', render: renderRecordingsView },
@@ -1254,6 +1271,7 @@
       patchy: 'Game patch alerts',
       sweep: 'Channel cleanup',
       wikibridge: 'Wiki lookups',
+      botprofile: 'Personality and Discord status',
       integrations: 'Companion apps and expression providers',
       aibots: 'AI replies',
       recordings: 'Clips and streams',

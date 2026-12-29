@@ -1472,7 +1472,11 @@ async function handleAPI(req, res, pathname, query) {
       }
       return sendJSON(res, { ok: true, message: 'Highlighter preview completed.' });
     }
+    if (pathname === '/api/bot/status/preview') {
+      return sendJSON(res, {lines:['A sample status for this preview']});
+    }
     if (pathname === '/api/config') {
+      if (body.botProfile) config.botProfile = body.botProfile;
       if (body.discordStatus) config.discordStatus = body.discordStatus;
       // The Commands page reads these from the command catalog.
       const cmds = fixtures.commands;

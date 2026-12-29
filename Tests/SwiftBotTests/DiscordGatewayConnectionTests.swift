@@ -3,6 +3,140 @@ import XCTest
 @testable import SwiftBot
 
 final class DiscordGatewayConnectionTests: XCTestCase {
+    func testProfileIsSharedAndLegacySettingsUseSavedLines() throws {
+        var settings = BotSettings()
+        let profile = BotProfile(tone: .custom, customTone: "Dry Kiwi wit", dynamicStatusEnabled: true)
+        settings.botProfile = profile
+        let data = try JSONEncoder().encode(settings)
+        let shared = try MeshBotConfiguration.sharedData(from: data)
+        let merged = try MeshBotConfiguration.mergingSharedData(shared, into: JSONEncoder().encode(BotSettings()))
+        for saved in [data, merged] {
+            XCTAssertEqual(try JSONDecoder().decode(BotSettings.self, from: saved).botProfile, profile)
+        }
+        for json in ["{}", #"{"botProfile":{"tone":"future"}}"#] {
+            XCTAssertEqual(try JSONDecoder().decode(BotSettings.self, from: Data(json.utf8)).botProfile, BotProfile())
+        }
+        var patch = AdminWebConfigPatch()
+        patch.botProfile = profile
+        let decoded = try JSONDecoder().decode(AdminWebConfigPatch.self, from: JSONEncoder().encode(patch))
+        XCTAssertEqual(decoded.botProfile, profile)
+        XCTAssertNil(decoded.discordStatus)
+    }
+
+    @MainActor
+    func testInvalidPersonalityRejectsEntirePatch() {
+        let model = AppModel()
+        let before = model.settings
+        var patch = AdminWebConfigPatch()
+        patch.commandsEnabled = !before.commandsEnabled
+        for bad in [" ", "two\nlines", String(repeating: "😀", count: 101)] {
+            patch.botProfile = BotProfile(tone: .custom, customTone: bad)
+            XCTAssertFalse(model.applyAdminWebConfigPatch(patch))
+        }
+        XCTAssertEqual(model.settings, before)
+        XCTAssertEqual(model.adminWebConfigSnapshot().botProfile, before.botProfile)
+    }
+
+    func testStatusGenerationValidatesPublicTextAndSceneTokens() {
+        let prompt = StatusPrompt(profile: .init(), scene: "voice")
+        let lines = prompt.validated([
+            " ", "1. Hi", "Hi @everyone", "https://example.com", "try example.com", "Hello\nWorld",
+            "{messages} flying", "{name} speaking", String(repeating: "a", count: 97),
+            "{voice} on air", "  On air  ", "ON AIR", "Hello there"
+        ])
+        XCTAssertEqual(lines, ["{voice} in voice · On air", "Hello there"])
+    }
+
+    @MainActor
+    func testDynamicRotationNeverWaitsAndDropsStaleBatches() async {
+        var presence = DiscordBotPresence()
+        var profile = BotProfile(tone: .playful, dynamicStatusEnabled: true)
+        let cache = DynamicStatuses { prompt in
+            [prompt.profile.tone.rawValue, "Another", "Next"]
+        }
+        let start = ContinuousClock.now
+        let date = Date()
+        func tick(_ seconds: Int) -> String {
+            let now = start + .seconds(seconds)
+            let saved = presence.text(voice: [], botID: nil, knownBots: [], settings: [:], now: now)
+            return cache.text(for: presence, profile: profile, fallback: saved, now: now, date: date)
+        }
+        XCTAssertEqual(tick(0), DiscordBotPresence.idle)
+        let stale = cache.task
+        profile.tone = .professional
+        XCTAssertEqual(tick(15), DiscordBotPresence.idle)
+        XCTAssertTrue(stale?.isCancelled == true)
+        await stale?.value
+        await cache.task?.value
+        XCTAssertEqual(tick(30), "professional")
+        XCTAssertEqual(tick(45), "professional")
+        XCTAssertEqual(tick(60), "Another")
+        await cache.task?.value
+        XCTAssertEqual(tick(120), "Next")
+        XCTAssertEqual(tick(180), DiscordBotPresence.idle)
+        profile.dynamicStatusEnabled = false
+        XCTAssertEqual(tick(195), DiscordBotPresence.idle)
+        XCTAssertNil(cache.task)
+        profile.dynamicStatusEnabled = true
+        XCTAssertEqual(tick(210), DiscordBotPresence.idle)
+        await cache.task?.value
+        XCTAssertEqual(tick(225), "professional")
+    }
+
+    @MainActor
+    func testDynamicLinesFollowSceneAndRefreshCountsWithoutRegenerating() async {
+        let cache = DynamicStatuses { prompt in
+            prompt.scene == "voice" ? ["{voice} on air", "Next", "Later"] : ["Quiet now", "Next", "Later"]
+        }
+        let profile = BotProfile(dynamicStatusEnabled: true)
+        let voice = ["a", "b"].map { id in
+            VoiceMemberPresence(id: id, userId: id, username: id, guildId: "g", channelId: "v", channelName: "private", joinedAt: Date())
+        }
+        var presence = DiscordBotPresence()
+        presence.receivedSnapshot(guildID: "g")
+        let date = Date()
+        func tick(_ count: Int) -> String {
+            let saved = presence.text(voice: Array(voice.prefix(count)), botID: nil, knownBots: [], settings: [:])
+            return cache.text(for: presence, profile: profile, fallback: saved, date: date)
+        }
+        XCTAssertEqual(tick(1), "1 person in voice")
+        await cache.task?.value
+        XCTAssertEqual(tick(1), "1 on air")
+        XCTAssertEqual(tick(2), "2 on air")
+        XCTAssertNil(cache.task)
+        XCTAssertEqual(tick(0), DiscordBotPresence.idle)
+        await cache.task?.value
+        XCTAssertEqual(tick(0), "Quiet now")
+        XCTAssertEqual(tick(2), "Next")
+        cache.reset()
+    }
+
+    @MainActor
+    func testUnavailableAndHungGenerationBackOffWhileSavedLinesRotate() async {
+        let cache = DynamicStatuses { _ in [] }
+        let profile = BotProfile(dynamicStatusEnabled: true)
+        var presence = DiscordBotPresence()
+        var config = DiscordStatusSettings()
+        config.lines["idle"] = ["First", "Second"]
+        let start = ContinuousClock.now
+        let date = Date()
+        func tick(_ seconds: Int) -> String {
+            let now = start + .seconds(seconds)
+            let saved = presence.text(voice: [], botID: nil, knownBots: [], settings: [:], config: config, now: now)
+            return cache.text(for: presence, profile: profile, fallback: saved, now: now, date: date)
+        }
+        XCTAssertEqual(tick(0), "First")
+        await cache.task?.value
+        XCTAssertEqual(tick(60), "Second")
+        XCTAssertNil(cache.task)
+        XCTAssertEqual(tick(300), "First")
+        let pending = cache.task
+        XCTAssertEqual(tick(330), "First")
+        XCTAssertTrue(pending?.isCancelled == true)
+        XCTAssertEqual(tick(360), "Second")
+        XCTAssertNil(cache.task)
+    }
+
     func testStatusConfigAndRotationSurviveSettingsAndMeshRoundTrips() throws {
         var settings = BotSettings()
         settings.discordStatus.lines["idle"] = ["🧑‍🚀 Back soon", "Second line"]

@@ -15,6 +15,7 @@
       events: 'scheduled announcements calendar',
       announcer: 'voice tts read aloud speech',
       expressions: 'emoji emojis soundboard sounds audio slots unused',
+      botprofile: 'personality tone dynamic apple intelligence discord status playful lines bot presence rotation ideas voice chat welcome',
       gametracker: 'finals rank leaderboard players',
       patchy: 'updates drivers nvidia amd github steam apple',
       sweep: 'cleanup purge delete messages',

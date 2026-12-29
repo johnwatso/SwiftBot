@@ -164,6 +164,9 @@ extension AppModel {
         defer { typingTask.cancel() }
 
         var softNoticeSent = false
+        // Compute-only workers do not import the primary's settings snapshot.
+        let tone = settings.botProfile.tone
+        let profile = BotProfile(tone: tone, customTone: tone == .custom ? settings.botProfile.customTone : "")
 
         return await withTaskGroup(of: String?.self) { group in
             // Main generation task
@@ -172,7 +175,7 @@ extension AppModel {
                     messages: messages,
                     serverName: serverName,
                     channelName: channelName,
-                    wikiContext: wikiContext, tools: tools
+                    wikiContext: wikiContext, tools: tools, profile: profile
                 )
                 guard let tools else { return generated }
                 return await tools.finalReply(generated)

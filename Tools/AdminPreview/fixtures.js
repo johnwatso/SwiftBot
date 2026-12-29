@@ -368,6 +368,7 @@ Object.assign(analytics, {
 });
 
 const config = {
+  botProfile: {tone:'standard', customTone:'', dynamicStatusEnabled:false},
   discordStatus: {
     voiceEnabled: true, chatEnabled: true, welcomeEnabled: true,
     minimumVoice: 1, messagesPerMinute: 5, welcomeSeconds: 60, rotationSeconds: 60,

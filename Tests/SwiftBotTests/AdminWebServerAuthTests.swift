@@ -609,6 +609,31 @@ final class AdminWebServerAuthTests: XCTestCase {
         XCTAssertEqual(statusCode(from: denied), 409)
     }
 
+    func testStatusPreviewRequiresWritableAdminCSRFAndKnownScene() async {
+        let server = AdminWebServer()
+        let path = "/api/bot/status/preview"
+        let body = Data(#"{"botProfile":{"tone":"playful","customTone":"","dynamicStatusEnabled":false},"scene":"unknown"}"#.utf8)
+        let anonymous = await server.testProcessRequest(makeRequest(method: "POST", path: path, body: body))
+        XCTAssertEqual(statusCode(from: anonymous), 401)
+        let viewer = await server.testSeedSession(viewerRole: true)
+        let member = await server.testSeedSession(memberRole: true)
+        for session in [viewer, member] {
+            let denied = await server.testProcessRequest(makeRequest(
+                method: "POST", path: path, cookie: session.id, csrf: session.csrf, body: body
+            ))
+            XCTAssertEqual(statusCode(from: denied), 403)
+        }
+        let admin = await server.testSeedSession()
+        let noToken = await server.testProcessRequest(makeRequest(method: "POST", path: path, cookie: admin.id, body: body))
+        XCTAssertEqual(statusCode(from: noToken), 403)
+        let request = makeRequest(method: "POST", path: path, cookie: admin.id, csrf: admin.csrf, body: body)
+        let invalid = await server.testProcessRequest(request)
+        XCTAssertEqual(statusCode(from: invalid), 400)
+        await server.testSetStatusProvider { Self.nodeStatus(managed: true) }
+        let standby = await server.testProcessRequest(request)
+        XCTAssertEqual(statusCode(from: standby), 409)
+    }
+
     func testIntegrationsRequireAdministratorAndHighlighterWritesRequireCSRF() async {
         let server = AdminWebServer()
         let path = "/api/integrations"

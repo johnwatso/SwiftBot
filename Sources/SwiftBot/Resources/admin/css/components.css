@@ -202,6 +202,7 @@
 
 
     /* ---- Grouped settings rows (Settings) ---- */
+    #botProfilePanels .ub-row-text { overflow-wrap: anywhere; }
     .discord-status-trigger { display: grid; grid-template-columns: minmax(0, 1fr) 78px; align-items: center; gap: 12px; }
     .discord-status-caption { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px; margin: 14px 0 6px; }
     #statusHelp { margin-bottom: 14px; }
@@ -2099,12 +2100,30 @@
   :root:not([data-theme]) #integrationsPanels [data-companion] { background-image: var(--logo-dark, var(--logo-light)); }
 }
 
-/* Keep the status and action below the integration name on narrow screens. */
-#integrationsPanels .ub-row { flex-wrap: wrap; }
-#integrationsPanels .ub-row-text { flex: 1 1 220px; overflow-wrap: anywhere; }
+/* Size the status column to the widest label across both integration groups. */
+#integrationsPanels { grid-template-columns: max-content minmax(0, 1fr) var(--control-compact) max-content; column-gap: var(--space-2); }
+#integrationsPanels :is(.ub-group, .ub-group-card, .ub-row) {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+}
+#integrationsPanels .ub-group-head { grid-column: 1 / -1; }
+#integrationsPanels .ub-row { column-gap: inherit; row-gap: var(--space-2); overflow-wrap: anywhere; }
+#integrationsPanels details { display: contents; }
+#integrationsPanels summary::-webkit-details-marker { display: none; }
+#integrationsPanels details:not([open])::details-content { display: none; }
+#integrationsPanels details::details-content { grid-column: 2 / -1; }
+#integrationsPanels .icon-btn { grid-column: 3; grid-row: 1; }
+#integrationsPanels .op-status-badge { grid-column: 4; grid-row: 1; justify-self: end; }
 @media (max-width: 640px) {
-  #integrationsPanels .ub-row-text { flex-basis: calc(100% - 44px); }
-  #integrationsPanels .op-status-badge { margin-inline-start: auto; }
+  #integrationsPanels .ub-row { row-gap: var(--space-1); }
+  #integrationsPanels .ub-row-text { display: contents; }
+  #integrationsPanels .ub-row-text > .ub-row-desc { grid-column: 2 / -1; }
+}
+@media (max-width: 360px) {
+  #integrationsPanels { column-gap: var(--space-1); }
+  #integrationsPanels .ub-group-card { padding-inline: var(--space-2); }
+  #integrationsPanels .ub-row-icon { width: 24px; height: 24px; }
 }
 #hlActions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 #hlJobsHint, #hlReplyHint { margin-bottom: var(--space-2); }

@@ -79,14 +79,21 @@ extension AppModel {
     /// arrive so a welcome or a burst of chat expires on a quiet server.
     private func startBotPresenceUpdates() {
         botPresenceTask?.cancel()
+        dynamicStatuses.reset()
         botPresenceTask = Task { [weak self] in
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(15)) } catch { return }
                 guard let self, self.status == .running else { return }
-                guard self.shouldProcessPrimaryGatewayActions else { continue }
-                let text = self.botPresence.text(
+                guard self.shouldProcessPrimaryGatewayActions else {
+                    self.dynamicStatuses.reset()
+                    continue
+                }
+                let saved = self.botPresence.text(
                     voice: self.activeVoice, botID: self.botUserId, knownBots: self.knownBotUserIds,
                     settings: self.settings.guildSettings, config: self.settings.discordStatus
+                )
+                let text = self.dynamicStatuses.text(
+                    for: self.botPresence, profile: self.settings.botProfile, fallback: saved
                 )
                 await self.service.updatePresence(text: text)
             }

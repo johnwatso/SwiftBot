@@ -36,6 +36,7 @@ const homeAppGradients = {
   moderation: ['#ff6b6b', '#d70015'],
   announcer: ['#ff7ab6', '#c2185b'],
   expressions: ['#fbbf24', '#d97706'],
+  botprofile: ['#b69cff', '#6a3de8'],
   gametracker: ['#7cff8a', '#1faa59'],
   patchy: ['#b69cff', '#6a3de8'],
   sweep: ['#29b6fc', '#0067eb'],

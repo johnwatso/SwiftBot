@@ -290,6 +290,9 @@ final class MeshReliabilityTests: XCTestCase {
         await primary.configureHandlers(aiHandler: { _, _, _, _ in "local-fallback" }, wikiHandler: { _, _ in nil },
             onSnapshot: { _ in }, onJobLog: { _ in }, onSync: { _ in }, meshHandler: { _ in nil }, conversationFetcher: { _, _ in ([], false) })
         await backup.configureHandlers(aiHandler: { _, _, _, input in
+            if let profile = input.profile, input.tools == nil {
+                return profile.customTone + (input.context ?? "")
+            }
             if let tools = input.tools {
                 return try? await tools.lookup(.voiceHistory("Gabe"))
             }
@@ -313,6 +316,11 @@ final class MeshReliabilityTests: XCTestCase {
         })
         let grounded = await primary.generateAIReply(messages: [], tools: tools)
         XCTAssertEqual(grounded, "worker received owner facts")
+        let styled = await primary.generateAIReply(messages: [], profile: .init(tone: .custom, customTone: "Dry wit"))
+        XCTAssertEqual(styled, "Dry wit")
+        let followUpTools = AIChatTools(enabled: [.voiceHistory], read: { _ in .init(context: "facts") })
+        let styledFacts = await primary.generateAIReply(messages: [], tools: followUpTools, profile: .init(tone: .custom, customTone: "Warm "))
+        XCTAssertEqual(styledFacts, "Warm facts")
         let role = await backup.currentSnapshot().mode
         XCTAssertEqual(role, .standby)
         await backup.stopAll()

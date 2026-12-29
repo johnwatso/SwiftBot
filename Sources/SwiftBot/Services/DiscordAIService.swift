@@ -258,9 +258,95 @@ struct AppleIntelligenceEngine: AIEngine {
     }
 }
 
+@Generable
+private struct StatusBatch {
+    @Guide(description: "Four different short, single-line Discord activities, without bullets or quotation marks.", .count(4))
+    var lines: [String]
+}
+
+/// No transcript, tools, saved lines or Discord identifiers enter this session.
+struct StatusPrompt: Sendable {
+    let profile: BotProfile
+    let scene: String
+    let period: String
+
+    init(profile: BotProfile, scene: String, date: Date = Date()) {
+        self.profile = profile
+        self.scene = scene
+        let calendar = Calendar.current
+        let part = switch calendar.component(.hour, from: date) {
+        case 5..<12: "morning"
+        case 12..<17: "afternoon"
+        case 17..<22: "evening"
+        default: "night"
+        }
+        period = (calendar.isDateInWeekend(date) ? "weekend " : "weekday ") + part
+    }
+
+    private var situation: String? {
+        switch scene {
+        case "idle": "Chat is quiet. What do you do between pings? Think of hobbies, snacks, naps or a tiny chore."
+        case "voice": "Friends are hanging out in voice chat. Imagine a squeaky chair, a pet joining the call or someone eating chips."
+        case "chat": "Text chat is moving fast. Think of typing bubbles, scrolling, unread badges or losing your place."
+        case "both": "A voice call and fast text chat at once. Think of subtitles, multitasking, or trying to follow both."
+        case "welcome": "Someone joined. Greet them directly. Offer a seat, a tour, a cup of tea or a spot on the team."
+        default: nil
+        }
+    }
+
+    func generate() async -> [String] {
+        guard let situation, profile.isValid, !Task.isCancelled,
+              case .available = SystemLanguageModel.default.availability else { return [] }
+        // Status text is public. Always use the local model, bypassing the chat router.
+        let session = LanguageModelSession(model: SystemLanguageModel.default, instructions: """
+            You write tiny Discord statuses in character as SwiftBot. Each line should make the personality obvious.
+            Sound natural. React to the situation in your own voice, like a text to friends.
+            Give each line a different idea and opening. Aim for four to nine words.
+            Examples of rhythm only: "Taking my keyboard for a walk" or "Wait, did I miss a chapter?"
+            Avoid tech jargon, announcements, vague vibes and filler. No hashtags, numbers, names, links,
+            mentions, placeholders, markup, commands or claims about specific people.
+            Do not list mic checks or describe technical tasks. Never repeat the wording of a situation.
+            """)
+        do {
+            let response = try await session.respond(to: """
+                Situation: \(period). \(situation)
+                \(profile.styleInstruction)
+                Now write the four lines in that voice. Make each feel specific and fresh.
+                """, generating: StatusBatch.self)
+            return validated(response.content.lines)
+        } catch {
+            return []
+        }
+    }
+
+    func validated(_ candidates: [String]) -> [String] {
+        var seen = Set<String>()
+        var result: [String] = []
+        for candidate in candidates {
+            let line = candidate.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard line.utf16.count <= 80, line.contains(where: \.isLetter),
+                  line.rangeOfCharacter(from: .controlCharacters.union(.newlines).union(.decimalDigits)) == nil,
+                  !line.contains(where: { "@#<>/{}[]|*`".contains($0) }),
+                  line.range(of: #"\w\.\w"#, options: .regularExpression) == nil,
+                  seen.insert(line.lowercased()).inserted else { continue }
+            // Swift supplies the counts and grammar. Never ask the model to do arithmetic.
+            let prefix: String
+            switch (scene, result.count.isMultiple(of: 2)) {
+            case ("voice", true): prefix = "{voice} in voice · "
+            case ("chat", true): prefix = "{messages} msg/min · "
+            case ("both", true): prefix = "{voice} in voice · {messages} msg/min · "
+            default: prefix = ""
+            }
+            result.append(prefix + line)
+        }
+        return result
+    }
+}
+
 actor DiscordAIService {
     struct Configuration: Sendable {
         var enabled = false
+        var profile = BotProfile()
     }
 
     typealias EngineFactory = @Sendable (String) -> any AIEngine
@@ -313,7 +399,8 @@ actor DiscordAIService {
         self.shortcutSummaryProvider = shortcutSummaryProvider
     }
 
-    func configureLocalAIDMReplies(enabled: Bool) {
+    func configureLocalAIDMReplies(enabled: Bool, profile: BotProfile = .init()) {
+        configuration.profile = profile
         configuration.enabled = enabled
     }
 
@@ -330,24 +417,26 @@ actor DiscordAIService {
         serverName: String? = nil,
         channelName: String? = nil,
         wikiContext: String? = nil,
-        tools: AIChatTools? = nil
+        tools: AIChatTools? = nil,
+        profile: BotProfile? = nil
     ) async -> String? {
         guard configuration.enabled else { return nil }
 
         return await generateChatReply(
             messages: messages, serverName: serverName, channelName: channelName,
-            context: wikiContext, tools: tools
+            context: wikiContext, tools: tools, profile: profile
         )
     }
 
     /// Settings preview and live replies use the same chat formatting.
     func generateChatReply(
         messages: [Message], serverName: String? = nil, channelName: String? = nil,
-        context: String?, tools: AIChatTools? = nil
+        context: String?, tools: AIChatTools? = nil, profile: BotProfile? = nil
     ) async -> String? {
         let definitions = tools?.definitions ?? []
         let instructions = PromptComposer.buildSystemPrompt(
-            base: PromptComposer.chatInstructions(hasTools: !definitions.isEmpty, hasReference: context?.isEmpty == false),
+            base: PromptComposer.chatInstructions(hasTools: !definitions.isEmpty, hasReference: context?.isEmpty == false)
+                + (profile ?? configuration.profile).styleInstruction,
             serverName: nil, channelName: nil, wikiContext: nil
         )
         let references = [serverName.map { "Server: \($0)" }, channelName.map { "Channel: \($0)" }, context]
@@ -361,7 +450,7 @@ actor DiscordAIService {
 
     func generateHelpReply(messages: [Message], systemPrompt: String) async -> String? {
         let finalSystemPrompt = PromptComposer.buildSystemPrompt(
-            base: systemPrompt,
+            base: systemPrompt + configuration.profile.styleInstruction,
             serverName: nil,
             channelName: nil,
             wikiContext: nil

@@ -29,9 +29,11 @@ final class AppModel: ObservableObject {
                 if status != .running {
                     botPresenceTask?.cancel()
                     botPresenceTask = nil
+                    dynamicStatuses.reset()
                     if status != .reconnecting { botPresence = DiscordBotPresence() }
                 }
                 configurePatchyMonitoring()
+                configureHighlighterMonitoring()
                 configureGameTrackingMonitoring()
                 configureReplayDrops()
                 configureOperatorMonitoring()
@@ -114,6 +116,7 @@ final class AppModel: ObservableObject {
     /// used to detect the false→true stream-start edge in VOICE_STATE_UPDATE.
     var streamingMemberKeys: Set<String> = []
     @Published var activeVoice: [VoiceMemberPresence] = []
+    let dynamicStatuses = DynamicStatuses()
     var botPresence = DiscordBotPresence()
     var botPresenceTask: Task<Void, Never>?
     @Published var uptime: UptimeInfo?
@@ -498,10 +501,11 @@ final class AppModel: ObservableObject {
         ? HighlighterState() : HighlighterState.load()
     var highlighterPickers: [UUID: HighlighterReplyBridge.Picker] = [:]
     var highlighterControlSession: URLSession?
-    /// When Highlighter last answered. Kept for this run and cleared by a failed check or saved settings.
+    var highlighterMonitorTask: Task<Void, Never>?
+    /// A successful response from the current Highlighter configuration.
     @Published var highlighterLastContact: Date?
     var highlighterNextCheck = Date.distantPast
-    @Published var highlighterIssue: String?
+    @Published var highlighterIssue: HighlighterIssue?
     @Published var highlighterReplyIssue: String?
     // Local runtime observations only. Never replicate a peer's contact times.
     @Published var highlighterLastReplySync: Date?
@@ -822,7 +826,7 @@ final class AppModel: ObservableObject {
                         messages: messages,
                         serverName: serverName,
                         channelName: channelName,
-                        wikiContext: input.context, tools: input.tools
+                        wikiContext: input.context, tools: input.tools, profile: input.profile
                     )
                 },
                 wikiHandler: { [weak self] query, source in
@@ -895,7 +899,8 @@ final class AppModel: ObservableObject {
                 }
             )
             await aiService.configureLocalAIDMReplies(
-                enabled: settings.localAIDMReplyEnabled || settings.behavior.useAIInGuildChannels
+                enabled: settings.localAIDMReplyEnabled || settings.behavior.useAIInGuildChannels,
+                profile: settings.botProfile
             )
             guard !isTerminating else { return }
             // Failed credential recovery installs denying ownership handlers.
@@ -1168,7 +1173,8 @@ final class AppModel: ObservableObject {
             }
 
             await aiService.configureLocalAIDMReplies(
-                enabled: settings.localAIDMReplyEnabled || settings.behavior.useAIInGuildChannels
+                enabled: settings.localAIDMReplyEnabled || settings.behavior.useAIInGuildChannels,
+                profile: settings.botProfile
             )
             await applyClusterSettingsRuntime(
                 mode: settings.clusterMode,
