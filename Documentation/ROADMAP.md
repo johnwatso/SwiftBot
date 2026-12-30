@@ -9,6 +9,11 @@
 
 ## Recent Engineering Log
 
+### 2026-12-31 — Follow-up on intermittent Discord disconnects
+
+- Start the heartbeat clock at HELLO. Switch routes after a failed resume, keep the replay cursor while valid and stop writes as soon as retry begins. Record safe failure categories and fresh ACK status.
+- The real WebSocket regression holds an invalid session open for up to 77 seconds. Additional fixtures cover consecutive timeouts, invalidation during backoff, a stalled heartbeat send, a slow login check and delayed callbacks. These run locally with synthetic credentials. Live Discord recovery still needs observation after rollout.
+
 ### 2026-12-31 — Production recovery work under validation
 
 - Retire a blocked Discord socket without waiting for the peer. Bound connection progress and ACK waits. Check output permission at IDENTIFY, RESUME and write dispatch. Preserve stable message nonces and record uncertain REST attempts without request details.

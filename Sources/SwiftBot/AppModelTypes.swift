@@ -1,6 +1,7 @@
 import Foundation
 
 struct GatewayReconnectDiagnostic {
+    let recordedAt = ContinuousClock.now
     let at: Date
     let generation: Int
     let delaySeconds: Int

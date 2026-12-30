@@ -25,6 +25,20 @@ rejections cancel a scheduled retry. Check credentials or intents before
 starting again. Transient activation preflight retries stop after five
 attempts and remain subject to ownership and run intent.
 
+The first heartbeat is scheduled from HELLO with a random offset inside
+Discord's interval. Later heartbeats use a continuous clock. After a transport
+failure during RESUME, retries alternate between Discord's supplied resume
+host and the original Gateway. They retain the sequence and session until
+Discord invalidates them. A non-resumable invalidation during backoff also
+clears the cursor. An old socket cannot send new work during that delay.
+
+The console shows the current retry reason and clears the previous socket's
+ACK on reconnect. The system log category `discord.gateway` records socket starts,
+retry causes and successful handshakes using the connection number. No token,
+session ID, raw URL or remote error text is needed for this trace. A socket
+start is an attempt. Look for READY or RESUMED, a fresh ACK and an application
+result before concluding recovery.
+
 ## Unconfirmed output
 
 An external receiver can apply a request after our local permission expires.

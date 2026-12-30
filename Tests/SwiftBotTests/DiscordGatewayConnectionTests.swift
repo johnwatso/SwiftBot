@@ -1,4 +1,5 @@
 import Foundation
+import Network
 import XCTest
 @testable import SwiftBot
 
@@ -1054,6 +1055,189 @@ final class DiscordGatewayConnectionTests: XCTestCase {
         await connection.disconnect()
     }
 
+    func testTimeoutOnResumeHostFallsBackWithCursorThenInvalidSessionIdentifiesOnce() async {
+        let hello = #"{"op":10,"d":{"heartbeat_interval":60000}}"#
+        let initial = FakeGatewaySocket(scriptedResults: [
+            .success(hello),
+            .success(#"{"op":0,"s":42,"t":"READY","d":{"session_id":"s","resume_gateway_url":"wss://resume.discord.gg"}}"#),
+            .failure(URLError(.timedOut))
+        ])
+        let unavailable = FakeGatewaySocket(scriptedResults: [.failure(URLError(.timedOut))])
+        let rejected = FakeGatewaySocket(scriptedResults: [
+            .success(hello), .success(#"{"op":9,"d":false}"#)
+        ], ignoreCancellation: true)
+        let fresh = FakeGatewaySocket(scriptedResults: [
+            .success(hello), .success(#"{"op":0,"s":1,"t":"READY","d":{"session_id":"new"}}"#),
+            .success(#"{"op":1,"d":null}"#), .success(#"{"op":11,"d":null}"#)
+        ])
+        let factory = SocketFactoryQueue(sockets: [initial, unavailable, rejected, fresh])
+        let urls = DispatchRecorder()
+        let diagnostics = ReconnectDiagnosticRecorder()
+        let events = EventRecorder()
+        let base = "wss://gateway.discord.gg/?v=10&encoding=json"
+        let connection = DiscordGatewayConnection(
+            session: .shared, gatewayURL: URL(string: base)!,
+            dependencies: .init(socketFactory: { _, url in
+                await urls.record(url.absoluteString)
+                return await factory.nextSocket()
+            }, sleep: { _ in try? await Task.sleep(for: .milliseconds(20)) },
+               reconnectJitter: { _ in 0 }, sessionStartLimit: { _, _ in nil })
+        )
+        await connection.setOnHeartbeatLatency { await events.record(latency: $0) }
+        await connection.setOnConnectionState { await events.record(state: $0) }
+        await connection.setOnReconnectDiagnostic { await diagnostics.record($0) }
+        await connection.connect(token: "fixture")
+        let recovered = await waitUntil { await events.latencies().count == 1 }
+        XCTAssertTrue(recovered)
+        let attempts = await urls.values()
+        XCTAssertEqual(attempts, [base, "wss://resume.discord.gg?v=10&encoding=json", base, base])
+        let delays = await diagnostics.diagnostics().map(\.delaySeconds)
+        XCTAssertEqual(delays, [2, 4, 8])
+        let resume = await rejected.sentTexts()
+        XCTAssertTrue(resume.contains { $0.contains("\"op\":6") && $0.contains("\"seq\":42") })
+        XCTAssertNotEqual(rejected.closeCode, .invalid)
+        let sent = await fresh.sentTexts()
+        XCTAssertEqual(sent.filter { $0.contains("\"op\":2") }.count, 1)
+        XCTAssertFalse(sent.contains { $0.contains("\"op\":6") })
+        let states = await events.states()
+        XCTAssertEqual(states.filter { $0 == .running }.count, 2)
+        await connection.disconnect()
+    }
+
+    func testHeartbeatClockStartsAtHelloDuringSlowIdentityBudgetLookup() async {
+        let socket = FakeGatewaySocket(scriptedResults: [
+            .success(#"{"op":10,"d":{"heartbeat_interval":250}}"#)
+        ])
+        let factory = SocketFactoryQueue(sockets: [socket])
+        let (gate, release) = AsyncStream<Void>.makeStream()
+        let connection = makeConnection(factory: factory, sessionStartLimit: { _, _ in
+            for await _ in gate {}
+            return nil
+        })
+        await connection.connect(token: "fixture")
+        let beat = await waitUntil(timeoutNanoseconds: 400_000_000) {
+            await socket.sentTexts().contains { $0.contains("\"op\":1") && $0.contains("\"d\":null") }
+        }
+        let sent = await socket.sentTexts()
+        release.finish()
+        XCTAssertTrue(beat)
+        XCTAssertFalse(sent.contains { $0.contains("\"op\":2") })
+        await connection.disconnect()
+    }
+
+    func testInvalidationDuringBackoffDiscardsOldCursorAndStopsOldHeartbeats() async {
+        let old = FakeGatewaySocket(scriptedResults: [
+            .success(#"{"op":10,"d":{"heartbeat_interval":30}}"#),
+            .success(#"{"op":0,"s":12,"t":"READY","d":{"session_id":"s"}}"#),
+            .success(#"{"op":7,"d":null}"#),
+            .success(#"{"op":9,"d":false}"#)
+        ])
+        let fresh = FakeGatewaySocket(scriptedResults: [.success(#"{"op":10,"d":{}}"#)])
+        let factory = SocketFactoryQueue(sockets: [old, fresh])
+        let connection = makeConnection(factory: factory, sleep: { _ in try? await Task.sleep(for: .milliseconds(150)) })
+        await connection.connect(token: "fixture")
+        let recovered = await waitUntil { await fresh.sentTexts().contains { $0.contains("\"op\":2") } }
+        XCTAssertTrue(recovered)
+        let oldWrites = await old.sentTexts()
+        XCTAssertFalse(oldWrites.contains { $0.contains("\"op\":1,") || $0.contains("\"op\":1}") })
+        await connection.disconnect()
+    }
+
+    func testStalledHeartbeatSendHasIndependentRecoveryAndRedactedCause() async {
+        let socket = FakeGatewaySocket(scriptedResults: [
+            .success(#"{"op":10,"d":{"heartbeat_interval":50}}"#),
+            .success(#"{"op":0,"s":6,"t":"READY","d":{"session_id":"s"}}"#)
+        ], stallHeartbeat: true)
+        let timeout = URLError(.timedOut, userInfo: [NSLocalizedDescriptionKey: "sensitive content"])
+        let failed = FakeGatewaySocket(scriptedResults: [.failure(timeout)])
+        let factory = SocketFactoryQueue(sockets: [socket, failed, FakeGatewaySocket()])
+        let diagnostics = ReconnectDiagnosticRecorder()
+        let connection = makeConnection(factory: factory, sleep: { _ in })
+        await connection.setOnReconnectDiagnostic { await diagnostics.record($0) }
+        await connection.connect(token: "fixture")
+        let recovered = await waitUntil { await factory.createdCount() == 3 }
+        XCTAssertTrue(recovered)
+        let reasons = await diagnostics.diagnostics().map(\.reason)
+        XCTAssertEqual(reasons, ["Gateway timed out waiting for heartbeat ACK", "Gateway connection timed out"])
+        await connection.disconnect()
+    }
+
+    @MainActor
+    func testGatewayProgressUsesElapsedTimeAndClearsOldAckOnReconnect() async {
+        let model = AppModel()
+        await model.configureServiceCallbacks()
+        model.status = .running
+        let ack = await model.service.onHeartbeatLatency
+        await ack?(25)
+        XCTAssertTrue(model.gatewayProgress.contains("last ACK"))
+        model.status = .reconnecting
+        model.connectionDiagnostics.recordGatewayReconnect(.init(
+            at: .distantPast, generation: 8, delaySeconds: 15, closeCode: nil, reason: "Gateway connection lost"
+        ))
+        XCTAssertTrue(model.gatewayProgress.contains("Gateway connection lost"))
+        XCTAssertTrue(model.gatewayProgress.contains("due in"))
+        model.status = .running
+        XCTAssertTrue(model.gatewayProgress.contains("first ACK pending"))
+        XCTAssertFalse(model.gatewayProgress.contains("Gateway connection lost"))
+        model.status = .stopped
+    }
+
+    func testNoVoiceWriteWhileReconnectCallbackIsSuspended() async {
+        let first = FakeGatewaySocket(scriptedResults: [
+            .success(#"{"op":10,"d":{}}"#),
+            .success(#"{"op":0,"s":12,"t":"READY","d":{"session_id":"s"}}"#),
+            .success(#"{"op":7,"d":null}"#)
+        ])
+        let connection = makeConnection(factory: SocketFactoryQueue(sockets: [first]))
+        let events = EventRecorder()
+        let (gate, release) = AsyncStream<Void>.makeStream()
+        await connection.setOnConnectionState { state in
+            await events.record(state: state)
+            if state == .reconnecting { for await _ in gate {} }
+        }
+        await connection.connect(token: "fixture")
+        let started = await waitUntil { await events.states().last == .reconnecting }
+        XCTAssertTrue(started)
+        let sent = await connection.sendVoiceStateUpdate(guildID: "guild", channelID: "voice", canWrite: { true })
+        release.finish()
+        await connection.disconnect()
+        let writes = await first.sentTexts()
+        XCTAssertFalse(sent)
+        XCTAssertFalse(writes.contains { $0.contains("\"op\":4") })
+    }
+
+    func testRealWebSocketDoesNotWaitFor77SecondPeerAfterInvalidSession() async throws {
+        let server = try GatewayPeerHold()
+        server.start()
+        defer { server.stop() }
+        let listening = await waitUntil(timeoutNanoseconds: 5_000_000_000) { server.port != nil }
+        XCTAssertTrue(listening)
+        let port = try XCTUnwrap(server.port)
+        let config = URLSessionConfiguration.ephemeral
+        config.connectionProxyDictionary = [:]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        let connection = DiscordGatewayConnection(
+            session: session, gatewayURL: URL(string: "ws://127.0.0.1:\(port)/")!,
+            dependencies: .init(firstHeartbeatDelay: { $0 / 2 }, reconnectJitter: { _ in 0 },
+                                sessionStartLimit: { _, _ in nil })
+        )
+        let events = EventRecorder()
+        let retries = ReconnectDiagnosticRecorder()
+        await connection.setOnConnectionState { await events.record(state: $0) }
+        await connection.setOnReconnectDiagnostic { await retries.record($0) }
+        await connection.connect(token: "loopback-only")
+        let recovered = await waitUntil(timeoutNanoseconds: 8_000_000_000) {
+            await events.states().last == .running
+        }
+        await connection.disconnect()
+        XCTAssertTrue(recovered, "The second handshake must finish without waiting for the first peer")
+        let attempts = await retries.diagnostics()
+        XCTAssertEqual(attempts.map(\.delaySeconds), [2])
+        XCTAssertEqual(attempts.first?.reason, "Gateway invalidated the session (op 9)")
+        XCTAssertEqual(server.handshakes, 2)
+    }
+
     private func makeConnection(
         factory: SocketFactoryQueue,
         dateProvider: @escaping @Sendable () -> Date = { Date() },
@@ -1067,6 +1251,7 @@ final class DiscordGatewayConnectionTests: XCTestCase {
             session: URLSession(configuration: .ephemeral),
             gatewayURL: URL(string: "wss://gateway.discord.gg/?v=10&encoding=json")!,
             dependencies: .init(
+                firstHeartbeatDelay: { $0 / 2 },
                 socketFactory: { _, _ in
                     await factory.nextSocket()
                 },
@@ -1204,6 +1389,7 @@ private final class FakeGatewaySocket: DiscordGatewayConnection.Socket, @uncheck
 
     private let ignoreCancellation: Bool
     private let failWrites: Bool
+    private let stallHeartbeat: Bool
     private let state: State
     private let closeCodeOnFailure: URLSessionWebSocketTask.CloseCode
     private let lock = NSLock()
@@ -1213,8 +1399,10 @@ private final class FakeGatewaySocket: DiscordGatewayConnection.Socket, @uncheck
         scriptedResults: [Result<String, Error>] = [],
         closeCodeOnFailure: URLSessionWebSocketTask.CloseCode = .invalid,
         failWrites: Bool = false,
+        stallHeartbeat: Bool = false,
         ignoreCancellation: Bool = false
     ) {
+        self.stallHeartbeat = stallHeartbeat
         self.ignoreCancellation = ignoreCancellation
         self.failWrites = failWrites
         state = State(scriptedResults: scriptedResults)
@@ -1265,6 +1453,9 @@ private final class FakeGatewaySocket: DiscordGatewayConnection.Socket, @uncheck
         if failWrites { throw SocketFailure.disconnected }
         guard case .string(let text) = message else { return }
         await state.recordSent(text)
+        if stallHeartbeat, text.contains("\"op\":1") {
+            try await Task.sleep(for: .seconds(5))
+        }
     }
 
     func sentTexts() async -> [String] {
@@ -1295,5 +1486,67 @@ private final class FixedDateProvider: @unchecked Sendable {
         let nextDate = dates.removeFirst()
         fallback = nextDate
         return nextDate
+    }
+}
+
+/// Reproduce the peer hold with the actual URLSession socket. After op 9 the
+/// first peer stays silent for up to 77 seconds. End early on successful recovery.
+private final class GatewayPeerHold: @unchecked Sendable {
+    private let queue = DispatchQueue(label: "swiftbot.gateway.loopback")
+    private let listener: NWListener
+    private var clients: [NWConnection] = []
+    private var identified = 0
+    private var listeningPort: UInt16?
+    var handshakes: Int { queue.sync { identified } }
+    var port: UInt16? { queue.sync { listeningPort } }
+
+    init() throws {
+        let parameters = NWParameters.tcp
+        parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
+        let options = NWProtocolWebSocket.Options()
+        options.autoReplyPing = true
+        parameters.defaultProtocolStack.applicationProtocols.insert(options, at: 0)
+        listener = try NWListener(using: parameters)
+    }
+
+    func start() {
+        listener.stateUpdateHandler = { [weak self] state in
+            if case .ready = state { self?.listeningPort = self?.listener.port?.rawValue }
+        }
+        listener.newConnectionHandler = { [weak self] client in
+            guard let self else { client.cancel(); return }
+            clients.append(client)
+            client.start(queue: queue)
+            send(#"{"op":10,"d":{"heartbeat_interval":45000}}"#, to: client)
+            client.receiveMessage { [weak self, weak client] data, _, _, _ in
+                guard let self, let client, let data,
+                      let packet = try? JSONDecoder().decode(GatewayPayload.self, from: data),
+                      packet.op == 2 else { return }
+                self.identified += 1
+                if self.identified == 1 {
+                    self.send(#"{"op":9,"d":false}"#, to: client)
+                    self.queue.asyncAfter(deadline: .now() + 77) { [weak client] in client?.cancel() }
+                } else {
+                    self.send(#"{"op":0,"s":1,"t":"READY","d":{"session_id":"fresh"}}"#, to: client)
+                }
+            }
+        }
+        listener.start(queue: queue)
+    }
+
+    private func send(_ frame: String, to client: NWConnection) {
+        let context = NWConnection.ContentContext(
+            identifier: "gateway-fixture", metadata: [NWProtocolWebSocket.Metadata(opcode: .text)]
+        )
+        client.send(content: Data(frame.utf8), contentContext: context, isComplete: true,
+                    completion: .contentProcessed { _ in })
+    }
+
+    func stop() {
+        queue.sync {
+            listener.cancel()
+            for client in clients { client.cancel() }
+            clients.removeAll()
+        }
     }
 }

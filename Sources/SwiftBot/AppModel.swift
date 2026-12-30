@@ -29,6 +29,7 @@ final class AppModel: ObservableObject {
         didSet {
             if status != oldValue {
                 gatewayStatusSince = .now
+                if status != .running { gatewayLastAck = nil }
                 recordServiceEvent("Discord \(status.rawValue)")
                 if status != .running {
                     botPresenceTask?.cancel()
@@ -1355,6 +1356,7 @@ final class AppModel: ObservableObject {
         await service.setOnConnectionState { [weak self] state in
             await MainActor.run {
                 if self?.status != state { self?.recoveryGatewayGeneration = UUID() }
+                if state == .reconnecting { self?.gatewayLastAck = nil }
                 self?.status = state
                 self?.logs.append("Connection state: \(state.rawValue)")
             }
@@ -1398,7 +1400,7 @@ final class AppModel: ObservableObject {
                     reason: diagnostic.reason
                 )
                 self.connectionDiagnostics.recordGatewayReconnect(entry)
-                self.recordServiceEvent("Socket \(entry.generation) retry in \(entry.delaySeconds)s · close \(entry.closeCode.map(String.init) ?? "unknown")")
+                self.recordServiceEvent("Socket \(entry.generation) retry in \(entry.delaySeconds)s · \(entry.reason) · close \(entry.closeCode.map(String.init) ?? "unknown")")
                 let close = diagnostic.closeCode.map(String.init) ?? "-"
                 self.logs.append(
                     "Gateway reconnect scheduled in \(diagnostic.delaySeconds)s (generation \(diagnostic.generation), close \(close)): \(diagnostic.reason)"

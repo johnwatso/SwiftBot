@@ -47,12 +47,14 @@ extension AppModel {
         let age = max(0, (now - gatewayStatusSince).components.seconds)
         var text = "\(status.rawValue.capitalized) for \(age)s"
         if status == .reconnecting, let last = connectionDiagnostics.recentGatewayReconnects.last {
-            let delay = last.delaySeconds - Int(max(0, -last.at.timeIntervalSinceNow))
-            text += " · retry after socket \(last.generation) · "
+            let delay = last.delaySeconds - Int(max(0, (now - last.recordedAt).components.seconds))
+            text += " · \(last.reason) · retry after socket \(last.generation) · "
             text += delay > 0 ? "due in \(delay)s" : delay < -45 ? "connection overdue by \(-delay)s" : "awaiting Discord"
         }
         if let ack = gatewayLastAck {
             text += " · last ACK \(max(0, (now - ack).components.seconds))s ago"
+        } else if status == .running {
+            text += " · first ACK pending"
         }
         return text
     }
