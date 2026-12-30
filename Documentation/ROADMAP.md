@@ -9,6 +9,14 @@
 
 ## Recent Engineering Log
 
+### 2026-12-31 — Gateway reporting follow-up
+
+Distinguish connecting, reconnecting and stopped in the existing Ruru v1
+component reason. Preserve the application state, credential requirement
+and passive standby behaviour. The deterministic matrix covers all four
+phases with and without a token on active and passive servers. Local
+validation only. Live Gateway sessions and standby promotion were untouched.
+
 ### 2026-12-31 — Follow-up on intermittent Discord disconnects
 
 - Start the heartbeat clock at HELLO. Switch routes after a failed resume, keep the replay cursor while valid and stop writes as soon as retry begins. Record safe failure categories and fresh ACK status.

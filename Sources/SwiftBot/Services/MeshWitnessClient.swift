@@ -177,7 +177,22 @@ struct MeshOperationalReadiness: Sendable {
 
     static func evaluate(automationsLoaded: Bool, hasDiscordToken: Bool,
                          hasSnapshot: Bool, credentialsApproved: Bool,
-                         peerState: RuruOperationalState, discordConnected: Bool, passive: Bool = false) -> Self {
+                         peerState: RuruOperationalState, discordStatus: BotStatus, passive: Bool = false) -> Self {
+        // Keep the readiness decision independent of the display-only gateway reason.
+        let discordReady = discordStatus == .running || passive
+        let gatewayReason: String
+        if !hasDiscordToken {
+            gatewayReason = "token_missing"
+        } else if passive {
+            gatewayReason = "standby"
+        } else {
+            gatewayReason = switch discordStatus {
+            case .running: "connected"
+            case .connecting: "connecting"
+            case .reconnecting: "reconnecting"
+            case .stopped: "not_connected"
+            }
+        }
         let components: [RuruOperationalComponent] = [
             .init(namespace: "swiftbot", id: "configuration", state: automationsLoaded ? .ready : .synchronizing,
                   reasonCode: automationsLoaded ? "loaded" : "loading"),
@@ -187,15 +202,21 @@ struct MeshOperationalReadiness: Sendable {
                   reasonCode: hasSnapshot ? "current" : "initial_sync_pending"),
             .init(namespace: "swiftbot", id: "peer-sync", state: peerState,
                   reasonCode: peerState == .ready ? "current" : peerState == .degraded ? "peer_unreachable" : "status_unknown"),
-            .init(namespace: "swiftbot", id: "discord", state: hasDiscordToken ? (discordConnected || passive ? .ready : .unknown) : .outdated,
-                  reasonCode: hasDiscordToken ? (passive ? "standby" : (discordConnected ? "connected" : "not_connected")) : "token_missing")
+            .init(namespace: "swiftbot", id: "discord", state: hasDiscordToken ? (discordReady ? .ready : .unknown) : .outdated,
+                  reasonCode: gatewayReason)
         ]
         let state: RuruOperationalState
-        if components.contains(where: { $0.state == .degraded }) { state = .degraded }
-        else if components.contains(where: { $0.state == .outdated }) { state = .outdated }
-        else if components.contains(where: { $0.state == .synchronizing }) { state = .synchronizing }
-        else if components.contains(where: { $0.state == .unknown }) { state = .unknown }
-        else { state = .ready }
+        if components.contains(where: { $0.state == .degraded }) {
+            state = .degraded
+        } else if components.contains(where: { $0.state == .outdated }) {
+            state = .outdated
+        } else if components.contains(where: { $0.state == .synchronizing }) {
+            state = .synchronizing
+        } else if components.contains(where: { $0.state == .unknown }) {
+            state = .unknown
+        } else {
+            state = .ready
+        }
         return .init(state: state, components: components)
     }
 }

@@ -596,10 +596,29 @@ final class MeshReliabilityTests: XCTestCase {
                                nodeID: "stable-backup", nodeName: "Backup Mac")
         let readiness = MeshOperationalReadiness.evaluate(automationsLoaded: true, hasDiscordToken: true,
                                                            hasSnapshot: true, credentialsApproved: true,
-                                                           peerState: .degraded, discordConnected: true)
+                                                           peerState: .degraded, discordStatus: .running)
         XCTAssertEqual(readiness.state, .degraded)
         let accepted = await client.reportOperationalStatus(readiness)
         XCTAssertTrue(accepted)
+    }
+
+    func testGatewayReasonsDescribeOnlyTheReportedPhaseAndDoNotChangeReadiness() {
+        let phases: [(BotStatus, String)] = [(.stopped, "not_connected"), (.connecting, "connecting"),
+                                             (.reconnecting, "reconnecting"), (.running, "connected")]
+        for (phase, label) in phases {
+            for token in [true, false] {
+                for passive in [true, false] {
+                    let report = MeshOperationalReadiness.evaluate(
+                        automationsLoaded: true, hasDiscordToken: token, hasSnapshot: true,
+                        credentialsApproved: true, peerState: .ready, discordStatus: phase, passive: passive)
+                    let gateway = report.components.first { $0.id == "discord" }
+                    let expected: RuruOperationalState = !token ? .outdated : passive || phase == .running ? .ready : .unknown
+                    XCTAssertEqual(report.state, expected)
+                    XCTAssertEqual(gateway?.state, expected)
+                    XCTAssertEqual(gateway?.reasonCode, !token ? "token_missing" : passive ? "standby" : label)
+                }
+            }
+        }
     }
 
     func testOperationalReportingSkipsAnOlderRuruWithoutTheCapability() async {
@@ -620,7 +639,7 @@ final class MeshReliabilityTests: XCTestCase {
                                nodeID: "stable-backup", nodeName: "Backup Mac")
         let readiness = MeshOperationalReadiness.evaluate(automationsLoaded: true, hasDiscordToken: true,
                                                            hasSnapshot: true, credentialsApproved: true,
-                                                           peerState: .ready, discordConnected: true)
+                                                           peerState: .ready, discordStatus: .running)
         let accepted = await client.reportOperationalStatus(readiness)
         XCTAssertFalse(accepted)
     }
@@ -628,7 +647,7 @@ final class MeshReliabilityTests: XCTestCase {
     func testOperationalReadinessMapsSyncAndCredentialProblemsWithoutAuthorityEffects() {
         let readiness = MeshOperationalReadiness.evaluate(automationsLoaded: false, hasDiscordToken: false,
                                                            hasSnapshot: false, credentialsApproved: false,
-                                                           peerState: .synchronizing, discordConnected: false)
+                                                           peerState: .synchronizing, discordStatus: .stopped)
         XCTAssertEqual(readiness.state, .outdated)
         XCTAssertEqual(readiness.components.first { $0.id == "configuration" }?.state, .synchronizing)
         XCTAssertEqual(readiness.components.first { $0.id == "credentials" }?.reasonCode, "approval_missing")

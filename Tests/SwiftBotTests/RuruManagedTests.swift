@@ -489,10 +489,10 @@ final class RuruManagedTests: XCTestCase {
 
     func testPassiveReadinessDoesNotRequireSecondDiscordSession() {
         let ready = MeshOperationalReadiness.evaluate(automationsLoaded: true, hasDiscordToken: true, hasSnapshot: true,
-            credentialsApproved: true, peerState: .ready, discordConnected: false, passive: true)
+            credentialsApproved: true, peerState: .ready, discordStatus: .stopped, passive: true)
         XCTAssertEqual(ready.state, .ready)
         let syncing = MeshOperationalReadiness.evaluate(automationsLoaded: true, hasDiscordToken: true, hasSnapshot: false,
-            credentialsApproved: true, peerState: .synchronizing, discordConnected: false, passive: true)
+            credentialsApproved: true, peerState: .synchronizing, discordStatus: .stopped, passive: true)
         XCTAssertEqual(syncing.state, .synchronizing)
     }
 }

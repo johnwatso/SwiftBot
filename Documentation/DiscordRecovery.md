@@ -58,3 +58,13 @@ records omit URLs, message text and credentials. A crash before observation
 may leave no result. Check the destination even if no counter was recorded.
 See [Discord Create Message](https://docs.discord.com/developers/resources/message#create-message)
 and the [Gateway reference](https://docs.discord.com/developers/events/gateway).
+
+### Gateway status in Ruru
+
+The v1 operational report distinguishes `connecting`, `reconnecting`, `connected`
+and `not_connected` on the Discord component using the bot's own current
+phase. A passive server reports `standby`. Missing credentials still take
+priority. Neither connection attempt counts as ready. Reports use the
+existing cadence and client version. An expired sample only describes
+the last observation. A current heartbeat or fresh owner grant cannot
+establish that Discord accepted a command.

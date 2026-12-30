@@ -674,7 +674,7 @@ extension AppModel {
         return MeshOperationalReadiness.evaluate(automationsLoaded: automationStore.isLoaded && !automationStore.hasLoadFailure,
                                                  hasDiscordToken: !settings.token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                                                  hasSnapshot: hasSnapshot, credentialsApproved: credentialsApproved,
-                                                 peerState: peerState, discordConnected: status == .running,
+                                                 peerState: peerState, discordStatus: status,
                                                  passive: settings.requiredRuruService != nil && runtimeClusterMode == .standby)
     }
 
