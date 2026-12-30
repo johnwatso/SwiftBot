@@ -14,11 +14,14 @@ actor DiscordGatewayConnection {
         var closeCode: URLSessionWebSocketTask.CloseCode { get }
         func resume()
         func cancel(with closeCode: URLSessionWebSocketTask.CloseCode, reason: Data?)
+        func interruptForResume()
         func receive() async throws -> URLSessionWebSocketTask.Message
         func send(_ message: URLSessionWebSocketTask.Message) async throws
     }
 
     struct Dependencies {
+        var helloTimeout: Duration = .seconds(15)
+        var readyTimeout: Duration = .seconds(30)
         var socketFactory: @Sendable (URLSession, URL) async -> any Socket = { session, url in
             URLSessionGatewaySocket(task: session.webSocketTask(with: url))
         }
@@ -86,12 +89,17 @@ actor DiscordGatewayConnection {
     private static let cleanCloseCodes: Set<Int> = [1000, 1001]
 
     private var socket: (any Socket)?
+    private var progressTask: Task<Void, Never>?
+    private var canAuthenticate: @Sendable () -> Bool = { false }
+    private var resumeURL: URL?
+    private var ackTimeoutTask: Task<Void, Never>?
     private var heartbeatTask: Task<Void, Never>?
     private var heartbeatSentAt: Date?
     private var awaitingScheduledHeartbeatAck = false
     private var dispatchQueue: AsyncStream<GatewayPayload>.Continuation?
     private var dispatchTask: Task<Void, Never>?
     private var receiveTask: Task<Void, Never>?
+    private var schedulingReconnect = false
     private var reconnectTask: Task<Void, Never>?
     private var heartbeatInterval: UInt64 = 41_250_000_000
     private var sequence: Int?
@@ -144,15 +152,28 @@ actor DiscordGatewayConnection {
         onReconnectDiagnostic = handler
     }
 
-    func connect(token: String, initialStatus: @escaping @Sendable () async -> String = { DiscordBotPresence.idle }) async {
+    func connect(
+        token: String, initialStatus: @escaping @Sendable () async -> String = { DiscordBotPresence.idle }
+    ) async {
+        await connect(token: token, canAuthenticate: { true }, initialStatus: initialStatus)
+    }
+
+    func connect(
+        token: String,
+        canAuthenticate: @escaping @Sendable () -> Bool,
+        initialStatus: @escaping @Sendable () async -> String = { DiscordBotPresence.idle }
+    ) async {
         let normalizedToken = token.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !normalizedToken.isEmpty else {
-            await onConnectionState?(.stopped)
+        guard !normalizedToken.isEmpty, canAuthenticate() else {
+            await disconnect()
             return
         }
-
-        receiveTask?.cancel()
+        retireSocket(preserveSession: false)
+        let generation = connectionGeneration
         await stopDispatching()
+        guard generation == connectionGeneration else { return }
+        guard canAuthenticate() else { await disconnect(); return }
+        self.canAuthenticate = canAuthenticate
         let (events, continuation) = AsyncStream.makeStream(of: GatewayPayload.self, bufferingPolicy: .bufferingOldest(512))
         dispatchQueue = continuation
         dispatchTask = Task { [weak self] in
@@ -163,9 +184,6 @@ actor DiscordGatewayConnection {
         }
         self.initialStatus = initialStatus
         userInitiatedDisconnect = false
-        reconnectTask?.cancel()
-        _ = await reconnectTask?.value
-        reconnectTask = nil
         reconnectAttempts = 0
         botToken = normalizedToken
         sequence = nil
@@ -184,27 +202,78 @@ actor DiscordGatewayConnection {
         await previous?.value
     }
 
-    func disconnect() async {
-        Self.logger.info("Gateway disconnect requested (user-initiated)")
-        userInitiatedDisconnect = true
+    /// Invalidate callbacks before cancelling the transport. URLSession can keep a
+    /// receive suspended after Swift task cancellation until the peer closes.
+    /// Never wait for that peer (or a blocked send) to authorize a replacement.
+    private func retireSocket(preserveSession: Bool) {
+        connectionGeneration += 1
+        schedulingReconnect = false
         presenceReady = false
-        await stopDispatching()
+        progressTask?.cancel()
+        progressTask = nil
         reconnectTask?.cancel()
-        _ = await reconnectTask?.value
         reconnectTask = nil
+        ackTimeoutTask?.cancel()
+        ackTimeoutTask = nil
         heartbeatTask?.cancel()
-        _ = await heartbeatTask?.value
         heartbeatTask = nil
         receiveTask?.cancel()
-        _ = await receiveTask?.value
         receiveTask = nil
-        socket?.cancel(with: .normalClosure, reason: nil)
+        let old = socket
         socket = nil
-        botToken = nil
-        sequence = nil
-        sessionId = nil
+        if preserveSession, sessionId != nil {
+            old?.interruptForResume()
+        } else {
+            old?.cancel(with: .normalClosure, reason: nil)
+            resumeURL = nil
+            sequence = nil
+            sessionId = nil
+        }
         resumeOnHelloGeneration = nil
+        awaitingScheduledHeartbeatAck = false
+        heartbeatSentAt = nil
+    }
+
+    func disconnect() async {
+        userInitiatedDisconnect = true
+        retireSocket(preserveSession: false)
+        let generation = connectionGeneration
+        canAuthenticate = { false }
+        botToken = nil
+        await stopDispatching()
+        guard generation == connectionGeneration else { return }
         await onConnectionState?(.stopped)
+    }
+
+    private func current(_ generation: Int) -> Bool {
+        generation == connectionGeneration && !userInitiatedDisconnect && canAuthenticate()
+    }
+
+    private func watchProgress(_ phase: String, timeout: Duration, generation: Int) {
+        progressTask?.cancel()
+        progressTask = Task { [weak self] in
+            do { try await Task.sleep(for: timeout) } catch { return }
+            await self?.progressExpired(phase, generation: generation)
+        }
+    }
+
+    private func progressExpired(_ phase: String, generation: Int) async {
+        guard !Task.isCancelled, generation == connectionGeneration else { return }
+        await scheduleReconnect(reason: "Gateway timed out waiting for \(phase)")
+    }
+
+    /// Carry the negotiated version and encoding to Discord's own resume host.
+    /// Never send credentials to an arbitrary origin supplied by a payload.
+    private func validatedResumeURL(_ value: DiscordJSON?) -> URL? {
+        guard gatewayURL.host == "gateway.discord.gg",
+              case let .string(address) = value,
+              var url = URLComponents(string: address), url.scheme == "wss",
+              let host = url.host?.lowercased(), host.hasSuffix(".discord.gg"),
+              url.user == nil, url.password == nil, url.port == nil,
+              url.path.isEmpty || url.path == "/" else { return nil }
+        url.query = gatewayURL.query
+        url.fragment = nil
+        return url.url
     }
 
     /// Send Voice State Update (op 4) to join or leave a voice channel.
@@ -242,17 +311,21 @@ actor DiscordGatewayConnection {
     }
 
     private func receiveLoop(token: String, generation: Int) async {
-        while !Task.isCancelled, let socket {
+        while !Task.isCancelled, current(generation), let socket {
             do {
                 let message = try await socket.receive()
                 guard case .string(let text) = message,
                       let payload = dependencies.decodePayload(text)
                 else { continue }
 
-                guard !Task.isCancelled, generation == connectionGeneration else {
+                guard !Task.isCancelled, current(generation) else {
                     Self.logger.debug("Ignoring message for stale generation \(generation)")
                     break
                 }
+
+                // Drain frames during backoff so a terminal close can still
+                // cancel the retry. Late events cannot update the resume cursor.
+                if schedulingReconnect || reconnectTask != nil { continue }
 
                 // Only dispatch events enter application code. Keep ACKs and other
                 // gateway controls moving while a rule waits on an external service.
@@ -269,12 +342,13 @@ actor DiscordGatewayConnection {
                    case let .object(readyMap)? = payload.d,
                    case let .string(readySessionId)? = readyMap["session_id"] {
                     sessionId = readySessionId
+                    resumeURL = validatedResumeURL(readyMap["resume_gateway_url"])
                 }
 
                 await handleGatewayPayload(payload, token: token, generation: generation)
             } catch {
                 let closeRawValue = socket.closeCode.rawValue
-                if generation == connectionGeneration {
+                if current(generation) {
                     // Only a live socket's close says anything about the bot's health.
                     // A stale generation is a socket we replaced ourselves, and it always
                     // reports "going away" — surfacing that pinned the dashboard to
@@ -282,9 +356,15 @@ actor DiscordGatewayConnection {
                     if closeRawValue > 0, !Self.cleanCloseCodes.contains(closeRawValue) {
                         await onGatewayClose?(closeRawValue)
                     }
+                    guard generation == connectionGeneration else { return }
+                    if [4007, 4009].contains(closeRawValue) {
+                        sessionId = nil
+                        sequence = nil
+                        resumeURL = nil
+                    }
                     if ConnectionDiagnostics.isUnrecoverableGatewayCloseCode(closeRawValue) {
                         await stopAfterRejection(closeCode: closeRawValue)
-                    } else {
+                    } else if current(generation) {
                         await scheduleReconnect(
                             reason: "Gateway receive failed: \(error.localizedDescription)",
                             closeCode: closeRawValue > 0 ? closeRawValue : nil
@@ -317,40 +397,44 @@ actor DiscordGatewayConnection {
                     heartbeatInterval = interval
                 }
             }
-            reconnectTask?.cancel()
-            _ = await reconnectTask?.value
-            reconnectTask = nil
+            guard current(generation), reconnectTask == nil else { return }
+            Self.logger.info("Gateway HELLO generation \(generation)")
+            watchProgress("READY or RESUMED", timeout: dependencies.readyTimeout, generation: generation)
             if resumeOnHelloGeneration == generation,
                let sessionId,
                let sequence {
                 let didSendResume = await resume(token: token, sessionId: sessionId, sequence: sequence)
+                guard current(generation) else { return }
                 if !didSendResume {
                     await scheduleReconnect(reason: "Gateway RESUME send failed")
                     return
                 }
             } else {
                 guard await mayIdentify(token: token, generation: generation) else { return }
-                guard await identify(token: token) else {
+                let sent = await identify(token: token)
+                guard current(generation) else { return }
+                guard sent else {
                     await scheduleReconnect(reason: "Gateway IDENTIFY send failed")
                     return
                 }
             }
-            await startHeartbeat()
+            startHeartbeat(generation: generation)
         case 1:
             await sendHeartbeat()
         case 7:
             await scheduleReconnect(reason: "Gateway requested reconnect (op 7)")
         case 9:
-            // Discord rejected the resumable session. The next IDENTIFY must
-            // be fresh; retaining its sequence/session ID would make every
-            // following reconnect retry the same invalid resume. Reconnecting
-            // applies backoff: identifying straight away could loop on repeated
-            // rejections and spend the daily IDENTIFY limit.
-            resumeOnHelloGeneration = nil
-            sequence = nil
-            sessionId = nil
+            // An invalid session is resumable only on an explicit true.
+            if payload.d != .bool(true) {
+                resumeOnHelloGeneration = nil
+                sequence = nil
+                sessionId = nil
+                resumeURL = nil
+            }
             await scheduleReconnect(reason: "Gateway invalidated the session (op 9)")
         case 11:
+            ackTimeoutTask?.cancel()
+            ackTimeoutTask = nil
             awaitingScheduledHeartbeatAck = false
             if let sent = heartbeatSentAt {
                 let latencyMs = max(
@@ -362,6 +446,10 @@ actor DiscordGatewayConnection {
             }
         default:
             if payload.t == "READY" || payload.t == "RESUMED" {
+                guard reconnectTask == nil, current(generation) else { return }
+                progressTask?.cancel()
+                progressTask = nil
+                Self.logger.info("Gateway ready generation \(generation)")
                 presenceReady = true
                 resumeOnHelloGeneration = nil
                 reconnectAttempts = 0
@@ -371,42 +459,23 @@ actor DiscordGatewayConnection {
     }
 
     private func openGatewayConnection(token: String, isReconnect: Bool) async {
-        presenceReady = false
-        awaitingScheduledHeartbeatAck = false
-        heartbeatSentAt = nil
-        connectionGeneration += 1
+        if isReconnect { retireSocket(preserveSession: true) }
         let generation = connectionGeneration
-        resumeOnHelloGeneration = isReconnect && sessionId != nil && sequence != nil
-            ? generation
-            : nil
-
-        Self.logger.info("Opening gateway connection (generation \(generation), reconnect: \(isReconnect))")
-
-        if isReconnect {
-            await onConnectionState?(.reconnecting)
-        } else {
-            await onConnectionState?(.connecting)
+        guard current(generation) else { return }
+        let resuming = isReconnect && sessionId != nil && sequence != nil
+        resumeOnHelloGeneration = resuming ? generation : nil
+        Self.logger.info("Opening gateway connection generation \(generation), resume \(resuming)")
+        await onConnectionState?(isReconnect ? .reconnecting : .connecting)
+        guard current(generation) else { return }
+        watchProgress("HELLO", timeout: dependencies.helloTimeout, generation: generation)
+        let nextSocket = await dependencies.socketFactory(session, resuming ? resumeURL ?? gatewayURL : gatewayURL)
+        guard current(generation), reconnectTask == nil else {
+            nextSocket.cancel(with: .normalClosure, reason: nil)
+            return
         }
-
-        // Cancel and await old tasks to prevent overlapping sockets and CFNetwork races
-        heartbeatTask?.cancel()
-        _ = await heartbeatTask?.value
-        heartbeatTask = nil
-
-        receiveTask?.cancel()
-        _ = await receiveTask?.value
-        receiveTask = nil
-
-        if let oldSocket = socket {
-            Self.logger.debug("Cancelling old socket (generation \(generation - 1))")
-            oldSocket.cancel(with: .goingAway, reason: nil)
-            socket = nil
-        }
-
-        let nextSocket = await dependencies.socketFactory(session, gatewayURL)
         socket = nextSocket
         nextSocket.resume()
-        Self.logger.debug("New socket resumed (generation \(generation))")
+        Self.logger.info("Gateway socket resumed generation \(generation)")
         receiveTask = Task { [generation] in
             await self.receiveLoop(token: token, generation: generation)
         }
@@ -416,13 +485,13 @@ actor DiscordGatewayConnection {
     /// spent, this closes the socket and waits for the budget to reset.
     private func mayIdentify(token: String, generation: Int) async -> Bool {
         let limit = await dependencies.sessionStartLimit(session, token)
-        guard generation == connectionGeneration, !userInitiatedDisconnect else { return false }
+        guard current(generation), reconnectTask == nil else { return false }
         guard let limit, limit.remaining <= Self.sessionStartReserve else { return true }
         await scheduleReconnect(
             reason: "Discord IDENTIFY limit nearly reached (\(limit.remaining) left)",
             minimumDelaySeconds: limit.resetAfterSeconds
         )
-        socket?.cancel(with: .goingAway, reason: nil)
+        if generation == connectionGeneration { socket?.cancel(with: .goingAway, reason: nil) }
         return false
     }
 
@@ -444,23 +513,18 @@ actor DiscordGatewayConnection {
         Self.logger.error("Gateway rejected with close code \(closeCode); not reconnecting")
         dispatchTask?.cancel()
         dispatchQueue?.finish()
-        reconnectTask?.cancel()
-        reconnectTask = nil
-        heartbeatTask?.cancel()
-        heartbeatTask = nil
-        socket?.cancel(with: .normalClosure, reason: nil)
-        socket = nil
+        retireSocket(preserveSession: false)
+        canAuthenticate = { false }
         botToken = nil
-        sequence = nil
-        sessionId = nil
-        resumeOnHelloGeneration = nil
         await onConnectionState?(.stopped)
     }
 
     private func scheduleReconnect(reason: String, closeCode: Int? = nil, minimumDelaySeconds: Int = 0) async {
-        guard !userInitiatedDisconnect else { return }
-        guard reconnectTask == nil else { return }
-        guard let token = botToken, !token.isEmpty else { return }
+        guard !userInitiatedDisconnect, canAuthenticate(), !Task.isCancelled else { return }
+        guard reconnectTask == nil, !schedulingReconnect, let token = botToken else { return }
+        schedulingReconnect = true
+        progressTask?.cancel()
+        progressTask = nil
 
         presenceReady = false
         reconnectAttempts += 1
@@ -468,6 +532,7 @@ actor DiscordGatewayConnection {
         let delaySeconds = max(minimumDelaySeconds, baseDelaySeconds + max(0, dependencies.reconnectJitter(baseDelaySeconds)))
         let generation = connectionGeneration
         await onConnectionState?(.reconnecting)
+        guard current(generation) else { return }
         await onReconnectDiagnostic?(ReconnectDiagnostic(
             at: dependencies.dateProvider(),
             generation: generation,
@@ -476,6 +541,8 @@ actor DiscordGatewayConnection {
             reason: reason
         ))
 
+        guard current(generation) else { return }
+        schedulingReconnect = false
         Self.logger.info("Scheduling reconnect in \(delaySeconds)s (generation \(generation), reason: \(reason))")
 
         reconnectTask = Task { [weak self] in
@@ -490,24 +557,19 @@ actor DiscordGatewayConnection {
     }
 
     private func reconnectTaskDidFire(token: String, generation: Int) async {
+        guard current(generation), !Task.isCancelled else { return }
         reconnectTask = nil
-        guard !userInitiatedDisconnect else { return }
         guard botToken == token else { return }
-        guard generation == connectionGeneration else {
-            Self.logger.info("Stale reconnect dropped (generation \(generation) != current \(self.connectionGeneration))")
-            return
-        }
         Self.logger.info("Reconnect firing (generation \(generation))")
         await openGatewayConnection(token: token, isReconnect: true)
     }
 
-    private func startHeartbeat() async {
+    private func startHeartbeat(generation: Int) {
         heartbeatTask?.cancel()
-        _ = await heartbeatTask?.value
         heartbeatTask = Task {
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: heartbeatInterval)
-                guard !Task.isCancelled else { return }
+                do { try await Task.sleep(nanoseconds: heartbeatInterval) } catch { return }
+                guard current(generation), !Task.isCancelled else { return }
                 if awaitingScheduledHeartbeatAck {
                     await scheduleReconnect(reason: "Gateway heartbeat was not acknowledged")
                     return
@@ -519,6 +581,15 @@ actor DiscordGatewayConnection {
     }
 
     private func sendHeartbeat() async {
+        let generation = connectionGeneration
+        if ackTimeoutTask == nil {
+            let interval = heartbeatInterval
+            // A stuck send cannot be allowed to suspend its own watchdog.
+            ackTimeoutTask = Task { [weak self] in
+                do { try await Task.sleep(nanoseconds: interval) } catch { return }
+                await self?.progressExpired("heartbeat ACK", generation: generation)
+            }
+        }
         heartbeatSentAt = dependencies.dateProvider()
         let payload: [String: Any] = ["op": 1, "d": sequence as Any]
         if !(await sendRaw(payload)), !Task.isCancelled {
@@ -531,7 +602,7 @@ actor DiscordGatewayConnection {
         // the previous status until the next activity check.
         let generation = connectionGeneration
         let greeting = await initialStatus()
-        guard generation == connectionGeneration, !userInitiatedDisconnect, !Task.isCancelled else { return false }
+        guard current(generation), reconnectTask == nil, !Task.isCancelled else { return false }
         lastPresenceText = greeting
         // GUILDS, MEMBERS*, MODERATION, EXPRESSIONS, INVITES, VOICE_STATES,
         // PRESENCES*, MESSAGES, MESSAGE_REACTIONS, MESSAGE_TYPING, DIRECT_MESSAGES,
@@ -562,22 +633,27 @@ actor DiscordGatewayConnection {
 
     @discardableResult
     private func sendRaw(_ dictionary: [String: Any], canWrite: @Sendable () -> Bool = { true }) async -> Bool {
-        guard let socket else {
+        let generation = connectionGeneration
+        guard current(generation), let socket else {
             Self.logger.warning("Gateway send skipped: socket is not connected")
             return false
         }
         do {
             let data = try dependencies.encodeJSON(dictionary)
             if let text = String(data: data, encoding: .utf8) {
-                guard !Task.isCancelled, canWrite() else { return false }
+                guard current(generation), !Task.isCancelled, canWrite() else { return false }
                 try await socket.send(.string(text))
-                return !Task.isCancelled && canWrite()
+                return current(generation) && !Task.isCancelled && canWrite()
             }
         } catch {
             Self.logger.warning("Gateway send failed: \(error.localizedDescription)")
         }
         return false
     }
+}
+
+extension DiscordGatewayConnection.Socket {
+    func interruptForResume() { cancel(with: .goingAway, reason: nil) }
 }
 
 final class URLSessionGatewaySocket: DiscordGatewayConnection.Socket, @unchecked Sendable {
@@ -597,6 +673,11 @@ final class URLSessionGatewaySocket: DiscordGatewayConnection.Socket, @unchecked
 
     func cancel(with closeCode: URLSessionWebSocketTask.CloseCode, reason: Data?) {
         task.cancel(with: closeCode, reason: reason)
+    }
+
+    func interruptForResume() {
+        // A 1000/1001 close explicitly invalidates Discord's resumable session.
+        task.cancel()
     }
 
     func receive() async throws -> URLSessionWebSocketTask.Message {

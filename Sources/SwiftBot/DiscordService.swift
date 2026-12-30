@@ -9,6 +9,7 @@ actor DiscordService {
     private var outputEnabled = false
     private var outputLeaseDeadline: ContinuousClock.Instant?
     private let writePermit = DiscordWritePermit()
+    nonisolated var uncertainWriteCount: UInt64 { writePermit.uncertainWriteCount }
     // Share the same revocable generation and monotonic lease as REST writes.
     // A recovered owner must never revive an old voice socket or UDP stream.
     nonisolated func voiceOutputGeneration() -> UInt64? { try? writePermit.capture() }
@@ -203,20 +204,21 @@ actor DiscordService {
         return await engine.wasMessageHandledByRules(messageId: messageId)
     }
 
-    func connect(token: String, initialStatus: @escaping @Sendable () async -> String = { DiscordBotPresence.idle }) async {
+    func connect(token: String, expectedGeneration: UInt64? = nil, initialStatus: @escaping @Sendable () async -> String = { DiscordBotPresence.idle }) async {
         let normalizedToken = token.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !normalizedToken.isEmpty else {
             discordLogger.warning("Gateway connect called with empty token — aborting")
             await onConnectionState?(.stopped)
             return
         }
+        guard let generation = try? writePermit.capture(),
+              expectedGeneration == nil || generation == expectedGeneration else { return }
         botToken = normalizedToken
         await ensureGatewayCallbacksConfigured()
-        await gatewayConnection.connect(token: normalizedToken) { [writePermit] in
-            guard let generation = try? writePermit.capture() else { return DiscordBotPresence.idle }
-            let text = await initialStatus()
-            return (try? writePermit.capture()) == generation ? text : DiscordBotPresence.idle
-        }
+        guard (try? writePermit.capture()) == generation else { return }
+        await gatewayConnection.connect(token: normalizedToken, canAuthenticate: { [writePermit] in
+            (try? writePermit.capture()) == generation
+        }, initialStatus: initialStatus)
     }
 
     func disconnect() async {

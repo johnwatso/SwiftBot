@@ -340,7 +340,9 @@ extension AppModel {
         patchyMonitorTask = nil
 
         guard shouldMonitor else {
-            appendPatchyLog("Patchy monitoring paused.")
+            let reason = !settings.patchy.monitoringEnabled ? "disabled in settings" :
+                (status == .running ? "output unavailable" : "Discord \(status.rawValue)")
+            appendPatchyLog("Patchy monitoring paused. Reason · \(reason).")
             return
         }
 
@@ -629,6 +631,10 @@ extension AppModel {
                     }
                 }
             } catch {
+                if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled {
+                    appendPatchyLog("Patchy check cancelled. No provider result.")
+                    return
+                }
                 for target in targets {
                     updatePatchyTargetRuntimeState(id: target.id) { entry in
                         entry.lastCheckedAt = Date()

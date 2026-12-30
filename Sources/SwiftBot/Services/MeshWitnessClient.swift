@@ -245,10 +245,61 @@ actor MeshWitnessClient {
         self.nodeID = nodeID
         self.nodeName = normalizedName
         configurationGeneration = UUID()
+        discoveryID = UUID()
+        evidence = nil
         presenceCapability = nil
         operationalStatusCapability = nil
         operationalStatusClient = configuration.toRuruConfiguration(nodeID: nodeID, nodeName: normalizedName ?? "")
             .map { RuruLeaseClient(configuration: $0, session: session) }
+    }
+
+    // Read the additive field alongside the pinned client's description.
+    // No dashboard poll makes a new authority request or grants permission.
+    struct StandbySample: Decodable, Sendable {
+        let automaticFailover: Bool
+        let readyCount: Int
+        let validForSeconds: Double
+    }
+    private struct EvidenceEnvelope: Decodable { let standbyEvidence: StandbySample? }
+    private var evidence: (sample: StandbySample, deadline: ContinuousClock.Instant)?
+    private var discoveryID = UUID()
+
+    func standbySnapshot(now: ContinuousClock.Instant = .now) -> (StandbySample, Double)? {
+        guard let evidence, now < evidence.deadline else { return nil }
+        let remaining = (evidence.deadline - now).components
+        return (evidence.sample, Double(remaining.seconds) + Double(remaining.attoseconds) / 1e18)
+    }
+
+    func describeService() async throws -> RuruServiceDescription {
+        let id = UUID()
+        discoveryID = id
+        let start = ContinuousClock.now
+        do {
+            guard config.isValid, !nodeID.isEmpty,
+                  let url = URL(string: config.endpoint.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + "/v1/service")
+            else { throw URLError(.badURL) }
+            var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 5)
+            request.setValue("Bearer \(config.token)", forHTTPHeaderField: "Authorization")
+            try Task.checkCancellation()
+            let (data, response) = try await session.data(for: request)
+            guard id == discoveryID, !Task.isCancelled else { throw CancellationError() }
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            guard status == 200, data.count <= 4096 else { throw RuruError.server(status: status, code: "discovery_failed") }
+            let info = try JSONDecoder().decode(RuruServiceDescription.self, from: data)
+            guard info.version == 1, info.authority == "Ruru", info.clusterID == config.clusterID else {
+                throw RuruError.server(status: 200, code: "wrong_service")
+            }
+            evidence = nil
+            if info.supports("standbyEvidence"),
+               let sample = try? JSONDecoder().decode(EvidenceEnvelope.self, from: data).standbyEvidence,
+               sample.readyCount >= 0, (0...30).contains(sample.validForSeconds) {
+                evidence = (sample, start + .seconds(sample.validForSeconds))
+            }
+            return info
+        } catch {
+            if id == discoveryID { evidence = nil }
+            throw error
+        }
     }
 
     /// Reports this Mac even while it is standby. This neither requests nor
@@ -273,8 +324,21 @@ actor MeshWitnessClient {
             presenceCapability = (service.capabilities["participantPresence"]?.version == 1 &&
                                   service.capabilities["participantPresence"]?.enabled == true, .now)
         }
-        guard presenceCapability?.supported == true, generation == configurationGeneration, !Task.isCancelled,
-              let url = URL(string: endpoint + "/v1/participants/report") else { return false }
+        guard presenceCapability?.supported == true, generation == configurationGeneration else { return false }
+        do {
+            try await submitPresence(role: role, webUIURL: webUIURL, power: power,
+                                     sessionEnding: sessionEnding, expected: configuration)
+            return true
+        } catch { return false }
+    }
+
+    /// Periodic monitoring has already verified capabilities for this connection.
+    func submitPresence(role: ParticipantRole, webUIURL: String?, power: PowerSnapshot?,
+                        sessionEnding: Bool? = nil, expected configuration: MeshWitnessConfiguration) async throws {
+        let generation = configurationGeneration
+        let endpoint = configuration.endpoint.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        guard config == configuration, config.isValid, !nodeID.isEmpty, !Task.isCancelled,
+              let url = URL(string: endpoint + "/v1/participants/report") else { throw CancellationError() }
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 5)
         request.httpMethod = "POST"
         request.setValue("Bearer \(configuration.token)", forHTTPHeaderField: "Authorization")
@@ -288,13 +352,15 @@ actor MeshWitnessClient {
             batteryTimeRemaining: power?.timeRemainingSeconds,
             sessionEnding: sessionEnding
         )
-        request.httpBody = try? JSONEncoder().encode(report)
-        guard let (data, response) = try? await session.data(for: request),
-              generation == configurationGeneration, !Task.isCancelled,
-              (response as? HTTPURLResponse)?.statusCode == 200, data.count <= 4096,
+        request.httpBody = try JSONEncoder().encode(report)
+        let (data, response) = try await session.data(for: request)
+        guard generation == configurationGeneration, !Task.isCancelled else { throw CancellationError() }
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard status == 200, data.count <= 4096,
               let reply = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              reply["version"] as? Int == 1, reply["accepted"] as? Bool == true else { return false }
-        return true
+              reply["version"] as? Int == 1, reply["accepted"] as? Bool == true else {
+            throw RuruError.server(status: status, code: "presence_rejected")
+        }
     }
 
     /// Reports SwiftBot's local readiness through RuruClient's typed API.
@@ -369,36 +435,51 @@ actor MeshWitnessClient {
     /// nil when no valid witness is configured. Read-only on Ruru's side, and
     /// never a grant of permission here.
     func primaryPolicy() async -> MeshPrimaryPolicyFetch? {
+        await primaryPolicyResult().value
+    }
+
+    func primaryPolicyResult() async -> (value: MeshPrimaryPolicyFetch?, outcome: String) {
         guard config.isValid,
               let url = URL(string: config.endpoint.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + "/v1/service/policy"),
-              let body = try? JSONEncoder().encode(["clusterID": config.clusterID]) else { return nil }
+              let body = try? JSONEncoder().encode(["clusterID": config.clusterID]) else { return (nil, "unconfigured") }
         let clusterID = config.clusterID
+        let generation = configurationGeneration
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 5)
         request.httpMethod = "POST"
         request.setValue("Bearer \(config.token)", forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = body
         guard let (data, response) = try? await session.data(for: request),
-              let status = (response as? HTTPURLResponse)?.statusCode else { return .unavailable }
-        if status == 404 { return .unsupported }
-        guard status == 200, data.count <= 4096,
-              let policy = MeshPrimaryPolicy.decode(data, expectedClusterID: clusterID) else { return .unavailable }
-        return .policy(policy)
+              let status = (response as? HTTPURLResponse)?.statusCode else { return (.unavailable, "transport error") }
+        guard generation == configurationGeneration, !Task.isCancelled else { return (nil, "cancelled") }
+        if status == 404 { return (.unsupported, "unsupported") }
+        guard status == 200 else { return (.unavailable, "HTTP \(status)") }
+        guard data.count <= 4096, let policy = MeshPrimaryPolicy.decode(data, expectedClusterID: clusterID) else {
+            return (.unavailable, "invalid reply")
+        }
+        return (.policy(policy), "accepted")
     }
 
-    /// Probes `GET /health`, which needs no credentials and reveals no service
-    /// details. Returns nil when no valid witness is configured.
+    /// Probes public health separately from authenticated service access.
     func health() async -> MeshWitnessHealth? {
+        await healthResult().value
+    }
+
+    func healthResult() async -> (value: MeshWitnessHealth?, outcome: String) {
         guard config.isValid,
-              let url = URL(string: config.endpoint.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + "/health") else { return nil }
-        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData)
+              let url = URL(string: config.endpoint.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + "/health") else {
+            return (nil, "unconfigured")
+        }
+        let generation = configurationGeneration
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 5)
         request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
         guard let (data, response) = try? await session.data(for: request),
-              let status = (response as? HTTPURLResponse)?.statusCode else { return .unreachable }
+              let status = (response as? HTTPURLResponse)?.statusCode else { return (.unreachable, "transport error") }
+        guard generation == configurationGeneration, !Task.isCancelled else { return (nil, "cancelled") }
         let ready = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["ready"] as? Bool
-        if status == 200, ready == true { return .ready }
-        if status == 503, ready == false { return .recovering }
-        return .unreachable
+        if status == 200, ready == true { return (.ready, "ready") }
+        if status == 503, ready == false { return (.recovering, "recovering") }
+        return (.unreachable, status == 200 ? "invalid reply" : "HTTP \(status)")
     }
 
 }

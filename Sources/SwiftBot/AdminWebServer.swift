@@ -1967,14 +1967,8 @@ actor AdminWebServer {
             let liveStatus = await statusProvider?()
             let botStatus = liveStatus?.botStatus ?? "stopped"
             let isRunning = botStatus == "running"
-            let isStandby = (liveStatus?.clusterMode ?? "") == "Standby"
-            // Standby with a running gateway is "passive" — connected to
-            // Discord but with output muted. Reporting "online" here would lie
-            // to uptime monitors; reporting "offline" would lie too. The
-            // distinct "passive" state lets each monitor decide whether to
-            // alert on it.
-            let isPassive = isRunning && isStandby
-            let isOnline = isRunning && !isStandby
+            let isPassive = liveStatus?.liveState == "passive"
+            let isOnline = liveStatus?.liveState == "online"
             let rawName = liveStatus?.botUsername.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             let botName = rawName.isEmpty || rawName == "OnlineBot" ? "SwiftBot" : rawName
 
@@ -1993,13 +1987,13 @@ actor AdminWebServer {
                 plainBody = "passive"
                 pageTitle = "\(botName) is on standby"
                 pageMessage = "Connected to Discord in passive Failover mode. The bot does not send messages until this node is promoted to Primary."
-                pageDetail = "If the Primary disappears, this node will take over automatically."
+                pageDetail = "Check takeover eligibility in Ruru."
                 pageVariant = .mfaRequired // amber/gold palette — informational, not an error
             } else {
                 plainBody = "offline"
                 pageTitle = "\(botName) is offline"
-                pageMessage = "The bot is not currently connected to Discord."
-                pageDetail = "The node is reachable but the bot itself is stopped or reconnecting. Check the dashboard for details."
+                pageMessage = "Discord service is unavailable or output is paused."
+                pageDetail = "The node is reachable. Check the connection and output permission. Check the dashboard for details."
                 pageVariant = .error
             }
 

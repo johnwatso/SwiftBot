@@ -9,6 +9,13 @@
 
 ## Recent Engineering Log
 
+### 2026-12-31 — Production recovery work under validation
+
+- Retire a blocked Discord socket without waiting for the peer. Bound connection progress and ACK waits. Check output permission at IDENTIFY, RESUME and write dispatch. Preserve stable message nonces and record uncertain REST attempts without request details.
+- Unify managed run intent, activation and candidate decisions. Retry transient Discord identity failures under a current grant, clear permission on terminal rejection, drain pending work on Stop, and keep checkpoint size, import evidence, per-peer backoff and transfer progress visible.
+- Schedule independent Ruru reports against a continuous clock. Display report and local event times, distinguish active permission from connection health, and expire optional backup evidence. Explain Patchy cancellation without counting it as a provider failure.
+- Local validation covers gateway replay, synthetic REST, a two-process loopback rehearsal, Xcode and browser tests. See [Discord recovery](DiscordRecovery.md). Keep the published RuruClient dependency pinned until a reviewed revision containing the retirement guard is available. A physical standby exercise with real credentials, distribution signing and production deployment remain outside this validation.
+
 ### 2026-12-31 — SwiftBot 2.3.1 stable release
 
 - Refreshed the build number from `d3a47712` to 2026123102 for stable publication through ShipHook. The [release notes](ReleaseDrafts/2.3.1.html) cover Highlighter, Bot Profile and Sweep.

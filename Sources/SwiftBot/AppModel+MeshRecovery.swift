@@ -1,6 +1,67 @@
 import Foundation
 import RuruClient
 
+struct RuruReportSchedule {
+    var due: ContinuousClock.Instant = .now
+    let interval: Duration
+
+    /// Follow the original monotonic cadence, skipping any missed intervals.
+    mutating func advance(after now: ContinuousClock.Instant = .now) {
+        let periods = max(1, Int(due.duration(to: now) / interval) + 1)
+        due += interval * periods
+    }
+}
+
+enum RuruReportChannel: String, CaseIterable {
+    case health, discovery, candidate, presence, operational, policy, relay
+}
+
+struct RuruReportSample {
+    var attempted: Date?
+    var accepted: Date?
+    var slip: Duration = .zero
+    private(set) var scheduled: Date?
+    private var started: ContinuousClock.Instant?
+    private(set) var duration: Duration?
+    var result = "pending"
+
+    mutating func begin(due: ContinuousClock.Instant, now: ContinuousClock.Instant = .now, date: Date = Date()) {
+        attempted = date
+        slip = max(.zero, due.duration(to: now))
+        scheduled = date.addingTimeInterval(-(slip / .seconds(1)))
+        started = now
+        duration = nil
+        result = "sending"
+    }
+
+    mutating func finish(_ label: String, success: Bool, date: Date = Date(), now: ContinuousClock.Instant = .now) {
+        duration = started.map { max(.zero, $0.duration(to: now)) }
+        started = nil
+        result = label
+        if success { accepted = date }
+    }
+
+    static func failure(_ error: Error) -> String {
+        if error is CancellationError { return "cancelled" }
+        if error is DecodingError { return "invalid reply" }
+        if error is EncodingError { return "encoding failed" }
+        if error is RuruCheckpointFailure { return "checkpoint blocked" }
+        switch error as? RuruError {
+        case .unauthorized: return "HTTP 401"
+        case .forbidden: return "HTTP 403"
+        case .server(let status, _): return status == 200 ? "invalid reply" : "HTTP \(status)"
+        case .invalidRequest: return "invalid request"
+        case .recovering: return "recovering"
+        case .ownershipHeld, .ownershipLost: return "ownership changed"
+        default: return "transport error"
+        }
+    }
+}
+
+enum RuruCandidateAction {
+    case periodic, withdraw, confirmImport(Int64), recheckOwner(RuruLease)
+}
+
 extension AppModel {
     /// Called when the app is about to terminate. A confirmed system logout or
     /// power-off is reported before the existing stop/drain/release sequence.
@@ -27,8 +88,9 @@ extension AppModel {
             default: role = .unknown
             }
             let power = PowerSourceMonitor.current()
-            _ = await meshWitnessClient.reportPresence(role: role, webUIURL: localMeshPublicAddress,
-                power: power.source != .unknown ? power : nil, sessionEnding: true)
+            _ = await meshWitnessClient.reportPresence(
+                role: role, webUIURL: localMeshPublicAddress, power: power.source != .unknown ? power : nil, sessionEnding: true
+            )
         }
 
         guard automationStore.isLoaded, await freezeMeshWrites() else { return false }
@@ -42,7 +104,7 @@ extension AppModel {
                     logs.append("Quit could not confirm a successor. Ruru will wait for the current permission to expire.")
                     return false
                 }
-            } else { _ = try? await client.reportCandidate(ready: false) }
+            } else { _ = try? await submitRuruCandidate(.withdraw, client: client) }
         }
         return true
     }
@@ -192,8 +254,95 @@ extension AppModel {
         return true
     }
 
-    /// Polls Ruru's `/health` for the SwiftMesh map. Display only: ownership
-    /// still comes solely from lease grants and the local deadline.
+    var ruruReportDiagnostics: String {
+        let rows = RuruReportChannel.allCases.compactMap { channel -> String? in
+            guard let sample = ruruSyncState.reports[channel] else { return nil }
+            func stamp(_ time: Date?) -> String {
+                time?.formatted(date: .abbreviated, time: .standard) ?? "never"
+            }
+            let elapsed = sample.duration.map { String(format: "%.0f ms", $0 / .milliseconds(1)) } ?? "—"
+            return "\(channel.rawValue.capitalized) · \(sample.result) · due \(stamp(sample.scheduled)) · attempt \(stamp(sample.attempted)) · duration \(elapsed) · accepted \(stamp(sample.accepted))"
+        }
+        return rows.isEmpty ? "Waiting for the first report" : rows.joined(separator: "\n")
+    }
+
+    func beginRuruReport(_ channel: RuruReportChannel, due: ContinuousClock.Instant) {
+        ruruSyncState.reports[channel, default: .init()].begin(due: due)
+    }
+
+    func endRuruReport(_ channel: RuruReportChannel, _ result: String = "accepted", success: Bool = true) {
+        let last = ruruSyncState.reports[channel]
+        if last?.result != "sending" {
+            // A skipped dependent request must not inherit the previous start.
+            let accepted = last?.accepted
+            ruruSyncState.reports[channel] = .init()
+            ruruSyncState.reports[channel]?.accepted = accepted
+        }
+        ruruSyncState.reports[channel, default: .init()].finish(result, success: success)
+    }
+
+    func mayReportRuruReady(_ client: RuruLeaseClient, generation: UUID) async -> Bool {
+        guard await cluster.canAdvertiseCandidate() else { return false }
+        return !isTerminating && !Task.isCancelled && ruruConnectionGeneration == generation
+            && client === ruruLeaseClient && settings.clusterMode != .worker
+            && hasCurrentConfiguration && !changingBotCredentials
+    }
+
+    /// Serialize periodic reports with local installation and Stop. Re-evaluate
+    /// eligibility after queueing so a delayed poll cannot override a veto.
+    func submitRuruCandidate(_ action: RuruCandidateAction, client: RuruLeaseClient,
+                             due: ContinuousClock.Instant = .now) async throws -> RuruServiceDecision? {
+        let generation = ruruConnectionGeneration
+        let previous = ruruSyncState.candidateSubmission
+        let task = Task<RuruServiceDecision?, Error> { [weak self] in
+            _ = await previous?.result
+            guard let self, generation == self.ruruConnectionGeneration, client === self.ruruLeaseClient,
+                  !Task.isCancelled else { throw CancellationError() }
+            let ready: Bool
+            switch action {
+            case .withdraw:
+                ready = false
+            case .periodic:
+                guard !self.ruruSyncState.importing else { return nil }
+                let local = await self.meshPromotionReadiness() == nil
+                let armed = await self.mayReportRuruReady(client, generation: generation)
+                guard !self.ruruSyncState.importing else { return nil }
+                ready = local && armed
+            case .confirmImport(let term):
+                guard await self.mayReportRuruReady(client, generation: generation),
+                      self.currentRuruLease == nil, self.ruruSyncState.verifiedTerm == term,
+                      self.ruruSyncState.lastOwnerTerm == term else { throw RuruError.ownershipLost }
+                ready = true
+            case .recheckOwner(let lease):
+                let armed = await self.mayReportRuruReady(client, generation: generation)
+                guard self.ownsRuruSession(client, lease), armed || self.isTerminating else { throw RuruError.ownershipLost }
+                // A retiring owner can check its reservation while withdrawing.
+                ready = armed
+            }
+            guard !Task.isCancelled, generation == self.ruruConnectionGeneration,
+                  client === self.ruruLeaseClient else { throw CancellationError() }
+            self.beginRuruReport(.candidate, due: due)
+            do {
+                let decision = try await client.reportCandidate(ready: ready)
+                guard !Task.isCancelled, generation == self.ruruConnectionGeneration,
+                      client === self.ruruLeaseClient else { throw CancellationError() }
+                self.endRuruReport(.candidate, ready ? "ready" : "withheld")
+                return decision
+            } catch {
+                if generation == self.ruruConnectionGeneration {
+                    self.endRuruReport(.candidate, RuruReportSample.failure(error), success: false)
+                }
+                throw error
+            }
+        }
+        ruruSyncState.candidateSubmission = task
+        return try await withTaskCancellationHandler {
+            try await task.value
+        } onCancel: { task.cancel() }
+    }
+
+    /// Public health has no authority over leases. The authenticated discovery
+    /// result is shared by the three submissions, which run independently.
     func updateMeshWitnessMonitoring(_ witness: MeshWitnessConfiguration) {
         meshWitnessHealthTask?.cancel()
         meshWitnessHealthTask = nil
@@ -206,51 +355,120 @@ extension AppModel {
         if meshWitnessEndpoint != witness.endpoint { meshWitnessHealth = .checking }
         meshWitnessEndpoint = witness.endpoint
         guard !Self.isRunningUnderXCTest else { return }
+        let generation = ruruConnectionGeneration
         meshWitnessHealthTask = Task { [weak self] in
+            var schedule = RuruReportSchedule(interval: .seconds(15))
             while !Task.isCancelled {
-                guard let client = self?.meshWitnessClient else { return }
-                let health = await client.health()
-                guard !Task.isCancelled else { return }
-                if let health, let message = health.transitionMessage(from: self?.meshWitnessHealth) {
-                    self?.addEvent(ActivityEvent(timestamp: Date(), kind: health == .unreachable ? .warning : .info, message: message))
-                }
-                self?.meshWitnessHealth = health
-                // Automatic handback waits for Ruru to be ready (not in restart quarantine).
-                self?.meshPrimaryPreferenceTracker.setAuthorityReady(health == .ready)
-                await self?.publishMeshPrimaryPreference()
-                guard !Task.isCancelled else { return }
-                let role: MeshWitnessClient.ParticipantRole
-                switch self?.runtimeClusterMode {
-                case .leader: role = self?.meshOwnershipExpired == false ? .active : .unknown
-                case .standby: role = .standby
-                case .worker: role = .worker
-                default: role = .unknown
-                }
-                let power = PowerSourceMonitor.current()
-                await client.reportPresence(role: role, webUIURL: self?.localMeshPublicAddress,
-                                            power: power.source != .unknown ? power : nil)
-                guard let self else { return }
-                let readiness = await self.currentMeshOperationalReadiness()
-                self.meshOperationalReadiness = readiness
-                _ = await client.reportOperationalStatus(readiness)
-                if let leaseClient = self.ruruLeaseClient,
-                   let info = try? await leaseClient.describe(), info.supports("serviceControl") {
-                    if self.settings.requiredRuruService != nil {
-                        self.ruruSyncState.lastOwnerTerm = info.lease?.term ?? 0
-                    }
-                    let ready = await self.meshPromotionReadiness() == nil
-                    guard !Task.isCancelled else { return }
-                    if let decision = try? await leaseClient.reportCandidate(ready: ready && self.settings.clusterMode != .worker) {
-                        guard !Task.isCancelled, self.ruruLeaseClient === leaseClient else { return }
-                        if self.settings.requiredRuruService != nil {
-                            self.ruruSyncState.transferTo = decision.running ? decision.transferTo : nil
-                            if !decision.running { self.ruruSyncStatus = "Stopped in Ruru" }
-                        }
-                        await self.cluster.applyServiceDecision(decision, node: self.meshLocalNodeID)
-                    }
-                }
-                try? await Task.sleep(for: .seconds(15))
+                guard let self, self.ruruConnectionGeneration == generation else { return }
+                await self.runRuruReportCycle(witness, due: schedule.due)
+                schedule.advance()
+                try? await Task.sleep(until: schedule.due, clock: .continuous)
             }
+        }
+    }
+
+    func runRuruReportCycle(_ witness: MeshWitnessConfiguration, due: ContinuousClock.Instant) async {
+        guard let client = ruruLeaseClient, !Task.isCancelled else { return }
+        let generation = ruruConnectionGeneration
+        async let health: Void = reportRuruHealth(generation, due: due)
+        beginRuruReport(.discovery, due: due)
+        do {
+            let info = try await meshWitnessClient.describeService()
+            guard generation == ruruConnectionGeneration, client === ruruLeaseClient, !Task.isCancelled else { return }
+            guard info.version == 1, info.authority == "Ruru", info.clusterID == witness.clusterID else {
+                throw RuruError.server(status: 200, code: "wrong_service")
+            }
+            endRuruReport(.discovery)
+            async let candidate: Void = reportRuruSelection(client, info: info, due: due)
+            async let presence: Void = reportRuruPresence(witness, info: info, generation: generation, due: due)
+            async let status: Void = reportRuruOperational(client, info: info, generation: generation, due: due)
+            _ = await (candidate, presence, status)
+        } catch {
+            guard generation == ruruConnectionGeneration, !Task.isCancelled else { return }
+            endRuruReport(.discovery, RuruReportSample.failure(error), success: false)
+            for channel in [RuruReportChannel.candidate, .presence, .operational] {
+                endRuruReport(channel, "discovery failed", success: false)
+            }
+        }
+        _ = await health
+    }
+
+    private func reportRuruHealth(_ generation: UUID, due: ContinuousClock.Instant) async {
+        guard generation == ruruConnectionGeneration, !Task.isCancelled else { return }
+        beginRuruReport(.health, due: due)
+        let (health, outcome) = await meshWitnessClient.healthResult()
+        guard generation == ruruConnectionGeneration, !Task.isCancelled else { return }
+        endRuruReport(.health, outcome, success: health == .ready || health == .recovering)
+        if let health, let message = health.transitionMessage(from: meshWitnessHealth) {
+            addEvent(ActivityEvent(timestamp: Date(), kind: health == .unreachable ? .warning : .info, message: message))
+        }
+        meshWitnessHealth = health
+        meshPrimaryPreferenceTracker.setAuthorityReady(health == .ready)
+        await publishMeshPrimaryPreference()
+    }
+
+    private func reportRuruSelection(_ client: RuruLeaseClient, info: RuruServiceDescription,
+                                     due: ContinuousClock.Instant) async {
+        guard !Task.isCancelled, client === ruruLeaseClient else { return }
+        guard info.supports("serviceControl") else {
+            endRuruReport(.candidate, "unsupported", success: false)
+            return
+        }
+        if settings.requiredRuruService != nil { ruruSyncState.lastOwnerTerm = info.lease?.term ?? 0 }
+        guard let decision = try? await submitRuruCandidate(.periodic, client: client, due: due),
+              !Task.isCancelled, client === ruruLeaseClient else { return }
+        if settings.requiredRuruService != nil {
+            ruruSyncState.transferTo = decision.running ? decision.transferTo : nil
+            if !decision.running { ruruSyncStatus = "Stopped in Ruru" }
+        }
+        await cluster.applyServiceDecision(decision, node: meshLocalNodeID)
+    }
+
+    private func reportRuruPresence(_ witness: MeshWitnessConfiguration, info: RuruServiceDescription,
+                                    generation: UUID, due: ContinuousClock.Instant) async {
+        guard generation == ruruConnectionGeneration, !Task.isCancelled else { return }
+        guard info.supports("participantPresence"), info.capabilities["participantPresence"]?.version == 1 else {
+            endRuruReport(.presence, "unsupported", success: false)
+            return
+        }
+        let role: MeshWitnessClient.ParticipantRole
+        switch runtimeClusterMode {
+        case .leader: role = meshOwnershipExpired ? .unknown : .active
+        case .standby: role = .standby
+        case .worker: role = .worker
+        default: role = .unknown
+        }
+        let power = PowerSourceMonitor.current()
+        beginRuruReport(.presence, due: due)
+        do {
+            try await meshWitnessClient.submitPresence(
+                role: role, webUIURL: localMeshPublicAddress, power: power.source != .unknown ? power : nil, expected: witness
+            )
+            guard generation == ruruConnectionGeneration, !Task.isCancelled else { return }
+            endRuruReport(.presence)
+        } catch {
+            guard generation == ruruConnectionGeneration, !Task.isCancelled else { return }
+            endRuruReport(.presence, RuruReportSample.failure(error), success: false)
+        }
+    }
+
+    private func reportRuruOperational(_ client: RuruLeaseClient, info: RuruServiceDescription,
+                                       generation: UUID, due: ContinuousClock.Instant) async {
+        let readiness = await currentMeshOperationalReadiness()
+        guard generation == ruruConnectionGeneration, !Task.isCancelled else { return }
+        meshOperationalReadiness = readiness
+        guard info.supports("operationalStatus") else {
+            endRuruReport(.operational, "unsupported", success: false)
+            return
+        }
+        beginRuruReport(.operational, due: due)
+        do {
+            try await client.reportOperationalStatus(state: readiness.state, components: readiness.components)
+            guard generation == ruruConnectionGeneration, !Task.isCancelled else { return }
+            endRuruReport(.operational)
+        } catch {
+            guard generation == ruruConnectionGeneration, !Task.isCancelled else { return }
+            endRuruReport(.operational, RuruReportSample.failure(error), success: false)
         }
     }
 
@@ -265,14 +483,20 @@ extension AppModel {
         Task { await publishMeshPrimaryPreference() }
         guard configured, !Self.isRunningUnderXCTest else { return }
         meshPrimaryPolicyTask = Task { [weak self] in
+            var schedule = RuruReportSchedule(interval: .seconds(5))
             while !Task.isCancelled {
                 guard let client = self?.meshWitnessClient else { return }
-                let fetch = await client.primaryPolicy()
+                self?.beginRuruReport(.policy, due: schedule.due)
+                let (fetch, outcome) = await client.primaryPolicyResult()
                 guard !Task.isCancelled, let self else { return }
+                if case .policy = fetch { self.endRuruReport(.policy) } else {
+                    self.endRuruReport(.policy, outcome, success: false)
+                }
                 if let fetch, self.meshPrimaryPreferenceTracker.ingest(fetch, generation: generation, at: .now) {
                     await self.publishMeshPrimaryPreference()
                 }
-                try? await Task.sleep(for: .seconds(5))
+                schedule.advance()
+                try? await Task.sleep(until: schedule.due, clock: .continuous)
             }
         }
     }
@@ -332,6 +556,7 @@ extension AppModel {
     func installRuruLease(_ lease: RuruLease?, generation: UUID, deadline: ContinuousClock.Instant?,
                           replacing previous: RuruLease? = nil) async -> Bool {
         guard generation == ruruConnectionGeneration, previous == nil || currentRuruLease == previous else { return false }
+        if previous == nil || lease == nil { invalidateDiscordActivation() }
         if lease == nil { closeBackupPairing() }
         currentRuruLease = lease
         await updateMeshOwnershipDeadline(deadline)
@@ -343,6 +568,7 @@ extension AppModel {
     func retireRuruLease(term: Int, generation: UUID) async -> RuruLease? {
         guard generation == ruruConnectionGeneration, let lease = currentRuruLease, lease.term == Int64(term) else { return nil }
         closeBackupPairing()
+        invalidateDiscordActivation()
         currentRuruLease = nil
         await updateMeshOwnershipDeadline(.now)
         await service.setOutputAllowed(false)
@@ -457,17 +683,22 @@ extension AppModel {
         _ = await store.exportMeshSyncedFiles(excludingFileNames: [], leaderTerm: term)
         let version = await store.meshSnapshotVersion()
         let grants = try? await meshCredentialStore.verifiedGrants()
-        return MeshCredentialsResponse(
+        return meshCredentials(term: term, revision: version?.revision ?? 0, peerGrants: grants, managed: false)
+    }
+
+    func meshCredentials(term: Int, revision: Int64, peerGrants: [MeshCredentialGrant]? = nil,
+                         managed: Bool) -> MeshCredentialsResponse {
+        MeshCredentialsResponse(
             // Team keys ride along under "<provider>.team"; older nodes ignore them.
             gameProviderTokens: Dictionary(uniqueKeysWithValues: GameProviderID.allCases.flatMap { id -> [(String, String)] in
                 [(id.rawValue, settings.gameProviders.token(for: id)),
                  (id.rawValue + ".team", settings.gameProviders.teamToken(for: id))]
             }),
-            discordOAuthClientSecret: settings.adminWebUI.discordOAuth.clientSecret,
+            discordOAuthClientSecret: managed ? nil : settings.adminWebUI.discordOAuth.clientSecret,
             discordToken: settings.token,
             automationWebhookURLs: AutomationWebhookVault.urls(for: automationStore.rules),
-            authorizedCredentialGrants: grants,
-            leaderTerm: term, configRevision: version?.revision ?? 0
+            authorizedCredentialGrants: managed ? nil : peerGrants,
+            leaderTerm: term, configRevision: revision
         )
     }
 
@@ -526,6 +757,10 @@ extension AppModel {
         guard owns else { return }
         meshWritesPaused = false
         await automationService.resume()
+        if !activationAllowsOutput {
+            await connectDiscordInternal()
+            guard activationAllowsOutput else { return }
+        }
         await service.setOutputAllowed(true)
         configurePatchyMonitoring()
         lastGameTrackingMonitoringSnapshot = nil
@@ -557,10 +792,20 @@ extension AppModel {
     /// already closed here, and Start acquires ownership again before enabling it.
     func meshDidStop() async {
         closeBackupPairing()
-        ruruSyncTask?.cancel()
+        let relay = ruruSyncTask
+        let reports = meshWitnessHealthTask
+        relay?.cancel()
+        reports?.cancel()
         ruruSyncTask = nil
-        meshWitnessHealthTask?.cancel()
         meshWitnessHealthTask = nil
+        // Complete cancellation before replacing the generation. An interrupted
+        // import must not strand Start behind a previous installation flag.
+        await relay?.value
+        await reports?.value
+        if !isTerminating, ruruSyncState.reports[.candidate]?.attempted != nil,
+           settings.requiredRuruService != nil, let client = ruruLeaseClient {
+            _ = try? await submitRuruCandidate(.withdraw, client: client)
+        }
         // Stale intent must not survive a stop; Start polls again.
         meshPrimaryPolicyTask?.cancel()
         meshPrimaryPolicyTask = nil
@@ -569,11 +814,13 @@ extension AppModel {
         lastPublishedRole = nil
         clusterSnapshot = await cluster.currentSnapshot()
         ruruConnectionGeneration = UUID()
+        ruruSyncState = RuruSyncState()
         currentRuruLease = nil
         await updateMeshOwnershipDeadline(settings.requiredRuruService == nil ? nil : .now)
     }
 
     func meshDidDemote() async {
+        invalidateDiscordActivation()
         closeBackupPairing()
         meshWritesPaused = true
         await service.setOutputAllowed(false)

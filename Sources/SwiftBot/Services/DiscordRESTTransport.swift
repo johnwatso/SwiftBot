@@ -9,6 +9,7 @@ final class DiscordWritePermit: Sendable {
     private static let writeReserve: Duration = .seconds(1)
 
     private struct State {
+        var uncertainWrites: UInt64 = 0
         var enabled = false
         var deadline: ContinuousClock.Instant?
         var generation: UInt64 = 0
@@ -55,6 +56,17 @@ final class DiscordWritePermit: Sendable {
 
     deinit { state.withLock { $0.expiry?.cancel() } }
 
+    var uncertainWriteCount: UInt64 { state.withLock { $0.uncertainWrites } }
+
+    // Discord cannot retract a request already handed to the network. Never
+    // include URLs, payloads or transport errors in the ambiguity audit.
+    private func recordUncertainWrite(_ id: UUID, generation: UInt64) {
+        state.withLock { $0.uncertainWrites &+= 1 }
+        Logger(subsystem: "SwiftBot", category: "DiscordREST").warning(
+            "Unconfirmed Discord write \(id.uuidString, privacy: .public) under output generation \(generation). Check destination before retry."
+        )
+    }
+
     func capture() throws -> UInt64 {
         try state.withLock { s in
             guard s.valid else { throw CancellationError() }
@@ -100,12 +112,17 @@ final class DiscordWritePermit: Sendable {
                 try Task.checkCancellation()
                 if let cutoff, ContinuousClock.now >= cutoff { throw CancellationError() }
                 guard try self.capture() == generation else { throw CancellationError() }
+                var confirmed = false
+                defer { if !confirmed { self.recordUncertainWrite(id, generation: generation) } }
                 let response = try await session.data(for: bounded)
+                let status = (response.1 as? HTTPURLResponse)?.statusCode ?? 0
+                confirmed = (400..<500).contains(status) && status != 408
                 // A suspended process can resume after the deadline, before its
                 // timer has run. Never treat an old response as current success.
                 try Task.checkCancellation()
                 if let cutoff, ContinuousClock.now >= cutoff { throw CancellationError() }
                 guard try self.capture() == generation else { throw CancellationError() }
+                confirmed = confirmed || (200..<300).contains(status)
                 return response
             }
             s.pending[id] = task

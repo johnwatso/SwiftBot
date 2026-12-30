@@ -262,7 +262,8 @@
           result.icon = 'cloud';
           if (botState === 'reconnecting' || botState === 'connecting') {
             result.value = botState === 'reconnecting' ? 'Reconnecting' : 'Connecting';
-            result.detail = 'Waiting for the Discord connection.';
+            result.detail = typeof dashboardStatus !== 'undefined' && dashboardStatus?.botStatus === botState
+              ? dashboardStatus.gatewayProgress || 'Waiting for the Discord connection.' : 'Waiting for the Discord connection.';
             result.state = 'warning';
           } else if (botState === 'stopped') {
             result.value = 'Not connected';

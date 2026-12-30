@@ -912,6 +912,148 @@ final class DiscordGatewayConnectionTests: XCTestCase {
         await connection.disconnect()
     }
 
+    func testRetryRetiresTransportBeforeBlockedReceiveAndRejectsLateReady() async {
+        for frame in [#"{"op":7,"d":null}"#, #"{"op":9,"d":false}"#] {
+            let first = FakeGatewaySocket(scriptedResults: [.success(frame)], ignoreCancellation: true)
+            let factory = SocketFactoryQueue(sockets: [first, FakeGatewaySocket()])
+            let connection = makeConnection(factory: factory, sleep: { _ in
+                try? await Task.sleep(for: .milliseconds(25))
+            })
+            let states = EventRecorder()
+            await connection.setOnConnectionState { await states.record(state: $0) }
+            await connection.connect(token: "fixture")
+            let replaced = await waitUntil { await factory.createdCount() == 2 }
+            XCTAssertTrue(replaced)
+            XCTAssertNotEqual(first.closeCode, .invalid)
+            let observed = await states.states()
+            XCTAssertFalse(observed.contains(.running))
+            await connection.disconnect()
+        }
+    }
+
+    func testProgressTimeoutReplacesMissingHelloAndMissingReady() async {
+        let hello = #"{"op":10,"d":{"heartbeat_interval":60000}}"#
+        let ready = #"{"op":0,"s":1,"t":"READY","d":{"session_id":"fixture"}}"#
+        let factory = SocketFactoryQueue(sockets: [
+            FakeGatewaySocket(), FakeGatewaySocket(scriptedResults: [.success(hello)]),
+            FakeGatewaySocket(scriptedResults: [.success(hello), .success(ready)])
+        ])
+        let recorder = ReconnectDiagnosticRecorder()
+        let connection = DiscordGatewayConnection(
+            session: .shared, gatewayURL: URL(string: "wss://gateway.discord.gg")!,
+            dependencies: .init(helloTimeout: .milliseconds(100), readyTimeout: .milliseconds(100),
+                                socketFactory: { _, _ in await factory.nextSocket() }, sleep: { _ in },
+                                sessionStartLimit: { _, _ in nil })
+        )
+        await connection.setOnReconnectDiagnostic { await recorder.record($0) }
+        await connection.connect(token: "fixture")
+        let replaced = await waitUntil { await factory.createdCount() == 3 }
+        XCTAssertTrue(replaced)
+        try? await Task.sleep(for: .milliseconds(250))
+        let reasons = await recorder.diagnostics().map(\.reason)
+        XCTAssertEqual(reasons, ["Gateway timed out waiting for HELLO", "Gateway timed out waiting for READY or RESUMED"])
+        await connection.disconnect()
+    }
+
+    func testRetiredGrantCannotIdentifyAfterDelayedBudgetRead() async throws {
+        let permit = DiscordWritePermit()
+        permit.update(enabled: true, deadline: nil)
+        let grant = try permit.capture()
+        let first = FakeGatewaySocket(scriptedResults: [.success(#"{"op":10,"d":{}}"#)])
+        let factory = SocketFactoryQueue(sockets: [first])
+        let observed = DispatchRecorder()
+        let (gate, release) = AsyncStream<Void>.makeStream()
+        let connection = makeConnection(factory: factory, sessionStartLimit: { _, _ in
+            await observed.record("entered")
+            for await _ in gate {}
+            await observed.record("returned")
+            return nil
+        })
+        await connection.connect(token: "fixture", canAuthenticate: { (try? permit.capture()) == grant })
+        let entered = await waitUntil { await observed.values() == ["entered"] }
+        XCTAssertTrue(entered)
+        permit.update(enabled: false, deadline: nil)
+        permit.update(enabled: true, deadline: nil)
+        release.finish()
+        let finished = await waitUntil { await observed.values().count == 2 }
+        XCTAssertTrue(finished)
+        await connection.disconnect()
+        let messages = await first.sentTexts()
+        XCTAssertTrue(messages.isEmpty)
+    }
+
+    func testStopDuringSilentHelloCancelsProgressAndPreventsReplacement() async {
+        let socket = FakeGatewaySocket(ignoreCancellation: true)
+        let factory = SocketFactoryQueue(sockets: [socket, FakeGatewaySocket()])
+        let connection = DiscordGatewayConnection(
+            session: .shared, gatewayURL: URL(string: "wss://gateway.discord.gg")!,
+            dependencies: .init(helloTimeout: .milliseconds(100),
+                                socketFactory: { _, _ in await factory.nextSocket() }, sleep: { _ in },
+                                sessionStartLimit: { _, _ in nil })
+        )
+        await connection.connect(token: "fixture")
+        await connection.disconnect()
+        try? await Task.sleep(for: .milliseconds(250))
+        let count = await factory.createdCount()
+        XCTAssertEqual(count, 1)
+        XCTAssertNotEqual(socket.closeCode, .invalid)
+    }
+
+    func testGrantRevokedDuringResumeSocketCreationNeverWrites() async throws {
+        let permit = DiscordWritePermit()
+        permit.update(enabled: true, deadline: nil)
+        let grant = try permit.capture()
+        let hello = #"{"op":10,"d":{}}"#
+        let first = FakeGatewaySocket(scriptedResults: [
+            .success(hello), .success(#"{"op":0,"s":7,"t":"READY","d":{"session_id":"fixture"}}"#),
+            .success(#"{"op":7,"d":null}"#)
+        ])
+        let second = FakeGatewaySocket(scriptedResults: [.success(hello)])
+        let factory = SocketFactoryQueue(sockets: [first, second])
+        let connection = DiscordGatewayConnection(
+            session: .shared, gatewayURL: URL(string: "wss://gateway.discord.gg")!,
+            dependencies: .init(socketFactory: { _, _ in
+                let socket = await factory.nextSocket()
+                if await factory.createdCount() > 1 {
+                    permit.update(enabled: false, deadline: nil)
+                    permit.update(enabled: true, deadline: nil)
+                }
+                return socket
+            }, sleep: { _ in }, sessionStartLimit: { _, _ in nil })
+        )
+        await connection.connect(token: "fixture", canAuthenticate: { (try? permit.capture()) == grant })
+        let closed = await waitUntil { second.closeCode != .invalid }
+        XCTAssertTrue(closed)
+        let writes = await second.sentTexts()
+        XCTAssertTrue(writes.isEmpty)
+        await connection.disconnect()
+    }
+
+    func testResumableInvalidSessionUsesTrustedResumeHostAndSequence() async {
+        let hello = #"{"op":10,"d":{}}"#
+        let first = FakeGatewaySocket(scriptedResults: [
+            .success(hello),
+            .success(#"{"op":0,"s":7,"t":"READY","d":{"session_id":"s","resume_gateway_url":"wss://resume.discord.gg"}}"#),
+            .success(#"{"op":9,"d":true}"#)
+        ])
+        let next = FakeGatewaySocket(scriptedResults: [.success(hello)])
+        let factory = SocketFactoryQueue(sockets: [first, next])
+        let urls = DispatchRecorder()
+        let connection = DiscordGatewayConnection(
+            session: .shared, gatewayURL: URL(string: "wss://gateway.discord.gg/?v=10&encoding=json")!,
+            dependencies: .init(socketFactory: { _, url in
+                await urls.record(url.absoluteString)
+                return await factory.nextSocket()
+            }, sleep: { _ in }, sessionStartLimit: { _, _ in nil })
+        )
+        await connection.connect(token: "fixture")
+        let resumed = await waitUntil { await next.sentTexts().contains { $0.contains("\"op\":6") } }
+        XCTAssertTrue(resumed)
+        let addresses = await urls.values()
+        XCTAssertEqual(addresses.last, "wss://resume.discord.gg?v=10&encoding=json")
+        await connection.disconnect()
+    }
+
     private func makeConnection(
         factory: SocketFactoryQueue,
         dateProvider: @escaping @Sendable () -> Date = { Date() },
@@ -1060,6 +1202,7 @@ private final class FakeGatewaySocket: DiscordGatewayConnection.Socket, @uncheck
         }
     }
 
+    private let ignoreCancellation: Bool
     private let failWrites: Bool
     private let state: State
     private let closeCodeOnFailure: URLSessionWebSocketTask.CloseCode
@@ -1069,8 +1212,10 @@ private final class FakeGatewaySocket: DiscordGatewayConnection.Socket, @uncheck
     init(
         scriptedResults: [Result<String, Error>] = [],
         closeCodeOnFailure: URLSessionWebSocketTask.CloseCode = .invalid,
-        failWrites: Bool = false
+        failWrites: Bool = false,
+        ignoreCancellation: Bool = false
     ) {
+        self.ignoreCancellation = ignoreCancellation
         self.failWrites = failWrites
         state = State(scriptedResults: scriptedResults)
         self.closeCodeOnFailure = closeCodeOnFailure
@@ -1101,6 +1246,15 @@ private final class FakeGatewaySocket: DiscordGatewayConnection.Socket, @uncheck
             }
         }
 
+        if ignoreCancellation {
+            // URLSession may return a buffered frame only after transport retirement.
+            // Bound the simulated peer hold so a regression fails instead of hanging CI.
+            let stop = ContinuousClock.now + .seconds(3)
+            while closeCode == .invalid, ContinuousClock.now < stop {
+                await Task.detached { try? await Task.sleep(for: .milliseconds(10)) }.value
+            }
+            return .string(#"{"op":0,"s":1,"t":"READY","d":{"session_id":"obsolete"}}"#)
+        }
         while !Task.isCancelled {
             try? await Task.sleep(nanoseconds: 50_000_000)
         }

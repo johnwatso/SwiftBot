@@ -42,6 +42,21 @@ extension AppModel {
         return trimmed.hasPrefix("/") ? trimmed : "/" + trimmed
     }
 
+    var gatewayProgress: String {
+        let now = ContinuousClock.now
+        let age = max(0, (now - gatewayStatusSince).components.seconds)
+        var text = "\(status.rawValue.capitalized) for \(age)s"
+        if status == .reconnecting, let last = connectionDiagnostics.recentGatewayReconnects.last {
+            let delay = last.delaySeconds - Int(max(0, -last.at.timeIntervalSinceNow))
+            text += " · retry after socket \(last.generation) · "
+            text += delay > 0 ? "due in \(delay)s" : delay < -45 ? "connection overdue by \(-delay)s" : "awaiting Discord"
+        }
+        if let ack = gatewayLastAck {
+            text += " · last ACK \(max(0, (now - ack).components.seconds))s ago"
+        }
+        return text
+    }
+
     func adminWebStatusSnapshot() -> AdminWebStatusPayload {
         AdminWebStatusPayload(
             botStatus: status.rawValue,
@@ -56,7 +71,11 @@ extension AppModel {
             runtimeState: clusterSnapshot.runtimeState.rawValue,
             isFailoverManagedNode: isFailoverManagedNode,
             ruruHealth: runtimeClusterMode == .standalone || meshWitnessEndpoint.isEmpty ? nil : meshWitnessHealth?.webValue,
-            ruruLeaseValid: runtimeClusterMode == .standalone || meshWitnessEndpoint.isEmpty ? nil : meshHasValidLocalLease
+            ruruLeaseValid: runtimeClusterMode == .standalone || meshWitnessEndpoint.isEmpty ? nil : meshHasValidLocalLease,
+            runtimeMode: runtimeClusterMode.rawValue,
+            outputAllowed: shouldProcessPrimaryGatewayActions && service.voiceOutputGeneration() != nil,
+            gatewayProgress: gatewayProgress,
+            uncertainWrites: service.uncertainWriteCount
         )
     }
 

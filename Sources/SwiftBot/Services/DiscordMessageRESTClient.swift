@@ -15,6 +15,17 @@ struct DiscordMessageRESTClient {
         self.transport = DiscordRESTTransport(session: session, limiter: limiter, writePermit: writePermit)
     }
 
+    // One nonce per logical Create Message, including multipart. All explicit
+    // rate-limit retries reuse the encoded request. Keep caller-supplied IDs.
+    static func messageWithNonce(_ payload: [String: Any]) -> [String: Any] {
+        var result = payload
+        if result["nonce"] == nil || result["nonce"] is NSNull {
+            result["nonce"] = String(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(24))
+        }
+        result["enforce_nonce"] = true
+        return result
+    }
+
     func sendMessage(channelId: String, content: String, token: String) async throws {
         let payloadData = try Self.encodeJSONObject(["content": content])
         _ = try await sendMessage(channelId: channelId, payloadData: payloadData, token: token)
@@ -63,7 +74,10 @@ struct DiscordMessageRESTClient {
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue("Bot \(token)", forHTTPHeaderField: "Authorization")
-        req.httpBody = payloadData
+        guard let payload = try JSONSerialization.jsonObject(with: payloadData) as? [String: Any] else {
+            throw URLError(.cannotParseResponse)
+        }
+        req.httpBody = try Self.encodeJSONObject(Self.messageWithNonce(payload))
 
         let (data, response) = try await transport.perform(req)
         guard let http = response as? HTTPURLResponse else {
@@ -791,7 +805,7 @@ struct DiscordMessageRESTClient {
         req.setValue("Bot \(token)", forHTTPHeaderField: "Authorization")
         req.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
 
-        let payloadData = try JSONSerialization.data(withJSONObject: payload)
+        let payloadData = try JSONSerialization.data(withJSONObject: method == "POST" ? Self.messageWithNonce(payload) : payload)
 
         var body = Data()
         func appendString(_ value: String) {

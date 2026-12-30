@@ -107,6 +107,254 @@ final class RuruManagedTests: XCTestCase {
         return try JSONDecoder().decode(RuruServiceDecision.self, from: JSONSerialization.data(withJSONObject: data))
     }
 
+    @MainActor
+    func testStopDrainsImportAndRetiresThePreviousRecoveryGeneration() async {
+        let model = AppModel()
+        let original = model.ruruConnectionGeneration
+        model.settings.clusterMode = .standby
+        model.settings.requiredRuruService = "fixture"
+        model.ruruSyncState.importing = true
+        model.ruruSyncState.verifiedTerm = 1
+        model.ruruSyncState.transferTo = "another"
+        model.ruruSyncTask = Task {
+            try? await Task.sleep(for: .seconds(2))
+            XCTAssertTrue(Task.isCancelled)
+            XCTAssertEqual(model.ruruConnectionGeneration, original)
+        }
+        await model.cluster.setDesiredBotRunning(false)
+        await model.meshDidStop()
+        XCTAssertNotEqual(model.ruruConnectionGeneration, original)
+        XCTAssertNil(model.ruruSyncTask)
+        XCTAssertNil(model.ruruSyncState.verifiedTerm)
+        XCTAssertNil(model.ruruSyncState.transferTo)
+        XCTAssertFalse(model.ruruSyncState.importing)
+        XCTAssertTrue(model.hasCurrentConfiguration)
+        XCTAssertFalse(model.activationAllowsOutput)
+    }
+
+    func testCandidateReadinessRequiresRunIntentAndReadableRecoveryBeforeSelection() async throws {
+        let badState = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: badState) }
+        try Data("broken".utf8).write(to: badState)
+        for broken in [false, true] {
+            let coordinator = ClusterCoordinator(recoveryURL: broken ? badState : nil)
+            await coordinator.setDesiredBotRunning(false)
+            await coordinator.setRuruManaged(true)
+            await coordinator.setPromotionReadinessHandler { nil }
+            await coordinator.setOwnershipHandlers(acquire: { _ in nil }, renew: { _ in .lost }, release: { _ in },
+                                                   witnessFingerprint: "bot@ruru")
+            await coordinator.applySettings(mode: .standby, nodeName: "A", leaderAddress: "", listenPort: 0, sharedSecret: "")
+            let cold = await coordinator.canAdvertiseCandidate()
+            XCTAssertFalse(cold)
+            await coordinator.setDesiredBotRunning(true)
+            let armed = await coordinator.canAdvertiseCandidate()
+            let owner = await coordinator.canActivateDiscord()
+            XCTAssertEqual(armed, !broken)
+            XCTAssertFalse(owner)
+            await coordinator.setDesiredBotRunning(false)
+            let stopped = await coordinator.canAdvertiseCandidate()
+            XCTAssertFalse(stopped)
+            await coordinator.stopAll()
+        }
+    }
+
+    @MainActor
+    func testDiscordPreflightRecoversTransientFailureAndRefusesTerminalResponses() async {
+        let valid = DiscordService.TokenValidationResult(isValid: true, userId: "test", username: "Fixture",
+                                                         discriminator: nil, avatarURL: nil, errorCategory: nil, errorMessage: "")
+        var attempts = 0
+        var delays = [Duration]()
+        let recovered = await DiscordActivation.validate(
+            retryTransient: true, current: { true },
+            attempt: { attempts += 1; return attempts == 1 ? .failure(.serverError(503)) : valid },
+            waiting: { attempt, delay in XCTAssertEqual(attempt, 2); delays.append(delay) }, sleep: { _ in })
+        XCTAssertTrue(recovered?.isValid == true)
+        XCTAssertEqual(attempts, 2)
+        XCTAssertEqual(delays.count, 1)
+        XCTAssertTrue(delays.allSatisfy { $0 >= .seconds(2) && $0 < .seconds(3) })
+        for terminal in [DiscordService.TokenValidationError.invalidToken, .serverError(403)] {
+            let denied = await DiscordActivation.validate(retryTransient: true, current: { true },
+                attempt: { .failure(terminal) }, waiting: { _, _ in XCTFail("Terminal errors must stop") }, sleep: { _ in })
+            XCTAssertFalse(denied?.isValid ?? true)
+        }
+        attempts = 0
+        let exhausted = await DiscordActivation.validate(retryTransient: true, current: { true },
+            attempt: { attempts += 1; return .failure(.rateLimited) }, waiting: { _, _ in }, sleep: { _ in })
+        XCTAssertFalse(exhausted?.isValid ?? true)
+        XCTAssertEqual(attempts, 5)
+    }
+
+    @MainActor
+    func testRevocationDuringPreflightOrRetryDiscardsLateActivation() async {
+        for revokeInAttempt in [false, true] {
+            var current = true
+            var calls = 0
+            let result = await DiscordActivation.validate(retryTransient: true, current: { current }, attempt: {
+                calls += 1
+                if revokeInAttempt {
+                    current = false
+                    return .init(isValid: true, userId: "test", username: "test", discriminator: nil,
+                                 avatarURL: nil, errorCategory: nil, errorMessage: "")
+                }
+                return .failure(.networkFailure)
+            }, waiting: { _, _ in }, sleep: { _ in current = false })
+            XCTAssertNil(result)
+            XCTAssertEqual(calls, 1)
+        }
+        let cancelled = await DiscordActivation.validate(retryTransient: true, current: { true },
+            attempt: { .failure(.serverError(503)) }, waiting: { _, _ in }, sleep: { _ in throw CancellationError() })
+        XCTAssertNil(cancelled)
+    }
+
+    func testReportCadenceSkipsMissedTicksAndRejectsDoNotExtendAcceptance() {
+        let start = ContinuousClock.now
+        var cadence = RuruReportSchedule(due: start, interval: .seconds(15))
+        cadence.advance(after: start + .seconds(7))
+        XCTAssertEqual(cadence.due, start + .seconds(15))
+        cadence.advance(after: start + .seconds(46))
+        XCTAssertEqual(cadence.due, start + .seconds(60))
+        let date = Date(timeIntervalSince1970: 1_000)
+        var sample = RuruReportSample()
+        sample.begin(due: start, now: start, date: date)
+        sample.finish("ok", success: true, date: date, now: start + .milliseconds(431))
+        XCTAssertEqual(sample.duration, .milliseconds(431))
+        sample.begin(due: cadence.due, now: start + .seconds(62), date: date.addingTimeInterval(62))
+        for code in [429, 503] {
+            sample.finish(RuruReportSample.failure(RuruError.server(status: code, code: "private")), success: false)
+            XCTAssertEqual(sample.result, "HTTP \(code)")
+            XCTAssertEqual(sample.accepted, date)
+        }
+        XCTAssertEqual(sample.scheduled, date.addingTimeInterval(60))
+        XCTAssertEqual(sample.slip, .seconds(2))
+        XCTAssertEqual(sample.attempted, date.addingTimeInterval(62))
+        XCTAssertEqual(RuruReportSample.failure(RuruError.transport("private")), "transport error")
+    }
+
+    func testPeerBackoffAndReceiptTrackingRemainIndependentAcrossKeyChange() throws {
+        let sent = UUID()
+        let now = ContinuousClock.now
+        func directory(_ key: UInt8) throws -> RuruRelayDirectory {
+            let keys = ["owner": "AQ==", "slow": "Ag==", "healthy": Data([key]).base64EncodedString()]
+            let payload: [String: Any] = ["owner": "owner", "term": 9, "keys": keys, "receipts": ["healthy": sent.uuidString]]
+            return try JSONDecoder().decode(RuruRelayDirectory.self, from: JSONSerialization.data(withJSONObject: payload))
+        }
+        var sync = RuruSyncState()
+        let roster = try directory(3)
+        XCTAssertEqual(sync.scheduledPeers(roster, now: now), ["healthy", "slow"])
+        sync.pending["healthy"] = .init(id: sent, sent: now, cursor: "first", digest: Data(), term: 9)
+        sync.peers["healthy"]?.success("sent", now: now)
+        sync.peers["slow"]?.fail(RuruCheckpointFailure.tooLarge, now: now)
+        XCTAssertTrue(sync.scheduledPeers(roster, now: now + .seconds(4)).isEmpty)
+        XCTAssertEqual(sync.cursors["healthy"], "first")
+        XCTAssertEqual(sync.peers["healthy"]?.result, "confirmed")
+        XCTAssertEqual(sync.scheduledPeers(roster, now: now + .seconds(20)), ["healthy"])
+        sync.peers["healthy"]?.success("confirmed", now: now + .seconds(20))
+        XCTAssertTrue(sync.scheduledPeers(roster, now: now + .seconds(24)).isEmpty)
+        XCTAssertEqual(try sync.scheduledPeers(directory(4), now: now + .seconds(24)), ["healthy"])
+        XCTAssertNil(sync.cursors["healthy"])
+        XCTAssertNil(sync.pending["healthy"])
+        XCTAssertEqual(sync.scheduledPeers(roster, now: now + .seconds(120)), ["healthy", "slow"])
+    }
+
+    func testSlowFirstUploadLeavesRoomForHealthyStandbys() async {
+        actor Uploads {
+            var concurrent = 0
+            var peak = 0
+            var completed = [String]()
+
+            func send(_ peer: String) async {
+                concurrent += 1
+                peak = max(peak, concurrent)
+                if peer == "slow" {
+                    let limit = ContinuousClock.now + .seconds(2)
+                    while !completed.contains("second"), ContinuousClock.now < limit {
+                        try? await Task.sleep(for: .milliseconds(5))
+                    }
+                }
+                completed.append(peer)
+                concurrent -= 1
+            }
+        }
+        let uploads = Uploads()
+        await RuruSyncState.uploadScheduledPeers(["slow", "first", "second"]) { name in
+            await uploads.send(name)
+        }
+        let completed = await uploads.completed
+        let peak = await uploads.peak
+        XCTAssertEqual(completed.last, "slow")
+        XCTAssertEqual(Set(completed), ["slow", "first", "second"])
+        XCTAssertLessThanOrEqual(peak, 2)
+    }
+
+    func testCheckpointEncodingSkipsRepeatedContentButChecksFinalAndOversizeExports() async throws {
+        let credentials = MeshCredentialsResponse(discordToken: "fixture", leaderTerm: 2, configRevision: 1)
+        let history = MeshSyncPayload(conversations: [], leaderTerm: 2)
+        func source(bytes: Int) -> RuruCheckpointSource {
+            .init(configuration: Data(count: bytes), version: .init(leaderTerm: 2, revision: 1),
+                  credentials: credentials, wiki: [], commandLog: [], voiceLog: [])
+        }
+        let snapshot = source(bytes: 100)
+        guard case .payload(_, let digest) = try await snapshot.encode(history: history, priorDigest: nil) else {
+            return XCTFail("A new revision must be encoded")
+        }
+        guard case .unchanged = try await snapshot.encode(history: history, priorDigest: digest) else {
+            return XCTFail("Repeated content should skip the full encoding")
+        }
+        guard case .payload = try await snapshot.encode(history: history, priorDigest: nil) else {
+            return XCTFail("The final page must be transmitted even if an earlier page was identical")
+        }
+        let tooBig = source(bytes: RuruSyncState.maximumBytes)
+        guard case .oversizedConfiguration(let minimum) = try await tooBig.encode(history: history, priorDigest: digest) else {
+            return XCTFail("An oversized snapshot cannot use a previous confirmation")
+        }
+        XCTAssertGreaterThan(minimum, RuruSyncState.maximumBytes)
+    }
+
+    func testActualEncodedCheckpointAtLimitAndOneByteOver() throws {
+        let manifest = MeshSyncedFilesPayload(generatedAt: .now, files: [], leaderTerm: 2, revision: 1, deletedFileNames: [])
+        let data = try JSONEncoder().encode(manifest)
+        func packet(_ size: Int) -> RuruBotCheckpoint {
+            let entry = WikiContextEntry(id: "x", sourceName: "source", query: "query", title: "fixture",
+                                         extract: String(repeating: "x", count: size), url: "", cachedAt: .distantPast)
+            return .init(configuration: data, credentials: .init(discordToken: "test", leaderTerm: 2, configRevision: 1),
+                         wiki: [entry], history: .init(conversations: [], leaderTerm: 2))
+        }
+        let encoder = JSONEncoder()
+        let available = RuruSyncState.maximumBytes - (try encoder.encode(packet(0)).count)
+        let exact = try encoder.encode(packet(available))
+        let over = try encoder.encode(packet(available + 1))
+        XCTAssertEqual(exact.count, RuruSyncState.maximumBytes)
+        XCTAssertEqual(over.count, RuruSyncState.maximumBytes + 1)
+        try RuruSyncState.validateFinalPage(hasMore: false, byteCount: exact.count)
+        XCTAssertThrowsError(try RuruSyncState.validateFinalPage(hasMore: false, byteCount: over.count))
+        var peer = RuruSyncState.Peer(term: 2, key: Data())
+        peer.bytes = over.count
+        XCTAssertTrue(peer.summary.contains("1 byte over limit"))
+    }
+
+    func testImmutableExportSkipsUnchangedStampAndFailsClosedOnUnreadableStamp() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent(SwiftBotStorage.settingsFileName)
+        try JSONEncoder().encode(BotSettings()).write(to: file)
+        let store = ConfigStore(folderURL: folder)
+        let initial = await store.exportMeshSnapshot(excludingFileNames: [], leaderTerm: 5)
+        let first = try XCTUnwrap(initial)
+        let manifest = try JSONDecoder().decode(MeshSyncedFilesPayload.self, from: first.data)
+        XCTAssertEqual(first.version.revision, manifest.revision)
+        let stamp = folder.appendingPathComponent("mesh-config-revision.json")
+        let sentinel = Date(timeIntervalSince1970: 1_000_000)
+        try FileManager.default.setAttributes([.modificationDate: sentinel], ofItemAtPath: stamp.path)
+        let repeated = await store.exportMeshSnapshot(excludingFileNames: [], leaderTerm: 5)
+        XCTAssertEqual(repeated?.version, first.version)
+        let date = try FileManager.default.attributesOfItem(atPath: stamp.path)[.modificationDate] as? Date
+        XCTAssertEqual(date, sentinel)
+        try Data("unreadable stamp".utf8).write(to: stamp)
+        let corrupt = await store.exportMeshSnapshot(excludingFileNames: [], leaderTerm: 5)
+        XCTAssertNil(corrupt)
+    }
+
     func testManagedRuntimeRequiresSelectionAndStopsWithoutAnElection() async throws {
         actor Log {
             var acquisitions = 0

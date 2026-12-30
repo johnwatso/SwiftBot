@@ -613,6 +613,19 @@ actor ClusterCoordinator {
         }
     }
 
+    /// Selection cannot be a prerequisite for advertising a new candidate.
+    /// A grant, durable term and post-acquire checks are still required to run.
+    func canAdvertiseCandidate() -> Bool {
+        desiredBotRunning && !recoveryReadFailed && ownershipAcquire != nil
+            && (mode == .standby || mode == .leader) && !handbackInProgress
+            && snapshot.runtimeState != .demoting && promotionReadinessHandler != nil
+            && witnessMismatchReason() == nil
+    }
+
+    func canActivateDiscord() -> Bool {
+        desiredBotRunning && acceptsClusterWrites() && (!managedByRuru || !recoveryReadFailed)
+    }
+
     private func shouldRecoverOwnership() -> Bool {
         guard !recoveryReadFailed, mode == .standby, ownershipAcquire != nil, desiredBotRunning, !handbackInProgress else { return false }
         if managedByRuru && serviceDecision == nil { return false }

@@ -1082,7 +1082,8 @@ const { renderBotProfile, openDiscordStatus } = (() => {
             ${infoRow('Running on', [general.hostName, general.osVersion ? `macOS ${general.osVersion.replace(/^Version\s*/, '')}` : ''].filter(Boolean).join(' · '))}
             ${infoRow('Mac', general.macModel || '')}
             ${infoRow('Operator', operatorsData ? (operatorName(operatorsData.nodes.find(n => n.isThisNode)?.operatorID) || 'Nobody yet') : '')}
-            ${infoRow('Uptime', dashboardStatus.uptimeText || '')}
+            ${infoRow('Connection', dashboardStatus.gatewayProgress || dashboardStatus.botStatus || 'Unknown')}
+            ${infoRow('Session age', dashboardStatus.uptimeText || '')}
             ${infoRow('Connected to', `${dashboardStatus.connectedServerCount} ${dashboardStatus.connectedServerCount === 1 ? 'server' : 'servers'}${dashboardStatus.botUsername ? ` as ${dashboardStatus.botUsername}` : ''}`)}
           `)}
           <p class="ub-help settings-host-note"><i class="lucide" data-lucide="laptop"></i> The bot token, Web UI sign-in and recording folders are managed in the SwiftBot app on ${escapeHTML(general.hostName || 'the Mac running SwiftBot')}.</p>

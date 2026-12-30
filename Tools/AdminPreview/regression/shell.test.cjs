@@ -285,6 +285,44 @@ for (const engine of [undefined, webkit]) {
 
 for (const engine of [undefined, webkit]) {
   const name = engine ? 'WebKit' : 'Chromium';
+  test('Managed standby evidence expires independently of the local topology ' + name, async t => {
+    const { open } = await fixture(t, { engine });
+    const p = await open(engine ? 390 : 1280, engine ? 'dark' : 'light');
+    const read = p.waitForResponse(r => new URL(r.url()).pathname === '/api/swiftmesh');
+    await p.goto('/#swiftmesh');
+    const mesh = await (await read).json();
+    const managed = { ...mesh, configuredMode: 'Standby', runtimeMode: 'Standby', ruruManaged: true,
+      nodes: [{ ...mesh.nodes[0], role: 'standby', isThisNode: true }],
+      readyStandbys: 1, automaticFailover: true, evidenceSeconds: 2,
+      gatewayProgress: 'Reconnecting for 91s', reportDiagnostics: 'HTTP 503 <untrusted>',
+      serviceEvents: ['Lease held <fixture>'],
+      witness: { host: 'ruru.example.test', health: 'ready', leaseHeld: false } };
+    await p.route('**/api/swiftmesh', route => route.fulfill({ json: managed }));
+    await p.reload();
+    await p.waitForSelector('[data-standby-expiry]:has-text("1 ready")');
+    assert.equal(await p.locator('#meshTopologyMap .leader').count(), 0);
+    assert.match(await p.innerText('#meshTopologyMap'), /Primary absent/);
+    assert.match(await p.innerText('#swiftmeshPanels'), /HTTP 503 <untrusted>/);
+    assert.equal(await p.locator('#swiftmeshPanels untrusted, #swiftmeshPanels fixture').count(), 0);
+    await p.waitForSelector('[data-standby-expiry]:has-text("Unverified")', { timeout: 5500 });
+    assert.equal(p.writes.length, 0);
+  });
+
+  test('Activity surfaces current reconnect and uncertain results despite quiet history ' + name, async t => {
+    const { open } = await fixture(t, { engine });
+    const p = await open(engine ? 390 : 1280);
+    await p.route('**/api/status', async route => {
+      const response = await route.fetch();
+      const status = await response.json();
+      await route.fulfill({ json: { ...status, botStatus: 'reconnecting', uncertainWrites: 1,
+        gatewayProgress: 'Reconnecting for 161s · last ACK 211s ago' } });
+    });
+    await p.goto('/#activity');
+    await p.waitForSelector('#logsTop:has-text("Reconnecting for 161s")', { timeout: 6500 });
+    assert.match(await p.innerText('#logsTop'), /check Discord before retry/i);
+    assert.doesNotMatch(await p.innerText('#logsTop'), /No problems today/);
+  });
+
   test('Managed Primary pairs a backup without exposing a token ' + name, async t => {
     const { open } = await fixture(t, { engine });
     const p = await open(engine ? 390 : 1280, engine ? 'dark' : 'light');
@@ -292,7 +330,7 @@ for (const engine of [undefined, webkit]) {
     await p.goto('/#swiftmesh');
     const mesh = await (await read).json();
     const managed = { ...mesh, configuredMode: 'Standby', runtimeMode: 'Leader', ruruManaged: true,
-      canPairBackup: true, syncStatus: 'Active · No approved standby',
+      canPairBackup: true, syncStatus: 'Active · No approved standby', gatewayState: 'reconnecting', gatewayProgress: 'Reconnecting for 80s',
       witness: { host: 'ruru.example.test', health: 'ready', leaseHeld: true } };
     await p.route('**/api/swiftmesh', route => route.fulfill({ json: managed }));
     let started = 0, closed = 0;
@@ -315,6 +353,7 @@ for (const engine of [undefined, webkit]) {
     await p.waitForSelector('#meshAddBackup');
     assert.equal(await p.locator('#meshRuruUnreachablePolicy, #meshPromote, #meshHeaderPromote').count(), 0);
     assert.match(await p.innerText('#swiftmeshPanels'), /Pause at lease expiry/);
+    assert.match(await p.innerText('#swiftmeshView'), /No current Discord session/);
     await p.click('#meshAddBackup');
     assert.equal(await p.isVisible('#meshJoinReply'), false);
     await p.fill('#meshJoinRequest', 'SBJ1.test');

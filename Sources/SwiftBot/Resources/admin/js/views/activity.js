@@ -152,13 +152,18 @@
       const todayEntries = entries.filter(e => new Date(e.time).toDateString() === today);
       const errors = todayEntries.filter(e => e.level === 'error').length;
       const warnings = todayEntries.filter(e => e.level === 'warning').length;
+      const gateway = String(dashboardStatus?.botStatus || '').toLowerCase();
+      const interrupted = gateway === 'reconnecting' || gateway === 'connecting';
+      const uncertain = Number(dashboardStatus?.uncertainWrites || 0);
       const commandsToday = todayEntries.filter(e => e.kind === 'command').length;
       top.innerHTML = [
-        ubStatusCell(`${Number(dashboardStatus?.gatewayEventCount || 0).toLocaleString()} gateway events`, 'Since SwiftBot last started',
+        interrupted ? ubStatusCell('Discord connection pending', escapeHTML(dashboardStatus.gatewayProgress || gateway), 'warning')
+          : ubStatusCell(`${Number(dashboardStatus?.gatewayEventCount || 0).toLocaleString()} gateway events`, 'Since SwiftBot last started',
           String(dashboardStatus?.botStatus || '').toLowerCase() === 'running' ? 'healthy' : 'neutral'),
         ubStatusCell(`${commandsToday} ${commandsToday === 1 ? 'command' : 'commands'} today`, todayEntries.some(e => e.kind === 'command' && e.level === 'error') ? 'Some failed' : commandsToday ? 'All succeeded' : 'No commands yet'),
-        ubStatusCell(errors || warnings ? `${errors} ${errors === 1 ? 'error' : 'errors'} · ${warnings} ${warnings === 1 ? 'warning' : 'warnings'}` : 'No problems today',
-          'In today’s activity', errors ? 'critical' : warnings ? 'warning' : 'healthy')
+        ubStatusCell(errors || warnings ? `${errors} ${errors === 1 ? 'error' : 'errors'} · ${warnings} ${warnings === 1 ? 'warning' : 'warnings'}` : 'No warnings or errors logged today',
+          uncertain ? `${uncertain} unconfirmed writes since launch · check Discord before retry` : 'In today’s displayed activity',
+          errors ? 'critical' : warnings || uncertain || interrupted ? 'warning' : 'neutral')
       ].join('');
 
       if (!chips.childElementCount) {

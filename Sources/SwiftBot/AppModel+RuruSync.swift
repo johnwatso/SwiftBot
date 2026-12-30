@@ -3,10 +3,11 @@ import Foundation
 import RuruClient
 
 enum RuruCheckpointFailure: Error {
-    case historyPending, tooLarge, timeout
+    case historyPending, tooLarge, timeout, storage
 
     var instruction: String {
         switch self {
+        case .storage: return "Cannot export or save the checkpoint. Check shared files and available disk space."
         case .historyPending: return "Standby is catching up on history. Wait for sync before switching."
         case .tooLarge: return "Checkpoint exceeds Ruru’s 2 MiB limit. Reduce the shared configuration or wiki before switching."
         case .timeout: return "Standby did not confirm the transfer. Check both connections and retry once sync is current."
@@ -15,6 +16,90 @@ enum RuruCheckpointFailure: Error {
 }
 
 struct RuruSyncState {
+    static let maximumBytes = 2 * 1024 * 1024 - 28
+
+    struct Peer {
+        let term: Int64
+        let key: Data
+        var nextCheck: ContinuousClock.Instant?
+        var bytes: Int?
+        var lowerBound = false
+        var failures = 0
+        var result = "waiting"
+
+        mutating func success(_ label: String, now: ContinuousClock.Instant = .now) {
+            failures = 0
+            result = label
+            nextCheck = now + .seconds(20)
+        }
+
+        mutating func fail(_ error: Error, now: ContinuousClock.Instant = .now) {
+            failures = min(failures + 1, 5)
+            let delay: Int
+            switch error as? RuruCheckpointFailure {
+            case .tooLarge: delay = 120
+            case .storage: delay = 60
+            default: delay = min(120, 5 << failures)
+            }
+            result = (error as? RuruCheckpointFailure)?.instruction ?? RuruReportSample.failure(error)
+            nextCheck = now + .seconds(delay)
+        }
+
+        var summary: String {
+            var text = result
+            if let bytes {
+                let remaining = RuruSyncState.maximumBytes - bytes
+                let units = abs(remaining) == 1 ? "byte" : "bytes"
+                let qualifier = lowerBound ? "at least " : ""
+                text += " · \(qualifier)\(bytes) bytes · \(qualifier)\(abs(remaining)) \(units) \(remaining < 0 ? "over limit" : "free")"
+            }
+            if failures > 0, let nextCheck {
+                let wait = max(0, ContinuousClock.now.duration(to: nextCheck).components.seconds)
+                text += " · retry in \(wait)s"
+            }
+            return text
+        }
+    }
+    var peers = [String: Peer]()
+
+    mutating func scheduledPeers(_ directory: RuruRelayDirectory, now: ContinuousClock.Instant = .now) -> [String] {
+        let names = directory.keys.keys.filter { $0 != directory.owner }.sorted()
+        let approved = Set(names)
+        pending = pending.filter { approved.contains($0.key) }
+        cursors = cursors.filter { approved.contains($0.key) }
+        peers = peers.filter { approved.contains($0.key) }
+        var due = [String]()
+        for name in names {
+            guard let key = directory.keys[name] else { continue }
+            if peers[name]?.term != directory.term || peers[name]?.key != key {
+                peers[name] = Peer(term: directory.term, key: key)
+                pending[name] = nil
+                cursors[name] = nil
+            }
+            if let sent = pending[name], sent.term == directory.term {
+                if directory.receipts[name] == sent.id {
+                    cursors[name] = sent.cursor
+                    if peers[name]?.result == "sent" { peers[name]?.result = "confirmed" }
+                } else if sent.sent.duration(to: now) < .seconds(90) { continue }
+            }
+            if let next = peers[name]?.nextCheck, next > now { continue }
+            due.append(name)
+        }
+        return due
+    }
+
+    /// One unavailable standby must not monopolize the relay. Leave capacity
+    /// for lease renewals and reporting by bounding uploads to two at a time.
+    static func uploadScheduledPeers(_ names: [String], send: @escaping @Sendable (String) async -> Void) async {
+        await withTaskGroup(of: Void.self) { group in
+            for (index, peer) in names.enumerated() {
+                if index >= 2 { _ = await group.next() }
+                guard !Task.isCancelled else { break }
+                group.addTask { await send(peer) }
+            }
+        }
+    }
+
     struct Pending {
         let id: UUID
         let sent: ContinuousClock.Instant
@@ -31,15 +116,49 @@ struct RuruSyncState {
     var lastAttempt: ContinuousClock.Instant?
     var lastOwnerTerm: Int64?
     var importing = false
+    var candidateSubmission: Task<RuruServiceDecision?, Error>?
+    var reports = [RuruReportChannel: RuruReportSample]()
+    var activation = DiscordActivation()
 
     static func validateFinalPage(hasMore: Bool, byteCount: Int) throws {
         guard !hasMore else { throw RuruCheckpointFailure.historyPending }
-        guard byteCount <= 2 * 1024 * 1024 - 28 else { throw RuruCheckpointFailure.tooLarge }
+        guard byteCount <= maximumBytes else { throw RuruCheckpointFailure.tooLarge }
     }
 
     static func allowsRelease(_ decision: RuruServiceDecision?, owner: String, target: String) -> Bool {
         guard let decision, decision.running, owner != target else { return false }
         return decision.selectedNodeID == owner && decision.transferTo == target
+    }
+}
+
+struct RuruCheckpointSource: Sendable {
+    let configuration: Data
+    let version: MeshSnapshotVersion
+    let credentials: MeshCredentialsResponse
+    let wiki: [WikiContextEntry]
+    let commandLog: [CommandLogEntry]
+    let voiceLog: [VoiceEventLogEntry]
+
+    enum Encoding: Sendable {
+        case unchanged
+        case oversizedConfiguration(minimumBytes: Int)
+        case payload(Data, digest: Data)
+    }
+
+    /// Keep hashing and large base64 buffers off the UI and lease callback
+    /// executor. Do not allocate another full copy of a known oversize export.
+    @concurrent nonisolated func encode(history: MeshSyncPayload, priorDigest: Data?) async throws -> Encoding {
+        let minimum = 4 * ((configuration.count + 2) / 3)
+        guard minimum <= RuruSyncState.maximumBytes else { return .oversizedConfiguration(minimumBytes: minimum) }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        let content = RuruBotCheckpoint(configuration: Data(String(version.revision).utf8), credentials: credentials,
+                                        wiki: wiki, history: history)
+        let digest = Data(SHA256.hash(data: try encoder.encode(content)))
+        if digest == priorDigest { return .unchanged }
+        try Task.checkCancellation()
+        let checkpoint = RuruBotCheckpoint(configuration: configuration, credentials: credentials, wiki: wiki, history: history)
+        return .payload(try encoder.encode(checkpoint), digest: digest)
     }
 }
 
@@ -75,6 +194,14 @@ extension MeshCredentialEnrollment {
 }
 
 extension AppModel {
+    var ruruCheckpointDiagnostics: String {
+        guard currentRuruLease != nil, !ruruSyncState.peers.isEmpty else { return ruruSyncStatus }
+        return ruruSyncState.peers.keys.sorted().compactMap { name in
+            guard let peer = ruruSyncState.peers[name] else { return nil }
+            return "\(name.prefix(8)) · \(peer.summary)"
+        }.joined(separator: "\n")
+    }
+
     /// An ACK after READY/RESUMED is evidence even on a quiet Discord server.
     /// Snapshot the write permit at the ACK, then recheck it after all awaits.
     func observeRuruRecovery() {
@@ -149,16 +276,22 @@ extension AppModel {
         guard !Self.isRunningUnderXCTest else { return }
         let generation = ruruConnectionGeneration
         ruruSyncTask = Task { [weak self] in
+            var schedule = RuruReportSchedule(interval: .seconds(4))
             while !Task.isCancelled {
                 guard let self, self.ruruConnectionGeneration == generation else { return }
+                self.beginRuruReport(.relay, due: schedule.due)
                 do {
                     try await self.syncRuruOnce(client, identity: identity)
+                    guard !Task.isCancelled, self.ruruConnectionGeneration == generation else { return }
+                    self.endRuruReport(.relay)
                 } catch {
                     guard !Task.isCancelled, self.ruruConnectionGeneration == generation else { return }
+                    self.endRuruReport(.relay, RuruReportSample.failure(error), success: false)
                     self.ruruSyncStatus = (error as? RuruCheckpointFailure)?.instruction
                         ?? "Waiting for a verified checkpoint. Check the active Mac and Ruru connection."
                 }
-                try? await Task.sleep(for: .seconds(4))
+                schedule.advance()
+                try? await Task.sleep(until: schedule.due, clock: .continuous)
             }
         }
     }
@@ -172,6 +305,7 @@ extension AppModel {
         }
         if let lease, lease.isValid, directory.owner == meshLocalNodeID, directory.term == lease.term,
            await cluster.hasActiveOwnership() {
+            guard ownsRuruSession(client, lease), !Task.isCancelled else { throw RuruError.ownershipLost }
             ruruSyncState.verifiedTerm = lease.term
             if let target = ruruSyncState.transferTo, !ruruSyncState.switching,
                ruruSyncState.lastAttempt.map({ $0.duration(to: .now) > .seconds(60) }) ?? true {
@@ -194,19 +328,33 @@ extension AppModel {
                 return
             }
             guard !meshWritesPaused else { return }
-            let peers = directory.keys.keys.filter { $0 != meshLocalNodeID }.sorted()
-            for peer in peers {
-                try Task.checkCancellation()
-                if let sent = ruruSyncState.pending[peer], sent.term == directory.term {
-                    if directory.receipts[peer] == sent.id {
-                        ruruSyncState.cursors[peer] = sent.cursor
-                        ruruSyncStatus = "Standby confirmed the latest checkpoint"
-                        if sent.sent.duration(to: .now) < .seconds(20) { continue }
-                    } else if sent.sent.duration(to: .now) < .seconds(90) { continue }
-                }
-                try await sendRuruCheckpoint(client, identity: identity, lease: lease, directory: directory, target: peer, final: false)
+            let due = ruruSyncState.scheduledPeers(directory)
+            if ruruSyncState.peers.isEmpty {
+                ruruSyncStatus = "Active · No approved standby"
+            } else if ruruSyncState.peers.values.allSatisfy({ $0.result == "confirmed" }) {
+                ruruSyncStatus = "All standbys confirmed the latest checkpoint"
             }
-            if peers.isEmpty { ruruSyncStatus = "Active · No approved standby" }
+            guard !due.isEmpty else { return }
+            let source: RuruCheckpointSource
+            do {
+                source = try await ruruCheckpointSource(client, lease: lease, final: false)
+            } catch {
+                if ownsRuruSession(client, lease), !Task.isCancelled {
+                    for name in due { ruruSyncState.peers[name]?.fail(error) }
+                }
+                throw error
+            }
+            await RuruSyncState.uploadScheduledPeers(due) { peer in
+                await self.sendScheduledCheckpoint(client, identity: identity, lease: lease,
+                                                   directory: directory, target: peer, source: source)
+            }
+            try Task.checkCancellation()
+            guard ownsRuruSession(client, lease) else { throw RuruError.ownershipLost }
+            let failures = ruruSyncState.peers.values.filter { $0.failures > 0 }.count
+            if failures > 0 {
+                let label = failures == 1 ? "standby" : "standbys"
+                ruruSyncStatus = "Checkpoint delayed for \(failures) \(label). See transfer details."
+            }
         } else if directory.owner != meshLocalNodeID, await cluster.currentSnapshot().mode == .standby {
             // An expired receipt or a newer outstanding snapshot invalidates
             // readiness while the owner is online. A disconnected authority
@@ -214,7 +362,10 @@ extension AppModel {
             if directory.term != ruruSyncState.verifiedTerm || directory.receipts[meshLocalNodeID] == nil {
                 ruruSyncState.verifiedTerm = nil
             }
-            guard let transfer = try await client.receive(using: identity, directory: directory) else { return }
+            // A stopped Mac can still report presence. Leave the slot for Start
+            // instead of repeatedly installing an import it cannot confirm.
+            guard await cluster.canAdvertiseCandidate(), !isTerminating, client === ruruLeaseClient,
+                  !Task.isCancelled, let transfer = try await client.receive(using: identity, directory: directory) else { return }
             try Task.checkCancellation()
             let current = try await client.relayDirectory()
             guard current.owner == transfer.owner, current.term == transfer.term,
@@ -223,53 +374,106 @@ extension AppModel {
         }
     }
 
-    private func sendRuruCheckpoint(_ client: RuruLeaseClient, identity: RuruTransferIdentity, lease: RuruLease,
-                                    directory: RuruRelayDirectory, target: String, final: Bool) async throws {
+    private func ruruCheckpointSource(_ client: RuruLeaseClient, lease: RuruLease,
+                                      final: Bool) async throws -> RuruCheckpointSource {
         let term = Int(lease.term)
-        var credentials = await meshCredentialsSnapshot()
-        credentials.authorizedCredentialGrants = nil
-        credentials.discordOAuthClientSecret = nil
-        guard let configuration = await store.exportMeshSyncedFiles(excludingFileNames: [], leaderTerm: term),
-              currentRuruLease?.term == lease.term, client === ruruLeaseClient, !meshWritesPaused || final else {
-            throw RuruError.ownershipLost
+        guard ownsRuruSession(client, lease), !meshWritesPaused || final,
+              !changingBotCredentials, let id = settings.requiredRuruService else { throw RuruError.ownershipLost }
+        guard let snapshot = await store.exportMeshSnapshot(excludingFileNames: [], leaderTerm: term) else {
+            throw RuruCheckpointFailure.storage
+        }
+        let wiki = await wikiContextCache.allEntries()
+        try Task.checkCancellation()
+        guard ownsRuruSession(client, lease), !meshWritesPaused || final, !changingBotCredentials,
+              settings.requiredRuruService == id else { throw RuruError.ownershipLost }
+        let credentials = meshCredentials(term: term, revision: snapshot.version.revision, managed: true)
+        guard credentials.discordToken?.isEmpty == false else { throw RuruError.invalidRequest }
+        let source = RuruCheckpointSource(configuration: snapshot.data, version: snapshot.version,
+                                          credentials: credentials, wiki: wiki,
+                                          commandLog: Array(commandLog.prefix(100)), voiceLog: Array(voiceLog.prefix(100)))
+        if ruruSyncState.savedVersion != snapshot.version {
+            do {
+                try await swiftMeshConfigStore.recordCheckpoint(snapshot.version, service: id, node: meshLocalNodeID)
+            } catch { throw RuruCheckpointFailure.storage }
+            guard ownsRuruSession(client, lease) else { throw RuruError.ownershipLost }
+            ruruSyncState.savedVersion = snapshot.version
+        }
+        return source
+    }
+
+    private func sendScheduledCheckpoint(_ client: RuruLeaseClient, identity: RuruTransferIdentity,
+                                         lease: RuruLease, directory: RuruRelayDirectory, target: String,
+                                         source: RuruCheckpointSource) async {
+        do {
+            try await sendRuruCheckpoint(client, identity: identity, lease: lease, directory: directory,
+                                         target: target, final: false, source: source)
+        } catch {
+            guard !Task.isCancelled, ownsRuruSession(client, lease) else { return }
+            ruruSyncState.peers[target]?.fail(error)
+        }
+    }
+
+    private func sendRuruCheckpoint(_ client: RuruLeaseClient, identity: RuruTransferIdentity, lease: RuruLease,
+                                    directory: RuruRelayDirectory, target: String, final: Bool,
+                                    source: RuruCheckpointSource) async throws {
+        try Task.checkCancellation()
+        guard ownsRuruSession(client, lease), !meshWritesPaused || final, let key = directory.keys[target],
+              directory.owner == meshLocalNodeID, directory.term == lease.term else { throw RuruError.ownershipLost }
+        if ruruSyncState.peers[target]?.key != key || ruruSyncState.peers[target]?.term != lease.term {
+            ruruSyncState.peers[target] = .init(term: lease.term, key: key)
+            ruruSyncState.cursors[target] = nil
+            ruruSyncState.pending[target] = nil
         }
         let cursor = ruruSyncState.cursors[target]
         let page = await conversationStore.recordsSince(fromRecordID: cursor, limit: 100)
-        let next = page.records.last?.id ?? cursor
-        let history = MeshSyncPayload(conversations: page.records, commandLog: Array(commandLog.prefix(100)),
-                                      voiceLog: Array(voiceLog.prefix(100)), leaderTerm: term, cursorRecordID: next,
-                                      hasMore: page.hasMore, fromCursorRecordID: cursor)
-        let checkpoint = RuruBotCheckpoint(configuration: configuration, credentials: credentials,
-                                           wiki: await wikiContextCache.allEntries(), history: history)
-        let version = try checkpoint.validatedVersion(term: lease.term)
-        if let id = settings.requiredRuruService, ruruSyncState.savedVersion != version {
-            try await swiftMeshConfigStore.recordCheckpoint(version, service: id, node: meshLocalNodeID)
-            ruruSyncState.savedVersion = version
-        }
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
-        let data = try encoder.encode(checkpoint)
-        try RuruSyncState.validateFinalPage(hasMore: final && page.hasMore, byteCount: data.count)
-        // Ignore the export timestamp when comparing two verified snapshots.
-        let revision = version.revision
-        let content = RuruBotCheckpoint(configuration: Data(String(revision).utf8), credentials: credentials,
-                                        wiki: checkpoint.wiki, history: history)
-        let digest = Data(SHA256.hash(data: try encoder.encode(content)))
-        if !final, let sent = ruruSyncState.pending[target], sent.term == lease.term, sent.digest == digest,
-           sent.id == directory.receipts[target], sent.sent.duration(to: .now) < .seconds(120) { return }
         try Task.checkCancellation()
-        guard ownsRuruSession(client, lease), let current = currentRuruLease else { throw RuruError.ownershipLost }
-        ruruSyncStatus = "Sending revision \(revision)"
+        guard ownsRuruSession(client, lease), !meshWritesPaused || final else { throw RuruError.ownershipLost }
+        let next = page.records.last?.id ?? cursor
+        let history = MeshSyncPayload(conversations: page.records, commandLog: source.commandLog, voiceLog: source.voiceLog,
+                                      leaderTerm: Int(lease.term), cursorRecordID: next,
+                                      hasMore: page.hasMore, fromCursorRecordID: cursor)
+        var previous: Data?
+        if !final, let sent = ruruSyncState.pending[target], sent.term == lease.term,
+           sent.id == directory.receipts[target], sent.sent.duration(to: .now) < .seconds(120) {
+            previous = sent.digest
+        }
+        let encoded = try await source.encode(history: history, priorDigest: previous)
+        try Task.checkCancellation()
+        guard ownsRuruSession(client, lease), !meshWritesPaused || final else { throw RuruError.ownershipLost }
+        let data: Data
+        let digest: Data
+        switch encoded {
+        case .unchanged:
+            ruruSyncState.peers[target]?.success("confirmed")
+            return
+        case .oversizedConfiguration(let minimumBytes):
+            ruruSyncState.peers[target]?.bytes = minimumBytes
+            ruruSyncState.peers[target]?.lowerBound = true
+            throw RuruCheckpointFailure.tooLarge
+        case .payload(let buffer, let hash):
+            data = buffer
+            digest = hash
+            ruruSyncState.peers[target]?.bytes = data.count
+            ruruSyncState.peers[target]?.lowerBound = false
+        }
+        try RuruSyncState.validateFinalPage(hasMore: final && page.hasMore, byteCount: data.count)
+        try Task.checkCancellation()
+        guard ownsRuruSession(client, lease), let current = currentRuruLease, !meshWritesPaused || final else {
+            throw RuruError.ownershipLost
+        }
+        ruruSyncStatus = "Sending revision \(source.version.revision)"
         let id = try await client.publish(data, to: target, using: identity, directory: directory, lease: current)
         try Task.checkCancellation()
         guard ownsRuruSession(client, lease) else { throw RuruError.ownershipLost }
         ruruSyncState.pending[target] = .init(id: id, sent: .now, cursor: next, digest: digest, term: lease.term)
+        ruruSyncState.peers[target]?.success("sent")
     }
 
     private func importRuruCheckpoint(_ transfer: RuruTransfer, client: RuruLeaseClient) async throws {
         let packet = try JSONDecoder().decode(RuruBotCheckpoint.self, from: transfer.payload)
         let version = try packet.validatedVersion(term: transfer.term)
-        guard await cluster.currentSnapshot().mode == .standby, client === ruruLeaseClient,
+        guard await cluster.currentSnapshot().mode == .standby, await cluster.canAdvertiseCandidate(),
+              !isTerminating, !Task.isCancelled, client === ruruLeaseClient,
               currentRuruLease == nil, !ruruSyncState.importing else { throw RuruError.ownershipLost }
         let generation = ruruConnectionGeneration
         ruruSyncState.importing = true
@@ -278,10 +482,12 @@ extension AppModel {
             if generation == ruruConnectionGeneration { ruruSyncState.importing = false }
         }
         guard let serviceID = settings.requiredRuruService else { throw RuruError.invalidRequest }
-        try await swiftMeshConfigStore.recordCheckpoint(nil, service: serviceID, node: meshLocalNodeID)
         guard generation == ruruConnectionGeneration, client === ruruLeaseClient,
-              let owner = try await client.reportCandidate(ready: false),
+              let owner = try await submitRuruCandidate(.withdraw, client: client),
               owner.running, owner.selectedNodeID == transfer.owner else { throw RuruError.ownershipLost }
+        try Task.checkCancellation()
+        guard generation == ruruConnectionGeneration, currentRuruLease == nil else { throw RuruError.ownershipLost }
+        try await swiftMeshConfigStore.recordCheckpoint(nil, service: serviceID, node: meshLocalNodeID)
         try Task.checkCancellation()
         guard generation == ruruConnectionGeneration, currentRuruLease == nil else { throw RuruError.ownershipLost }
         ruruSyncState.savedVersion = nil
@@ -323,8 +529,10 @@ extension AppModel {
             ruruSyncState.lastOwnerTerm = transfer.term
             ruruSyncState.verifiedTerm = transfer.term
             ruruSyncState.importing = false
-            guard let decision = try await client.reportCandidate(ready: true),
-                  decision.running, decision.selectedNodeID == transfer.owner else { throw RuruError.ownershipLost }
+            guard let decision = try await submitRuruCandidate(.confirmImport(transfer.term), client: client),
+                  decision.running, decision.selectedNodeID == transfer.owner,
+                  await mayReportRuruReady(client, generation: generation),
+                  ruruSyncState.verifiedTerm == transfer.term else { throw RuruError.ownershipLost }
         }
         try Task.checkCancellation()
         guard client === ruruLeaseClient else { throw RuruError.ownershipLost }
@@ -365,7 +573,14 @@ extension AppModel {
                                        target: String, end: ContinuousClock.Instant) async throws {
         guard ownsRuruSession(client, lease) else { throw RuruError.ownershipLost }
         let directory = try await client.relayDirectory(lease: lease)
-        try await sendRuruCheckpoint(client, identity: identity, lease: lease, directory: directory, target: target, final: true)
+        do {
+            let source = try await ruruCheckpointSource(client, lease: lease, final: true)
+            try await sendRuruCheckpoint(client, identity: identity, lease: lease, directory: directory,
+                                         target: target, final: true, source: source)
+        } catch {
+            if ownsRuruSession(client, lease), !Task.isCancelled { ruruSyncState.peers[target]?.fail(error) }
+            throw error
+        }
         guard let sent = ruruSyncState.pending[target], sent.term == lease.term else { throw RuruError.invalidRequest }
         ruruSyncStatus = "Waiting for the standby to confirm the final checkpoint"
         while ContinuousClock.now < end {
@@ -376,7 +591,7 @@ extension AppModel {
                   updated.keys[target] == directory.keys[target], ownsRuruSession(client, lease),
                   ruruSyncState.pending[target]?.id == sent.id else { throw RuruError.ownershipLost }
             guard updated.receipts[target] == sent.id else { continue }
-            let decision = try await client.reportCandidate(ready: true)
+            let decision = try await submitRuruCandidate(.recheckOwner(lease), client: client)
             try Task.checkCancellation()
             guard let decision, RuruSyncState.allowsRelease(decision, owner: directory.owner, target: target),
                   ownsRuruSession(client, lease), ContinuousClock.now < end else { throw RuruError.ownershipLost }

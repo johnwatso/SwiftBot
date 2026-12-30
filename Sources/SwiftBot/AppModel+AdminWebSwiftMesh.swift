@@ -11,6 +11,7 @@ extension AppModel {
         let snapshot = await cluster.currentSnapshot()
         clusterSnapshot = snapshot
 
+        let evidence = await meshWitnessClient.standbySnapshot()
         let followers = Array(snapshot.followerStates.values)
         let nodes = clusterNodes.map { node -> AdminWebSwiftMeshPayload.Node in
             let follower = followers.first { $0.nodeName.caseInsensitiveCompare(node.displayName) == .orderedSame }
@@ -84,7 +85,16 @@ extension AppModel {
             ruruPairing: ruruWebPairing,
             ruruManaged: settings.requiredRuruService != nil,
             canPairBackup: canPairBackup,
-            syncStatus: settings.requiredRuruService == nil ? nil : ruruSyncStatus
+            syncStatus: settings.requiredRuruService == nil ? nil : ruruSyncStatus,
+            gatewayState: status.rawValue,
+            gatewayProgress: gatewayProgress,
+            reportDiagnostics: ruruReportDiagnostics,
+            checkpointDiagnostics: ruruCheckpointDiagnostics,
+            activationDiagnostics: ruruActivationDiagnostics,
+            automaticFailover: evidence?.0.automaticFailover,
+            readyStandbys: evidence?.0.readyCount,
+            evidenceSeconds: evidence?.1,
+            serviceEvents: Array(serviceEvents.suffix(12).reversed())
         )
     }
 

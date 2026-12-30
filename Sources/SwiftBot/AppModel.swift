@@ -23,9 +23,13 @@ final class AppModel: ObservableObject {
     }()
 
     @Published var settings = BotSettings()
+    private(set) var gatewayStatusSince = ContinuousClock.now
+    private(set) var gatewayLastAck: ContinuousClock.Instant?
     @Published var status: BotStatus = .stopped {
         didSet {
             if status != oldValue {
+                gatewayStatusSince = .now
+                recordServiceEvent("Discord \(status.rawValue)")
                 if status != .running {
                     botPresenceTask?.cancel()
                     botPresenceTask = nil
@@ -333,8 +337,29 @@ final class AppModel: ObservableObject {
     let swiftBotRecovery = SwiftBotRecovery()
     var recoveryGatewayGeneration = UUID()
     var ruruLeaseClient: RuruLeaseClient?
-    var currentRuruLease: RuruLease?
-    var ruruConnectionGeneration = UUID()
+    private let diagnosticsLaunch = UUID()
+    private(set) var serviceEvents = [String]()
+    func recordServiceEvent(_ description: String) {
+        let stamp = Date().ISO8601Format(.iso8601.time(includingFractionalSeconds: true))
+        let term = currentRuruLease.map { String($0.term) } ?? "none"
+        let context = "launch \(diagnosticsLaunch.uuidString.prefix(8)) · connection \(recoveryGatewayGeneration.uuidString.prefix(8)) · term \(term)"
+        serviceEvents.append("\(stamp) · \(description) · \(context)")
+        if serviceEvents.count > 32 { serviceEvents.removeFirst(serviceEvents.count - 32) }
+    }
+
+    var currentRuruLease: RuruLease? {
+        didSet {
+            guard oldValue?.term != currentRuruLease?.term else { return }
+            if let oldValue { recordServiceEvent("Retired local term \(oldValue.term)") }
+            if currentRuruLease != nil { recordServiceEvent("Local grant installed") }
+        }
+    }
+    var ruruConnectionGeneration = UUID() {
+        didSet {
+            serviceEvents.removeAll(keepingCapacity: true)
+            ruruSyncState.reports.removeAll(keepingCapacity: true)
+        }
+    }
     var meshConfigurationSyncsInFlight = 0
     let recordingDirectory: RecordingDirectoryClient
     var recordingWitnessConfiguration = MeshWitnessConfiguration()
@@ -1231,6 +1256,7 @@ final class AppModel: ObservableObject {
     // MARK: - Admin Web Server (see AppModel+AdminWeb.swift)
 
     func stopBot(releaseWitnessOwnership: Bool = true) async {
+        invalidateDiscordActivation()
         await cluster.setDesiredBotRunning(false)
         stopMediaMonitor()
         await disconnectVoice()
@@ -1320,7 +1346,7 @@ final class AppModel: ObservableObject {
     }
 
     var shouldProcessPrimaryGatewayActions: Bool {
-        !meshWritesPaused && !meshOwnershipExpired && clusterSnapshot.runtimeState != .demoting && (runtimeClusterMode == .standalone || runtimeClusterMode == .leader)
+        activationAllowsOutput && !meshWritesPaused && !meshOwnershipExpired && clusterSnapshot.runtimeState != .demoting && (runtimeClusterMode == .standalone || runtimeClusterMode == .leader)
     }
 
     func configureServiceCallbacks() async {
@@ -1340,6 +1366,7 @@ final class AppModel: ObservableObject {
 
         await service.setOnHeartbeatLatency { [weak self] latencyMs in
             await MainActor.run {
+                self?.gatewayLastAck = .now
                 self?.connectionDiagnostics.recordHeartbeatLatency(latencyMs)
                 self?.observeRuruRecovery()
             }
@@ -1355,6 +1382,9 @@ final class AppModel: ObservableObject {
                     self.uptime = nil
                 }
             }
+            if ConnectionDiagnostics.isUnrecoverableGatewayCloseCode(code) {
+                await self?.discordActivationRejected(code: code)
+            }
         }
 
         await service.setOnReconnectDiagnostic { [weak self] diagnostic in
@@ -1368,6 +1398,7 @@ final class AppModel: ObservableObject {
                     reason: diagnostic.reason
                 )
                 self.connectionDiagnostics.recordGatewayReconnect(entry)
+                self.recordServiceEvent("Socket \(entry.generation) retry in \(entry.delaySeconds)s · close \(entry.closeCode.map(String.init) ?? "unknown")")
                 let close = diagnostic.closeCode.map(String.init) ?? "-"
                 self.logs.append(
                     "Gateway reconnect scheduled in \(diagnostic.delaySeconds)s (generation \(diagnostic.generation), close \(close)): \(diagnostic.reason)"

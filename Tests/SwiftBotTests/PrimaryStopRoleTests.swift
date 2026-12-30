@@ -105,6 +105,21 @@ final class PrimaryStopRoleTests: XCTestCase {
         XCTAssertEqual(MeshWitnessHealth.recovering.webValue, "recovering")
     }
 
+    func testLivenessUsesRuntimeRoleAndPermissionAfterPromotion() {
+        var status = AdminWebStatusPayload(botStatus: "running", botUsername: "test", botAvatarURL: nil,
+            connectedServerCount: 1, gatewayEventCount: 1, uptimeText: nil, webUIEnabled: false,
+            webUIBaseURL: "", clusterMode: "Standby", runtimeState: nil, isFailoverManagedNode: true)
+        XCTAssertEqual(status.liveState, "passive")
+        status.runtimeMode = "Leader"
+        status.outputAllowed = false
+        XCTAssertEqual(status.liveState, "offline")
+        status.outputAllowed = true
+        status.ruruLeaseValid = false
+        XCTAssertEqual(status.liveState, "offline")
+        status.ruruLeaseValid = true
+        XCTAssertEqual(status.liveState, "online")
+    }
+
     func testPublicLivenessCarriesOnlyOptionalRuruDisplayFacts() throws {
         var live = AdminWebLivePayload(status: "offline", discordConnected: false, clusterMode: "Standby",
                                        runtimeState: "idle", botUsername: "Example", generatedAt: Date())

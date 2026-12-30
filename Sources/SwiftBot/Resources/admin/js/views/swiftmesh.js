@@ -63,8 +63,11 @@
     function renderSwiftMeshClusterMap(container, nodes, witness) {
       if (!container) return;
       const all = nodes || [];
-      const leader = all.find(node => String(node.role || '').toLowerCase() === 'leader') || all[0];
-      if (!leader) { container.innerHTML = ''; return; }
+      const leader = all.find(node => String(node.role || '').toLowerCase() === 'leader');
+      if (!leader) {
+        container.innerHTML = '<p class="ub-row-desc">Primary absent from this local view. Check ownership in Ruru.</p>';
+        return;
+      }
       const others = all.filter(node => node !== leader);
       const card = (node, isLeader) => {
         const status = String(node.status || 'disconnected').toLowerCase();
@@ -94,7 +97,9 @@
         const box = container.getBoundingClientRect();
         if (!box.width) return;
         svg.setAttribute('viewBox', `0 0 ${box.width} ${box.height}`);
-        const from = container.querySelector('.mesh-node.leader').getBoundingClientRect();
+        const primary = container.querySelector('.mesh-node.leader');
+        if (!primary || !svg.isConnected) return;
+        const from = primary.getBoundingClientRect();
         // Narrow screens stack the nodes under the Primary; curves then run downwards.
         const firstOther = container.querySelector('.mesh-map-others .mesh-node')?.getBoundingClientRect();
         const stacked = firstOther && firstOther.top >= from.bottom;
@@ -142,7 +147,7 @@
         // then a burst back. They only move through the visible gap between
         // the cards and wait just inside a card between bursts.
         if (!calm) {
-          const leaderBox = container.querySelector('.mesh-node.leader').getBoundingClientRect();
+          const leaderBox = from;
           const inside = (pt, r) => pt.x > r.left - box.left + 6 && pt.x < r.right - box.left - 6 && pt.y > r.top - box.top + 6 && pt.y < r.bottom - box.top - 6;
           let packets = '';
           others.forEach((node, index) => {
@@ -333,7 +338,12 @@
 
     async function loadSwiftMesh() {
       return readWithNotice('swiftmeshPanels', 'SwiftMesh status', async () => {
+        const sent = Date.now();
+        const tick = performance.now();
         swiftMeshData = await SwiftBotAPI.getJSON('/api/swiftmesh', { channel: 'swiftmesh' });
+        const validity = Number(swiftMeshData.evidenceSeconds);
+        swiftMeshData.evidenceUntil = validity > 0 && validity <= 30 ? sent + validity * 1000 : 0;
+        swiftMeshData.evidenceTick = swiftMeshData.evidenceUntil ? tick + validity * 1000 : 0;
         return swiftMeshData;
       }, {
         hasData: () => !!swiftMeshData,
@@ -374,6 +384,9 @@
         loadSwiftMesh().catch(() => {});
       }, 10000);
       SwiftBotLifecycle.setViewInterval('swiftmesh', () => {
+        document.querySelectorAll('[data-standby-expiry]').forEach(el => {
+          if (!(Number(el.dataset.standbyExpiry) > Date.now() && Number(el.dataset.standbyTick) > performance.now())) el.textContent = 'Unverified · refresh Ruru evidence';
+        });
         document.querySelectorAll('[data-countdown]').forEach(el => { el.textContent = meshCountdown(el.dataset.countdown); });
       }, 1000);
     }
@@ -456,7 +469,7 @@
 
       // Top KPI summary strip
       const roleState = isStandalone ? 'neutral'
-        : ['failed', 'stopped'].includes(mesh.server.state) ? 'critical'
+        : !mesh.ruruManaged && ['failed', 'stopped'].includes(mesh.server.state) ? 'critical'
         : (transition || holdingPrimary || w?.health === 'unreachable') ? 'warning' : 'healthy';
       const roleSub = isStandalone ? 'Single-node mode'
         : transition ? transition.charAt(0).toUpperCase() + transition.slice(1) + '…'
@@ -478,6 +491,8 @@
         : w.leaseHeld && w.health === 'ready' ? `${w.host} · Lease held`
         : w.host;
 
+      const localState = String(mesh.gatewayState || dashboardStatus?.botStatus || '').toLowerCase();
+      const awaitingGateway = mesh.ruruManaged && w?.leaseHeld && localState !== 'running';
       top.innerHTML = isStandalone
         ? [
             ubStatusCell('Standalone', 'Single-node mode', 'neutral'),
@@ -485,8 +500,11 @@
           ].join('')
         : [
             ubStatusCell(escapeHTML(runtimeLabel), escapeHTML(roleSub), roleState),
-            ubStatusCell(`${nodes.length} ${nodes.length === 1 ? 'node' : 'nodes'}`, nodes.length ? `${healthy} of ${nodes.length} healthy` : 'None connected', peerState),
-            ubStatusCell(escapeHTML(latency.value === '—' ? 'Latency —' : `Latency ${latency.value}`), escapeHTML(latency.subtitle)),
+            mesh.ruruManaged
+              ? ubStatusCell('This Mac', escapeHTML(mesh.gatewayProgress || 'Discord unknown'), awaitingGateway ? 'warning' : 'neutral')
+              : ubStatusCell(`${nodes.length} ${nodes.length === 1 ? 'node' : 'nodes'}`, nodes.length ? `${healthy} of ${nodes.length} healthy` : 'None connected', peerState),
+            awaitingGateway ? ubStatusCell('Latency —', 'No current Discord session', 'neutral')
+              : ubStatusCell(escapeHTML(latency.value === '—' ? 'Latency —' : `Latency ${latency.value}`), escapeHTML(latency.subtitle)),
             ubStatusCell(escapeHTML(witnessCellTitle), escapeHTML(witnessCellSub), witnessCellState)
           ].join('');
 
@@ -574,7 +592,7 @@
       const topologySection = isStandalone ? '' : `
         <section class="ub-group">
           <div class="ub-group-head">
-            <h2>Topology &amp; Nodes · ${nodes.length}</h2>
+            <h2>${mesh.ruruManaged ? 'Local view' : 'Topology &amp; Nodes'} · ${nodes.length}</h2>
           </div>
           <div class="mesh-topology-stack">
             ${nodes.length ? '<div class="glass mesh-map-card"><div id="meshTopologyMap" class="mesh-map-panel"></div></div>' : ''}
@@ -630,7 +648,7 @@
           : w.preferenceStatus === 'unsupported'
             ? 'This Ruru version is older; the configured Primary reclaims automatically.'
             : 'Choose a preferred Primary in Ruru under Guarding → Preferred Primary.';
-        return valueRow('Current owner', w.currentOwner || 'None', 'The Mac holding permission to run the bot. Check Discord separately for connectivity.')
+        return valueRow('Current owner', w.leaseHeld ? 'This Mac' : w.currentOwner || 'Unverified', 'The Mac holding permission to run the bot. Check Discord separately for connectivity.')
           + valueRow('Preferred Primary', preferredValue, preferredDesc);
       })() : '';
 
@@ -645,9 +663,21 @@
           : 'Set up a managed service in SwiftBot settings before adding a backup.';
       const syncRow = mesh.ruruManaged && mesh.syncStatus ? row('Encrypted sync', escapeHTML(mesh.syncStatus), '') : '';
 
+      const hasEvidence = mesh.evidenceUntil > Date.now() && mesh.evidenceTick > performance.now() && Number.isInteger(mesh.readyStandbys)
+        && mesh.readyStandbys >= 0 && typeof mesh.automaticFailover === 'boolean';
+      const coverage = !hasEvidence ? 'Unverified · check Ruru' : !mesh.automaticFailover
+        ? 'Automatic failover off' : mesh.readyStandbys ? `${mesh.readyStandbys} ready` : 'No ready standby';
+      const evidenceRows = mesh.ruruManaged ? row('Standbys verified by Ruru',
+          `<span data-standby-tick="${Number(mesh.evidenceTick) || 0}" data-standby-expiry="${Number(mesh.evidenceUntil) || 0}">${escapeHTML(coverage)}</span>`, '')
+        + row('Local activation', escapeHTML(mesh.activationDiagnostics || 'Unknown'), '')
+        + row('Last checkpoint', escapeHTML(mesh.checkpointDiagnostics || 'Unknown'), '')
+        + row('Reports to Ruru', escapeHTML(mesh.reportDiagnostics || 'Unknown').split('\n').join('<br>'), '')
+        + (mesh.serviceEvents?.length ? row('Recent local events · UTC',
+            mesh.serviceEvents.slice(0, 12).map(event => escapeHTML(event)).join('<br>'), '') : '') : '';
+
       const ownershipSection = group(
         'Ownership & Ruru',
-        ruruStatusRow + ownerAndPreferenceRows + syncRow + unreachablePolicyRow,
+        ruruStatusRow + ownerAndPreferenceRows + evidenceRows + syncRow + unreachablePolicyRow,
         '',
         ownershipFootnote
       );

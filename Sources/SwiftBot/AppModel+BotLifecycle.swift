@@ -3,6 +3,41 @@ import SwiftUI
 import AppKit
 import libdave_swift
 
+struct DiscordActivation {
+    var id = UUID()
+    var checking = false
+    var permitted = false
+    var detail = "Awaiting ownership"
+
+    /// Keep the lease while retrying a shared Discord outage. No retry or
+    /// result from an obsolete activation can start a Gateway connection.
+    @MainActor
+    static func validate(
+        retryTransient: Bool,
+        current: () async -> Bool,
+        attempt: () async -> DiscordService.TokenValidationResult,
+        waiting: (Int, Duration) -> Void,
+        sleep: (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+    ) async -> DiscordService.TokenValidationResult? {
+        let attempts = retryTransient ? 5 : 1
+        for number in 1...attempts {
+            guard !Task.isCancelled, await current() else { return nil }
+            let result = await attempt()
+            guard !Task.isCancelled, await current() else { return nil }
+            guard !result.isValid, number < attempts else { return result }
+            switch result.errorCategory {
+            case .rateLimited, .networkFailure: break
+            case .serverError(let code) where (500...599).contains(code) || code == 408: break
+            default: return result
+            }
+            let delay = Duration.seconds(1 << number) + .milliseconds(Int.random(in: 0...750))
+            waiting(number + 1, delay)
+            do { try await sleep(delay) } catch { return nil }
+        }
+        return nil
+    }
+}
+
 extension AppModel {
 
     // MARK: - Bot Lifecycle
@@ -102,18 +137,6 @@ extension AppModel {
             return
         }
 
-        await service.setOutputAllowed(await cluster.hasActiveOwnership())
-
-        let normalizedToken = normalizedDiscordToken(from: settings.token)
-        if settings.token != normalizedToken {
-            settings.token = normalizedToken
-        }
-
-        guard !normalizedToken.isEmpty else {
-            logs.append("⚠️ Token is empty; cannot start bot")
-            return
-        }
-
         await connectDiscordInternal()
         startMediaMonitor()
     }
@@ -174,70 +197,115 @@ extension AppModel {
         await cluster.manuallyPromote()
     }
 
+    var activationAllowsOutput: Bool {
+        if settings.requiredRuruService == nil && currentRuruLease == nil { return true }
+        return ruruSyncState.activation.permitted
+    }
+
+    var ruruActivationDiagnostics: String {
+        if currentRuruLease == nil { return "No local grant" }
+        if meshOwnershipExpired { return "Lease expired" }
+        if meshWritesPaused { return "Output paused" }
+        if ruruSyncState.activation.permitted {
+            if status == .running { return "Discord connected" }
+            if status == .stopped { return "Gateway stopped. Check Discord credentials and connection diagnostics." }
+            return "Waiting for Discord Gateway"
+        }
+        return ruruSyncState.activation.detail
+    }
+
+    func invalidateDiscordActivation() {
+        ruruSyncState.activation = DiscordActivation()
+    }
+
+    func discordActivationRejected(code: Int) async {
+        guard ConnectionDiagnostics.isUnrecoverableGatewayCloseCode(code),
+              currentRuruLease?.isValid == true, ruruSyncState.activation.permitted else { return }
+        invalidateDiscordActivation()
+        status = .stopped
+        let remedy = ConnectionDiagnostics.gatewayCloseRemedy(for: code)
+        ruruSyncState.activation.detail = "Gateway rejected (\(code)). \(remedy)"
+        addEvent(ActivityEvent(timestamp: Date(), kind: .warning, message: ruruSyncState.activation.detail))
+        await service.setOutputAllowed(false)
+    }
+
     func connectDiscordAfterPromotion() async {
-        // Standbys no longer keep a passive Discord gateway connection (see
-        // the IDENTIFY-gating change in startBot). On promotion we always
-        // need a real connect + IDENTIFY. The trade-off: a few seconds of
-        // gateway-connect delay at promotion, in exchange for never having
-        // two SwiftBot instances fight over the same token's IDENTIFY slot.
-        //
-        // By the time we get here, Ruru has granted ownership and our local
-        // state contains everything we could pull from the prior leader.
-        guard !Task.isCancelled, !meshOwnershipExpired, await cluster.hasActiveOwnership() else { return }
-        await service.setOutputAllowed(true)
-
-        if status == .running {
-            // Rare path — possibly a stale connection lingering from a
-            // previous Primary stint. Just flip the gate; no reconnect needed.
-            logs.append("✅ Output enabled. Already-open gateway re-used for promotion.")
-            return
-        }
-
-        let normalizedToken = normalizedDiscordToken(from: settings.token)
-        if settings.token != normalizedToken {
-            settings.token = normalizedToken
-        }
-        guard !normalizedToken.isEmpty else {
-            logs.append("⚠️ Token empty at promotion — cannot IDENTIFY. Check that the Standby pulled the token via mesh handshake.")
-            return
-        }
-        logs.append("Promotion: opening Discord gateway (first IDENTIFY on this node)…")
+        guard !Task.isCancelled, !meshOwnershipExpired, await cluster.canActivateDiscord() else { return }
         await connectDiscordInternal()
     }
 
     func connectDiscordInternal() async {
-        if !serviceCallbacksConfigured {
-            await configureServiceCallbacks()
-        }
+        let generation = ruruConnectionGeneration
+        let client = ruruLeaseClient
+        let grant = currentRuruLease
+        guard !isTerminating, !Task.isCancelled, !meshWritesPaused,
+              !ruruSyncState.activation.checking, settings.requiredRuruService == nil || grant != nil else { return }
+        if status == .running, activationAllowsOutput, service.voiceOutputGeneration() != nil { return }
 
         let token = normalizedDiscordToken(from: settings.token)
-        if settings.token != token {
-            settings.token = token
-        }
-        guard !token.isEmpty else {
-            logs.append("⚠️ Token is empty; cannot connect")
-            status = .stopped
-            return
+        if settings.token != token { settings.token = token }
+        let activation = DiscordActivation(checking: true, detail: "Checking Discord identity")
+        ruruSyncState.activation = activation
+        defer {
+            if ruruSyncState.activation.id == activation.id { ruruSyncState.activation.checking = false }
         }
 
-        let tokenValidation = await identityRESTClient.validateBotTokenRich(token)
-        guard !Task.isCancelled else { return }
+        @MainActor func current() async -> Bool {
+            guard await cluster.canActivateDiscord(), !Task.isCancelled, !isTerminating,
+                  generation == ruruConnectionGeneration, activation.id == ruruSyncState.activation.id,
+                  !meshOwnershipExpired, !meshWritesPaused, settings.token == token else { return false }
+            guard let grant else { return currentRuruLease == nil && settings.requiredRuruService == nil }
+            guard let client, client === ruruLeaseClient,
+                  let lease = currentRuruLease, lease.isValid, lease.term == grant.term,
+                  lease.ownerNodeID == meshLocalNodeID, lease.leaseID == grant.leaseID else { return false }
+            return settings.requiredRuruService == nil || lease.isSessionBound
+        }
+
+        guard await current() else { return }
+        await service.setOutputAllowed(false)
+        if !serviceCallbacksConfigured { await configureServiceCallbacks() }
+        guard await current() else { return }
+        guard !token.isEmpty else {
+            status = .stopped
+            ruruSyncState.activation.detail = "Token missing. Pair Discord before starting this Mac."
+            logs.append(ruruSyncState.activation.detail)
+            return
+        }
+        guard let tokenValidation = await DiscordActivation.validate(
+            retryTransient: grant != nil,
+            current: current,
+            attempt: { await self.identityRESTClient.validateBotTokenRich(token) },
+            waiting: { number, delay in
+                self.ruruSyncState.activation.detail = "Discord unavailable. Attempt \(number) of 5 in \(delay.components.seconds)s."
+                self.logs.append(self.ruruSyncState.activation.detail)
+            }
+        ), await current() else { return }
         lastTokenValidationResult = tokenValidation
         guard tokenValidation.isValid else {
             status = .stopped
-            logs.append("❌ Token validation failed: \(tokenValidation.errorMessage)")
+            let guidance = tokenValidation.errorCategory?.remediation ?? "Review Discord credentials and restart."
+            ruruSyncState.activation.detail = "Discord inactive. \(guidance)"
+            logs.append("Discord identity check failed. \(tokenValidation.errorMessage)")
+            if grant != nil {
+                addEvent(ActivityEvent(timestamp: Date(), kind: .warning, message: ruruSyncState.activation.detail))
+            }
             return
         }
         applyBotIdentity(from: tokenValidation)
-
-        guard !meshOwnershipExpired, await cluster.hasActiveOwnership() else {
-            status = .stopped
+        await clearVoicePresence()
+        guard await current() else { return }
+        ruruSyncState.activation.permitted = true
+        await service.setOutputAllowed(true)
+        guard let permit = service.voiceOutputGeneration(), await current(),
+              service.voiceOutputGeneration() == permit else {
+            if ruruSyncState.activation.id == activation.id || !activationAllowsOutput {
+                ruruSyncState.activation.permitted = false
+                await service.setOutputAllowed(false)
+            }
             return
         }
-
         status = .connecting
         uptime = UptimeInfo(startedAt: Date())
-        await clearVoicePresence()
         patchyTargetValidationCache.removeAll()
         userAvatarHashById.removeAll()
         guildAvatarHashByMemberKey.removeAll()
@@ -261,7 +329,7 @@ extension AppModel {
 
         startRewindIfNeeded()
 
-        await service.connect(token: token) { [weak self] in
+        await service.connect(token: token, expectedGeneration: permit) { [weak self] in
             await self?.settings.discordStatus.render("idle") ?? DiscordBotPresence.idle
         }
         logs.append("Connecting to Discord Gateway")

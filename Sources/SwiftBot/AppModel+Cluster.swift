@@ -665,7 +665,7 @@ extension AppModel {
         let runtimeMode = await cluster.currentSnapshot().mode
         let isPrimary = runtimeMode == .standalone || runtimeMode == .leader
         let owns = await cluster.hasActiveOwnership()
-        await service.setOutputAllowed(isPrimary && !meshWritesPaused && owns)
+        await service.setOutputAllowed(isPrimary && !meshWritesPaused && owns && activationAllowsOutput)
         configureMeshSync()
         if mode == .standby {
             await pullConfigFilesFromLeader()
@@ -674,6 +674,21 @@ extension AppModel {
     }
 
     func pollClusterStatus() async {
+        if settings.requiredRuruService != nil {
+            // Managed peers report to Ruru. The legacy loopback server can be
+            // disabled and cannot establish who is eligible to take over.
+            let snapshot = await cluster.currentSnapshot()
+            clusterSnapshot = snapshot
+            var local = Array(fallbackClusterNodes().prefix(1))
+            if !local.isEmpty {
+                local[0].id = meshLocalNodeID.isEmpty ? "this-mac" : meshLocalNodeID
+                local[0].role = snapshot.mode == .leader ? .leader : .standby
+                local[0].status = snapshot.mode == .leader && status != .running ? .degraded : .healthy
+            }
+            clusterNodes = local
+            autoReclaimRemainingSeconds = nil
+            return
+        }
         // Phase 4: refresh auto-reclaim countdown on every poll tick so the
         // SwiftMesh GUI can show a live "Auto-reclaim in Xh Ym" indicator.
         autoReclaimRemainingSeconds = await cluster.autoReclaimCountdownSeconds()

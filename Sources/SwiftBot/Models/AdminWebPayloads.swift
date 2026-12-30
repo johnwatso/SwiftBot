@@ -23,6 +23,17 @@ struct AdminWebStatusPayload: Codable {
     /// Diagnostic reachability only; no authority address, identity or credentials.
     var ruruHealth: String? = nil
     var ruruLeaseValid: Bool? = nil
+    var runtimeMode: String? = nil
+    var outputAllowed: Bool? = nil
+    var gatewayProgress: String? = nil
+    var uncertainWrites: UInt64? = nil
+
+    var liveState: String {
+        guard botStatus == "running" else { return "offline" }
+        let role = (runtimeMode ?? clusterMode ?? "").lowercased()
+        if role == "standby" || role == "worker" { return "passive" }
+        return outputAllowed != false && ruruLeaseValid != false ? "online" : "offline"
+    }
 }
 
 struct AdminWebLivePayload: Codable {
@@ -162,6 +173,15 @@ struct AdminWebSwiftMeshPayload: Codable {
     var ruruManaged: Bool? = nil
     var canPairBackup: Bool? = nil
     var syncStatus: String? = nil
+    var gatewayState: String? = nil
+    var gatewayProgress: String? = nil
+    var reportDiagnostics: String? = nil
+    var checkpointDiagnostics: String? = nil
+    var activationDiagnostics: String? = nil
+    var automaticFailover: Bool? = nil
+    var readyStandbys: Int? = nil
+    var evidenceSeconds: Double? = nil
+    var serviceEvents: [String]? = nil
 }
 
 /// GET /api/member/replay: a member's own Replay for one of their servers.

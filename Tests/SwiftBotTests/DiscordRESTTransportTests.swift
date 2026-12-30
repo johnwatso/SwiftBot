@@ -116,6 +116,16 @@ final class DiscordRESTTransportTests: XCTestCase {
         } catch is CancellationError {}
         XCTAssertEqual(attempts.value, 1)
         XCTAssertEqual(try gate.capture(), generation)
+        XCTAssertEqual(gate.uncertainWriteCount, 1)
+    }
+
+    func testMessageNoncePreservesLogicalSendIdentity() {
+        let first = DiscordMessageRESTClient.messageWithNonce(["content": "a"])
+        let second = DiscordMessageRESTClient.messageWithNonce(["content": "a"])
+        XCTAssertEqual((first["nonce"] as? String)?.count, 24)
+        XCTAssertNotEqual(first["nonce"] as? String, second["nonce"] as? String)
+        XCTAssertEqual(first["enforce_nonce"] as? Bool, true)
+        XCTAssertEqual(DiscordMessageRESTClient.messageWithNonce(["nonce": "existing"])["nonce"] as? String, "existing")
     }
 
     func testRESTReserveBlocksDispatchWhileVoicePermitIsStillLive() async throws {
@@ -132,6 +142,7 @@ final class DiscordRESTTransportTests: XCTestCase {
             XCTFail("A write was dispatched inside the reserve")
         } catch is CancellationError {}
         XCTAssertNoThrow(try gate.capture())
+        XCTAssertEqual(gate.uncertainWriteCount, 0)
         XCTAssertEqual(attempts.value, 0)
     }
 

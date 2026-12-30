@@ -416,6 +416,12 @@ actor ConfigStore {
     }
 
     func exportMeshSyncedFiles(excludingFileNames: Set<String>, leaderTerm: Int = 0) -> Data? {
+        exportMeshSnapshot(excludingFileNames: excludingFileNames, leaderTerm: leaderTerm)?.data
+    }
+
+    /// Return the exact revision represented by these bytes within the same
+    /// actor turn. A second read could pick up another caller's export.
+    func exportMeshSnapshot(excludingFileNames: Set<String>, leaderTerm: Int) -> (data: Data, version: MeshSnapshotVersion)? {
         let folder = url.deletingLastPathComponent()
         do {
             try MeshSnapshotDisk.recover(in: folder)
@@ -454,11 +460,13 @@ actor ConfigStore {
                 version = MeshSnapshotVersion(leaderTerm: leaderTerm, revision: 1)
             }
             let stamp = MeshSnapshotDisk.Stamp(version: version, digest: digest)
-            try MeshSnapshotDisk.saveStamp(stamp, in: folder)
+            if previous?.version != version || previous?.digest != digest {
+                try MeshSnapshotDisk.saveStamp(stamp, in: folder)
+            }
             let payload = MeshSyncedFilesPayload(
                 generatedAt: Date(), files: files,
                 leaderTerm: version.leaderTerm, revision: version.revision, deletedFileNames: deleted)
-            return try encoder.encode(payload)
+            return (try encoder.encode(payload), version)
         } catch {
             return nil
         }

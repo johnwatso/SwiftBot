@@ -1,4 +1,5 @@
 import CryptoKit
+import RuruClient
 import os
 import XCTest
 @testable import SwiftBot
@@ -402,6 +403,29 @@ final class MeshReliabilityTests: XCTestCase {
         XCTAssertNil(MeshWitnessConfiguration().ownershipFingerprint)
     }
 
+    func testSharedDiscoveryExpiresStandbyEvidenceAndForgetsItOnReconfiguration() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [WitnessNameURLProtocol.self]
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel(); WitnessNameURLProtocol.setHandler(nil) }
+        WitnessNameURLProtocol.setHandler { request in
+            XCTAssertEqual(request.url?.path, "/v1/service")
+            XCTAssertEqual(request.httpMethod, "GET")
+            let reply = #"{"version":1,"authority":"Ruru","clusterID":"cluster","leaseSeconds":30,"recoverySeconds":0,"capabilities":{"standbyEvidence":{"version":1,"enabled":true}},"standbyEvidence":{"readyCount":1,"automaticFailover":true,"validForSeconds":20}}"#
+            return (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data(reply.utf8))
+        }
+        let client = MeshWitnessClient(session: session)
+        await client.configure(.init(endpoint: "https://ruru.example.com", clusterID: "cluster", token: String(repeating: "t", count: 32)), nodeID: "local")
+        _ = try await client.describeService()
+        let current = await client.standbySnapshot()
+        XCTAssertEqual(current?.0.readyCount, 1)
+        let stale = await client.standbySnapshot(now: .now + .seconds(21))
+        XCTAssertNil(stale)
+        await client.configure(.init(), nodeID: "replacement")
+        let replaced = await client.standbySnapshot()
+        XCTAssertNil(replaced)
+    }
+
     func testStandbyReportsAuthenticatedPresenceWithoutAcquiringOwnership() async throws {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [WitnessNameURLProtocol.self]
@@ -434,6 +458,114 @@ final class MeshReliabilityTests: XCTestCase {
                                nodeID: "stable-backup", nodeName: "JohnBook Pro")
         let accepted = await client.reportPresence(role: .standby, webUIURL: "https://Failover.Website.Example:443/")
         XCTAssertTrue(accepted)
+    }
+
+    @MainActor
+    func testPostImportReportRequiresAnArmedCurrentRecoverySession() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [WitnessNameURLProtocol.self]
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel(); WitnessNameURLProtocol.setHandler(nil) }
+        let reported = OSAllocatedUnfairLock(initialState: [Bool]())
+        WitnessNameURLProtocol.setHandler { request in
+            XCTAssertEqual(request.url?.path, "/v1/service/candidate")
+            let payload = try XCTUnwrap(JSONSerialization.jsonObject(with: WitnessNameURLProtocol.body(of: request)) as? [String: Any])
+            let ready = try XCTUnwrap(payload["ready"] as? Bool)
+            reported.withLock { $0.append(ready) }
+            let reply = #"{"running":true,"revision":1,"selectedNodeID":"owner","automaticFailback":true}"#
+            return (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data(reply.utf8))
+        }
+        let model = AppModel()
+        model.settings.requiredRuruService = "test"
+        model.settings.clusterMode = .standby
+        model.meshLocalNodeID = "a"
+        let client = RuruLeaseClient(configuration: .init(endpoint: URL(string: "https://fixture.invalid")!,
+            clusterID: "test", nodeID: "a", token: String(repeating: "T", count: 40)), session: session)
+        model.ruruLeaseClient = client
+        model.ruruSyncState.verifiedTerm = 5
+        model.ruruSyncState.lastOwnerTerm = 5
+        let coordinator = model.cluster
+        await coordinator.setDesiredBotRunning(false)
+        await coordinator.setRuruManaged(true)
+        await coordinator.setPromotionReadinessHandler { nil }
+        await coordinator.setOwnershipHandlers(acquire: { _ in nil }, renew: { _ in .lost }, release: { _ in },
+                                               witnessFingerprint: "test@fixture.invalid")
+        await coordinator.applySettings(mode: .standby, nodeName: "A", leaderAddress: "", listenPort: 0, sharedSecret: "")
+        for phase in ["cold", "armed", "import", "stop", "termination"] {
+            await coordinator.setDesiredBotRunning(phase != "cold" && phase != "stop")
+            model.ruruSyncState.importing = phase == "import"
+            model.isTerminating = phase == "termination"
+            do {
+                _ = try await model.submitRuruCandidate(.confirmImport(5), client: client)
+                XCTAssertEqual(phase, "armed")
+            } catch RuruError.ownershipLost {
+                XCTAssertNotEqual(phase, "armed")
+            }
+        }
+        _ = try await model.submitRuruCandidate(.withdraw, client: client)
+        XCTAssertEqual(reported.withLock { $0 }, [true, false])
+        await coordinator.stopAll()
+    }
+
+    @MainActor
+    func testPermanentDiscordRejectionRevokesActivationWithoutReleasingOwnership() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [WitnessNameURLProtocol.self]
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel(); WitnessNameURLProtocol.setHandler(nil) }
+        WitnessNameURLProtocol.setHandler { request in
+            XCTAssertEqual(request.url?.path, "/v1/lease/acquire")
+            let reply = #"{"ownerNodeID":"a","term":4,"leaseSessions":true,"expiresInSeconds":30}"#
+            return (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data(reply.utf8))
+        }
+        let model = AppModel()
+        model.settings.requiredRuruService = "test"
+        model.settings.clusterMode = .standby
+        model.meshLocalNodeID = "a"
+        let client = RuruLeaseClient(configuration: .init(endpoint: URL(string: "https://fixture.invalid")!,
+            clusterID: "test", nodeID: "a", token: String(repeating: "T", count: 40)), session: session)
+        model.ruruLeaseClient = client
+        let lease = try await client.acquire()
+        await model.installRuruLease(lease, generation: model.ruruConnectionGeneration, deadline: lease.deadline)
+        XCTAssertFalse(model.activationAllowsOutput)
+        model.ruruSyncState.activation.permitted = true
+        await model.service.setOutputAllowed(true)
+        await model.discordActivationRejected(code: 4009)
+        XCTAssertTrue(model.activationAllowsOutput)
+        await model.discordActivationRejected(code: 4004)
+        XCTAssertFalse(model.activationAllowsOutput)
+        XCTAssertNil(model.service.voiceOutputGeneration())
+        XCTAssertTrue(model.ruruActivationDiagnostics.contains("4004"))
+        XCTAssertEqual(model.currentRuruLease, lease)
+    }
+
+    func testDiscoveredPresenceRejectsReplacedEndpointAndRetainsHTTPClass() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [WitnessNameURLProtocol.self]
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel(); WitnessNameURLProtocol.setHandler(nil) }
+        let witness = MeshWitnessConfiguration(endpoint: "https://fixture.invalid", clusterID: "test",
+                                               token: String(repeating: "T", count: 40))
+        let client = MeshWitnessClient(session: session)
+        await client.configure(witness, nodeID: "n")
+        let count = OSAllocatedUnfairLock(initialState: 0)
+        WitnessNameURLProtocol.setHandler { request in
+            XCTAssertEqual(request.url?.path, "/v1/participants/report")
+            count.withLock { $0 += 1 }
+            return (HTTPURLResponse(url: request.url!, statusCode: 429, httpVersion: nil, headerFields: nil)!, Data())
+        }
+        do {
+            try await client.submitPresence(role: .standby, webUIURL: nil, power: nil, expected: witness)
+            XCTFail("Rejected presence marked accepted")
+        } catch { XCTAssertEqual(RuruReportSample.failure(error), "HTTP 429") }
+        var changed = witness
+        changed.endpoint = "https://other.invalid"
+        await client.configure(changed, nodeID: "n")
+        do {
+            try await client.submitPresence(role: .standby, webUIURL: nil, power: nil, expected: witness)
+            XCTFail("Stale observation submitted to another authority")
+        } catch is CancellationError {}
+        XCTAssertEqual(count.withLock { $0 }, 1)
     }
 
     func testOperationalStatusReportsReadinessWithoutLeaseRequests() async throws {
