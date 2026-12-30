@@ -1,6 +1,6 @@
 # SwiftBot — Engineering Priorities & Roadmap
 
-**Version:** December 2026 (revised 2026-12-29)
+**Version:** December 2026 (revised 2026-12-31)
 **Platform:** Native macOS App (Swift + SwiftUI)
 **Target OS:** macOS 26+ (Tahoe)
 **Architecture Direction:** Apple-native, actor-safe, service-oriented, event-driven
@@ -8,6 +8,10 @@
 > **Convention:** `~~strikethrough~~` = done, removed by design, or YAGNI-deferred. Plain `[ ]` = genuinely open. `[ ] (blocked: …)` = open but waiting on something external.
 
 ## Recent Engineering Log
+
+### 2026-12-31 — SwiftBot 2.3.1 stable release
+
+- Refreshed the build number from `d3a47712` to 2026123102 for stable publication through ShipHook. The [release notes](ReleaseDrafts/2.3.1.html) cover Highlighter, Bot Profile and Sweep.
 
 ### 2026-12-29 — SwiftBot 2.3.1 release preparation
 
