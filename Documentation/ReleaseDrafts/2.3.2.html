@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SwiftBot 2.3.2 release notes</title>
+  <style>
+    :root { color-scheme: light dark; }
+    body { max-width: 42rem; margin: auto; padding: 1.5rem; font: 16px/1.5 system-ui; }
+    h1, h2 { line-height: 1.2; }
+    h2 { font-size: 1.2rem; margin-top: 1.5rem; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>SwiftBot 2.3.2</h1>
+  <h2>Reconnect to Discord after an interruption</h2>
+  <p>SwiftBot detects a stalled connection sooner. If Discord’s resume server stops responding, SwiftBot tries another route and keeps its place in the event stream while the session is still valid.</p>
+  <h2>See what is happening on each Mac</h2>
+  <p>SwiftMesh shows Discord connection status separately from the permission to run the bot. You can see when the last report arrived, which backup is ready and whether a transfer needs attention.</p>
+  <h2>Recover more safely</h2>
+  <p>When Ruru manages a service, SwiftBot checks that it still has permission before connecting or sending updates. A temporary Discord identity check failure can be retried while the same Mac still holds the lease.</p>
+</main>
+</body>
+</html>

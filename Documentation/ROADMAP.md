@@ -9,6 +9,10 @@
 
 ## Recent Engineering Log
 
+### 2026-12-31 — SwiftBot 2.3.2 release preparation
+
+- Prepared build 2026123114 from `905e1169`. The [release notes](ReleaseDrafts/2.3.2.html) cover Discord reconnects, SwiftMesh status and managed recovery. ShipHook owns the signed feed, currently on 2.3.1 (2026123102).
+
 ### 2026-12-31 — Gateway reporting follow-up
 
 Distinguish connecting, reconnecting and stopped in the existing Ruru v1
