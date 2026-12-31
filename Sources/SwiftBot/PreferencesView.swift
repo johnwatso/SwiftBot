@@ -6,6 +6,7 @@ struct PreferencesView: View {
     static let generalTab = 0
     static let updatesTab = 1
     static let speechTab = 2
+    static let advancedTab = 3
 
     // Persist selected tab to fix toolbar rendering issues
     @AppStorage("swiftbot.preferences.selectedTab")
@@ -34,10 +35,16 @@ struct PreferencesView: View {
                         Label("Updates", systemImage: "arrow.clockwise.circle")
                     }
                     .tag(Self.updatesTab)
+
+                AdvancedPreferencesView(access: app.managementAccess)
+                    .tabItem {
+                        Label("Advanced", systemImage: "gearshape.2")
+                    }
+                    .tag(Self.advancedTab)
             }
             // A tab saved by an older build (SwiftMesh, Web UI, …) no longer exists.
             .onAppear {
-                if ![Self.generalTab, Self.speechTab, Self.updatesTab].contains(selectedTab) {
+                if ![Self.generalTab, Self.speechTab, Self.updatesTab, Self.advancedTab].contains(selectedTab) {
                     selectedTab = Self.generalTab
                 }
             }

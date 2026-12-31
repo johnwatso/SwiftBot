@@ -97,7 +97,8 @@ final class DiscordWritePermit: Sendable {
         }
     }
 
-    func send(_ request: URLRequest, session: URLSession, generation: UInt64) async throws -> (Data, URLResponse) {
+    func send(_ request: URLRequest, session: URLSession, generation: UInt64,
+              additionalCheck: (@Sendable () -> Bool)? = nil) async throws -> (Data, URLResponse) {
         let id = UUID()
         let task = try state.withLock { s -> Task<(Data, URLResponse), Error> in
             guard s.valid, s.generation == generation else { throw CancellationError() }
@@ -111,7 +112,7 @@ final class DiscordWritePermit: Sendable {
                 defer { timer?.cancel() }
                 try Task.checkCancellation()
                 if let cutoff, ContinuousClock.now >= cutoff { throw CancellationError() }
-                guard try self.capture() == generation else { throw CancellationError() }
+                guard try self.capture() == generation, additionalCheck?() != false else { throw CancellationError() }
                 var confirmed = false
                 defer { if !confirmed { self.recordUncertainWrite(id, generation: generation) } }
                 let response = try await session.data(for: bounded)
@@ -238,6 +239,8 @@ struct DiscordRESTTransport: Sendable {
     let session: URLSession
     let limiter: DiscordRateLimiter
     var writePermit: DiscordWritePermit? = nil
+    /// Optional narrower authority for a caller, checked again on every retry.
+    var additionalCheck: (@Sendable () -> Bool)?
 
     /// Sends `request`, waiting for bucket budget first and retrying through 429s.
     ///
@@ -262,10 +265,11 @@ struct DiscordRESTTransport: Sendable {
             }
 
             if let canSend, !(await canSend()) { throw CancellationError() }
+            if additionalCheck?() == false { throw CancellationError() }
             try Task.checkCancellation()
             let (data, response): (Data, URLResponse)
             if let permit, let generation {
-                (data, response) = try await permit.send(request, session: session, generation: generation)
+                (data, response) = try await permit.send(request, session: session, generation: generation, additionalCheck: additionalCheck)
             } else {
                 (data, response) = try await session.data(for: request)
             }
