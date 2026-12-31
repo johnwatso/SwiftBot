@@ -22,7 +22,14 @@ struct ControlResponse: Codable, Sendable {
 /// Immutable descriptor. shutdown interrupts a pending read. Only deinit closes
 /// it, so a racing cancellation cannot close a subsequently reused descriptor.
 final class ControlSocket: Sendable {
-    static let folder = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".swiftbot", isDirectory: true)
+    // Patchy can create ~/.swiftbot with ordinary directory permissions.
+    // The listener needs an independently owned, private directory.
+    static let folder = managementFolder(in: FileManager.default.homeDirectoryForCurrentUser)
+
+    static func managementFolder(in home: URL) -> URL {
+        home.appendingPathComponent(".swiftbotctl", isDirectory: true)
+    }
+
     let descriptor: Int32
 
     init(_ accepted: Int32? = nil) throws {

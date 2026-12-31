@@ -32,6 +32,8 @@ struct ManagementInventory: Codable, Equatable, Sendable {
         let position: Int
         let managed: Bool
         let permissions: String
+        var mentionable: Bool?
+        var hoist: Bool?
     }
 
     struct Overwrite: Codable, Equatable {
@@ -46,7 +48,8 @@ struct ManagementInventory: Codable, Equatable, Sendable {
         let name: String
         let type: Int
         let parent_id: String?
-        let permission_overwrites: [Overwrite]
+        var permission_overwrites: [Overwrite]
+        var position: Int?
     }
 
     struct Member: Codable, Equatable {
@@ -56,15 +59,30 @@ struct ManagementInventory: Codable, Equatable, Sendable {
             let bot: Bool?
         }
         let user: User
-        let roles: [String]
+        var roles: [String]
     }
 
     let guild: String
     let bot: String
-    let roles: [Role]
-    let channels: [Channel]
-    let members: [Member]?
+    private(set) var roles: [Role]
+    private(set) var channels: [Channel]
+    private(set) var members: [Member]?
     var alerts: [VoiceAlert] = []
+
+    // Discord can return the same records in a different order on every read.
+    // Sort before planning so both the baseline and the Channel/Member embedded
+    // in Change compare consistently. Preserve every entry, bit and position.
+    mutating func sortForReview() {
+        roles.sort { $0.id < $1.id }
+        channels.sort { $0.id < $1.id }
+        for index in channels.indices {
+            channels[index].permission_overwrites.sort { ($0.type, $0.id) < ($1.type, $1.id) }
+        }
+        if let indices = members?.indices {
+            members?.sort { $0.user.id < $1.user.id }
+            for index in indices { members?[index].roles.sort() }
+        }
+    }
 
     struct VoiceAlert: Codable, Equatable {
         let id: String

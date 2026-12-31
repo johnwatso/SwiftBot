@@ -9,6 +9,19 @@
 
 ## Recent Engineering Log
 
+### 2026-12-31 — SwiftBot 2.4.1 release preparation
+
+- Prepared build 2026123122 on ShipHook’s published 2.4 metadata (`14b323d4`). The [release draft](ReleaseDrafts/2.4.1.html) covers temporary management, pairing and preview checks. ShipHook owns the signed feed at publication.
+- Normalise Discord list order before building and comparing a preview. Preserve role and channel positions, permission targets and masks, membership and mention settings. A bundled CLI regression exercises both a reordered response and an actual permission change.
+
+### 2026-12-31 — Temporary access in Settings
+
+- Choose the server and access level before starting a [30-minute session](TemporaryManagement.md). The pairing screen counts down to the code deadline. The connected screen shows the remaining session time and an End Session button.
+
+### 2026-12-31 — Private swiftbotctl directory
+
+- Separated the [management socket](TemporaryManagement.md) from Patchy’s existing `~/.swiftbot` folder, which can be created with mode `0755`. The app and bundled helper now use `~/.swiftbotctl/control.sock`. Settings distinguishes incorrect directory permissions from an active session in another copy of SwiftBot.
+
 ### 2026-12-31 — SwiftBot 2.4 session permissions
 
 - Build 2026123121 supersedes the unpublished 2026123120 candidate. In `929f925c`, writable [swiftbotctl](TemporaryManagement.md) sessions need one pairing on the Mac. Preview and apply edits in Terminal. Read-only remains the default.

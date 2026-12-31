@@ -6,6 +6,7 @@ import Foundation
 final class ManagementAccess: ObservableObject {
     @Published private(set) var grant: ManagementGrant?
     @Published private(set) var pairingNumber: String?
+    private(set) var pairingDeadline: ContinuousClock.Instant?
     @Published private(set) var paired = false
     @Published private(set) var error: String?
 
@@ -26,7 +27,7 @@ final class ManagementAccess: ObservableObject {
     }
 
     static func unavailableReason(on app: AppModel, guild: String) -> String? {
-        guard app.isManagementPrimary else { return "Only the active SwiftMesh Primary can enable this setting." }
+        guard app.isManagementPrimary else { return "Only the active SwiftMesh Primary can start a session." }
         guard app.status == .running, !app.connectedServers.isEmpty else { return "Connect SwiftBot to Discord to start a session." }
         guard app.connectedServers[guild] != nil, let id = UInt64(guild), id > 0, String(id) == guild else {
             return "Choose the server this session can manage."
@@ -78,6 +79,7 @@ final class ManagementAccess: ObservableObject {
         clients.removeAll()
         listener = nil
         connection = nil
+        pairingDeadline = nil
         pairingNumber = nil
         plan = nil
         paired = false
@@ -89,7 +91,9 @@ final class ManagementAccess: ObservableObject {
     var previewID: UUID? { plan?.id }
 
     func approveConnection(_ number: String) {
-        guard let grant, current(grant), pairingNumber == number else { return }
+        guard let grant, current(grant), pairingNumber == number,
+              let cutoff = pairingDeadline, .now < cutoff else { return }
+        pairingDeadline = nil
         pairingNumber = nil
         paired = true
         audit("CLI paired", grant.accessDescription)
@@ -144,14 +148,19 @@ final class ManagementAccess: ObservableObject {
         do {
             guard current(window) else { return }
             let number = String(Int.random(in: 100_000...999_999))
+            let cutoff = min(window.deadline, ContinuousClock.now + .seconds(60))
+            pairingDeadline = cutoff
             pairingNumber = number
-            let cutoff = ContinuousClock.now + .seconds(60)
             try await socket.respond(ControlResponse(number))
             while !paired {
-                guard current(window), ContinuousClock.now < cutoff else { return }
+                guard current(window) else { return }
+                guard ContinuousClock.now < cutoff else {
+                    error = "Pairing timed out. Start a new session to try again."
+                    return
+                }
                 try await Task.sleep(for: .milliseconds(100))
             }
-            guard current(window), ContinuousClock.now < cutoff else { return }
+            guard current(window) else { return }
             try await socket.respond(ControlResponse(statusText(window)))
             while current(window) {
                 let words = try await socket.readCommand()
@@ -201,11 +210,13 @@ final class ManagementAccess: ObservableObject {
             audit("Read \(operation)")
             return try ControlResponse(snapshot.read(operation))
         }
+        snapshot.sortForReview()
         let change = try snapshot.plan(words, rules: model.automationStore.rules)
         if let previous {
-            guard previous.deadline > .now, previous.change == change, previous.baseline == snapshot,
-                  current(window), connection?.isDisconnected == false else {
-                throw ControlError("Preview expired or server state changed. Preview again.")
+            guard current(window), connection?.isDisconnected == false else { throw ControlError.closed }
+            guard previous.deadline > .now else { throw ControlError("Preview expired. Preview again.") }
+            guard previous.change == change, previous.baseline == snapshot else {
+                throw ControlError("Server data changed since the preview. Check the current state and preview again.")
             }
             audit("Applying change", change.detail)
             if case .alert(let old, let new) = change {

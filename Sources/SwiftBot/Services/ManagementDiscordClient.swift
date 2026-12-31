@@ -33,6 +33,9 @@ struct ManagementDiscordClient: Sendable {
         let (data, response) = try await transport.perform(request)
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            if status == 403, method != "GET", path.contains("/roles/") {
+                throw ControlError("Discord denied the change (HTTP 403). Check Manage Roles and whether SwiftBot’s highest role is above the target role.")
+            }
             throw ControlError("Discord returned HTTP \(status). Check the live state before retrying.")
         }
         return data

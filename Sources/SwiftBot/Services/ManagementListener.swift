@@ -12,15 +12,21 @@ final class ManagementListener {
     init(folder: URL = ControlSocket.folder, acceptClient: @escaping @MainActor @Sendable (ControlSocket) -> Void) throws {
         let root = folder.path
         let path = folder.appendingPathComponent("control.sock").path
-        let unavailable = ControlError("Cannot secure the management socket. Check ~/.swiftbot and close any other management session.")
+        let unavailable = ControlError("Cannot secure the management socket in ~/.swiftbotctl.")
         guard mkdir(root, 0o700) == 0 || errno == EEXIST else { throw unavailable }
         let lock = open(root, O_DIRECTORY | O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
         guard lock >= 0 else { throw unavailable }
         var info = stat()
         var bound = false
         do {
-            guard fstat(lock, &info) == 0, info.st_uid == geteuid(), info.st_mode & 0o077 == 0,
-                  flock(lock, LOCK_EX | LOCK_NB) == 0 else { throw unavailable }
+            guard fstat(lock, &info) == 0 else { throw unavailable }
+            guard info.st_uid == geteuid(), info.st_mode & 0o777 == 0o700 else {
+                throw ControlError("The ~/.swiftbotctl folder must belong to your Mac account and have owner-only permissions (0700).")
+            }
+            guard flock(lock, LOCK_EX | LOCK_NB) == 0 else {
+                if errno == EWOULDBLOCK { throw ControlError("Close the management session in the other copy of SwiftBot first.") }
+                throw unavailable
+            }
             if lstat(path, &info) == 0 {
                 guard info.st_mode & S_IFMT == S_IFSOCK, info.st_uid == geteuid(), unlink(path) == 0 else { throw unavailable }
             }

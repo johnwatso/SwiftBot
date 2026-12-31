@@ -21,8 +21,8 @@ For SSH use ssh -t HOST /Applications/SwiftBot.app/Contents/MacOS/swiftbotctl
   apply PLAN                     Apply a preview once within 2 minutes
   help | quit                    Show commands or close the session
 
-Use IDs from the snapshot. To edit, enable Allow changes for this session
-before pairing. Preview and apply changes here without returning to Settings.
+Use IDs from the snapshot. To edit, choose Allow Changes in SwiftBot before
+starting the session. Preview and apply edits here without returning to Settings.
 A new preview replaces the last one. Disconnecting ends the grant.
 """
 

@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SwiftBot 2.4.1 release notes</title>
+  <style>
+    :root { color-scheme: light dark; }
+    body { max-width: 42rem; margin: auto; padding: 1.5rem; font: 16px/1.5 system-ui; }
+    h1, h2 { line-height: 1.2; }
+    h2 { font-size: 1.2rem; margin-top: 1.5rem; }
+    code { overflow-wrap: anywhere; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>SwiftBot 2.4.1</h1>
+  <h2>More reliable previews</h2>
+  <p>Discord sometimes returns the same permissions in a different order. SwiftBot now recognises those records as unchanged. If permissions or other reviewed details change, you still need a fresh preview.</p>
+  <p>Role listings now show whether anyone can mention a role and whether its members appear separately. If Discord refuses a role edit, SwiftBot points you to the permissions and role order to check.</p>
+  <h2>Choose access before starting</h2>
+  <p>On the active Primary, open <strong>SwiftBot → Settings → Advanced</strong>. Select the server, choose <strong>Read Only</strong> or <strong>Allow Changes</strong>, then click <strong>Start 30-Minute Session</strong>. Check the six digits before pairing. The countdown shows how long you have to pair, then how much session time remains.</p>
+  <p>SwiftBot now uses a private folder for <code>swiftbotctl</code>. Existing Patchy folder permissions no longer prevent pairing. Use the client bundled with this version. See the <a href="https://github.com/johnwatso/SwiftBot/blob/v2.4.1/Documentation/TemporaryManagement.md">command guide</a> for examples.</p>
+</main>
+</body>
+</html>
