@@ -3,13 +3,13 @@
     <channel>
         <title>SwiftBot</title>
         <item>
-            <title>2.4</title>
-            <pubDate>Thu, 31 Dec 2026 21:47:53 +1300</pubDate>
-            <sparkle:version>2026123121</sparkle:version>
-            <sparkle:shortVersionString>2.4</sparkle:shortVersionString>
+            <title>2.4.1</title>
+            <pubDate>Thu, 31 Dec 2026 22:30:43 +1300</pubDate>
+            <sparkle:version>2026123122</sparkle:version>
+            <sparkle:shortVersionString>2.4.1</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
             <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-            <enclosure url="https://github.com/johnwatso/SwiftBot/releases/download/v2.4/SwiftBot-2.4.zip" length="46326740" type="application/octet-stream" sparkle:edSignature="4aRezbvD+rJMA1mmwBs1Cd8Y7yE2H8M/qihEJjuzAUkjE3Ag6SQWMSzqvXzqrgrT5YFMnHcC4VD4IhTyCztjAg=="/>
+            <enclosure url="https://github.com/johnwatso/SwiftBot/releases/download/v2.4.1/SwiftBot-2.4.1.zip" length="46340351" type="application/octet-stream" sparkle:edSignature="8pNnzxsxsY67o/o/SYmPJtvC3wns4ak2UF1tQK/nP3X+1HxSKXhTToAjkp5se7kDSLO08aNuxX4WykoyRsmoDQ=="/>
         </item>
     </channel>
 </rss>
