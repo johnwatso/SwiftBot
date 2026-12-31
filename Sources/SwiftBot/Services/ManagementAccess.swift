@@ -197,7 +197,7 @@ final class ManagementAccess: ObservableObject {
         }
         guard let operation = words.first else { throw ControlError("Empty command.") }
         if !reading {
-            guard ["role", "member", "visibility", "alert"].contains(operation) else {
+            guard ["role", "member", "visibility", "connect", "category", "alert"].contains(operation) else {
                 throw ControlError("Unknown command. Type help.")
             }
             plan = nil // Consume or replace before the first suspension, even on failure.
@@ -212,6 +212,8 @@ final class ManagementAccess: ObservableObject {
         }
         snapshot.sortForReview()
         let change = try snapshot.plan(words, rules: model.automationStore.rules)
+        try await client.checkRoleAuthority(for: change, in: snapshot)
+        guard current(window), !Task.isCancelled else { throw ControlError.closed }
         if let previous {
             guard current(window), connection?.isDisconnected == false else { throw ControlError.closed }
             guard previous.deadline > .now else { throw ControlError("Preview expired. Preview again.") }
@@ -228,12 +230,21 @@ final class ManagementAccess: ObservableObject {
             }
             guard current(window) else { throw ControlError.closed }
             audit("Change applied", change.detail, level: .ok)
+            if case .archive(let archive) = change {
+                return ControlResponse("Applied. Verified the category and \(archive.children.count) synced channels.")
+            }
             return ControlResponse("Applied.")
         }
         let preview = Plan(words: words, change: change, baseline: snapshot)
         plan = preview
         audit("Preview", change.detail)
-        let detail = try ManagementInventory.display(change.detail)
+        let lines: [String]
+        if case .archive(let archive) = change {
+            lines = archive.previewLines
+        } else {
+            lines = [change.detail]
+        }
+        let detail = try lines.map { try ManagementInventory.display($0) }.joined(separator: "\n")
         return ControlResponse("Preview \(detail)\nTo apply this change within two minutes, run\napply \(preview.id.uuidString)")
     }
 }

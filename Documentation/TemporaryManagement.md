@@ -31,7 +31,7 @@ Members require the Discord Server Members intent. Member reads stop at 20,000 e
 
 In a session that allows changes, preview and apply as many supported edits as you need in Terminal without another prompt on the Mac. Each edit command shows a preview. Review it and run `apply PLAN` with the displayed ID within two minutes. Each ID works only once. A new preview cancels its predecessor. SwiftBot reads Discord again and refuses a stale preview. A server can still change while a request is in flight. If a result is uncertain, inspect the live state before planning another change.
 
-SwiftBot compares the records after sorting Discord’s lists. A different response order alone is safe. A changed channel override, role position or other difference in the reviewed data requires a fresh preview. If Discord denies a role edit with HTTP 403, check **Manage Roles** and confirm the target is below SwiftBot’s highest role. Pairing cannot change the bot’s Discord permissions.
+SwiftBot compares the records after sorting Discord’s lists. A different response order alone is safe. A changed channel override, role position or other difference in the reviewed data requires a fresh preview. For role edits and assignments, SwiftBot checks **Manage Roles** and the bot’s role order at preview and again at apply. Even a bot with Administrator can only edit roles below its highest role. If Discord denies a change, review the saved order and the channel permissions. Pairing cannot change the bot’s Discord permissions.
 
 | Preview command | Effect |
 | --- | --- |
@@ -40,10 +40,30 @@ SwiftBot compares the records after sorting Discord’s lists. A different respo
 | `role trim ROLE 131072` | Remove the mass mention bit. The last argument is a decimal mask of bits to clear. |
 | `member add USER ROLE` or `member remove USER ROLE` | Change a human member’s ordinary role. Review private channel access first. |
 | `visibility CHANNEL ROLE show`, `hide` or `inherit` | Set, deny or clear the role’s View Channel override. Other bits remain unchanged. For @everyone only hide is allowed. |
+| `connect CHANNEL ROLE allow`, `deny` or `inherit` | Change only the Connect override for an ordinary role on a voice or stage channel. |
+| `category archive CATEGORY ROLE` | Replace the category and all its text and announcement channel overrides with one read-only role. The owner and administrators retain full access. |
 | `alert exclude RULE CHANNEL` | Remove a source from a simple voice notification. The last source cannot be removed. |
 | `alert disable RULE` | Disable a simple voice notification. |
 
 Use IDs from the snapshot. Names can contain spaces and need no quote marks inside the interactive session. Discord enforces role hierarchy. Check overlapping roles, member-specific overrides and category sync in Discord. Changing visibility can expose history or hide channels. Managed roles, administrator roles, arbitrary API calls, deletion of roles and channels, and moderation actions are outside the command set. Only single-destination, send-only voice alerts with explicit local channels are editable.
+
+### Archive a category
+
+Save a private copy of `channels` before making changes. Choose a category ID and an ordinary reader role ID from the same server. Run `category archive CATEGORY ROLE` in the paired terminal. Review the channel names, IDs and current role and member exceptions. Only run `apply PLAN` if everyone with the reader role should see the existing history of **every** listed channel. Future members of that role will also have access.
+
+This command replaces all category and child overrides, including individual grants and denials. It leaves two entries. The default role loses visibility and the ability to post, start or reply to threads, add new reactions, pin or manage messages, use commands, create invites or manage the channels. The reader role gains only View Channel and Read Message History. Discord still permits clicking an existing reaction. No messages, channel locations or role assignments change.
+
+SwiftBot checks for a nonempty category containing only text or announcement channels. This operation requires SwiftBot to already have Administrator because the policy removes bot-specific grants and denies channel management. Without that bypass SwiftBot could lose access before verifying the result. Use Discord’s editor if SwiftBot lacks that permission.
+
+Discord [syncs channels with identical overrides](https://docs.discord.com/developers/topics/permissions#permission-syncing). SwiftBot updates the category first, skips any channels Discord already synced, then updates remaining channels individually. It checks the whole category again after each write. A moved channel, an unexpected permission change or an unconfirmed write stops the operation. Discord does not apply the whole batch atomically. If the session ends or a write fails, inspect `channels` and preview the remaining work again. To restore earlier exceptions, review the saved overrides and restore them in Discord.
+
+### Voice access and guest roles
+
+To let a guest role join a private voice channel, check both **View Channel** and **Connect**. If both are denied to @everyone, preview `visibility CHANNEL ROLE show` and apply it, then preview `connect CHANNEL ROLE allow` and apply it. Each command preserves the other permission. Use `inherit` to clear a single override. Check the final channel record and any member-specific exceptions before removing an old role.
+
+An ordinary role with a channel-level Create Invite grant can be removed from a member. Adding that role through this tool remains blocked. The same protection applies to elevated roles and permissions outside the supported set.
+
+After creating or renaming a role, reopen **Automations → Welcome Flow** to load the updated list. For a default role, choose **Invite roles** and leave the invite code blank. Check the target server and whether **Skip bots** is enabled. Review access to existing chat history before saving.
 
 ## Security boundary
 

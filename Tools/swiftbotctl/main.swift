@@ -16,6 +16,11 @@ For SSH use ssh -t HOST /Applications/SwiftBot.app/Contents/MacOS/swiftbotctl
   member add|remove USER ROLE    Change an ordinary member role
   visibility CHANNEL ROLE show|hide|inherit
                                  Set only the View Channel override
+  connect CHANNEL ROLE allow|deny|inherit
+                                 Set only Connect for a voice or stage channel
+  category archive CATEGORY ROLE
+                                 Replace category and text channel overrides.
+                                 ROLE reads history. Administrators keep full access.
   alert exclude RULE CHANNEL     Remove a source from a simple voice alert
   alert disable RULE             Disable a simple voice alert
   apply PLAN                     Apply a preview once within 2 minutes

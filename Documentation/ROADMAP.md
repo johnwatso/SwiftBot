@@ -1,6 +1,6 @@
 # SwiftBot — Engineering Priorities & Roadmap
 
-**Version:** December 2026 (revised 2026-12-31)
+**Version:** January 2027 (revised 2027-01-01)
 **Platform:** Native macOS App (Swift + SwiftUI)
 **Target OS:** macOS 26+ (Tahoe)
 **Architecture Direction:** Apple-native, actor-safe, service-oriented, event-driven
@@ -8,6 +8,12 @@
 > **Convention:** `~~strikethrough~~` = done, removed by design, or YAGNI-deferred. Plain `[ ]` = genuinely open. `[ ] (blocked: …)` = open but waiting on something external.
 
 ## Recent Engineering Log
+
+### 2027-01-01 — SwiftBot 2.4.2 release preparation
+
+- Prepared build 2027010100 from the published 2.4.1 metadata (`4e9a7e88`). The [release draft](ReleaseDrafts/2.4.2.html) covers the new [temporary management commands](TemporaryManagement.md) and Welcome Flow updates.
+- Added a read-only category archive preview, with a list of affected channels and exceptions. SwiftBot checks for changes between writes and verifies the resulting permissions on every channel.
+- Added separate voice Connect edits, bot role checks and support for removing ordinary roles with channel-level Create Invite access. Welcome Flow picks up role changes from Discord without a restart.
 
 ### 2026-12-31 — SwiftBot 2.4.1 release preparation
 

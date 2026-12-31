@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SwiftBot 2.4.2 release notes</title>
+  <style>
+    :root { color-scheme: light dark; }
+    body { max-width: 42rem; margin: auto; padding: 1.5rem; font: 16px/1.5 system-ui; }
+    h1, h2 { line-height: 1.2; }
+    h2 { font-size: 1.2rem; margin-top: 1.5rem; }
+    code { overflow-wrap: anywhere; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>SwiftBot 2.4.2</h1>
+  <h2>Archive a category</h2>
+  <p>Use <code>category archive CATEGORY ROLE</code> in a paired <code>swiftbotctl</code> session to give one role read-only access to a category and its message history. The server owner and administrators keep full access.</p>
+  <p>Review the preview carefully. Applying it replaces all role and member overrides in the category and its channels. SwiftBot verifies each channel and stops if permissions change unexpectedly. This command requires an existing Administrator permission for SwiftBot and a category containing only text or announcement channels.</p>
+  <h2>Manage voice access and guest roles</h2>
+  <p>The new <code>connect</code> command controls who can join a voice or stage channel separately from who can see it. SwiftBot checks its role permissions and hierarchy before role edits and assignments. You can now remove an ordinary role that grants Create Invite in a channel.</p>
+  <h2>Refresh Welcome Flow roles</h2>
+  <p>Reopen Welcome Flow to see new, renamed or removed roles without restarting the bot. Use the client bundled with this version and see the <a href="https://github.com/johnwatso/SwiftBot/blob/v2.4.2/Documentation/TemporaryManagement.md">command guide</a> for examples.</p>
+</main>
+</body>
+</html>

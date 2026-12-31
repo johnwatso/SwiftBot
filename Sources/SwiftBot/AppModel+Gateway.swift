@@ -56,6 +56,9 @@ extension AppModel {
             },
             onGuildUpdate: { [weak self] event in
                 await self?.handleGuildUpdate(event)
+            },
+            onGuildRoleChange: { [weak self] event in
+                await self?.handleGuildRoleChange(event)
             }
         )
     }

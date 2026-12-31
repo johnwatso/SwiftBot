@@ -1,5 +1,20 @@
 import Foundation
 
+extension GuildRole {
+    init?(gatewayRole: DiscordJSON) {
+        guard case let .object(map) = gatewayRole,
+              case let .string(id)? = map["id"], !id.isEmpty,
+              case let .string(name)? = map["name"], !name.isEmpty, name != "@everyone" else { return nil }
+        let permissions: String?
+        switch map["permissions"] {
+        case .string(let value)?: permissions = value
+        case .int(let value)?: permissions = String(value)
+        default: permissions = nil
+        }
+        self.init(id: id, name: name, permissions: permissions)
+    }
+}
+
 extension AppModel {
     func parseVoiceChannels(from guildMap: [String: DiscordJSON]) -> [GuildVoiceChannel] {
         guard case let .array(channels)? = guildMap["channels"] else { return [] }
@@ -42,23 +57,8 @@ extension AppModel {
     func parseRoles(from guildMap: [String: DiscordJSON]) -> [GuildRole] {
         guard case let .array(roles)? = guildMap["roles"] else { return [] }
 
-        var result: [GuildRole] = []
-        for role in roles {
-            guard case let .object(roleMap) = role,
-                  case let .string(roleId)? = roleMap["id"],
-                  case let .string(roleName)? = roleMap["name"]
-            else { continue }
-
-            if roleName == "@everyone" { continue }
-            let permissions: String? = {
-                if case let .string(value)? = roleMap["permissions"] { return value }
-                if case let .int(value)? = roleMap["permissions"] { return String(value) }
-                return nil
-            }()
-            result.append(GuildRole(id: roleId, name: roleName, permissions: permissions))
-        }
-
-        return result.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        return roles.compactMap(GuildRole.init(gatewayRole:))
+            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 
     func parseChannelTypes(from guildMap: [String: DiscordJSON]) -> [String: Int] {

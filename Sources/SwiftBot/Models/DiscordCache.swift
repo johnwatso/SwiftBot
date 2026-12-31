@@ -276,6 +276,18 @@ actor DiscordCache {
         emitUpdate()
     }
 
+    func applyRoleChange(_ event: GatewayGuildRoleEvent) -> Bool {
+        guard let current = snapshot.availableRolesByServer[event.guildID] else { return false }
+        var roles = current.filter { $0.id != event.roleID }
+        if let role = event.role {
+            roles.append(role)
+            roles.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        }
+        guard roles != current else { return false }
+        setGuildRoles(guildID: event.guildID, roles: roles)
+        return true
+    }
+
     func upsertChannel(guildID: String?, channelID: String, name: String, type: Int) {
         let cleaned = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleaned.isEmpty else { return }

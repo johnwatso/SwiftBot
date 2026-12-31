@@ -24,6 +24,12 @@ struct GatewayGuildCreateEvent: Sendable {
     let rawMap: [String: DiscordJSON]
 }
 
+struct GatewayGuildRoleEvent: Sendable {
+    let guildID: String
+    let roleID: String
+    let role: GuildRole? // Only an explicit delete can produce nil.
+}
+
 struct GatewayChannelCreateEvent: Sendable {
     let channelID: String
     let guildID: String?
@@ -172,6 +178,7 @@ actor GatewayEventDispatcher {
     typealias VoiceServerUpdateHandler = @Sendable (GatewayVoiceServerUpdateEvent) async -> Void
     typealias ReadyHandler = @Sendable (GatewayReadyEvent, Bool) async -> Void
     typealias GuildCreateHandler = @Sendable (GatewayGuildCreateEvent) async -> Void
+    typealias GuildRoleHandler = @Sendable (GatewayGuildRoleEvent) async -> Void
     typealias ChannelCreateHandler = @Sendable (GatewayChannelCreateEvent) async -> Void
     typealias GuildDeleteHandler = @Sendable (GatewayGuildDeleteEvent) async -> Void
     typealias InteractionCreateHandler = @Sendable (GatewayInteractionCreateEvent) async -> Void
@@ -187,6 +194,7 @@ actor GatewayEventDispatcher {
     private let onVoiceServerUpdate: VoiceServerUpdateHandler
     private let onReady: ReadyHandler
     private let onGuildUpdate: GuildCreateHandler?
+    private let onGuildRoleChange: GuildRoleHandler?
     private let onGuildCreate: GuildCreateHandler
     private let onChannelCreate: ChannelCreateHandler
     private let onMemberJoin: MemberJoinHandler
@@ -212,7 +220,8 @@ actor GatewayEventDispatcher {
         onGuildDelete: @escaping GuildDeleteHandler,
         onPresenceUpdate: @escaping PresenceUpdateHandler,
         onRawEvent: RawEventHandler? = nil,
-        onGuildUpdate: GuildCreateHandler? = nil
+        onGuildUpdate: GuildCreateHandler? = nil,
+        onGuildRoleChange: GuildRoleHandler? = nil
     ) {
         self.onEventReceived = onEventReceived
         self.onMessageCreate = onMessageCreate
@@ -223,6 +232,7 @@ actor GatewayEventDispatcher {
         self.onReady = onReady
         self.onGuildCreate = onGuildCreate
         self.onGuildUpdate = onGuildUpdate
+        self.onGuildRoleChange = onGuildRoleChange
         self.onChannelCreate = onChannelCreate
         self.onMemberJoin = onMemberJoin
         self.onMemberLeave = onMemberLeave
@@ -266,6 +276,14 @@ actor GatewayEventDispatcher {
         case "GUILD_UPDATE":
             guard let event = parseGuildCreateEvent(from: payload.d) else { return }
             await onGuildUpdate?(event)
+        case "GUILD_ROLE_CREATE", "GUILD_ROLE_UPDATE", "GUILD_ROLE_DELETE":
+            guard case let .object(map)? = payload.d, let guild = stringValue(for: "guild_id", in: map) else { return }
+            if eventName == "GUILD_ROLE_DELETE" {
+                guard let id = stringValue(for: "role_id", in: map), id != guild else { return }
+                await onGuildRoleChange?(.init(guildID: guild, roleID: id, role: nil))
+            } else if let raw = map["role"], let role = GuildRole(gatewayRole: raw), role.id != guild {
+                await onGuildRoleChange?(.init(guildID: guild, roleID: role.id, role: role))
+            }
         case "CHANNEL_CREATE":
             guard let channelCreateEvent = parseChannelCreateEvent(from: payload.d) else { return }
             await onChannelCreate(channelCreateEvent)

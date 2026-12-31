@@ -213,6 +213,13 @@ extension AppModel {
         await pushLiveSnapshotEagerly(reason: "GUILD_UPDATE \(event.guildID)")
     }
 
+    func handleGuildRoleChange(_ event: GatewayGuildRoleEvent) async {
+        guard await discordCache.applyRoleChange(event) else { return }
+        availableRolesByServer = await discordCache.rolesByGuild()
+        await service.setNameCaches(channels: flattenedChannelNames(), roles: flattenedRoleNames())
+        scheduleDiscordCacheSave()
+    }
+
     func handleChannelCreate(_ event: GatewayChannelCreateEvent) async {
         await discordCache.setChannelType(channelID: event.channelID, type: event.type)
         await discordCache.upsertChannel(
