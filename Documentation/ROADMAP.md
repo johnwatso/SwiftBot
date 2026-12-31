@@ -9,6 +9,10 @@
 
 ## Recent Engineering Log
 
+### 2026-12-31 — Temporary management access
+
+- Working tree based on `9b12b03a`. Pair the [bundled swiftbotctl client](TemporaryManagement.md) for one server in the active Primary’s macOS Settings → Advanced tab. Review edits locally. Access expires after 30 minutes or on loss of ownership.
+
 ### 2026-12-31 — Follow-up on intermittent Discord disconnects
 
 - Start the heartbeat clock at HELLO. Switch routes after a failed resume, keep the replay cursor while valid and stop writes as soon as retry begins. Record safe failure categories and fresh ACK status.

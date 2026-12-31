@@ -23,6 +23,7 @@ final class AppModel: ObservableObject {
     }()
 
     @Published var settings = BotSettings()
+    let managementAccess = ManagementAccess()
     private(set) var gatewayStatusSince = ContinuousClock.now
     private(set) var gatewayLastAck: ContinuousClock.Instant?
     @Published var status: BotStatus = .stopped {
@@ -32,6 +33,7 @@ final class AppModel: ObservableObject {
                 if status != .running { gatewayLastAck = nil }
                 recordServiceEvent("Discord \(status.rawValue)")
                 if status != .running {
+                    managementAccess.close()
                     botPresenceTask?.cancel()
                     botPresenceTask = nil
                     dynamicStatuses.reset()
@@ -146,8 +148,20 @@ final class AppModel: ObservableObject {
     @Published var lastGatewayEventName: String = "-"
     @Published var lastVoiceStateAt: Date?
     @Published var lastVoiceStateSummary: String = "-"
-    @Published var clusterSnapshot = ClusterSnapshot()
-    var lastPublishedRole: ClusterMode?
+    @Published var clusterSnapshot = ClusterSnapshot() {
+        didSet {
+            // Even a handover shorter than the session monitor's tick ends access.
+            guard managementAccess.grant != nil else { return }
+            if oldValue.leaderTerm != clusterSnapshot.leaderTerm || !isManagementPrimary {
+                managementAccess.close()
+            }
+        }
+    }
+    var lastPublishedRole: ClusterMode? {
+        didSet {
+            if lastPublishedRole != .leader { managementAccess.close() }
+        }
+    }
     @Published var clusterNodes: [ClusterNodeStatus] = []
     /// Phase 4: seconds remaining until this node auto-reclaims Primary, or
     /// `nil` if auto-reclaim is disabled / not eligible. Refreshed by
@@ -351,6 +365,7 @@ final class AppModel: ObservableObject {
     var currentRuruLease: RuruLease? {
         didSet {
             guard oldValue?.term != currentRuruLease?.term else { return }
+            managementAccess.close()
             if let oldValue { recordServiceEvent("Retired local term \(oldValue.term)") }
             if currentRuruLease != nil { recordServiceEvent("Local grant installed") }
         }
@@ -368,7 +383,11 @@ final class AppModel: ObservableObject {
     @Published var recordingCoordinationStatus = "Sharing is off."
     var sharedRecordingLibraries: [String: MediaLibraryPayload] = [:]
     var sharedRecordingLibraryLastSeen: [String: ContinuousClock.Instant] = [:]
-    @Published var meshWritesPaused = false
+    @Published var meshWritesPaused = false {
+        didSet {
+            if meshWritesPaused { managementAccess.close() }
+        }
+    }
     @Published var meshOwnershipDeadline: ContinuousClock.Instant?
     /// Ruru shown on the SwiftMesh map; nil when no witness is configured.
     @Published var meshWitnessHealth: MeshWitnessHealth?
@@ -1348,6 +1367,16 @@ final class AppModel: ObservableObject {
 
     var shouldProcessPrimaryGatewayActions: Bool {
         activationAllowsOutput && !meshWritesPaused && !meshOwnershipExpired && clusterSnapshot.runtimeState != .demoting && (runtimeClusterMode == .standalone || runtimeClusterMode == .leader)
+    }
+
+    /// Management requires a settled SwiftMesh Primary, even for read-only sessions.
+    var isManagementPrimary: Bool {
+        guard runtimeClusterMode == .leader, clusterSnapshot.mode == .leader,
+              clusterSnapshot.runtimeState == .idle, shouldProcessPrimaryGatewayActions else { return false }
+        if settings.requiredRuruService == nil && currentRuruLease == nil { return true }
+        guard let lease = currentRuruLease, meshHasValidLocalLease,
+              lease.ownerNodeID == meshLocalNodeID else { return false }
+        return settings.requiredRuruService == nil || lease.isSessionBound
     }
 
     func configureServiceCallbacks() async {

@@ -9,6 +9,13 @@ actor DiscordService {
     private var outputEnabled = false
     private var outputLeaseDeadline: ContinuousClock.Instant?
     private let writePermit = DiscordWritePermit()
+    nonisolated var managementOutputGeneration: UInt64? { try? writePermit.capture() }
+
+    func managementClient(_ grant: ManagementGrant) throws -> ManagementDiscordClient {
+        guard outputAllowed, grant.permits(managementOutputGeneration), let token = botToken, !token.isEmpty,
+              let bot = gatewayBotUserId else { throw ControlError.closed }
+        return ManagementDiscordClient(grant: grant, bot: bot, token: token, session: session, permit: writePermit)
+    }
     nonisolated var uncertainWriteCount: UInt64 { writePermit.uncertainWriteCount }
     // Share the same revocable generation and monotonic lease as REST writes.
     // A recovered owner must never revive an old voice socket or UDP stream.

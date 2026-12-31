@@ -100,6 +100,11 @@ targets:
         script: "if which swiftlint > /dev/null; then swiftlint; fi"
         basedOnDependencyAnalysis: false
     dependencies:
+      - target: swiftbotctl
+        link: false
+        embed: true
+        copy:
+          destination: executables
       - target: SwiftBotSpeech
         embed: true
       - target: RecordingsKit
@@ -197,6 +202,21 @@ targets:
         DEBUG_INFORMATION_FORMAT: "dwarf-with-dsym"
         ENABLE_NS_ASSERTIONS: NO
         MTL_ENABLE_DEBUG_INFO: NO
+
+  swiftbotctl:
+    type: tool
+    platform: macOS
+    deploymentTarget: "26.0"
+    sources:
+      - path: Tools/swiftbotctl
+      - path: Sources/SwiftBot/Services/ControlSocket.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.swiftbot.ctl
+        SWIFT_VERSION: "6.0"
+        ARCHS: arm64
+        ENABLE_HARDENED_RUNTIME: YES
+        SKIP_INSTALL: YES
 
   SwiftBotSpeech:
     type: xpc-service

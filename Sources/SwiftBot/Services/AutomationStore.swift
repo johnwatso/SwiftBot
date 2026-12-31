@@ -98,6 +98,22 @@ final class AutomationStore {
 
     // MARK: - Mutations
 
+    /// Commit an approved edit synchronously on the owning Mac. A refused
+    /// disk write must not publish an in-memory edit or schedule a later retry.
+    func replaceVoiceAlert(old: Automations.Rule, new: Automations.Rule) -> Bool {
+        guard isLoaded, !hasLoadFailure, old.id == new.id, let index = rules.firstIndex(of: old) else { return false }
+        var updated = rules
+        updated[index] = new
+        do {
+            try new.validate()
+            try writeRules(updated)
+        } catch { return false }
+        saveTask?.cancel()
+        rules = updated
+        onPersisted?()
+        return true
+    }
+
     /// A webhook step with a blank URL keeps the URL already saved for it.
     @discardableResult
     func upsert(_ rule: Automations.Rule) -> Bool {
