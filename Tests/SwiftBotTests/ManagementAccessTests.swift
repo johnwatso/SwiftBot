@@ -240,7 +240,11 @@ final class ManagementAccessTests: XCTestCase {
         }
     }
 
-    func testBundledCLIPairsAndReviewsAnEditAgainstSyntheticDiscord() async throws {
+    func testBundledCLIPairsOnceForMultipleEditsAgainstSyntheticDiscord() async throws {
+        try await runClient(.multiple)
+    }
+
+    func testBundledCLIRejectsReplayingAnAppliedPreview() async throws {
         try await runClient(.replay)
     }
 
@@ -248,19 +252,19 @@ final class ManagementAccessTests: XCTestCase {
         try await runClient(.readOnly)
     }
 
-    func testBundledCLIRefusesStaleApproval() async throws {
+    func testBundledCLIRefusesStalePreview() async throws {
         try await runClient(.stale)
     }
 
-    func testBundledCLIRefusesUnapprovedChange() async throws {
-        try await runClient(.unapproved)
+    func testBundledCLIRefusesReplacedPreview() async throws {
+        try await runClient(.replaced)
     }
 
-    func testPairedCLIAndReviewedChangeAreClearedOnHandover() async throws {
+    func testPairedCLIAndPendingPreviewAreClearedOnHandover() async throws {
         try await runClient(.handover)
     }
 
-    private enum Attempt { case replay, readOnly, stale, unapproved, handover }
+    private enum Attempt { case multiple, replay, readOnly, stale, replaced, handover }
 
     private func runClient(_ attempt: Attempt) async throws {
         let home = try temporaryHome()
@@ -290,42 +294,60 @@ final class ManagementAccessTests: XCTestCase {
         defer { if child.isRunning { child.terminate() } }
         try await wait { access.pairingNumber != nil || !child.isRunning }
         let number = try XCTUnwrap(access.pairingNumber)
-        try capture(model, "pairing")
+        try capture(model, attempt == .readOnly ? "pairing-read-only" : "pairing")
         access.approveConnection("wrong")
         XCTAssertFalse(access.paired)
         access.approveConnection(number)
         XCTAssertTrue(access.paired)
+        XCTAssertEqual(access.grant?.writable, attempt != .readOnly)
+        try capture(model, attempt == .readOnly ? "paired-read-only" : "paired")
         let input = stdin.fileHandleForWriting
         try input.write(contentsOf: Data("roles\nrole rename 101 Members\n".utf8))
-        try await wait { access.reviewID != nil || !child.isRunning }
+        try await wait { access.previewID != nil || !child.isRunning }
         XCTAssertTrue(ManagementProtocol.state.withLock { $0.writes.isEmpty })
-        if attempt == .readOnly {
-            XCTAssertNil(access.reviewID)
-        } else {
-            let id = try XCTUnwrap(access.reviewID)
-            try capture(model, "review")
-            if attempt != .unapproved { access.approvePlan(id) }
-            if attempt == .handover {
+        if let id = access.previewID {
+            switch attempt {
+            case .multiple:
+                try input.write(contentsOf: Data("apply \(id.uuidString)\nrole create Builders\n".utf8))
+                try await wait { access.previewID != nil && access.previewID != id }
+                let next = try XCTUnwrap(access.previewID)
+                XCTAssertEqual(ManagementProtocol.state.withLock { $0.writes.count }, 1)
+                try input.write(contentsOf: Data("apply \(next.uuidString)\nquit\n".utf8))
+            case .replaced:
+                try input.write(contentsOf: Data("role create Builders\napply \(id.uuidString)\n".utf8))
+            case .handover:
                 model.clusterSnapshot.runtimeState = .demoting
                 XCTAssertNil(access.grant)
-                XCTAssertNil(access.reviewID)
+                XCTAssertNil(access.previewID)
                 XCTAssertFalse(access.paired)
                 XCTAssertFalse(FileManager.default.fileExists(atPath: home.appendingPathComponent(".swiftbot/control.sock").path))
                 try input.close()
                 try await wait { !child.isRunning }
                 XCTAssertTrue(ManagementProtocol.state.withLock { $0.writes.isEmpty })
                 return
+            case .stale, .replay:
+                if attempt == .stale { ManagementProtocol.state.withLock { $0.changed = true } }
+                try input.write(contentsOf: Data("apply \(id.uuidString)\napply \(id.uuidString)\n".utf8))
+            case .readOnly:
+                XCTFail("Read-only sessions cannot create previews")
             }
-            if attempt == .stale { ManagementProtocol.state.withLock { $0.changed = true } }
-            try input.write(contentsOf: Data("apply \(id.uuidString)\napply \(id.uuidString)\n".utf8))
+        } else {
+            XCTAssertEqual(attempt, .readOnly)
         }
         try await wait { !child.isRunning && access.grant == nil }
-        XCTAssertNotEqual(child.terminationStatus, 0, "Unauthorised and replayed requests must fail")
+        XCTAssertEqual(child.terminationStatus == 0, attempt == .multiple)
         let writes = ManagementProtocol.state.withLock { $0.writes }
-        XCTAssertEqual(writes, attempt == .replay ? ["PATCH /api/v10/guilds/100/roles/101"] : [])
+        let rename = "PATCH /api/v10/guilds/100/roles/101"
+        if attempt == .multiple {
+            XCTAssertEqual(writes, [rename, "POST /api/v10/guilds/100/roles"])
+        } else {
+            XCTAssertEqual(writes, attempt == .replay ? [rename] : [])
+        }
         let text = try XCTUnwrap(String(data: output.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8))
         XCTAssertTrue(text.contains("Friends"))
-        XCTAssertEqual(text.contains("Applied."), attempt == .replay)
+        XCTAssertEqual(text.components(separatedBy: "Applied.").count - 1, writes.count)
+        XCTAssertFalse(text.contains("Settings"))
+        XCTAssertFalse(text.contains("Approve"))
         XCTAssertFalse(text.contains("synthetic"))
     }
 }

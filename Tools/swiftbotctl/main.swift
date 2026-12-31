@@ -18,10 +18,11 @@ For SSH use ssh -t HOST /Applications/SwiftBot.app/Contents/MacOS/swiftbotctl
                                  Set only the View Channel override
   alert exclude RULE CHANNEL     Remove a source from a simple voice alert
   alert disable RULE             Disable a simple voice alert
-  apply PLAN                     Apply one reviewed preview within 2 minutes
+  apply PLAN                     Apply a preview once within 2 minutes
   help | quit                    Show commands or close the session
 
-Use IDs from the snapshot. Changes require a paired interactive session.
+Use IDs from the snapshot. To edit, enable Allow changes for this session
+before pairing. Preview and apply changes here without returning to Settings.
 A new preview replaces the last one. Disconnecting ends the grant.
 """
 

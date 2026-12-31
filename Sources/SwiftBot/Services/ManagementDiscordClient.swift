@@ -60,6 +60,7 @@ struct ManagementDiscordClient: Sendable {
     }
 
     func apply(_ change: ManagementInventory.Change) async throws {
+        guard grant.writable else { throw ControlError("This session is read-only.") }
         let prefix = "guilds/\(grant.guild)"
         let encoder = JSONEncoder()
         switch change {

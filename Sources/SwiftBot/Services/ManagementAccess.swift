@@ -7,7 +7,6 @@ final class ManagementAccess: ObservableObject {
     @Published private(set) var grant: ManagementGrant?
     @Published private(set) var pairingNumber: String?
     @Published private(set) var paired = false
-    @Published private(set) var review: String?
     @Published private(set) var error: String?
 
     private weak var model: AppModel?
@@ -17,8 +16,6 @@ final class ManagementAccess: ObservableObject {
     private var observer: Task<Void, Never>?
     private var session: Task<Void, Never>?
     private var plan: Plan?
-    private var approvedID: UUID?
-    private var writable = false
 
     private struct Plan {
         let id = UUID()
@@ -45,7 +42,7 @@ final class ManagementAccess: ObservableObject {
             error = "Wait for the Primary to finish connecting to Discord."
             return
         }
-        let window = ManagementGrant(guild: guild, ownerGeneration: generation)
+        let window = ManagementGrant(guild: guild, ownerGeneration: generation, writable: writable)
         do {
             listener = try ManagementListener(folder: folder) { [weak self] socket in
                 self?.accept(socket, window: window)
@@ -55,9 +52,8 @@ final class ManagementAccess: ObservableObject {
             return
         }
         model = app
-        self.writable = writable
         grant = window
-        audit("Window opened", writable ? "Read and preview changes" : "Read only")
+        audit("Window opened", window.accessDescription)
         observer = Task { [weak self] in
             while !Task.isCancelled {
                 guard let self, self.grant === window else { return }
@@ -65,7 +61,7 @@ final class ManagementAccess: ObservableObject {
                     self.close()
                     return
                 }
-                if let plan = self.plan, plan.deadline <= .now { self.clearPlan() }
+                if let plan = self.plan, plan.deadline <= .now { self.plan = nil }
                 try? await Task.sleep(for: .milliseconds(250))
             }
         }
@@ -83,37 +79,20 @@ final class ManagementAccess: ObservableObject {
         listener = nil
         connection = nil
         pairingNumber = nil
-        clearPlan()
+        plan = nil
         paired = false
         audit("Window closed")
         self.grant = nil
         model = nil
-        writable = false
     }
 
-    var reviewID: UUID? { plan?.id }
-    var sessionState: String {
-        if approvedID != nil { return "Approved. Apply the preview in your terminal." }
-        return writable ? "Paired · Review each change here" : "Paired · Read only"
-    }
+    var previewID: UUID? { plan?.id }
 
     func approveConnection(_ number: String) {
         guard let grant, current(grant), pairingNumber == number else { return }
         pairingNumber = nil
         paired = true
-        audit("CLI paired")
-    }
-
-    func approvePlan(_ id: UUID) {
-        guard let grant, current(grant), let plan, plan.id == id, plan.deadline > .now, review != nil else { return }
-        approvedID = plan.id
-        review = nil
-    }
-
-    func clearPlan() {
-        plan = nil
-        approvedID = nil
-        review = nil
+        audit("CLI paired", grant.accessDescription)
     }
 
     private func current(_ window: ManagementGrant) -> Bool {
@@ -158,7 +137,7 @@ final class ManagementAccess: ObservableObject {
 
     private func statusText(_ window: ManagementGrant) -> String {
         let seconds = max(0, ContinuousClock.now.duration(to: window.deadline).components.seconds)
-        return "\(paired ? "Connected" : "Waiting") · \(seconds)s remaining · \(writable ? "Changes allowed" : "Read only")"
+        return "\(paired ? "Connected" : "Waiting") · \(seconds)s remaining · \(window.accessDescription)"
     }
 
     private func serve(_ socket: ControlSocket, window: ManagementGrant) async {
@@ -194,27 +173,25 @@ final class ManagementAccess: ObservableObject {
     }
 
     private func command(_ input: [String], window: ManagementGrant) async throws -> ControlResponse {
-        guard let model, !input.isEmpty, paired, current(window) else { throw ControlError.closed }
+        guard let model, let command = input.first, paired, current(window) else { throw ControlError.closed }
         if input == ["status"] { return ControlResponse(statusText(window)) }
-        let applying = input.first == "apply"
+        let reading = input.count == 1 && ["roles", "channels", "members", "alerts", "snapshot"].contains(command)
+        guard reading || window.writable else { throw ControlError("This session is read-only.") }
         var words = input
         var previous: Plan?
-        if applying {
+        if command == "apply" {
             guard input.count == 2, let plan, plan.id.uuidString == input[1], plan.deadline > .now else {
                 throw ControlError("No matching preview. Preview again.")
             }
-            guard approvedID == plan.id else { throw ControlError("Approve this change in Settings → Advanced first.") }
             previous = plan
             words = plan.words
-            clearPlan() // Consume before the first suspension, even on failure.
         }
         guard let operation = words.first else { throw ControlError("Empty command.") }
-        let reading = words.count == 1 && ["roles", "channels", "members", "alerts", "snapshot"].contains(operation)
         if !reading {
-            guard writable, ["role", "member", "visibility", "alert"].contains(operation) else {
-                throw ControlError("Unknown command or read-only session.")
+            guard ["role", "member", "visibility", "alert"].contains(operation) else {
+                throw ControlError("Unknown command. Type help.")
             }
-            clearPlan()
+            plan = nil // Consume or replace before the first suspension, even on failure.
         }
         let client = try await model.service.managementClient(window)
         var snapshot = try await client.snapshot(includeMembers: ["members", "member", "snapshot"].contains(operation))
@@ -244,9 +221,8 @@ final class ManagementAccess: ObservableObject {
         }
         let preview = Plan(words: words, change: change, baseline: snapshot)
         plan = preview
-        review = change.detail
         audit("Preview", change.detail)
         let detail = try ManagementInventory.display(change.detail)
-        return ControlResponse("Preview \(detail)\nApprove in Settings → Advanced, then within 120 seconds run\napply \(preview.id.uuidString)")
+        return ControlResponse("Preview \(detail)\nTo apply this change within two minutes, run\napply \(preview.id.uuidString)")
     }
 }

@@ -5,14 +5,18 @@ import os
 final class ManagementGrant: Sendable {
     let guild: String
     let ownerGeneration: UInt64
+    let writable: Bool
     let deadline: ContinuousClock.Instant
     private let revoked = OSAllocatedUnfairLock(initialState: false)
 
-    init(guild: String, ownerGeneration: UInt64, now: ContinuousClock.Instant = .now) {
+    init(guild: String, ownerGeneration: UInt64, writable: Bool = false, now: ContinuousClock.Instant = .now) {
         self.guild = guild
         self.ownerGeneration = ownerGeneration
+        self.writable = writable
         deadline = now + .seconds(30 * 60)
     }
+
+    var accessDescription: String { writable ? "Changes allowed" : "Read only" }
 
     func permits(_ generation: UInt64?, now: ContinuousClock.Instant = .now) -> Bool {
         generation == ownerGeneration && now < deadline && !revoked.withLock { $0 }

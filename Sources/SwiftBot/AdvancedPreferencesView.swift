@@ -40,7 +40,7 @@ struct AdvancedPreferencesView: View {
                                 .monospacedDigit()
                         }
                     }
-                    session
+                    session(grant)
                 } else {
                     if app.isManagementPrimary && !app.connectedServers.isEmpty {
                         Picker("Server", selection: Binding(get: { guild }, set: { selectedServer = $0 })) {
@@ -50,9 +50,11 @@ struct AdvancedPreferencesView: View {
                             }
                         }
                     }
-                    Toggle("Allow changes after review", isOn: $allowChanges)
+                    Toggle("Allow changes for this session", isOn: $allowChanges)
                         .disabled(unavailable != nil)
-                    SettingsSecondaryText(unavailable ?? "Pair one terminal locally or over SSH. Review role, channel and voice alert changes here. Turn off to end the session immediately.")
+                    SettingsSecondaryText(unavailable ?? (allowChanges
+                        ? "Pair once to preview and apply changes in Terminal. SwiftBot won’t ask again for each edit."
+                        : "Pair one terminal locally or over SSH for read-only access. Turn on changes before starting if you need to edit."))
                     if unavailable == nil, let error = access.error { SettingsSecondaryText(error, tint: .red) }
                 }
             } header: {
@@ -61,27 +63,22 @@ struct AdvancedPreferencesView: View {
         }
     }
 
-    @ViewBuilder private var session: some View {
+    @ViewBuilder private func session(_ grant: ManagementGrant) -> some View {
         if let number = access.pairingNumber {
             LabeledContent("Match this number in your terminal") {
                 Text(number).font(.headline.monospacedDigit())
             }
             HStack {
                 Button("Decline", role: .cancel) { access.close() }
-                Button("Pair Terminal") { access.approveConnection(number) }
+                Button(grant.writable ? "Pair and Allow Changes" : "Pair Read-Only") { access.approveConnection(number) }
             }
         } else if access.paired {
-            if let review = access.review, let id = access.reviewID {
-                Text(review).font(.callout).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-                HStack {
-                    Button("Reject", role: .cancel) { access.clearPlan() }
-                    Button("Approve Change") { access.approvePlan(id) }
-                }
-            } else {
-                Label(access.sessionState, systemImage: "checkmark.shield")
-            }
+            Label("Paired · \(grant.accessDescription)", systemImage: "checkmark.shield")
+            SettingsSecondaryText(grant.writable
+                ? "Preview and apply changes in Terminal. Turn off access here to end the session."
+                : "Turn off access here to end the session.")
         } else {
-            SettingsSecondaryText("Run this command as your Mac account, then match the pairing number here.")
+            SettingsSecondaryText("\(grant.accessDescription). Run this command as your Mac account, then match the pairing number here.")
             if let path = Bundle.main.executableURL?.deletingLastPathComponent().appendingPathComponent("swiftbotctl").path {
                 Text(path).font(.caption.monospaced()).textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
