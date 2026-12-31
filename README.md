@@ -145,7 +145,7 @@ Patchy checks public repositories without a token too. **All branches** checks t
 
 One Mac is enough for everyday use. If you want automatic failover between two Macs, see the [SwiftMesh reliability guide](Documentation/SWIFTMESH_RELIABILITY.md) to pair a standby Mac with an independent Ruru ownership witness.
 
-For a time-limited review of roles and channels from Terminal or an existing SSH session, see [Temporary management with swiftbotctl](Documentation/TemporaryManagement.md).
+To inspect or edit roles, channel visibility and voice alerts from Terminal or an existing SSH session, see [Temporary management with swiftbotctl](Documentation/TemporaryManagement.md).
 
 ### One dashboard address at home and away
 

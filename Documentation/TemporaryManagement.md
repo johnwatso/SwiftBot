@@ -2,11 +2,11 @@
 
 A Mac operator can pair **one terminal with one Discord server for up to 30 minutes**. Only the active SwiftMesh Primary can grant access, and it must be connected to Discord. Standalone, Standby and Worker nodes show a disabled switch. The timer starts when you switch access on, including time spent pairing.
 
-Only the native macOS app can start a session, pair a terminal or approve an edit. The Web UI and CLI cannot grant or extend access. A change of Primary ends the session. Once the new Primary is active, start a new session and pair again on that Mac. Restarting SwiftBot also clears access.
+Only the native macOS app can start a session, choose whether to allow changes and pair a terminal. The Web UI and CLI cannot grant, upgrade or extend access. A change of Primary ends the session. Once the new Primary is active, start a new session and pair again on that Mac. Restarting SwiftBot also clears access.
 
 ## Start and end a session
 
-1. On the active Primary, open **SwiftBot → Settings (⌘,) → Advanced → Temporary Management Access**. Select a server. Leave **Allow changes after review** off for an inspection. Turn it on before starting if you intend to approve edits.
+1. On the active Primary, open **SwiftBot → Settings (⌘,) → Advanced → Temporary Management Access**. Select a server. Access is read-only by default. For editing, turn on **Allow changes for this session** before starting. The choice lasts for this session only.
 2. Switch on **Allow swiftbotctl for 30 minutes**.
 3. Run the bundled client in Terminal on the Mac, or use an existing SSH login for the same macOS account. Substitute the host name in this example.
 
@@ -14,7 +14,7 @@ Only the native macOS app can start a session, pair a terminal or approve an edi
    ssh -t HOST /Applications/SwiftBot.app/Contents/MacOS/swiftbotctl
    ```
 
-4. Compare the six digits in that terminal with the number in Settings. Choose **Pair Terminal** within 60 seconds only if they match. Decline unexpected requests. Keep Settings open for any edits.
+4. Compare the six digits in that terminal with the number in Settings. If they match, choose **Pair Read-Only** or **Pair and Allow Changes**, depending on the selected access, within 60 seconds. Decline unexpected requests. You can close Settings once paired.
 5. Type `help` for commands. Use `quit` or turn the switch off to end access early. A closed terminal, lost Discord connection, loss of output authority or app restart ends the grant. A command cannot open or extend the window.
 
 Use the actual path shown in Settings if you installed the app elsewhere. Running the tool with `status` checks availability without pairing. A single read command such as `roles` also works as an argument. It pairs once and exits, ending the window.
@@ -23,7 +23,7 @@ Use the actual path shown in Settings if you installed the app elsewhere. Runnin
 
 Inside an interactive session, `roles`, `channels`, `members`, `alerts` and `snapshot` return JSON. A snapshot includes role permissions and positions, visible channels and their overrides, members and assigned roles, and supported voice alerts. Members require the Discord Server Members intent. Member reads stop at 20,000 entries and report an error instead of returning a partial list. Protect the terminal scrollback and any saved output. Restoring permissions from a snapshot requires manual review.
 
-Every edit creates a preview. After reviewing it on the host Mac, choose **Approve Change** and run `apply PLAN` with the displayed ID within two minutes of the preview. An approval works only once. A new preview cancels its predecessor. SwiftBot reads Discord again and refuses a stale preview. A server can still change while a request is in flight. If a result is uncertain, inspect the live state before planning another change.
+In a session that allows changes, preview and apply as many supported edits as you need in Terminal without another prompt on the Mac. Each edit command shows a preview. Review it and run `apply PLAN` with the displayed ID within two minutes. Each ID works only once. A new preview cancels its predecessor. SwiftBot reads Discord again and refuses a stale preview. A server can still change while a request is in flight. If a result is uncertain, inspect the live state before planning another change.
 
 | Preview command | Effect |
 | --- | --- |

@@ -9,13 +9,17 @@
 
 ## Recent Engineering Log
 
+### 2026-12-31 — SwiftBot 2.4 session permissions
+
+- Build 2026123121 supersedes the unpublished 2026123120 candidate. In `929f925c`, writable [swiftbotctl](TemporaryManagement.md) sessions need one pairing on the Mac. Preview and apply edits in Terminal. Read-only remains the default.
+
 ### 2026-12-31 — SwiftBot 2.4 release preparation
 
 - Merged `9341db9b` with 2.3.2 (`f45be557`) and prepared build 2026123120. The [release draft](ReleaseDrafts/2.4.html) covers pairing, read-only access and local approval of edits. ShipHook owns the signed feed.
 
 ### 2026-12-31 — Temporary management access
 
-- Working tree based on `9b12b03a`. Pair the [bundled swiftbotctl client](TemporaryManagement.md) for one server in the active Primary’s macOS Settings → Advanced tab. Review edits locally. Access expires after 30 minutes or on loss of ownership.
+- Working tree based on `9b12b03a`. Pair the [bundled swiftbotctl client](TemporaryManagement.md) for one server in the active Primary’s macOS Settings → Advanced tab. Review edits in Terminal. Access expires after 30 minutes or on loss of ownership.
 
 ### 2026-12-31 — SwiftBot 2.3.2 release preparation
 
